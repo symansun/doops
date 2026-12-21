@@ -37,6 +37,7 @@ type catalogStoredValues struct {
 }
 
 var catalogAttributeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$`)
+var catalogProbePath = regexp.MustCompile(`^/[A-Za-z0-9._~/@-]{0,160}$`)
 
 const (
 	catalogMaxAttributeDepth   = 4
@@ -465,6 +466,11 @@ func validatePluginCatalogFieldValue(field SkillPluginCatalogField, raw string) 
 		return strings.ToLower(v), true
 	case "enum":
 		if !stringSliceContains(field.Options, v) {
+			return "", false
+		}
+		return v, true
+	case "path":
+		if !catalogProbePath.MatchString(v) || strings.Contains(v, "..") || strings.Contains(v, "//") || strings.Contains(v, "://") {
 			return "", false
 		}
 		return v, true

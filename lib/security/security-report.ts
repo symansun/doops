@@ -1,4 +1,4 @@
-// DoSecurity Dual-Track Formal Security Report Renderer & QA Redaction Gate.
+// DoSecurity v2 Multi-Slice Dual-Track Formal Security Report Renderer & QA Redaction Gate.
 // Produces self-contained, print-ready A4 HTML/PDF reports in two tracks:
 //   - "technical": Internal technical verification dossier (full asset/evidence detail, zero plaintext secrets)
 //   - "notice":    Sanitized external / cross-department remediation notice (strips internal IPs, CVEs, code lines, secrets)
@@ -6,6 +6,7 @@
 import { escapeHtml } from "../formal-inspection-report.ts"
 import type { FindingSeverity } from "../inspection-scoring.ts"
 import {
+  SECURITY_PILLAR_META,
   SEVERITY_LABELS,
   type SecurityPostureSummary,
 } from "./security-center.ts"
@@ -84,7 +85,6 @@ function summarizeNoticeEvidence(rootCause: string, severity: FindingSeverity, r
   replacements: number
 } {
   const sanitized = sanitizeTextForTrack(rawEvidence, "notice")
-  // Keep notice track high-level and free of raw probe payloads.
   const baseSummary = `检出 ${SEVERITY_LABELS[severity]}级风险（归因分类：${rootCause}），已由平台完成只读复核验证；技术取证细节见内部复核档案。`
   if (sanitized.replacements > 0) {
     return { text: baseSummary, replacements: sanitized.replacements }
@@ -98,11 +98,11 @@ export function auditSecurityReportOutput(
   redactionCount: number,
   gapCount: number,
 ): SecurityReportQaResult {
-  // Strip <style> blocks so CSS never triggers false matches.
   const bodyOnly = html.replace(/<style[\s\S]*?<\/style>/gi, "")
   const checks = [
     "root_cause_capped_scoring",
     "coverage_gaps_explicit",
+    "multi_dim_asset_coverage",
     track === "notice" ? "external_notice_sanitized" : "internal_technical_dossier",
   ]
   const warnings: string[] = []
@@ -155,7 +155,7 @@ function pillClassForSeverity(sev: FindingSeverity | string): string {
   const s = String(sev).toLowerCase()
   if (s === "critical" || s === "high" || s === "failed" || s === "error") return "pill-crit"
   if (s === "medium" || s === "low" || s === "warning") return "pill-warn"
-  if (s === "pass" || s === "success" || s === "ok") return "pill-ok"
+  if (s === "pass" || s === "success" || s === "ok" || s === "healthy") return "pill-ok"
   return "pill-muted"
 }
 
@@ -203,9 +203,9 @@ export function renderSecurityReport(
   const generatedAt = options.generatedAt || new Date().toISOString()
   const dayStamp = generatedAt.slice(0, 10).replace(/-/g, "")
   const trackBadge = track === "notice" ? "对外脱敏通报版" : "内部技术复核版"
-  const rawTitle = options.title?.trim() || (track === "notice" ? "信息系统网络安全风险整改通报" : "DoSecurity 安全态势与暴露面技术复核报告")
+  const rawTitle = options.title?.trim() || (track === "notice" ? "信息系统网络安全风险整改通报" : "DoSecurity 多维安全态势与暴露面技术复核报告")
   const rawOrg = options.organization?.trim() || "信息中心 / 安全运维团队"
-  const rawScope = options.scopeLabel?.trim() || "全量已授权目标与安全技能族"
+  const rawScope = options.scopeLabel?.trim() || "全量已授权资产与四大安全支柱"
 
   let redactionCount = 0
   const clean = (value: string): string => {
@@ -219,6 +219,7 @@ export function renderSecurityReport(
   const scopeLabel = clean(rawScope)
 
   const score = posture.scoreSummary
+  const cov = posture.assets.coverage
   const gradeTone =
     score.grade === "A" || score.grade === "B"
       ? "score-ok"
@@ -226,11 +227,31 @@ export function renderSecurityReport(
         ? "score-warn"
         : "score-crit"
 
+  const pillarRowsHtml = posture.pillars
+    .map((p) => {
+      const statusLabel =
+        p.status === "critical"
+          ? "存在严重/高危"
+          : p.status === "warning"
+            ? "存在待整改项"
+            : p.status === "pass"
+              ? "状态正常"
+              : "待首次采集"
+      return `<tr>
+        <td><strong>${escapeHtml(p.label)}</strong><div class="muted">${escapeHtml(p.description)}</div></td>
+        <td><span class="pill ${pillClassForSeverity(p.status)}">${escapeHtml(statusLabel)}</span></td>
+        <td class="mono">${p.enabledSkillCount} / ${p.skillCount}</td>
+        <td class="mono">${p.findingCount}（高危+ ${p.criticalHighCount}）</td>
+        <td class="mono">${p.gapCount}</td>
+      </tr>`
+    })
+    .join("")
+
   const skillsRowsHtml = posture.skills
     .map((sk) => {
       const st = sk.latestRun?.status || (sk.enabled ? "ready" : "disabled")
       return `<tr>
-        <td><strong>${escapeHtml(clean(sk.name))}</strong><div class="mono muted">${escapeHtml(sk.origin === "builtin" ? "内置核心" : sk.origin === "external" ? "外部插件" : "自定义")}</div></td>
+        <td><strong>${escapeHtml(clean(sk.name))}</strong><div class="mono muted">${escapeHtml(SECURITY_PILLAR_META[sk.pillar].shortLabel)} · ${escapeHtml(sk.origin === "builtin" ? "内置核心" : sk.origin === "external" ? "外部插件" : "自定义")}</div></td>
         <td><span class="pill ${pillClassForSeverity(st)}">${escapeHtml(st === "ready" ? "待巡检" : st === "disabled" ? "已停用" : st)}</span></td>
         <td class="mono">${sk.activeScheduleCount} / ${sk.scheduleCount}</td>
         <td class="mono">${sk.findingCount}（高危+ ${sk.criticalHighCount}）</td>
@@ -265,6 +286,13 @@ export function renderSecurityReport(
       const displayTitle = clean(f.title)
       const displayAsset = clean(f.asset)
       const displayRec = clean(f.recommendation)
+      const badges = [
+        f.isKeyAsset ? "重点资产" : "",
+        f.externalExposed ? "外网可见" : "",
+        f.businessSystem ? clean(f.businessSystem) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
       const ev =
         track === "notice"
           ? summarizeNoticeEvidence(f.root_cause, f.severity, f.evidence)
@@ -274,8 +302,8 @@ export function renderSecurityReport(
         <td class="mono">${escapeHtml(track === "notice" ? `SEC-${String(idx + 1).padStart(3, "0")}` : f.id)}</td>
         <td class="mono">${escapeHtml(f.priority)}</td>
         <td><span class="pill ${pillClassForSeverity(f.severity)}">${escapeHtml(SEVERITY_LABELS[f.severity])}</span></td>
-        <td><strong>${escapeHtml(displayTitle)}</strong><div class="mono muted">${escapeHtml(displayAsset)}</div></td>
-        <td>${escapeHtml(clean(f.skillName))}</td>
+        <td><strong>${escapeHtml(displayTitle)}</strong><div class="mono muted">${escapeHtml(displayAsset)}${badges ? ` · ${escapeHtml(badges)}` : ""}</div></td>
+        <td>${escapeHtml(SECURITY_PILLAR_META[f.pillar].shortLabel)}<div class="muted">${escapeHtml(clean(f.skillName))}</div></td>
         <td class="small ${track === "technical" ? "mono" : ""}">${escapeHtml(ev.text)}</td>
         <td class="small">${escapeHtml(displayRec)}</td>
       </tr>`
@@ -285,9 +313,9 @@ export function renderSecurityReport(
   const findingsHtml =
     posture.findings.length > 0
       ? `<section class="card">
-          <h2>${track === "notice" ? "待整改安全风险清单（已脱敏）" : "跨技能安全风险发现与取证清单"}（共 ${posture.findings.length} 项）</h2>
+          <h2>${track === "notice" ? "待整改安全风险清单（已脱敏）" : "跨支柱安全风险发现与取证清单"}（共 ${posture.findings.length} 项）</h2>
           <table>
-            <thead><tr><th>编号</th><th>优先级</th><th>级别</th><th>风险问题与影响对象</th><th>来源能力</th><th>${track === "notice" ? "合规摘要" : "脱敏取证"}</th><th>整改要求</th></tr></thead>
+            <thead><tr><th>编号</th><th>优先级</th><th>级别</th><th>风险问题与影响对象</th><th>支柱 / 能力</th><th>${track === "notice" ? "合规摘要" : "脱敏取证"}</th><th>整改要求</th></tr></thead>
             <tbody>${findingsRowsHtml}</tbody>
           </table>
         </section>`
@@ -372,8 +400,9 @@ export function renderSecurityReport(
       <h1>${escapeHtml(title)}</h1>
       <p>出具单位：${escapeHtml(organization)} · 评估范围：${escapeHtml(scopeLabel)}</p>
       <div class="meta-row">
-        <span>安全技能：${posture.skills.length} 个</span>
+        <span>安全能力：${posture.skills.length} 项</span>
         <span>涉及目标：${posture.scannedTargetCount} 个</span>
+        <span>纳管网站/主机：${cov.totalWebsites} / ${cov.totalMachines}</span>
         <span>风险发现：${posture.findings.length} 项</span>
         <span>生成时间：${escapeHtml(generatedAt)}</span>
       </div>
@@ -385,76 +414,81 @@ export function renderSecurityReport(
   </header>
   __DOSECURITY_QA_BANNER__
   <section class="card">
-    <h2>安全态势摘要与风险级别分布</h2>
+    <h2>安全态势摘要与多维资产覆盖</h2>
     <div class="kpi-grid">
       <div class="kpi-box"><div class="kpi-label">严重风险 (P1)</div><div class="kpi-value">${score.severity_counts.critical}</div></div>
       <div class="kpi-box"><div class="kpi-label">高危风险 (P1)</div><div class="kpi-value">${score.severity_counts.high}</div></div>
       <div class="kpi-box"><div class="kpi-label">中危风险 (P2)</div><div class="kpi-value">${score.severity_counts.medium}</div></div>
       <div class="kpi-box"><div class="kpi-label">低危 / 提示</div><div class="kpi-value">${score.severity_counts.low + score.severity_counts.info}</div></div>
+      <div class="kpi-box"><div class="kpi-label">网站覆盖（外网 ${cov.externalWebsites}）</div><div class="kpi-value">${cov.coveredWebsites} / ${cov.totalWebsites}</div></div>
+      <div class="kpi-box"><div class="kpi-label">主机覆盖（重点 ${cov.keyMachines}）</div><div class="kpi-value">${cov.coveredMachines} / ${cov.totalMachines}</div></div>
+      <div class="kpi-box"><div class="kpi-label">安全防线在线接入</div><div class="kpi-value">${cov.activeDefenses} / ${cov.totalDefenses}</div></div>
       <div class="kpi-box"><div class="kpi-label">覆盖盲区（不视作健康）</div><div class="kpi-value">${posture.coverageGaps.length}</div></div>
     </div>
     ${renderSeveritySvgBar(score.severity_counts)}
   </section>
   <section class="card">
-    <h2>DoSecurity 安全能力覆盖矩阵（共 ${posture.skills.length} 项）</h2>
+    <h2>四大安全能力支柱态势矩阵</h2>
     <table>
-      <thead><tr><th>安全技能</th><th>最近状态</th><th>定时巡检（启用/总数）</th><th>风险发现</th><th>覆盖盲区</th></tr></thead>
-      <tbody>${skillsRowsHtml || '<tr><td colspan="5" class="muted">暂无已纳管安全技能</td></tr>'}</tbody>
+      <thead><tr><th>安全支柱</th><th>综合态</th><th>启用能力</th><th>发现风险</th><th>覆盖盲区</th></tr></thead>
+      <tbody>${pillarRowsHtml}</tbody>
+    </table>
+  </section>
+  <section class="card">
+    <h2>DoSecurity 安全能力明细（共 ${posture.skills.length} 项）</h2>
+    <table>
+      <thead><tr><th>安全能力 / 支柱</th><th>最近状态</th><th>生效定时计划</th><th>发现风险</th><th>覆盖盲区</th></tr></thead>
+      <tbody>${skillsRowsHtml || '<tr><td colspan="5" class="muted">暂无已启用的安全能力记录。</td></tr>'}</tbody>
     </table>
   </section>
   ${deductionsHtml}
   ${findingsHtml}
   ${gapsHtml}
-  <footer>由 DoOps · DoSecurity 安全中心自动生成（${escapeHtml(trackBadge)} · 脱敏替换 ${redactionCount} 处） · 仅限授权安全治理与合规整改使用</footer>
+  <footer>由 DoOps · DoSecurity 安全中心自动生成（轨道：${escapeHtml(trackBadge)} · 脱敏替换 ${redactionCount} 处 · 仅供授权安全治理使用）</footer>
 </main>
 </body>
 </html>`
 
   const qa = auditSecurityReportOutput(draftHtml, track, redactionCount, posture.coverageGaps.length)
-  const bannerHtml =
-    qa.status === "blocked"
-      ? `<div class="audit-block"><strong>外发质检拦截：</strong>${qa.warnings.map((w) => escapeHtml(w)).join("；")}</div>`
-      : qa.status === "warning"
-        ? `<div class="audit-warn"><strong>质检提示（脱敏替换 ${qa.redactionCount} 处）：</strong>${qa.warnings.map((w) => escapeHtml(w)).join("；")}</div>`
-        : `<div class="audit-pass"><strong>发布质检通过（${escapeHtml(trackBadge)} · 脱敏替换 ${qa.redactionCount} 处）：</strong>${qa.checks.map((c) => escapeHtml(c)).join(" · ")}</div>`
+  const qaClass = qa.status === "blocked" ? "audit-block" : qa.status === "warning" ? "audit-warn" : "audit-pass"
+  const qaBanner = `<div class="${qaClass}"><strong>报告质量与脱敏门禁：${qa.status === "pass" ? "通过" : qa.status === "warning" ? "提示" : "已拦截"}</strong>（脱敏处理 ${qa.redactionCount} 处）${qa.warnings.length > 0 ? ` — ${escapeHtml(qa.warnings.join("；"))}` : " — 符合零明文凭据与双轨发布规范。"}</div>`
+  const html = draftHtml.replace("__DOSECURITY_QA_BANNER__", qaBanner)
 
-  const html = draftHtml.replace("__DOSECURITY_QA_BANNER__", bannerHtml)
-  const filename = `dosecurity-${track}-report-${dayStamp}.html`
   return {
     html,
-    filename,
+    filename: `dosecurity-${track}-report-${dayStamp}.html`,
     qa,
     findingCount: posture.findings.length,
     gapCount: posture.coverageGaps.length,
   }
 }
 
-export function downloadSecurityReportHtml(html: string, filename: string): void {
-  if (typeof window === "undefined" || typeof document === "undefined") return
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" })
+export function downloadSecurityReportHtml(report: RenderedSecurityReport): void {
+  if (typeof window === "undefined") return
+  const blob = new Blob([report.html], { type: "text/html;charset=utf-8" })
   const url = URL.createObjectURL(blob)
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = filename
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = report.filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function printSecurityReportPdf(html: string): boolean {
+export function printSecurityReportPdf(report: RenderedSecurityReport): boolean {
   if (typeof window === "undefined") return false
-  const win = window.open("", "_blank", "noopener,noreferrer")
+  const win = window.open("", "_blank")
   if (!win) return false
   win.document.open()
-  win.document.write(html)
+  win.document.write(report.html)
   win.document.close()
   win.focus()
-  setTimeout(() => {
+  window.setTimeout(() => {
     try {
       win.print()
     } catch {
-      // Browser blocked print dialog
+      // User canceled print dialog.
     }
   }, 250)
   return true

@@ -4,9 +4,10 @@
     "kind": "SkillPlugin",
     "plugin": {
       "id": "skill.dosecurity-surface",
-      "name": "Web 暴露面与 Actuator 安全巡检",
-      "description": "低速只读扫描已登记站点的 SpringBoot Actuator 分级未授权访问、敏感路径/中间件控制台暴露、OWASP 安全响应头及 TLS/DNS 基线（抗 SPA 误报、零正文回显）",
+      "name": "关注漏洞与暴露面扫描",
+      "description": "模块化规则包（Spring/Java、中间件控制台、源码配置泄露、Web/TLS/DNS、高危端口与可选白名单 Nuclei）+ 管理员自定义关注清单的低速只读安全扫描",
       "category": "security",
+      "pillar": "surface",
       "icon": "radar",
       "scenarios": [
         "ai-compute-cluster",
@@ -30,11 +31,92 @@
       ],
       "companion_agent_skill": "dosecurity"
     },
+    "catalog_schemas": [
+      {
+        "key": "focus_rules",
+        "label": "关注 Web 漏洞规则",
+        "description": "管理员自助维护的只读高关注漏洞探测规则（仅允许以 / 开头的安全相对路径，扫完绝不回显正文）",
+        "env_var": "DOOPS_PLUGIN_SURFACE_FOCUS_RULES",
+        "primary_field": "probe_path",
+        "max_items": 48,
+        "fields": [
+          {
+            "key": "probe_path",
+            "label": "探测路径",
+            "placeholder": "/api/debug/vars",
+            "type": "path"
+          },
+          {
+            "key": "probe_method",
+            "label": "探测方法",
+            "type": "enum",
+            "default": "GET",
+            "options": [
+              "GET",
+              "HEAD"
+            ]
+          },
+          {
+            "key": "match_hint",
+            "label": "命中特征词",
+            "placeholder": "any-2xx",
+            "type": "label",
+            "default": "any-2xx"
+          },
+          {
+            "key": "severity",
+            "label": "风险级别",
+            "type": "enum",
+            "default": "high",
+            "options": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "focus_ports",
+        "label": "关注高危端口清单",
+        "description": "管理员额外关注的高危服务或组件监听端口（核查 0.0.0.0/:: 全网暴露）",
+        "env_var": "DOOPS_PLUGIN_SURFACE_FOCUS_PORTS",
+        "primary_field": "port",
+        "max_items": 32,
+        "fields": [
+          {
+            "key": "port",
+            "label": "端口号",
+            "placeholder": "6379",
+            "type": "port"
+          },
+          {
+            "key": "service",
+            "label": "组件名称",
+            "placeholder": "redis-custom",
+            "type": "label"
+          },
+          {
+            "key": "severity",
+            "label": "风险级别",
+            "type": "enum",
+            "default": "high",
+            "options": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        ]
+      }
+    ],
     "ui": {
       "slots": {
         "sidebar": {
           "enabled": true,
-          "label": "Web 暴露面巡检",
+          "label": "关注漏洞与暴露面",
           "group": "extensions",
           "order": 22
         },
@@ -45,7 +127,7 @@
         },
         "home_widget": {
           "enabled": true,
-          "title": "Web 暴露面与 Actuator 安全",
+          "title": "关注漏洞与暴露面安全",
           "span": 1,
           "metrics": [
             {
@@ -62,13 +144,13 @@
             },
             {
               "key": "surface_actuator_exposed",
-              "label": "Actuator 暴露",
+              "label": "Actuator/Java 暴露",
               "unit": "处",
               "aggregate": "max"
             },
             {
               "key": "surface_exposed_paths",
-              "label": "敏感路径命中",
+              "label": "中间件与敏感路径",
               "unit": "处",
               "aggregate": "max"
             }
@@ -76,52 +158,73 @@
         },
         "ask_presets": [
           {
-            "title": "排查 Actuator 未授权暴露",
-            "description": "核查站点暴露的 Actuator 端点风险等级并生成网关阻断与 Spring 配置加固方案",
-            "prompt": "请使用 dosecurity Skill 结合 dosecurity-surface 巡检结果，只读分析已登记站点中暴露的 SpringBoot Actuator 端点（区分低危 health/info 与高危 mappings/env/heapdump）和敏感路径，输出 Nginx/Ingress 阻断规则与 Spring Boot 配置加固清单，严禁直接修改线上配置。"
+            "title": "排查高关注漏洞暴露",
+            "description": "核查站点命中的 Spring/Java、中间件控制台、敏感泄露与自定义关注规则并生成加固方案",
+            "prompt": "请使用 dosecurity Skill 结合 dosecurity-surface 巡检结果，只读分析已登记站点中命中的 SpringBoot Actuator（区分低危 health/info 与高危 mappings/env/heapdump）、中间件控制台、敏感泄露与自定义关注规则，输出 Nginx/Ingress 阻断规则与配置加固清单，严禁直接修改线上配置。"
           }
         ]
       },
       "inputs": [
         {
           "key": "CHECK_ACTUATOR",
-          "label": "SpringBoot Actuator 分级检测",
-          "description": "低速只读核查 /actuator 索引及 1.x/2.x/3.x 分级端点（heapdump 仅 HEAD 探活，绝不下载正文）",
+          "label": "Spring/Java 规则包",
+          "description": "核查 SpringBoot Actuator 1.x/2.x/3.x、Gateway/Eureka/Jolokia、Druid 与 Swagger/Knife4j（heapdump 仅 HEAD）",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "CHECK_MIDDLEWARE",
+          "label": "中间件与运维面板包",
+          "description": "核查 Nacos、Grafana、Prometheus、Jenkins、Harbor、MinIO、Kibana/ES、XXL-JOB、RabbitMQ 等暴露",
           "type": "boolean",
           "default": true
         },
         {
           "key": "CHECK_SENSITIVE_PATHS",
-          "label": "敏感路径与中间件控制台检测",
-          "description": "核查 .git/.env、Swagger/Knife4j、OpenAPI、Druid、Nacos 与 server-status 等暴露",
+          "label": "源码与配置泄露包",
+          "description": "核查 .git/.env/.svn、OpenAPI、server-status、phpinfo 及敏感备份压缩包（备份仅 HEAD 验证）",
           "type": "boolean",
           "default": true
         },
         {
           "key": "CHECK_SECURITY_HEADERS",
-          "label": "OWASP 安全响应头与版本横幅",
-          "description": "核查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options 等安全头及版本号泄露",
+          "label": "Web 响应头与 CORS",
+          "description": "核查 OWASP 安全响应头、过宽 CORS 凭据配置、Cookie 安全属性与服务端版本横幅",
           "type": "boolean",
           "default": true
         },
         {
           "key": "CHECK_DNS_TLS",
-          "label": "TLS 协议与 DNS 卫生基线",
-          "description": "核查弱 TLS 协议、证书有效期及域名的 DNS 解析与 SPF/DMARC 记录",
+          "label": "TLS 协议与 DNS 卫生",
+          "description": "核查弱 TLS 协议、证书有效期及域名的 DNS 解析与 DMARC 记录",
           "type": "boolean",
           "default": true
         },
         {
           "key": "CHECK_PORT_EXPOSURE",
-          "label": "本机高危端口全网监听检查",
-          "description": "核查本机 0.0.0.0/:: 上监听的数据库与中间件高危管理端口",
+          "label": "高危端口全网监听包",
+          "description": "核查本机 0.0.0.0/:: 上监听的数据库、中间件、Docker/Kubelet 及自定义关注端口",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "CHECK_FOCUS_WATCHLIST",
+          "label": "执行自定义关注清单",
+          "description": "运行管理员在「关注 Web 漏洞规则 / 关注高危端口清单」维护的只读专项探测规则",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "ENABLE_NUCLEI_ALLOWLIST",
+          "label": "白名单 Nuclei 增强",
+          "description": "可选：当目标环境安装 nuclei 时，低速只读执行 exposure/misconfig/panel 白名单模板",
           "type": "boolean",
           "default": false
         },
         {
           "key": "SCAN_DEPTH",
           "label": "探测深度档位",
-          "description": "标准档优先广度覆盖全站 Actuator 索引与核心高危路径；深度档额外扩展 Spring 1.x 与全量敏感路径",
+          "description": "标准档优先广度覆盖全站核心高危规则；深度档扩展 Spring 1.x、备份包与全量中间件面板",
           "type": "select",
           "default": "standard",
           "options": [
@@ -138,7 +241,7 @@
         {
           "key": "REQUEST_DELAY_MS",
           "label": "低速限流间隔 (ms)",
-          "description": "控制相邻探测请求的最小间隔，避免对校园/业务站点造成访问压力",
+          "description": "控制相邻探测请求的最小间隔，避免对业务站点造成访问压力",
           "type": "number",
           "default": 150,
           "min": 20,
@@ -159,15 +262,18 @@
       "presets": [
         {
           "id": "surface-standard",
-          "title": "标准 Web 暴露面体检",
-          "description": "覆盖 SpringBoot Actuator 分级检测、敏感路径、安全响应头与 TLS/DNS 卫生",
+          "title": "标准暴露面与规则包体检",
+          "description": "覆盖 Spring/Java、中间件控制台、敏感泄露、Web/CORS/TLS/DNS 与自定义关注清单",
           "mode": "script",
           "inputs": {
             "CHECK_ACTUATOR": true,
             "CHECK_DNS_TLS": true,
+            "CHECK_FOCUS_WATCHLIST": true,
+            "CHECK_MIDDLEWARE": true,
             "CHECK_PORT_EXPOSURE": false,
             "CHECK_SECURITY_HEADERS": true,
             "CHECK_SENSITIVE_PATHS": true,
+            "ENABLE_NUCLEI_ALLOWLIST": false,
             "MAX_REQUESTS": 400,
             "REQUEST_DELAY_MS": 150,
             "SCAN_DEPTH": "standard"
@@ -175,32 +281,76 @@
         },
         {
           "id": "surface-actuator-focus",
-          "title": "SpringBoot Actuator 专项排查",
-          "description": "聚焦全量站点的 Actuator 1.x/2.x/3.x 及子路径前缀未授权暴露排查",
+          "title": "Spring/Java 专项排查",
+          "description": "聚焦全量站点的 Actuator 1.x/2.x/3.x、Gateway/Jolokia/Druid/Swagger 未授权暴露",
           "mode": "script",
           "inputs": {
             "CHECK_ACTUATOR": true,
             "CHECK_DNS_TLS": false,
+            "CHECK_FOCUS_WATCHLIST": false,
+            "CHECK_MIDDLEWARE": false,
             "CHECK_PORT_EXPOSURE": false,
             "CHECK_SECURITY_HEADERS": false,
             "CHECK_SENSITIVE_PATHS": false,
+            "ENABLE_NUCLEI_ALLOWLIST": false,
             "MAX_REQUESTS": 1200,
             "REQUEST_DELAY_MS": 100,
             "SCAN_DEPTH": "deep"
           }
         },
         {
+          "id": "surface-middleware-focus",
+          "title": "中间件与源码泄露专项扫",
+          "description": "聚焦 Nacos/Grafana/Jenkins/MinIO/ES/XXL-JOB 面板与 .git/.env/备份包泄露",
+          "mode": "script",
+          "inputs": {
+            "CHECK_ACTUATOR": false,
+            "CHECK_DNS_TLS": false,
+            "CHECK_FOCUS_WATCHLIST": true,
+            "CHECK_MIDDLEWARE": true,
+            "CHECK_PORT_EXPOSURE": false,
+            "CHECK_SECURITY_HEADERS": false,
+            "CHECK_SENSITIVE_PATHS": true,
+            "ENABLE_NUCLEI_ALLOWLIST": false,
+            "MAX_REQUESTS": 1000,
+            "REQUEST_DELAY_MS": 120,
+            "SCAN_DEPTH": "deep"
+          }
+        },
+        {
+          "id": "surface-watchlist-focus",
+          "title": "自定义关注清单专项扫",
+          "description": "仅运行管理员自助登记的「关注 Web 漏洞规则」与「关注高危端口清单」快速复查",
+          "mode": "script",
+          "inputs": {
+            "CHECK_ACTUATOR": false,
+            "CHECK_DNS_TLS": false,
+            "CHECK_FOCUS_WATCHLIST": true,
+            "CHECK_MIDDLEWARE": false,
+            "CHECK_PORT_EXPOSURE": true,
+            "CHECK_SECURITY_HEADERS": false,
+            "CHECK_SENSITIVE_PATHS": false,
+            "ENABLE_NUCLEI_ALLOWLIST": false,
+            "MAX_REQUESTS": 600,
+            "REQUEST_DELAY_MS": 100,
+            "SCAN_DEPTH": "standard"
+          }
+        },
+        {
           "id": "surface-full-with-ports",
-          "title": "暴露面与本机监听端口联动体检",
-          "description": "同步核查网站暴露面与本机 0.0.0.0/:: 高危中间件端口监听",
+          "title": "全量规则包与端口联动体检",
+          "description": "同步核查 Web 暴露面、自定义关注规则与本机 0.0.0.0/:: 高危监听端口",
           "mode": "script",
           "inputs": {
             "CHECK_ACTUATOR": true,
             "CHECK_DNS_TLS": true,
+            "CHECK_FOCUS_WATCHLIST": true,
+            "CHECK_MIDDLEWARE": true,
             "CHECK_PORT_EXPOSURE": true,
             "CHECK_SECURITY_HEADERS": true,
             "CHECK_SENSITIVE_PATHS": true,
-            "MAX_REQUESTS": 600,
+            "ENABLE_NUCLEI_ALLOWLIST": false,
+            "MAX_REQUESTS": 800,
             "REQUEST_DELAY_MS": 150,
             "SCAN_DEPTH": "standard"
           }
@@ -210,7 +360,7 @@
           "title": "AI 五层深度安全研判",
           "description": "调用 DoSecurity AI 研判方法论，关联台账、暴露面证据与加固方案",
           "mode": "agent",
-          "prompt": "请使用 dosecurity Skill 遵循五层纵深只读审计清单，结合最新 dosecurity-surface 巡检产物，对所有暴露的 SpringBoot Actuator、敏感路径、弱 TLS 与缺失安全头做去重归因，分别输出内部技术复核要点与对外脱敏整改清单（严禁自动变更）。"
+          "prompt": "请使用 dosecurity Skill 遵循五层纵深只读审计清单，结合最新 dosecurity-surface 巡检产物，对所有命中的 Spring/Java、中间件控制台、敏感泄露、自定义关注规则与弱 TLS 做去重归因，分别输出内部技术复核要点与对外脱敏整改清单（严禁自动变更）。"
         }
       ],
       "actions": [
@@ -220,21 +370,21 @@
           "description": "核对命中站点在 Nginx/Ingress 中的路由暴露面与鉴权边界（只读）",
           "mode": "check",
           "skill": "dosecurity",
-          "prompt_template": "请使用 dosecurity Skill 只读复核所选站点命中的 SpringBoot Actuator 或敏感路径暴露记录，确认对应反向代理路由与公网/内网可达性，严禁执行变更或输出敏感正文。"
+          "prompt_template": "请使用 dosecurity Skill 只读复核所选站点命中的暴露面或自定义关注规则记录，确认对应反向代理路由与公网/内网可达性，严禁执行变更或输出敏感正文。"
         },
         {
           "id": "surface-harden-plan",
-          "label": "生成网关阻断与 Spring 加固方案",
-          "description": "输出 Nginx/Ingress 拦截规则、Spring Actuator 最小暴露配置与复验命令",
+          "label": "生成网关阻断与组件加固方案",
+          "description": "输出 Nginx/Ingress 拦截规则、组件最小暴露配置与复验命令",
           "mode": "plan",
           "skill": "dosecurity",
-          "prompt_template": "请针对所选站点命中的暴露面风险，制定包含 Nginx/Ingress 阻断规则、Spring Boot management.endpoints.web.exposure 最小化配置、回滚步骤与复验命令的整改方案，严禁直接修改线上配置。"
+          "prompt_template": "请针对所选站点命中的暴露面风险，制定包含 Nginx/Ingress 阻断规则、应用与中间件最小化暴露配置、回滚步骤与复验命令的整改方案，严禁直接修改线上配置。"
         }
       ],
       "views": [
         {
           "type": "kpi_grid",
-          "title": "Web 暴露面安全态势",
+          "title": "关注漏洞与暴露面安全态势",
           "items": [
             {
               "key": "surface_urls_scanned",
@@ -257,24 +407,24 @@
             },
             {
               "key": "surface_actuator_exposed",
-              "label": "Actuator 暴露",
+              "label": "Actuator/Java 暴露",
               "unit": "处",
               "warn_threshold": 1,
               "crit_threshold": 2
             },
             {
               "key": "surface_exposed_paths",
-              "label": "敏感路径命中",
+              "label": "中间件与敏感路径",
               "unit": "处",
               "warn_threshold": 1,
               "crit_threshold": 1
             },
             {
-              "key": "surface_missing_headers",
-              "label": "缺失安全响应头",
-              "unit": "项",
+              "key": "surface_watchlist_hits",
+              "label": "关注清单命中",
+              "unit": "处",
               "warn_threshold": 1,
-              "crit_threshold": 10
+              "crit_threshold": 1
             }
           ]
         },
@@ -294,7 +444,7 @@
             },
             {
               "key": "category",
-              "label": "类型",
+              "label": "规则包",
               "kind": "badge"
             },
             {
@@ -322,7 +472,7 @@
         },
         {
           "type": "checks_table",
-          "title": "暴露面检查项明细"
+          "title": "规则包检查明细"
         },
         {
           "type": "trend_series",
@@ -331,7 +481,8 @@
             "surface_risk_total",
             "surface_critical_high",
             "surface_actuator_exposed",
-            "surface_exposed_paths"
+            "surface_exposed_paths",
+            "surface_watchlist_hits"
           ],
           "range": "7d"
         },
@@ -342,16 +493,19 @@
       ]
     },
     "schedule_template": {
-      "name": "DoSecurity Web 暴露面与 Actuator 每日巡检",
-      "description": "每日低速只读巡检已登记站点的 SpringBoot Actuator 未授权访问、敏感路径、安全响应头与 TLS/DNS 卫生",
+      "name": "DoSecurity 关注漏洞与暴露面每日巡检",
+      "description": "每日低速只读巡检已登记站点的 Spring/Java、中间件控制台、敏感泄露、Web/TLS/DNS 与自定义关注规则",
       "interval_seconds": 86400,
       "scope_mode": "all_online",
       "inputs": {
         "CHECK_ACTUATOR": true,
         "CHECK_DNS_TLS": true,
+        "CHECK_FOCUS_WATCHLIST": true,
+        "CHECK_MIDDLEWARE": true,
         "CHECK_PORT_EXPOSURE": false,
         "CHECK_SECURITY_HEADERS": true,
         "CHECK_SENSITIVE_PATHS": true,
+        "ENABLE_NUCLEI_ALLOWLIST": false,
         "MAX_REQUESTS": 800,
         "REQUEST_DELAY_MS": 150,
         "SCAN_DEPTH": "standard"
@@ -366,6 +520,7 @@
       "name": "主机安全治理",
       "description": "一站式核查挖矿木马、反弹 Shell 与隐匿进程、持久化后门与特权账号、违规代理/外联、SSH 爆破与加固基线",
       "category": "security",
+      "pillar": "runtime",
       "icon": "shield",
       "scenarios": [
         "ai-compute-cluster",

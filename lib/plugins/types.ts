@@ -3,6 +3,7 @@ import rawBuiltinL2Manifests from "./builtin-l2-manifests.json" with { type: "js
 
 export type PluginTier = "builtin" | "declarative"
 export type PluginCategory = "observability" | "infrastructure" | "delivery" | "data" | "ops" | "security"
+export type SecurityPillar = "surface" | "runtime" | "code" | "defense"
 export type PluginDependencyStatus = "ready" | "disabled" | "missing"
 
 export interface PluginScenarioDefinition {
@@ -68,7 +69,7 @@ export const CATALOG_INPUT_LABELS: Record<SkillPluginCatalogInput, string> = {
   image_registry_sources: "镜像仓库同步源 (DOOPS_IMAGE_SOURCES)",
 }
 
-export type SkillPluginCatalogFieldType = "domain" | "host" | "ip" | "port" | "label" | "enum"
+export type SkillPluginCatalogFieldType = "domain" | "host" | "ip" | "port" | "label" | "enum" | "path"
 
 export interface SkillPluginCatalogField {
   key: string
@@ -109,6 +110,7 @@ export interface SkillPluginMeta {
   name: string
   description?: string
   category: PluginCategory
+  pillar?: SecurityPillar
   icon: string
   scenarios: string[]
   opt_in?: boolean

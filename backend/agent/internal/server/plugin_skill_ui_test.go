@@ -862,3 +862,53 @@ func TestPluginNamespaceInputCoercion(t *testing.T) {
 		t.Fatal("non-string namespace: expected rejection")
 	}
 }
+
+func TestPluginPillarAndCatalogPathValidation(t *testing.T) {
+	validYAML := `apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.sec-probe
+  name: 关注规则测试
+  category: security
+  pillar: surface
+catalog_schemas:
+  - key: focus_rules
+    label: 关注漏洞规则
+    env_var: DOOPS_PLUGIN_SEC_RULES
+    primary_field: probe_path
+    fields:
+      - key: probe_path
+        label: 探测路径
+        type: path
+      - key: severity
+        label: 级别
+        type: enum
+        default: high
+        options: [critical, high, medium, low]
+ui: {}
+`
+	m, _, err := parseSkillUIManifestYAML("sec-probe", validYAML)
+	if err != nil {
+		t.Fatalf("expected valid pillar+path manifest, got err: %v", err)
+	}
+	if m.Plugin.Pillar != "surface" {
+		t.Fatalf("pillar = %q, want surface", m.Plugin.Pillar)
+	}
+
+	badPillarYAML := strings.Replace(validYAML, "pillar: surface", "pillar: unknown_domain", 1)
+	if _, _, err := parseSkillUIManifestYAML("sec-probe", badPillarYAML); err == nil {
+		t.Fatal("expected invalid plugin.pillar to be rejected")
+	}
+
+	pathField := SkillPluginCatalogField{Key: "probe_path", Label: "探测路径", Type: "path"}
+	for _, good := range []string{"/", "/actuator/env", "/api/v1/debug-status", "/.well-known/security.txt"} {
+		if norm, ok := validatePluginCatalogFieldValue(pathField, good); !ok || norm != good {
+			t.Fatalf("path %q expected valid, got ok=%v norm=%q", good, ok, norm)
+		}
+	}
+	for _, bad := range []string{"", "no-slash", "/../etc/passwd", "//evil.example/x", "http://example.com/a", "/bad path", "/a;id"} {
+		if _, ok := validatePluginCatalogFieldValue(pathField, bad); ok {
+			t.Fatalf("path %q expected rejected", bad)
+		}
+	}
+}

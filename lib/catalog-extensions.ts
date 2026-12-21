@@ -14,6 +14,7 @@ export type PluginCatalogRow = {
 const HOST_PART_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/
 const LABEL_RE = /^[\p{L}\p{N}][\p{L}\p{N}._ -]{0,79}$/u
+const PROBE_PATH_RE = /^\/[A-Za-z0-9._~/@-]{0,160}$/
 
 function isValidIPv4(raw: string): boolean {
   if (!IPV4_RE.test(raw)) return false
@@ -46,6 +47,12 @@ function isValidCatalogHost(raw: string): boolean {
 function isValidCatalogLabel(raw: string): boolean {
   const s = raw.trim()
   return Boolean(s) && s.length <= 80 && LABEL_RE.test(s)
+}
+
+function isValidCatalogPath(raw: string): boolean {
+  const s = raw.trim()
+  if (!s || !PROBE_PATH_RE.test(s)) return false
+  return !s.includes("..") && !s.includes("//") && !s.includes("://")
 }
 
 export function pluginCatalogKind(skillSlug: string, schemaKey: string): string {
@@ -128,6 +135,11 @@ function validateCatalogFieldValue(field: SkillPluginCatalogField, value: string
     case "enum":
       if (!field.options || !field.options.includes(value)) {
         return `「${field.label}」取值不在允许列表中`
+      }
+      return null
+    case "path":
+      if (!isValidCatalogPath(value)) {
+        return `「${field.label}」必须为以 / 开头的安全相对路径（禁止 ..、// 或协议头）`
       }
       return null
     case "label":

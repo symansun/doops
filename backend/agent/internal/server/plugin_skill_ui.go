@@ -60,6 +60,14 @@ var pluginAllowedCatalogFieldTypes = map[string]bool{
 	"port":   true,
 	"label":  true,
 	"enum":   true,
+	"path":   true,
+}
+
+var pluginAllowedPillars = map[string]bool{
+	"surface": true,
+	"runtime": true,
+	"code":    true,
+	"defense": true,
 }
 
 // pluginIconAllowlist restricts L2 manifest icons to the 20 built-in Lucide icon
@@ -227,6 +235,7 @@ type SkillPluginMeta struct {
 	Name        string   `yaml:"name" json:"name"`
 	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
 	Category    string   `yaml:"category,omitempty" json:"category"`
+	Pillar      string   `yaml:"pillar,omitempty" json:"pillar,omitempty"`
 	Icon        string   `yaml:"icon,omitempty" json:"icon"`
 	Scenarios   []string `yaml:"scenarios,omitempty" json:"scenarios"`
 	OptIn       bool     `yaml:"opt_in,omitempty" json:"opt_in,omitempty"`
@@ -518,6 +527,12 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		return m, &pluginManifestError{Field: "plugin.category", Reason: "分类仅支持 observability / infrastructure / delivery / data / ops / security"}
 	}
 	m.Plugin.Category = cat
+
+	pillar := strings.ToLower(strings.TrimSpace(m.Plugin.Pillar))
+	if pillar != "" && !pluginAllowedPillars[pillar] {
+		return m, &pluginManifestError{Field: "plugin.pillar", Reason: "安全能力支柱仅支持 surface / runtime / code / defense"}
+	}
+	m.Plugin.Pillar = pillar
 
 	icon := strings.ToLower(strings.TrimSpace(m.Plugin.Icon))
 	if hasControlChars(icon, false) {
@@ -1143,7 +1158,7 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 			}
 			f.Type = strings.ToLower(strings.TrimSpace(f.Type))
 			if !pluginAllowedCatalogFieldTypes[f.Type] {
-				return m, &pluginManifestError{Field: fPrefix + ".type", Reason: "字段类型仅支持 domain / host / ip / port / label / enum"}
+				return m, &pluginManifestError{Field: fPrefix + ".type", Reason: "字段类型仅支持 domain / host / ip / port / label / enum / path"}
 			}
 			if f.Default, err = validatePlainTextField(fPrefix+".default", f.Default, 0, 128, false); err != nil {
 				return m, err

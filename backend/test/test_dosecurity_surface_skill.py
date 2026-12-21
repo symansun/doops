@@ -42,6 +42,12 @@ class _MockSurfaceHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "1048576")
             self.end_headers()
             return
+        if self.path == "/backup.zip":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", "8192")
+            self.end_headers()
+            return
         self.send_response(404)
         self.end_headers()
 
@@ -58,6 +64,24 @@ class _MockSurfaceHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Server", "nginx/1.24.0")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path == "/nacos/":
+            body = b"<!doctype html><html><head><title>Nacos</title></head><body>nacos-console</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path == "/app/api/debug/vars":
+            body = b'{"status":"debug-exposed","internal_secret":"CANARY_WATCHLIST_SECRET_555"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -169,3 +193,57 @@ def test_dosecurity_surface_detects_tiered_actuator_blocks_spa_fp_and_redacts_se
     assert len(payload["exposed_endpoints"]) >= 4
     # Ensure heapdump was caught via HEAD-only check.
     assert any("/actuator/heapdump" in e["asset"] for e in payload["exposed_endpoints"])
+    assert "middleware-console-exposure" in root_causes
+    assert "cors-misconfig" in root_causes
+
+
+def test_dosecurity_surface_runs_custom_watchlist_and_deep_backup_probes():
+    with socketserver.TCPServer(("127.0.0.1", 0), _MockSurfaceHandler) as httpd:
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = os.environ.copy()
+            env["DOOPS_INSPECT_URLS"] = f"http://127.0.0.1:{port}/app/"
+            env["DOOPS_INPUT_SCAN_DEPTH"] = "deep"
+            env["DOOPS_INPUT_CHECK_ACTUATOR"] = "false"
+            env["DOOPS_INPUT_CHECK_MIDDLEWARE"] = "false"
+            env["DOOPS_INPUT_CHECK_SENSITIVE_PATHS"] = "true"
+            env["DOOPS_INPUT_CHECK_SECURITY_HEADERS"] = "false"
+            env["DOOPS_INPUT_CHECK_DNS_TLS"] = "false"
+            env["DOOPS_INPUT_CHECK_FOCUS_WATCHLIST"] = "true"
+            env["DOOPS_INPUT_REQUEST_DELAY_MS"] = "20"
+            env["DOOPS_INPUT_MAX_REQUESTS"] = "120"
+            env["DOOPS_PLUGIN_SURFACE_FOCUS_RULES_JSON"] = json.dumps(
+                [
+                    {
+                        "name": "内部调试接口未授权",
+                        "probe_path": "/api/debug/vars",
+                        "probe_method": "GET",
+                        "match_hint": "debug-exposed",
+                        "severity": "critical",
+                    },
+                    {
+                        "name": "非法路径应被忽略",
+                        "probe_path": "/../etc/passwd",
+                        "probe_method": "GET",
+                        "match_hint": "root",
+                        "severity": "critical",
+                    },
+                ],
+                ensure_ascii=False,
+            )
+            res = subprocess.run(["sh", str(SCRIPT_PATH)], env=env, capture_output=True, text=True, check=True)
+        finally:
+            httpd.shutdown()
+
+    assert "CANARY_WATCHLIST_SECRET_555" not in res.stdout, "Watchlist secret body must never be echoed"
+    payload = _extract_payload(res.stdout)
+    assert payload["status"] == "critical"
+    root_causes = {f["root_cause"] for f in payload["findings"]}
+    assert "custom-focus-rule" in root_causes
+    assert "backup-file-exposure" in root_causes
+    assert any(e["category"] == "自定义关注规则" and "/api/debug/vars" in e["asset"] for e in payload["exposed_endpoints"])
+    assert not any("etc/passwd" in e["asset"] for e in payload["exposed_endpoints"])
+    wl_metric = next(m for m in payload["metrics"] if m["key"] == "surface_watchlist_hits")
+    assert wl_metric["value"] >= 1

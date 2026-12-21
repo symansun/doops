@@ -4,15 +4,15 @@ tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%
 
 if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
-## DoSecurity Web 暴露面与 Actuator 安全巡检
+## DoSecurity 关注漏洞与暴露面安全扫描
 
-- **综合结论**：warning — 缺少 python3，未执行暴露面扫描
+- **综合结论**：warning — 缺少 python3，未执行暴露面与关注漏洞扫描
 
 MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未执行 Web 暴露面与 Actuator 安全扫描","metrics":[],"checks":[{"id":"surface.python3","name":"安全扫描运行依赖","category":"security","status":"warning","value":"missing","detail":"未检测到 python3，SpringBoot Actuator、敏感路径与安全响应头扫描均未执行"}],"findings":[],"coverage_gaps":[{"module":"dosecurity-surface","reason":"目标环境缺少 python3 运行时","impact":"本次未执行任何暴露面探测，结果不代表无风险"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未执行关注漏洞与暴露面安全扫描","metrics":[],"checks":[{"id":"surface.python3","name":"安全扫描运行依赖","category":"security","status":"warning","value":"missing","detail":"未检测到 python3，规则包与自定义关注清单扫描均未执行"}],"findings":[],"coverage_gaps":[{"module":"dosecurity-surface","reason":"目标环境缺少 python3 运行时","impact":"本次未执行任何暴露面探测，结果不代表无风险"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -32,10 +32,12 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 URL_CRED_RE = re.compile(r"://[^/@\s]*@")
 VERSION_BANNER_RE = re.compile(r"/\d+\.\d+")
+SAFE_FOCUS_PATH_RE = re.compile(r"^/[A-Za-z0-9._~/@-]{0,160}$")
+SESSION_COOKIE_RE = re.compile(r"^\s*(?:jsessionid|phpsessid|sessionid|sid|session|connect\.sid|auth_session|csrftoken)\s*=", re.I)
 COMPACT_JSON_THRESHOLD = 12 * 1024
 
 
@@ -79,10 +81,13 @@ def emit(intro, payload):
 
 
 CHECK_ACTUATOR = _env_bool("DOOPS_INPUT_CHECK_ACTUATOR", True)
+CHECK_MIDDLEWARE = _env_bool("DOOPS_INPUT_CHECK_MIDDLEWARE", True)
 CHECK_SENSITIVE_PATHS = _env_bool("DOOPS_INPUT_CHECK_SENSITIVE_PATHS", True)
 CHECK_SECURITY_HEADERS = _env_bool("DOOPS_INPUT_CHECK_SECURITY_HEADERS", True)
 CHECK_DNS_TLS = _env_bool("DOOPS_INPUT_CHECK_DNS_TLS", True)
 CHECK_PORT_EXPOSURE = _env_bool("DOOPS_INPUT_CHECK_PORT_EXPOSURE", False)
+CHECK_FOCUS_WATCHLIST = _env_bool("DOOPS_INPUT_CHECK_FOCUS_WATCHLIST", True)
+ENABLE_NUCLEI_ALLOWLIST = _env_bool("DOOPS_INPUT_ENABLE_NUCLEI_ALLOWLIST", False)
 SCAN_DEPTH = os.environ.get("DOOPS_INPUT_SCAN_DEPTH", "standard").strip().lower()
 if SCAN_DEPTH not in ("standard", "deep"):
     SCAN_DEPTH = "standard"
@@ -98,7 +103,7 @@ SECURITY_HEADERS = (
     ("permissions-policy", "low", "missing-security-header", "缺少 Permissions-Policy 响应头"),
 )
 
-# Tiered SpringBoot Actuator endpoint rules (2.x/3.x and 1.x legacy paths).
+# Pack 1: Spring / Java Ecosystem rules (Actuator 1.x/2.x/3.x, Gateway, Eureka, Jolokia, Druid, Swagger/Knife4j)
 # Tuple: (method, path, link_key, severity, root_cause, pattern_or_none, title)
 ACTUATOR_DIRECT_RULES = (
     ("GET", "/actuator/env", "env", "critical", "spring-actuator-critical", re.compile(r'"activeProfiles"|"propertySources"|"systemProperties"', re.I), "SpringBoot Actuator /actuator/env 未授权访问"),
@@ -108,6 +113,7 @@ ACTUATOR_DIRECT_RULES = (
     ("GET", "/actuator/jolokia", "jolokia", "critical", "spring-actuator-critical", re.compile(r'"request"\s*:|"agent"\s*:.*jolokia|"value"\s*:', re.I), "SpringBoot Actuator /actuator/jolokia 未授权访问"),
     ("GET", "/jolokia", "jolokia", "critical", "spring-actuator-critical", re.compile(r'"request"\s*:|"agent"\s*:.*jolokia|"value"\s*:', re.I), "SpringBoot /jolokia 未授权访问"),
     ("GET", "/actuator/gateway/routes", "gateway", "critical", "spring-actuator-critical", re.compile(r'"route_id"|"predicate"|"filters"', re.I), "Spring Cloud Gateway Actuator 路由端点未授权访问"),
+    ("GET", "/eureka/apps", "eureka", "high", "spring-actuator-high", re.compile(r"<applications>|<application>|\"applications\"\s*:", re.I), "Spring Cloud Eureka 服务注册表未授权访问"),
     ("GET", "/actuator/configprops", "configprops", "high", "spring-actuator-high", re.compile(r'"contexts"\s*:|"beans"\s*:.*?"prefix"', re.I | re.S), "SpringBoot Actuator /actuator/configprops 配置属性未授权访问"),
     ("GET", "/actuator/mappings", "mappings", "high", "spring-actuator-high", re.compile(r'"dispatcherServlets"|"servletFilters"|"requestMappingConditions"', re.I), "SpringBoot Actuator /actuator/mappings 路由映射未授权访问"),
     ("GET", "/actuator/beans", "beans", "high", "spring-actuator-high", re.compile(r'"contexts"\s*:.*?"beans"|"dependencies"\s*:', re.I | re.S), "SpringBoot Actuator /actuator/beans 容器组件未授权访问"),
@@ -148,35 +154,147 @@ ACTUATOR_LINK_TIERS = {
     "sessions": ("medium", "spring-actuator-medium", "Actuator 索引暴露会话管理端点 sessions"),
 }
 
-# Tuple: (path, severity, root_cause, pattern, expects_html, title)
+# Pack 2: Middleware & Ops Console rules
+# Tuple: (path, severity, root_cause, pattern, expects_html, header_hint_or_none, title)
+MIDDLEWARE_PANEL_RULES = (
+    ("/druid/index.html", "high", "middleware-console-exposure", re.compile(r"druid\s+stat\s+index|druid\s+monitor", re.I), True, None, "Alibaba Druid 监控台公开暴露"),
+    ("/nacos/", "high", "middleware-console-exposure", re.compile(r"<title>\s*Nacos\s*</title>|nacos-console", re.I), True, None, "Nacos 配置中心控制台公开暴露"),
+    ("/api/v1/status/buildinfo", "medium", "middleware-console-exposure", re.compile(r'"status"\s*:\s*"success".*"version"', re.I | re.S), False, None, "Prometheus 管理与构建信息接口公开暴露"),
+    ("/grafana/api/health", "low", "middleware-console-exposure", re.compile(r'"database"\s*:\s*"ok".*"version"', re.I | re.S), False, None, "Grafana 健康与版本接口公开暴露"),
+    ("/_cluster/health", "high", "middleware-console-exposure", re.compile(r'"cluster_name"\s*:.*"number_of_nodes"', re.I | re.S), False, None, "Elasticsearch 集群健康接口未授权暴露"),
+    ("/api/v2.0/systeminfo", "low", "middleware-console-exposure", re.compile(r'"harbor_version"\s*:|"auth_mode"\s*:', re.I), False, None, "Harbor 系统信息接口公开暴露"),
+    ("/xxl-job-admin/toLogin", "medium", "middleware-console-exposure", re.compile(r"xxl-job|任务调度中心", re.I), True, None, "XXL-JOB 调度中心控制台公开暴露"),
+    ("/api/system/status", "medium", "middleware-console-exposure", re.compile(r'"Version"\s*:.*"InstanceID"', re.I | re.S), False, None, "Portainer 容器管理状态接口公开暴露"),
+    ("/phpmyadmin/", "high", "middleware-console-exposure", re.compile(r"phpmyadmin|pma_username", re.I), True, None, "phpMyAdmin 数据库管理台公开暴露"),
+    ("/login", "medium", "middleware-console-exposure", re.compile(r"jenkins|Sign in to Jenkins", re.I), True, "x-jenkins", "Jenkins 持续集成控制台公开暴露"),
+    ("/minio/health/live", "low", "middleware-console-exposure", re.compile(r".*", re.S), False, "x-amz-request-id", "MinIO 对象存储探活端点公开暴露"),
+)
+
+# Pack 3: Source Code, Config, API Docs & Backup Leak rules
+# Tuple: (method, path, severity, root_cause, pattern_or_none, expects_html, title)
 SENSITIVE_PATH_RULES = (
-    ("/.git/config", "critical", "git-config-exposure", re.compile(r"\[core\]|repositoryformatversion", re.I), False, "Git 配置文件 /.git/config 公开暴露"),
-    ("/.git/HEAD", "critical", "git-head-exposure", re.compile(r"^\s*ref:\s*refs/", re.I), False, "Git 元数据 /.git/HEAD 公开暴露"),
-    ("/.env", "critical", "dotenv-exposure", re.compile(r"(?m)^[A-Z][A-Z0-9_]{2,}\s*=.+", re.M), False, "环境配置文件 /.env 公开暴露"),
-    ("/swagger-ui.html", "medium", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), True, "Swagger API 文档页面公开暴露"),
-    ("/swagger-ui/index.html", "medium", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), True, "Swagger API 文档页面公开暴露"),
-    ("/doc.html", "medium", "swagger-ui-exposure", re.compile(r"knife4j|swagger-bootstrap-ui", re.I), True, "Knife4j API 文档页面公开暴露"),
-    ("/v2/api-docs", "medium", "openapi-docs-exposure", re.compile(r'"swagger"\s*:|"paths"\s*:', re.I), False, "Swagger v2 接口定义公开暴露"),
-    ("/v3/api-docs", "medium", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"paths"\s*:', re.I), False, "OpenAPI v3 接口定义公开暴露"),
-    ("/openapi.json", "medium", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"swagger"\s*:', re.I), False, "OpenAPI 定义文件公开暴露"),
-    ("/druid/index.html", "high", "middleware-console-exposure", re.compile(r"druid\s+stat\s+index|druid\s+monitor", re.I), True, "Alibaba Druid 监控台公开暴露"),
-    ("/nacos/", "high", "middleware-console-exposure", re.compile(r"<title>\s*Nacos\s*</title>|nacos-console", re.I), True, "Nacos 配置中心控制台公开暴露"),
-    ("/server-status", "medium", "apache-status-exposure", re.compile(r"apache server status|server uptime", re.I), True, "Apache/Web 服务状态页公开暴露"),
-    ("/phpinfo.php", "high", "phpinfo-exposure", re.compile(r"phpinfo\(\)|PHP Version", re.I), True, "PHP 调试信息页 phpinfo.php 公开暴露"),
-    ("/grafana/api/health", "low", "middleware-console-exposure", re.compile(r'"database"\s*:\s*"ok".*"version"', re.I | re.S), False, "Grafana 健康与版本接口公开暴露"),
+    ("GET", "/.git/config", "critical", "git-config-exposure", re.compile(r"\[core\]|repositoryformatversion", re.I), False, "Git 配置文件 /.git/config 公开暴露"),
+    ("GET", "/.git/HEAD", "critical", "git-head-exposure", re.compile(r"^\s*ref:\s*refs/", re.I), False, "Git 元数据 /.git/HEAD 公开暴露"),
+    ("GET", "/.svn/entries", "high", "git-config-exposure", re.compile(r"^\s*\d+\s*\n\s*dir\b", re.I), False, "SVN 元数据 /.svn/entries 公开暴露"),
+    ("GET", "/.env", "critical", "dotenv-exposure", re.compile(r"(?m)^[A-Z][A-Z0-9_]{2,}\s*=.+", re.M), False, "环境配置文件 /.env 公开暴露"),
+    ("GET", "/swagger-ui.html", "medium", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), True, "Swagger API 文档页面公开暴露"),
+    ("GET", "/swagger-ui/index.html", "medium", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), True, "Swagger API 文档页面公开暴露"),
+    ("GET", "/doc.html", "medium", "swagger-ui-exposure", re.compile(r"knife4j|swagger-bootstrap-ui", re.I), True, "Knife4j API 文档页面公开暴露"),
+    ("GET", "/v2/api-docs", "medium", "openapi-docs-exposure", re.compile(r'"swagger"\s*:|"paths"\s*:', re.I), False, "Swagger v2 接口定义公开暴露"),
+    ("GET", "/v3/api-docs", "medium", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"paths"\s*:', re.I), False, "OpenAPI v3 接口定义公开暴露"),
+    ("GET", "/openapi.json", "medium", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"swagger"\s*:', re.I), False, "OpenAPI 定义文件公开暴露"),
+    ("GET", "/server-status", "medium", "apache-status-exposure", re.compile(r"apache server status|server uptime", re.I), True, "Apache/Web 服务状态页公开暴露"),
+    ("GET", "/phpinfo.php", "high", "phpinfo-exposure", re.compile(r"phpinfo\(\)|PHP Version", re.I), True, "PHP 调试信息页 phpinfo.php 公开暴露"),
+    ("HEAD", "/backup.zip", "critical", "backup-file-exposure", None, False, "疑似源码/备份压缩包 /backup.zip 公开暴露"),
+    ("HEAD", "/backup.sql", "critical", "backup-file-exposure", None, False, "疑似数据库备份文件 /backup.sql 公开暴露"),
+    ("HEAD", "/db.sql", "critical", "backup-file-exposure", None, False, "疑似数据库导出文件 /db.sql 公开暴露"),
+    ("HEAD", "/www.zip", "critical", "backup-file-exposure", None, False, "疑似站点归档包 /www.zip 公开暴露"),
 )
 
 HIGH_RISK_PORTS = {
-    2375: "Docker Daemon 未加密端口",
-    3306: "MySQL 数据库端口",
-    5432: "PostgreSQL 数据库端口",
-    6379: "Redis 缓存端口",
-    8848: "Nacos 配置中心端口",
-    9200: "Elasticsearch HTTP 端口",
-    11211: "Memcached 端口",
-    15672: "RabbitMQ 管理台端口",
-    27017: "MongoDB 数据库端口",
+    1433: ("MSSQL 数据库端口", "high"),
+    1521: ("Oracle 数据库端口", "high"),
+    2375: ("Docker Daemon 未加密端口", "critical"),
+    3306: ("MySQL 数据库端口", "high"),
+    5432: ("PostgreSQL 数据库端口", "high"),
+    6379: ("Redis 缓存端口", "high"),
+    8848: ("Nacos 配置中心端口", "high"),
+    9200: ("Elasticsearch HTTP 端口", "high"),
+    10250: ("Kubelet API 端口", "critical"),
+    11211: ("Memcached 端口", "high"),
+    15672: ("RabbitMQ 管理台端口", "medium"),
+    27017: ("MongoDB 数据库端口", "high"),
 }
+
+
+def _parse_focus_rules():
+    """Load admin-maintained declarative watchlist rules from DOOPS_PLUGIN_SURFACE_FOCUS_RULES(_JSON)."""
+    rules = []
+    seen = set()
+    raw_json = os.environ.get("DOOPS_PLUGIN_SURFACE_FOCUS_RULES_JSON", "").strip()
+    if raw_json:
+        try:
+            items = json.loads(raw_json)
+            if isinstance(items, list):
+                for item in items[:48]:
+                    if not isinstance(item, dict):
+                        continue
+                    path = str(item.get("probe_path") or "").strip()
+                    if not path or not SAFE_FOCUS_PATH_RE.match(path) or ".." in path or "//" in path or "://" in path:
+                        continue
+                    method = str(item.get("probe_method") or "GET").strip().upper()
+                    if method not in ("GET", "HEAD"):
+                        method = "GET"
+                    hint = str(item.get("match_hint") or "any-2xx").strip()
+                    sev = str(item.get("severity") or "high").strip().lower()
+                    if sev not in ("critical", "high", "medium", "low"):
+                        sev = "high"
+                    name = str(item.get("name") or path).strip()[:64]
+                    key = (method, path)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    rules.append({
+                        "name": name,
+                        "method": method,
+                        "path": path,
+                        "hint": hint,
+                        "severity": sev,
+                    })
+        except Exception:
+            pass
+    if not rules:
+        csv_paths = [p.strip() for p in os.environ.get("DOOPS_PLUGIN_SURFACE_FOCUS_RULES", "").split(",") if p.strip()]
+        for path in csv_paths[:48]:
+            if not SAFE_FOCUS_PATH_RE.match(path) or ".." in path or "//" in path or "://" in path:
+                continue
+            key = ("GET", path)
+            if key in seen:
+                continue
+            seen.add(key)
+            rules.append({
+                "name": path,
+                "method": "GET",
+                "path": path,
+                "hint": "any-2xx",
+                "severity": "high",
+            })
+    return rules
+
+
+def _parse_focus_ports():
+    """Load admin-maintained custom high-risk ports from DOOPS_PLUGIN_SURFACE_FOCUS_PORTS(_JSON)."""
+    extra = {}
+    raw_json = os.environ.get("DOOPS_PLUGIN_SURFACE_FOCUS_PORTS_JSON", "").strip()
+    if raw_json:
+        try:
+            items = json.loads(raw_json)
+            if isinstance(items, list):
+                for item in items[:32]:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        p = int(str(item.get("port") or "").strip())
+                    except ValueError:
+                        continue
+                    if not (1 <= p <= 65535):
+                        continue
+                    svc = str(item.get("service") or item.get("name") or ("自定义端口 %d" % p)).strip()[:48]
+                    sev = str(item.get("severity") or "high").strip().lower()
+                    if sev not in ("critical", "high", "medium", "low"):
+                        sev = "high"
+                    extra[p] = (svc, sev)
+        except Exception:
+            pass
+    if not extra:
+        for tok in os.environ.get("DOOPS_PLUGIN_SURFACE_FOCUS_PORTS", "").split(","):
+            tok = tok.strip()
+            if not tok.isdigit():
+                continue
+            p = int(tok)
+            if 1 <= p <= 65535:
+                extra[p] = ("自定义关注端口 %d" % p, "high")
+    return extra
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -186,7 +304,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _http_probe(url, method="GET", timeout=5.0, follow_redirects=False):
     headers = {
-        "User-Agent": "DoOps-DoSecurity/1.0 (authorized read-only low-speed)",
+        "User-Agent": "DoOps-DoSecurity/2.0 (authorized read-only low-speed)",
         "Accept": "application/json, application/vnd.spring-boot.actuator.v3+json, text/plain, */*;q=0.5",
     }
     req = urllib.request.Request(url, headers=headers, method=method)
@@ -199,6 +317,8 @@ def _http_probe(url, method="GET", timeout=5.0, follow_redirects=False):
         with opener.open(req, timeout=timeout) as resp:
             raw = b"" if method == "HEAD" else resp.read(16384)
             hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            cookies = resp.headers.get_all("Set-Cookie") or []
+            hdrs["_set_cookies"] = cookies
             text = raw.decode("utf-8", errors="replace")
             return resp.status, hdrs, text, hashlib.sha256(raw).hexdigest()[:16], len(raw)
     except urllib.error.HTTPError as he:
@@ -207,6 +327,7 @@ def _http_probe(url, method="GET", timeout=5.0, follow_redirects=False):
         except Exception:
             raw = b""
         hdrs = {k.lower(): v for k, v in (he.headers.items() if he.headers else [])}
+        hdrs["_set_cookies"] = (he.headers.get_all("Set-Cookie") if he.headers else []) or []
         text = raw.decode("utf-8", errors="replace")
         return he.code, hdrs, text, hashlib.sha256(raw).hexdigest()[:16], len(raw)
     except Exception:
@@ -220,7 +341,6 @@ def _derive_probe_bases(url_str):
     clean_path = (p.path or "").strip("/")
     if clean_path:
         segs = [s for s in clean_path.split("/") if s]
-        # Strip file-like leaf segment (e.g. /app/login.html -> /app).
         if segs and "." in segs[-1]:
             segs = segs[:-1]
         if segs:
@@ -242,7 +362,7 @@ def _is_spa_false_positive(code, body_hash, body_len, ct, root_hash, canary_code
     if canary_code and 200 <= canary_code < 300:
         if canary_hash and body_hash == canary_hash:
             return True
-        if canary_len > 0 and abs(body_len - canary_len) <= max(64, int(canary_len * 0.05)) and "text/html" in (ct or "").lower():
+        if canary_len >= 512 and abs(body_len - canary_len) <= max(32, int(canary_len * 0.05)) and "text/html" in (ct or "").lower():
             return True
     return False
 
@@ -258,7 +378,6 @@ def _priority_for(sev):
 
 
 def _probe_tls(hostname, port):
-    """Return (tls_version, cert_days_left, verify_error)."""
     verify_error = ""
     tls_version = ""
     cert_days = None
@@ -295,7 +414,7 @@ def _run_cmd(cmd, timeout=6):
         return 1, str(e)
 
 
-def _decode_proc_listen_ports():
+def _decode_proc_listen_ports(port_table):
     exposed = []
     seen = set()
     for path, ipv6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
@@ -313,7 +432,7 @@ def _decode_proc_listen_ports():
                 port = int(port_hex, 16)
             except ValueError:
                 continue
-            if port not in HIGH_RISK_PORTS:
+            if port not in port_table:
                 continue
             is_wildcard = (not ipv6 and addr_hex == "00000000") or (ipv6 and addr_hex == "00000000000000000000000000000000")
             if is_wildcard and port not in seen:
@@ -324,6 +443,8 @@ def _decode_proc_listen_ports():
 
 raw_urls = [u.strip() for u in os.environ.get("DOOPS_INSPECT_URLS", "").split(",") if u.strip()]
 raw_domains = [d.strip().lower() for d in os.environ.get("DOOPS_INSPECT_DOMAINS", "").split(",") if d.strip()]
+focus_rules = _parse_focus_rules() if CHECK_FOCUS_WATCHLIST else []
+focus_ports = _parse_focus_ports() if CHECK_FOCUS_WATCHLIST else {}
 
 urls = []
 seen_url_norm = set()
@@ -331,7 +452,6 @@ for u in raw_urls:
     p = urlparse(u)
     if p.scheme not in ("http", "https") or not p.hostname:
         continue
-    # Drop any embedded userinfo before probing or recording.
     if p.username is not None or p.password is not None:
         safe_netloc = p.hostname + (":%d" % p.port if p.port else "")
         u = "%s://%s%s" % (p.scheme, safe_netloc, p.path or "/")
@@ -364,9 +484,12 @@ series = []
 requests_used = 0
 budget_hit = False
 actuator_hits = 0
+middleware_hits = 0
 sensitive_hits = 0
+watchlist_hits = 0
 missing_headers_total = 0
 dns_tls_issues = 0
+nuclei_hits = 0
 seen_finding_keys = set()
 
 
@@ -400,8 +523,6 @@ def _consume_budget():
     return True
 
 
-# Standard depth selects high-signal core Actuator & sensitive probes for multi-site fleets;
-# Deep depth runs the full 1.x/2.x/3.x Actuator & middleware rule matrix.
 STANDARD_ACTUATOR_PATHS = {
     "/actuator/env",
     "/actuator/heapdump",
@@ -409,26 +530,35 @@ STANDARD_ACTUATOR_PATHS = {
     "/actuator/health",
     "/actuator/info",
 }
+STANDARD_MIDDLEWARE_PATHS = {
+    "/druid/index.html",
+    "/nacos/",
+    "/api/v1/status/buildinfo",
+    "/grafana/api/health",
+    "/_cluster/health",
+}
 STANDARD_SENSITIVE_PATHS = {
     "/.env",
     "/.git/config",
     "/swagger-ui/index.html",
     "/v3/api-docs",
-    "/druid/index.html",
-    "/nacos/",
+    "/phpinfo.php",
 }
 
 active_actuator_rules = ACTUATOR_DIRECT_RULES if SCAN_DEPTH == "deep" else tuple(
     r for r in ACTUATOR_DIRECT_RULES if r[1] in STANDARD_ACTUATOR_PATHS
 )
+active_middleware_rules = MIDDLEWARE_PANEL_RULES if SCAN_DEPTH == "deep" else tuple(
+    r for r in MIDDLEWARE_PANEL_RULES if r[0] in STANDARD_MIDDLEWARE_PATHS
+)
 active_sensitive_rules = SENSITIVE_PATH_RULES if SCAN_DEPTH == "deep" else tuple(
-    r for r in SENSITIVE_PATH_RULES if r[0] in STANDARD_SENSITIVE_PATHS
+    r for r in SENSITIVE_PATH_RULES if r[1] in STANDARD_SENSITIVE_PATHS
 )
 
 if not urls:
     checks.append({
         "id": "surface.scope",
-        "name": "Web 暴露面扫描范围",
+        "name": "关注漏洞与暴露面扫描范围",
         "category": "security",
         "status": "pass",
         "value": "0 个站点（未扫描）",
@@ -441,8 +571,7 @@ else:
     scanned_bases = set()
     probed_tls_hosts = set()
 
-    # Pass 1 (Breadth-First): probe every site root (headers + banner + TLS) first
-    # so large multi-site fleets never starve later sites when budget is bounded.
+    # Pass 1 (Breadth-First): probe every site root (headers + CORS/Cookie + banner + TLS)
     for idx, u in enumerate(urls, 1):
         safe_u = redact_url(u)
         parsed = urlparse(u)
@@ -463,11 +592,10 @@ else:
             coverage_gaps.append({
                 "module": "http-reachability",
                 "reason": "目标站点 %s 探测超时或网络不可达" % safe_u,
-                "impact": "无法评估该站点的 Actuator、敏感路径与安全响应头",
+                "impact": "无法评估该站点的规则包、自定义关注规则与安全响应头",
             })
             continue
 
-        # 1. OWASP Security Headers & Version Banner
         if CHECK_SECURITY_HEADERS:
             for hname, sev, rc_key, title in SECURITY_HEADERS:
                 if hname == "strict-transport-security" and parsed.scheme != "https":
@@ -497,7 +625,43 @@ else:
                 ):
                     host_risk_counts[host_key] += 1
 
-        # 2. TLS Hygiene (independent of HTTP request budget)
+            acao = (root_hdrs.get("access-control-allow-origin") or "").strip()
+            acac = (root_hdrs.get("access-control-allow-credentials") or "").strip().lower()
+            if acao == "*" and acac == "true":
+                if add_finding(
+                    "SEC-CORS",
+                    "high",
+                    "cors-misconfig",
+                    "CORS 跨域策略同时允许任意来源与凭据携带",
+                    safe_u,
+                    "GET %s HTTP %d; Access-Control-Allow-Origin=* with Allow-Credentials=true" % (parsed.path or "/", root_code),
+                    "收敛 Access-Control-Allow-Origin 为明确受信白名单域名，禁止通配符与凭据同开。",
+                ):
+                    host_risk_counts[host_key] += 1
+
+            if parsed.scheme == "https":
+                for sc_raw in root_hdrs.get("_set_cookies") or []:
+                    if not SESSION_COOKIE_RE.search(sc_raw):
+                        continue
+                    sc_low = sc_raw.lower()
+                    missing_flags = []
+                    if "httponly" not in sc_low:
+                        missing_flags.append("HttpOnly")
+                    if "secure" not in sc_low:
+                        missing_flags.append("Secure")
+                    if missing_flags:
+                        cname = sc_raw.split("=", 1)[0].strip()[:32]
+                        if add_finding(
+                            "SEC-CK",
+                            "low",
+                            "cookie-insecure",
+                            "会话 Cookie（%s）缺少 %s 属性" % (cname, "/".join(missing_flags)),
+                            safe_u,
+                            "Set-Cookie %s missing %s (值已抑制)" % (cname, ", ".join(missing_flags)),
+                            "在应用或反向代理层为会话 Cookie 补充 HttpOnly、Secure 与 SameSite 属性。",
+                        ):
+                            host_risk_counts[host_key] += 1
+
         if CHECK_DNS_TLS and parsed.scheme == "https" and parsed.hostname:
             hp = (parsed.hostname, parsed.port or 443)
             if hp not in probed_tls_hosts:
@@ -555,88 +719,90 @@ else:
                 })
 
     # Pass 2 (Breadth-First): canary + /actuator index discovery across ALL bases
-    for ctx_idx, bctx in enumerate(base_contexts, 1):
-        if not _consume_budget():
-            coverage_gaps.append({
-                "module": "surface-request-budget",
-                "reason": "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS,
-                "impact": "剩余 %d 个站点入口未完成 Actuator 与敏感路径探针，可调高 MAX_REQUESTS 后复跑" % (len(base_contexts) - ctx_idx + 1),
-            })
-            break
-        c_code, _, _, c_hash, c_len = _http_probe(bctx["base"] + "/__doops_404_canary_9e87__", method="GET", timeout=4.0)
-        bctx["canary_code"] = c_code
-        bctx["canary_hash"] = c_hash
-        bctx["canary_len"] = c_len
+    need_path_probes = CHECK_ACTUATOR or CHECK_MIDDLEWARE or CHECK_SENSITIVE_PATHS or bool(focus_rules)
+    if need_path_probes:
+        for ctx_idx, bctx in enumerate(base_contexts, 1):
+            if not _consume_budget():
+                coverage_gaps.append({
+                    "module": "surface-request-budget",
+                    "reason": "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS,
+                    "impact": "剩余 %d 个站点入口未完成规则包探针，可调高 MAX_REQUESTS 后复跑" % (len(base_contexts) - ctx_idx + 1),
+                })
+                break
+            c_code, _, _, c_hash, c_len = _http_probe(bctx["base"] + "/__doops_404_canary_9e87__", method="GET", timeout=4.0)
+            bctx["canary_code"] = c_code
+            bctx["canary_hash"] = c_hash
+            bctx["canary_len"] = c_len
 
-        if CHECK_ACTUATOR and _consume_budget():
-            base = bctx["base"]
-            host_key = bctx["host_key"]
-            idx_url = base + "/actuator"
-            ac_code, ac_hdrs, ac_body, ac_hash, ac_len = _http_probe(idx_url, method="GET", timeout=5.0)
-            ac_ct = ac_hdrs.get("content-type", "")
-            if (
-                200 <= ac_code < 300
-                and not _looks_like_html(ac_ct, ac_body)
-                and not _is_spa_false_positive(ac_code, ac_hash, ac_len, ac_ct, bctx["root_hash"], c_code, c_hash, c_len)
-                and '"_links"' in ac_body
-            ):
-                try:
-                    ac_json = json.loads(ac_body)
-                except Exception:
-                    ac_json = None
-                if isinstance(ac_json, dict) and isinstance(ac_json.get("_links"), dict):
-                    link_names = sorted(k for k in ac_json["_links"].keys() if isinstance(k, str) and k != "self")
-                    for ln in link_names:
-                        bctx["discovered_links"].add(ln.lower())
-                    actuator_hits += 1
-                    host_actuator_counts[host_key] += 1
-                    exposed_endpoints.append({
-                        "asset": redact_url(idx_url),
-                        "category": "SpringBoot Actuator",
-                        "severity": "low",
-                        "status_code": ac_code,
-                        "rule": "spring-actuator-low",
-                        "detail": "索引暴露 %d 个端点：%s" % (len(link_names), ", ".join(link_names[:12]) or "仅 self"),
-                    })
-                    if add_finding(
-                        "SEC-ACT",
-                        "low",
-                        "spring-actuator-low",
-                        "SpringBoot Actuator 索引接口未授权访问",
-                        idx_url,
-                        "GET /actuator HTTP %d; content_type=%s; _links=[%s] (正文已抑制)" % (ac_code, ac_ct or "json", ", ".join(link_names[:16])),
-                        "在反向代理（Nginx/Ingress）阻断 /actuator 外部访问，并在应用配置关闭 management.endpoints.web.exposure.include=*。",
-                    ):
-                        host_risk_counts[host_key] += 1
-                    for ln in link_names:
-                        tier = ACTUATOR_LINK_TIERS.get(ln.lower())
-                        if not tier:
-                            continue
-                        t_sev, t_rc, t_title = tier
-                        ep_url = "%s/actuator/%s" % (base, ln)
+            if CHECK_ACTUATOR and _consume_budget():
+                base = bctx["base"]
+                host_key = bctx["host_key"]
+                idx_url = base + "/actuator"
+                ac_code, ac_hdrs, ac_body, ac_hash, ac_len = _http_probe(idx_url, method="GET", timeout=5.0)
+                ac_ct = ac_hdrs.get("content-type", "")
+                if (
+                    200 <= ac_code < 300
+                    and not _looks_like_html(ac_ct, ac_body)
+                    and not _is_spa_false_positive(ac_code, ac_hash, ac_len, ac_ct, bctx["root_hash"], c_code, c_hash, c_len)
+                    and '"_links"' in ac_body
+                ):
+                    try:
+                        ac_json = json.loads(ac_body)
+                    except Exception:
+                        ac_json = None
+                    if isinstance(ac_json, dict) and isinstance(ac_json.get("_links"), dict):
+                        link_names = sorted(k for k in ac_json["_links"].keys() if isinstance(k, str) and k != "self")
+                        for ln in link_names:
+                            bctx["discovered_links"].add(ln.lower())
                         actuator_hits += 1
                         host_actuator_counts[host_key] += 1
                         exposed_endpoints.append({
-                            "asset": redact_url(ep_url),
-                            "category": "SpringBoot Actuator",
-                            "severity": t_sev,
+                            "asset": redact_url(idx_url),
+                            "category": "Spring/Java",
+                            "severity": "low",
                             "status_code": ac_code,
-                            "rule": t_rc,
-                            "detail": "由 /actuator _links 被动发现（未触发写入/下载）",
+                            "rule": "spring-actuator-low",
+                            "detail": "索引暴露 %d 个端点：%s" % (len(link_names), ", ".join(link_names[:12]) or "仅 self"),
                         })
                         if add_finding(
                             "SEC-ACT",
-                            t_sev,
-                            t_rc,
-                            t_title,
-                            ep_url,
-                            "GET /actuator _links 包含端点 %s（被动识别，未触发写操作或堆转储下载）" % ln,
-                            "立即在网关/Nginx 层拦截 /actuator*，并在 Spring Boot 配置仅保留内网 health 探针并启用鉴权。",
+                            "low",
+                            "spring-actuator-low",
+                            "SpringBoot Actuator 索引接口未授权访问",
+                            idx_url,
+                            "GET /actuator HTTP %d; content_type=%s; _links=[%s] (正文已抑制)" % (ac_code, ac_ct or "json", ", ".join(link_names[:16])),
+                            "在反向代理（Nginx/Ingress）阻断 /actuator 外部访问，并在应用配置关闭 management.endpoints.web.exposure.include=*。",
                         ):
                             host_risk_counts[host_key] += 1
+                        for ln in link_names:
+                            tier = ACTUATOR_LINK_TIERS.get(ln.lower())
+                            if not tier:
+                                continue
+                            t_sev, t_rc, t_title = tier
+                            ep_url = "%s/actuator/%s" % (base, ln)
+                            actuator_hits += 1
+                            host_actuator_counts[host_key] += 1
+                            exposed_endpoints.append({
+                                "asset": redact_url(ep_url),
+                                "category": "Spring/Java",
+                                "severity": t_sev,
+                                "status_code": ac_code,
+                                "rule": t_rc,
+                                "detail": "由 /actuator _links 被动发现（未触发写入/下载）",
+                            })
+                            if add_finding(
+                                "SEC-ACT",
+                                t_sev,
+                                t_rc,
+                                t_title,
+                                ep_url,
+                                "GET /actuator _links 包含端点 %s（被动识别，未触发写操作或堆转储下载）" % ln,
+                                "立即在网关/Nginx 层拦截 /actuator*，并在 Spring Boot 配置仅保留内网 health 探针并启用鉴权。",
+                            ):
+                                host_risk_counts[host_key] += 1
 
-    # Pass 3 (Breadth-First): direct Actuator & sensitive path probes across all bases
-    if not budget_hit:
+    # Pass 3 (Breadth-First): Custom Watchlist (highest user priority), then Built-in Rule Packs
+    if need_path_probes and not budget_hit:
         for bctx in base_contexts:
             if budget_hit:
                 break
@@ -648,7 +814,51 @@ else:
             canary_len = bctx["canary_len"]
             discovered_links = bctx["discovered_links"]
 
-            if CHECK_ACTUATOR:
+            # 3a. User Custom Watchlist Rules (executed before general rules so user concerns never starve)
+            for frule in focus_rules:
+                if not _consume_budget():
+                    break
+                target_ep = base + frule["path"]
+                p_code, p_hdrs, p_body, p_hash, p_len = _http_probe(target_ep, method=frule["method"], timeout=5.0)
+                p_ct = p_hdrs.get("content-type", "")
+                if not (200 <= p_code < 300):
+                    continue
+                if frule["method"] == "GET":
+                    if _is_spa_false_positive(p_code, p_hash, p_len, p_ct, root_hash, canary_code, canary_hash, canary_len):
+                        continue
+                    hint = frule["hint"]
+                    if hint and hint.lower() not in ("any-2xx", "200", "*"):
+                        if hint.lower() not in p_body.lower() and hint.lower() not in json.dumps(
+                            {k: v for k, v in p_hdrs.items() if k != "_set_cookies"}, ensure_ascii=False
+                        ).lower():
+                            continue
+                else:
+                    if "text/html" in p_ct.lower() and canary_code and 200 <= canary_code < 300:
+                        continue
+                watchlist_hits += 1
+                exposed_endpoints.append({
+                    "asset": redact_url(target_ep),
+                    "category": "自定义关注规则",
+                    "severity": frule["severity"],
+                    "status_code": p_code,
+                    "rule": "custom-focus-rule",
+                    "detail": "关注规则「%s」命中 %s %s HTTP %d (正文已抑制)" % (frule["name"], frule["method"], frule["path"], p_code),
+                })
+                if add_finding(
+                    "SEC-WL",
+                    frule["severity"],
+                    "custom-focus-rule",
+                    "关注漏洞规则命中：%s" % frule["name"],
+                    target_ep,
+                    "%s %s HTTP %d; match_hint=%s; content_type=%s (已抑制响应正文防泄露)" % (
+                        frule["method"], frule["path"], p_code, frule["hint"], p_ct or "unknown"
+                    ),
+                    "立即核查该关注路径的公网/内网可达性与鉴权边界，必要时在反向代理/WAF 拦截或下线该接口。",
+                ):
+                    host_risk_counts[host_key] += 1
+
+            # 3b. Spring / Java Pack
+            if CHECK_ACTUATOR and not budget_hit:
                 for method, path, link_key, sev, rc_key, pat, title in active_actuator_rules:
                     if link_key in discovered_links and path.startswith("/actuator/"):
                         continue
@@ -687,7 +897,7 @@ else:
                     discovered_links.add(link_key)
                     exposed_endpoints.append({
                         "asset": redact_url(target_ep),
-                        "category": "SpringBoot Actuator",
+                        "category": "Spring/Java",
                         "severity": sev,
                         "status_code": p_code,
                         "rule": rc_key,
@@ -704,8 +914,9 @@ else:
                     ):
                         host_risk_counts[host_key] += 1
 
-            if CHECK_SENSITIVE_PATHS and not budget_hit:
-                for path, sev, rc_key, pat, expects_html, title in active_sensitive_rules:
+            # 3c. Middleware & Ops Console Pack
+            if CHECK_MIDDLEWARE and not budget_hit:
+                for path, sev, rc_key, pat, expects_html, hdr_hint, title in active_middleware_rules:
                     if not _consume_budget():
                         break
                     target_ep = base + path
@@ -713,20 +924,72 @@ else:
                     p_ct = p_hdrs.get("content-type", "")
                     if not (200 <= p_code < 300):
                         continue
+                    if hdr_hint and hdr_hint not in p_hdrs:
+                        continue
                     if not expects_html and _looks_like_html(p_ct, p_body):
                         continue
                     if _is_spa_false_positive(p_code, p_hash, p_len, p_ct, root_hash, canary_code, canary_hash, canary_len):
                         continue
                     if not pat.search(p_body):
                         continue
-                    sensitive_hits += 1
+                    middleware_hits += 1
                     exposed_endpoints.append({
                         "asset": redact_url(target_ep),
-                        "category": "敏感路径/中间件",
+                        "category": "中间件面板",
                         "severity": sev,
                         "status_code": p_code,
                         "rule": rc_key,
                         "detail": "GET %s HTTP %d (正文已抑制)" % (path, p_code),
+                    })
+                    if add_finding(
+                        "SEC-MW",
+                        sev,
+                        rc_key,
+                        title,
+                        target_ep,
+                        "GET %s HTTP %d; rule=%s; content_type=%s (已抑制响应正文)" % (path, p_code, rc_key, p_ct or "unknown"),
+                        "将中间件管理台收敛至仅内网/堡垒机访问，启用强认证并禁止对公网开放。",
+                    ):
+                        host_risk_counts[host_key] += 1
+
+            # 3d. Source Code, Config & Backup Leak Pack
+            if CHECK_SENSITIVE_PATHS and not budget_hit:
+                for method, path, sev, rc_key, pat, expects_html, title in active_sensitive_rules:
+                    if not _consume_budget():
+                        break
+                    target_ep = base + path
+                    p_code, p_hdrs, p_body, p_hash, p_len = _http_probe(target_ep, method=method, timeout=5.0)
+                    p_ct = p_hdrs.get("content-type", "")
+                    if not (200 <= p_code < 300):
+                        continue
+                    if method == "HEAD":
+                        ct_low = p_ct.lower()
+                        try:
+                            clen = int(p_hdrs.get("content-length", "0") or 0)
+                        except ValueError:
+                            clen = 0
+                        is_archive = (
+                            ("zip" in ct_low or "gzip" in ct_low or "sql" in ct_low or "octet-stream" in ct_low or "tar" in ct_low)
+                            and "text/html" not in ct_low
+                            and (clen == 0 or clen > 128)
+                        )
+                        if not is_archive:
+                            continue
+                    else:
+                        if not expects_html and _looks_like_html(p_ct, p_body):
+                            continue
+                        if _is_spa_false_positive(p_code, p_hash, p_len, p_ct, root_hash, canary_code, canary_hash, canary_len):
+                            continue
+                        if pat is not None and not pat.search(p_body):
+                            continue
+                    sensitive_hits += 1
+                    exposed_endpoints.append({
+                        "asset": redact_url(target_ep),
+                        "category": "源码/配置泄露",
+                        "severity": sev,
+                        "status_code": p_code,
+                        "rule": rc_key,
+                        "detail": "%s %s HTTP %d (正文已抑制)" % (method, path, p_code),
                     })
                     if add_finding(
                         "SEC-EXP",
@@ -734,15 +997,15 @@ else:
                         rc_key,
                         title,
                         target_ep,
-                        "GET %s HTTP %d; rule=%s; content_type=%s (已抑制响应正文防凭据泄露)" % (path, p_code, rc_key, p_ct or "unknown"),
-                        "立即在反向代理/WAF 阻断 %s 访问；如涉及 .env/.git 等敏感配置，同步排查并轮换相关凭据。" % path,
+                        "%s %s HTTP %d; rule=%s; content_type=%s (已抑制响应正文防凭据泄露)" % (method, path, p_code, rc_key, p_ct or "unknown"),
+                        "立即在反向代理/WAF 阻断 %s 访问并清理 Web 根目录残留文件；如涉及 .env/.git/备份库，同步轮换受影响凭据。" % path,
                     ):
                         host_risk_counts[host_key] += 1
 
         if budget_hit and not any(g["module"] == "surface-request-budget" for g in coverage_gaps):
             coverage_gaps.append({
                 "module": "surface-request-budget",
-                "reason": "在深度路径探针阶段达到请求预算上限（%d 次）" % MAX_REQUESTS,
+                "reason": "在规则包探针阶段达到请求预算上限（%d 次）" % MAX_REQUESTS,
                 "impact": "已完成全站基础探活与 /actuator 索引检查，部分扩展路径探针延后",
             })
 
@@ -758,7 +1021,7 @@ else:
             coverage_gaps.append({
                 "module": "dns-txt-hygiene",
                 "reason": "当前执行环境未安装 dig / dnsx",
-                "impact": "已完成域名解析连通性检查，但未核查 SPF/DMARC/AXFR 等 DNS 治理记录",
+                "impact": "已完成域名解析连通性检查，但未核查 SPF/DMARC 等 DNS 治理记录",
             })
         elif domains and dig_bin:
             for dom in sorted(domains)[:12]:
@@ -775,11 +1038,67 @@ else:
                         "在域名 DNS 中配置 _dmarc TXT 记录以降低邮件仿冒风险。",
                     )
 
-    if not shutil.which("nuclei"):
+    # 5. Optional Allowlisted Read-Only Nuclei Enhancement
+    nuclei_bin = shutil.which("nuclei")
+    if ENABLE_NUCLEI_ALLOWLIST:
+        if not nuclei_bin:
+            coverage_gaps.append({
+                "module": "nuclei-templates",
+                "reason": "已启用白名单 Nuclei 增强，但目标环境未安装 nuclei 扫描器",
+                "impact": "已完整执行内置 6 大规则包与自定义关注清单，未执行 nuclei 模板扩展",
+            })
+        else:
+            for target_u in urls[:10]:
+                rc, out = _run_cmd(
+                    [
+                        nuclei_bin,
+                        "-u", target_u,
+                        "-tags", "exposure,misconfig,panel",
+                        "-exclude-tags", "dos,fuzz,brute,intrusive",
+                        "-rl", "5",
+                        "-c", "2",
+                        "-silent",
+                        "-jsonl",
+                    ],
+                    timeout=35,
+                )
+                if rc != 0 and not out:
+                    continue
+                for line in out.splitlines()[:40]:
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    tid = str(rec.get("template-id") or "nuclei-rule").strip()
+                    info = rec.get("info") if isinstance(rec.get("info"), dict) else {}
+                    tname = str(info.get("name") or tid).strip()
+                    tsev = str(info.get("severity") or "medium").strip().lower()
+                    if tsev not in ("critical", "high", "medium", "low", "info"):
+                        tsev = "medium"
+                    matched = redact_url(str(rec.get("matched-at") or target_u))
+                    nuclei_hits += 1
+                    exposed_endpoints.append({
+                        "asset": matched,
+                        "category": "Nuclei 白名单",
+                        "severity": tsev,
+                        "status_code": 200,
+                        "rule": tid,
+                        "detail": "Nuclei 模板 %s 命中（正文已抑制）" % tid,
+                    })
+                    add_finding(
+                        "SEC-NUC",
+                        tsev,
+                        "nuclei-exposure",
+                        "Nuclei 白名单暴露命中：%s" % tname,
+                        matched,
+                        "template=%s; severity=%s (仅保留模板标识与路径，正文已抑制)" % (tid, tsev),
+                        "核对对应组件的暴露配置与官方安全通告，及时收口访问面或升级补丁。",
+                    )
+    elif not nuclei_bin:
         coverage_gaps.append({
             "module": "nuclei-templates",
-            "reason": "当前执行环境未安装 nuclei 扫描器",
-            "impact": "已完成内置零依赖 SpringBoot Actuator、敏感路径、安全响应头与 TLS 检查，但未执行 CVE 模板库扫描",
+            "reason": "当前执行环境未安装 nuclei 扫描器（当前以内置零依赖规则包运行）",
+            "impact": "已完成内置规则包与自定义关注清单检查，未执行外部 CVE 模板库扫描",
         })
 
     for hk, cnt in sorted(host_risk_counts.items()):
@@ -802,10 +1121,10 @@ else:
 
     checks.append({
         "id": "surface.scope",
-        "name": "Web 暴露面扫描范围",
+        "name": "关注漏洞与暴露面扫描范围",
         "category": "security",
         "status": "warning" if budget_hit else "pass",
-        "value": "%d 个站点 · %d 次低速请求" % (len(urls), requests_used),
+        "value": "%d 个站点 · %d 次低速请求 · %d 条关注规则" % (len(urls), requests_used, len(focus_rules)),
         "detail": "低速只读探测完成（间隔 %dms，预算 %d 次，正文防泄露抑制已开启）" % (DELAY_MS, MAX_REQUESTS),
     })
 
@@ -814,34 +1133,59 @@ else:
         act_st = "critical" if act_crit_high > 0 else ("warning" if actuator_hits > 0 else "pass")
         checks.append({
             "id": "surface.actuator",
-            "name": "SpringBoot Actuator 分级未授权检测",
+            "name": "Spring/Java 规则包（Actuator / Gateway / Eureka）",
             "category": "security",
             "status": act_st,
             "value": "命中 %d 处（高危及以上 %d 处）" % (actuator_hits, act_crit_high) if actuator_hits else "未检出暴露",
-            "detail": "已探测根路径与站点子路径前缀的 /actuator 索引及 1.x/2.x/3.x 分级端点（heapdump 仅 HEAD 探活）",
+            "detail": "已探测根路径与子路径前缀的 /actuator 索引、1.x/2.x/3.x 分级端点与 Spring Cloud 组件（heapdump 仅 HEAD）",
+        })
+
+    if CHECK_MIDDLEWARE:
+        mw_crit_high = sum(1 for f in findings if f["root_cause"] == "middleware-console-exposure" and f["severity"] in ("critical", "high"))
+        mw_st = "critical" if mw_crit_high > 0 else ("warning" if middleware_hits > 0 else "pass")
+        checks.append({
+            "id": "surface.middleware",
+            "name": "中间件与运维管理台规则包",
+            "category": "security",
+            "status": mw_st,
+            "value": "命中 %d 处" % middleware_hits if middleware_hits else "未检出暴露",
+            "detail": "已核查 Druid、Nacos、Grafana、Prometheus、Elasticsearch、Harbor、Jenkins、MinIO、XXL-JOB、Portainer 与 phpMyAdmin",
         })
 
     if CHECK_SENSITIVE_PATHS:
-        sens_crit = sum(1 for f in findings if f["root_cause"] in ("dotenv-exposure", "git-config-exposure", "git-head-exposure"))
+        sens_crit = sum(1 for f in findings if f["root_cause"] in ("dotenv-exposure", "git-config-exposure", "git-head-exposure", "backup-file-exposure"))
         sens_st = "critical" if sens_crit > 0 else ("warning" if sensitive_hits > 0 else "pass")
         checks.append({
             "id": "surface.sensitive_paths",
-            "name": "敏感路径与中间件控制台暴露",
+            "name": "源码、配置与备份泄露规则包",
             "category": "security",
             "status": sens_st,
             "value": "命中 %d 处" % sensitive_hits if sensitive_hits else "未检出暴露",
-            "detail": "已核查 .git/.env、Swagger/Knife4j、OpenAPI、Druid、Nacos、server-status 与 phpinfo（零正文回显）",
+            "detail": "已核查 .git/.env/.svn、Swagger/Knife4j、OpenAPI、server-status、phpinfo 与备份归档（仅 HEAD 验证，零正文回显）",
+        })
+
+    if CHECK_FOCUS_WATCHLIST:
+        wl_crit = sum(1 for f in findings if f["root_cause"] == "custom-focus-rule" and f["severity"] in ("critical", "high"))
+        wl_st = "critical" if wl_crit > 0 else ("warning" if watchlist_hits > 0 else "pass")
+        checks.append({
+            "id": "surface.watchlist",
+            "name": "管理员自定义关注漏洞清单",
+            "category": "security",
+            "status": wl_st,
+            "value": ("命中 %d 处（规则 %d 条）" % (watchlist_hits, len(focus_rules))) if focus_rules else "尚未登记自定义关注规则（0 条）",
+            "detail": "可在安全中心「能力与规则 → 关注 Web 漏洞规则」随时增删只读探测规则，无需改代码",
         })
 
     if CHECK_SECURITY_HEADERS:
-        hdr_st = "warning" if missing_headers_total > 0 else "pass"
+        hdr_crit = sum(1 for f in findings if f["root_cause"] == "cors-misconfig")
+        hdr_st = "critical" if hdr_crit > 0 else ("warning" if missing_headers_total > 0 else "pass")
         checks.append({
             "id": "surface.headers",
-            "name": "OWASP 安全响应头与版本横幅",
+            "name": "OWASP 安全响应头、CORS 与 Cookie 基线",
             "category": "security",
             "status": hdr_st,
-            "value": "缺失 %d 项" % missing_headers_total if missing_headers_total else "基线完整",
-            "detail": "已检查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、Permissions-Policy 及 Server 版本泄露",
+            "value": "缺失 %d 项安全头" % missing_headers_total if missing_headers_total else "基线完整",
+            "detail": "已检查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、Permissions-Policy、CORS 与会话 Cookie 属性",
         })
 
     if CHECK_DNS_TLS:
@@ -856,15 +1200,20 @@ else:
             "detail": "已核查 HTTPS 弱加密协议、证书有效期及可用 DNS 记录",
         })
 
-# 5. Optional local non-loopback high-risk port exposure check
-if CHECK_PORT_EXPOSURE:
-    exposed_ports = _decode_proc_listen_ports()
+# 6. Optional local non-loopback high-risk port exposure check (+ custom focus_ports)
+if CHECK_PORT_EXPOSURE or focus_ports:
+    port_table = dict(HIGH_RISK_PORTS) if CHECK_PORT_EXPOSURE else {}
+    port_table.update(focus_ports)
+    exposed_ports = _decode_proc_listen_ports(port_table)
     for port, bind_addr in exposed_ports:
-        svc = HIGH_RISK_PORTS[port]
+        svc, psev = port_table[port]
+        rc = "custom-focus-rule" if (port in focus_ports and not CHECK_PORT_EXPOSURE) else "port-exposure"
+        if rc == "custom-focus-rule":
+            watchlist_hits += 1
         add_finding(
             "SEC-PRT",
-            "high",
-            "port-exposure",
+            psev,
+            rc,
             "高危服务端口 %d（%s）监听于全网地址 %s" % (port, svc, bind_addr),
             "%s:%d" % (bind_addr, port),
             "/proc/net/tcp LISTEN on %s:%d (%s)" % (bind_addr, port, svc),
@@ -872,29 +1221,31 @@ if CHECK_PORT_EXPOSURE:
         )
     checks.append({
         "id": "surface.ports",
-        "name": "本机高危服务端口暴露检查",
+        "name": "本机高危服务与关注端口暴露检查",
         "category": "security",
-        "status": "warning" if exposed_ports else "pass",
+        "status": "critical" if any(port_table[p][1] == "critical" for p, _ in exposed_ports) else ("warning" if exposed_ports else "pass"),
         "value": "暴露 %d 个高危端口" % len(exposed_ports) if exposed_ports else "未检出全网监听高危端口",
-        "detail": "检查监听在 0.0.0.0/:: 的常见数据库与中间件管理端口",
+        "detail": "检查监听在 0.0.0.0/:: 的常见数据库/中间件/Docker/Kubelet 及自定义关注端口（共 %d 项规则）" % len(port_table),
     })
 
+combined_exposed_paths = sensitive_hits + middleware_hits
 crit_high_total = sum(1 for f in findings if f["severity"] in ("critical", "high"))
 metrics = [
     {"key": "surface_urls_scanned", "label": "已扫描站点数", "value": len(urls), "unit": "个", "status": "pass"},
     {"key": "surface_risk_total", "label": "安全风险合计", "value": len(findings), "unit": "项", "status": "critical" if crit_high_total > 0 else ("warning" if findings else "pass")},
     {"key": "surface_critical_high", "label": "严重/高危风险", "value": crit_high_total, "unit": "项", "status": "critical" if crit_high_total > 0 else "pass"},
-    {"key": "surface_actuator_exposed", "label": "Actuator 暴露", "value": actuator_hits, "unit": "处", "status": "critical" if any(f["root_cause"] in ("spring-actuator-critical", "spring-actuator-high") for f in findings) else ("warning" if actuator_hits > 0 else "pass")},
-    {"key": "surface_exposed_paths", "label": "敏感路径命中", "value": sensitive_hits, "unit": "处", "status": "critical" if sensitive_hits > 0 else "pass"},
+    {"key": "surface_actuator_exposed", "label": "Actuator/Java 暴露", "value": actuator_hits, "unit": "处", "status": "critical" if any(f["root_cause"] in ("spring-actuator-critical", "spring-actuator-high") for f in findings) else ("warning" if actuator_hits > 0 else "pass")},
+    {"key": "surface_exposed_paths", "label": "中间件与敏感路径", "value": combined_exposed_paths, "unit": "处", "status": "critical" if combined_exposed_paths > 0 else "pass"},
+    {"key": "surface_watchlist_hits", "label": "关注清单命中", "value": watchlist_hits, "unit": "处", "status": "critical" if watchlist_hits > 0 else "pass"},
     {"key": "surface_missing_headers", "label": "缺失安全响应头", "value": missing_headers_total, "unit": "项", "status": "warning" if missing_headers_total > 0 else "pass"},
 ]
 
 overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
 if not urls:
-    summary = "当前目标未登记 website 站点（0 个站点，未执行 Web 暴露面扫描）"
+    summary = "当前目标未登记 website 站点（0 个站点，未执行关注漏洞与暴露面扫描）"
 else:
-    summary = "扫描 %d 个站点（%d 次低速请求）：检出 %d 项安全风险（严重/高危 %d 项，Actuator 暴露 %d 处，敏感路径 %d 处，缺失安全头 %d 项）" % (
-        len(urls), requests_used, len(findings), crit_high_total, actuator_hits, sensitive_hits, missing_headers_total
+    summary = "扫描 %d 个站点（%d 次低速请求，关注规则 %d 条）：检出 %d 项安全风险（严重/高危 %d 项，Actuator/Java %d 处，中间件/敏感路径 %d 处，关注清单 %d 处）" % (
+        len(urls), requests_used, len(focus_rules), len(findings), crit_high_total, actuator_hits, combined_exposed_paths, watchlist_hits
     )
 
 payload = {
@@ -910,5 +1261,5 @@ payload = {
     "exposed_endpoints": exposed_endpoints,
     "tool_capabilities": tool_capabilities,
 }
-emit(["## DoSecurity Web 暴露面与 Actuator 安全巡检", "", "- %s" % summary], payload)
+emit(["## DoSecurity 关注漏洞与暴露面安全扫描", "", "- %s" % summary], payload)
 PY

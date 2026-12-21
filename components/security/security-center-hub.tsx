@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  Layers,
   Play,
   Printer,
   RefreshCw,
@@ -15,10 +16,18 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Zap,
 } from "lucide-react"
+import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
+import { SecurityAiPlaybookDialog } from "@/components/security/security-ai-dialog"
+import { SecurityAssetsView, type AssetLens } from "@/components/security/security-assets-view"
 import {
   Badge,
   Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
   DataTable,
   DataTableEllipsis,
   DataTableRowActions,
@@ -41,6 +50,11 @@ import {
   StatusBanner,
   type ColumnDef,
 } from "@/components/ui"
+import {
+  assetGet,
+  type BusinessSystemRecord,
+  type MachineAssetRecord,
+} from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
 import type { SecurityArea, SecurityPage } from "@/lib/console-views"
 import { formatDateTime } from "@/lib/format"
@@ -55,16 +69,22 @@ import {
   type MonitorRunRecord,
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
-import type { PluginStateResponse } from "@/lib/plugins/types"
+import type { PluginStateResponse, SecurityPillar } from "@/lib/plugins/types"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import {
+  SECURITY_PILLAR_META,
   SEVERITY_LABELS,
   aggregateSecurityPosture,
   buildSecurityAiAuditPrompt,
   discoverSecuritySkills,
   selectLatestRunIdsPerSkill,
+  sliceSecurityPosture,
+  type SecurityAiPlaybookKind,
+  type SecurityCatalogAssetSummary,
   type SecurityCoverageGapRow,
   type SecurityFindingRow,
+  type SecurityOwnerRiskSummary,
+  type SecurityPillarSummary,
   type SecuritySkillDescriptor,
 } from "@/lib/security/security-center"
 import {
@@ -82,9 +102,19 @@ const SEVERITY_BADGE_VARIANT: Record<FindingSeverity, "danger" | "warning" | "pr
   info: "default",
 }
 
+const PILLAR_STATUS_BADGE: Record<
+  SecurityPillarSummary["status"],
+  { label: string; variant: "danger" | "warning" | "success" | "outline" }
+> = {
+  critical: { label: "需立即处置", variant: "danger" },
+  warning: { label: "待治理", variant: "warning" },
+  pass: { label: "态势正常", variant: "success" },
+  uncovered: { label: "待首次采集", variant: "outline" },
+}
+
 const ORIGIN_LABEL: Record<SecuritySkillDescriptor["origin"], string> = {
   builtin: "内置核心",
-  external: "外部插件",
+  external: "外部/厂商插件",
   custom: "自定义技能",
 }
 
@@ -117,24 +147,38 @@ export function SecurityCenterHub({
   const [schedules, setSchedules] = useState<MonitorScheduleRecord[]>([])
   const [runs, setRuns] = useState<MonitorRunRecord[]>([])
   const [runDetails, setRunDetails] = useState<MonitorRunDetailData[]>([])
+  const [machines, setMachines] = useState<MachineAssetRecord[]>([])
+  const [systems, setSystems] = useState<BusinessSystemRecord[]>([])
+  const [repositories, setRepositories] = useState<SecurityCatalogAssetSummary[]>([])
+  const [images, setImages] = useState<SecurityCatalogAssetSummary[]>([])
+
   const [targetFilter, setTargetFilter] = useState<string>("all")
   const [severityFilter, setSeverityFilter] = useState<string>("all")
+  const [pillarFilter, setPillarFilter] = useState<string>("all")
   const [skillFilter, setSkillFilter] = useState<string>("all")
+  const [exposureOnly, setExposureOnly] = useState<string>("all")
   const [findingQuery, setFindingQuery] = useState("")
   const [skillQuery, setSkillQuery] = useState("")
+  const [skillPillarFilter, setSkillPillarFilter] = useState<string>("all")
   const [triggeringSlug, setTriggeringSlug] = useState<string | null>(null)
+  const [assetLens, setAssetLens] = useState<AssetLens>("websites")
+
+  // Report Center controls
   const [reportTrack, setReportTrack] = useState<SecurityReportTrack>("technical")
-  const [reportSkillScope, setReportSkillScope] = useState<string>("all")
+  const [reportSliceMode, setReportSliceMode] = useState<"global" | "pillar" | "system" | "owner" | "skill">("global")
+  const [reportSliceValue, setReportSliceValue] = useState<string>("all")
   const [reportTitle, setReportTitle] = useState("")
   const [reportOrg, setReportOrg] = useState("")
   const [previewOpen, setPreviewOpen] = useState(false)
 
+  // AI Playbook dialog
+  const [aiDialogOpen, setAiDialogOpen] = useState(false)
+  const [aiDialogKind, setAiDialogKind] = useState<SecurityAiPlaybookKind>("vuln_hunt")
+  const [aiDialogAsset, setAiDialogAsset] = useState("")
+
   const activeSection: SecurityArea = page.section ?? "overview"
 
-  const onlineTargets = useMemo(
-    () => targets.filter((t) => t.status !== "offline"),
-    [targets],
-  )
+  const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
 
   const loadData = useCallback(
     async (signal?: AbortSignal, mode: "initial" | "refresh" = "initial") => {
@@ -142,7 +186,7 @@ export function SecurityCenterHub({
       else setRefreshing(true)
       setError("")
       try {
-        const [skillsRes, schedRes, runsRes] = await Promise.all([
+        const [skillsRes, schedRes, runsRes, machinesRes, systemsRes, reposRes, imagesRes] = await Promise.all([
           fetchPlatformSkills(session, { category: "security" }, signal).catch(() => ({
             skills: [] as PlatformSkillRecord[],
           })),
@@ -150,19 +194,40 @@ export function SecurityCenterHub({
             schedules: [] as MonitorScheduleRecord[],
             defaults: {},
           })),
-          fetchMonitorRuns(session, { limit: 60 }, signal),
+          fetchMonitorRuns(session, { limit: 80 }, signal),
+          assetGet<{ machines?: MachineAssetRecord[] }>("machines", undefined, signal).catch(() => ({
+            machines: [] as MachineAssetRecord[],
+          })),
+          assetGet<{ systems?: BusinessSystemRecord[] }>("systems", undefined, signal).catch(() => ({
+            systems: [] as BusinessSystemRecord[],
+          })),
+          assetGet<{ records?: SecurityCatalogAssetSummary[] }>(
+            "catalog",
+            new URLSearchParams({ kind: "repository" }),
+            signal,
+          ).catch(() => ({ records: [] as SecurityCatalogAssetSummary[] })),
+          assetGet<{ records?: SecurityCatalogAssetSummary[] }>(
+            "catalog",
+            new URLSearchParams({ kind: "image" }),
+            signal,
+          ).catch(() => ({ records: [] as SecurityCatalogAssetSummary[] })),
         ])
         if (signal?.aborted) return
+
         const nextPlatformSkills = skillsRes.skills ?? []
         const nextSchedules = schedRes.schedules ?? []
         const nextRuns = runsRes.runs ?? []
         setPlatformSkills(nextPlatformSkills)
         setSchedules(nextSchedules)
         setRuns(nextRuns)
+        setMachines(Array.isArray(machinesRes.machines) ? machinesRes.machines : [])
+        setSystems(Array.isArray(systemsRes.systems) ? systemsRes.systems : [])
+        setRepositories(Array.isArray(reposRes.records) ? reposRes.records : [])
+        setImages(Array.isArray(imagesRes.records) ? imagesRes.records : [])
 
         const discovered = discoverSecuritySkills(pluginState, nextPlatformSkills)
         const slugSet = new Set(discovered.map((s) => s.slug))
-        const latestIds = selectLatestRunIdsPerSkill(nextRuns, slugSet, 10)
+        const latestIds = selectLatestRunIdsPerSkill(nextRuns, slugSet, 14)
         if (latestIds.length === 0) {
           setRunDetails([])
           return
@@ -203,25 +268,48 @@ export function SecurityCenterHub({
         schedules,
         runs,
         runDetails,
+        inventory: { machines, systems, repositories, images },
         targetFilter: targetFilter === "all" ? undefined : targetFilter,
       }),
-    [discoveredSkills, runDetails, runs, schedules, targetFilter],
+    [discoveredSkills, images, machines, repositories, runDetails, runs, schedules, systems, targetFilter],
   )
 
-  const reportPosture = useMemo(
-    () =>
-      reportSkillScope === "all"
-        ? posture
-        : aggregateSecurityPosture({
-            skills: discoveredSkills,
-            schedules,
-            runs,
-            runDetails,
-            targetFilter: targetFilter === "all" ? undefined : targetFilter,
-            selectedSkillSlugs: [reportSkillScope],
-          }),
-    [discoveredSkills, posture, reportSkillScope, runDetails, runs, schedules, targetFilter],
+  // Dynamically discover any security skill declaring custom catalog_schemas (e.g. Watchlist rules/ports)
+  const watchlistSkills = useMemo(
+    () => posture.skills.filter((s) => s.catalogSchemas.length > 0),
+    [posture.skills],
   )
+
+  const reportPosture = useMemo(() => {
+    if (reportSliceMode === "global" || reportSliceValue === "all") return posture
+    if (reportSliceMode === "pillar") {
+      return sliceSecurityPosture(posture, { pillar: reportSliceValue as SecurityPillar })
+    }
+    if (reportSliceMode === "skill") {
+      return sliceSecurityPosture(posture, { skillSlug: reportSliceValue })
+    }
+    if (reportSliceMode === "owner") {
+      return sliceSecurityPosture(posture, { owner: reportSliceValue })
+    }
+    if (reportSliceMode === "system") {
+      return sliceSecurityPosture(posture, { systemName: reportSliceValue })
+    }
+    return posture
+  }, [posture, reportSliceMode, reportSliceValue])
+
+  const reportScopeLabel = useMemo(() => {
+    const targetPrefix = targetFilter === "all" ? "全量已授权目标" : targetFilter
+    if (reportSliceMode === "global" || reportSliceValue === "all") return `${targetPrefix} · 四大安全支柱全量态势`
+    if (reportSliceMode === "pillar") {
+      return `${targetPrefix} · ${SECURITY_PILLAR_META[reportSliceValue as SecurityPillar]?.label ?? reportSliceValue}`
+    }
+    if (reportSliceMode === "skill") {
+      const sk = posture.skills.find((s) => s.slug === reportSliceValue)
+      return `${targetPrefix} · ${sk?.name || reportSliceValue}`
+    }
+    if (reportSliceMode === "owner") return `${targetPrefix} · 归属部门：${reportSliceValue}`
+    return `${targetPrefix} · 业务系统：${reportSliceValue}`
+  }, [posture.skills, reportSliceMode, reportSliceValue, targetFilter])
 
   const renderedReport = useMemo(
     () =>
@@ -229,42 +317,44 @@ export function SecurityCenterHub({
         track: reportTrack,
         title: reportTitle || undefined,
         organization: reportOrg || undefined,
-        scopeLabel:
-          targetFilter === "all"
-            ? reportSkillScope === "all"
-              ? "全量已授权目标与 DoSecurity 安全技能族"
-              : `全量已授权目标 · ${reportPosture.skills[0]?.name || reportSkillScope}`
-            : `${targetFilter} · ${reportSkillScope === "all" ? "全部安全技能" : reportPosture.skills[0]?.name || reportSkillScope}`,
+        scopeLabel: reportScopeLabel,
       }),
-    [reportOrg, reportPosture, reportSkillScope, reportTitle, reportTrack, targetFilter],
+    [reportOrg, reportPosture, reportScopeLabel, reportTitle, reportTrack],
   )
 
   const filteredFindings = useMemo(() => {
     const q = findingQuery.trim().toLowerCase()
     return posture.findings.filter((item) => {
       if (severityFilter !== "all" && item.severity !== severityFilter) return false
+      if (pillarFilter !== "all" && item.pillar !== pillarFilter) return false
       if (skillFilter !== "all" && item.skillSlug !== skillFilter) return false
+      if (exposureOnly === "external" && !item.externalExposed) return false
+      if (exposureOnly === "key" && !item.isKeyAsset) return false
       if (!q) return true
       return (
         item.title.toLowerCase().includes(q) ||
         item.asset.toLowerCase().includes(q) ||
         item.root_cause.toLowerCase().includes(q) ||
         item.skillName.toLowerCase().includes(q) ||
+        item.businessSystem.toLowerCase().includes(q) ||
+        item.owner.toLowerCase().includes(q) ||
         item.evidence.toLowerCase().includes(q)
       )
     })
-  }, [findingQuery, posture.findings, severityFilter, skillFilter])
+  }, [exposureOnly, findingQuery, pillarFilter, posture.findings, severityFilter, skillFilter])
 
   const filteredSkills = useMemo(() => {
     const q = skillQuery.trim().toLowerCase()
-    if (!q) return posture.skills
-    return posture.skills.filter(
-      (sk) =>
+    return posture.skills.filter((sk) => {
+      if (skillPillarFilter !== "all" && sk.pillar !== skillPillarFilter) return false
+      if (!q) return true
+      return (
         sk.name.toLowerCase().includes(q) ||
         sk.slug.toLowerCase().includes(q) ||
-        sk.description.toLowerCase().includes(q),
-    )
-  }, [posture.skills, skillQuery])
+        sk.description.toLowerCase().includes(q)
+      )
+    })
+  }, [posture.skills, skillPillarFilter, skillQuery])
 
   async function handleRunSkillNow(skill: SecuritySkillDescriptor) {
     if (triggeringSlug) return
@@ -289,7 +379,7 @@ export function SecurityCenterHub({
             skills: [skill.slug],
           }
       const res = await triggerMonitorRun(session, payload)
-      setNotice(`已触发「${skill.name}」安全巡检（运行编号 ${res.run.id}），正在刷新最新结果。`)
+      setNotice(`已触发「${skill.name}」安全扫描（运行编号 ${res.run.id}），正在刷新最新结果。`)
       await loadData(undefined, "refresh")
     } catch (err) {
       setError(err instanceof Error ? err.message : `触发「${skill.name}」失败`)
@@ -301,12 +391,114 @@ export function SecurityCenterHub({
   function handleLaunchAiAudit(finding?: SecurityFindingRow) {
     if (!onOpenAskWithPrompt) return
     const prompt = buildSecurityAiAuditPrompt({
-      targetLabel: targetFilter === "all" ? selectedTarget?.key || "全量已授权目标" : targetFilter,
+      targetLabel: targetFilter === "all" ? selectedTarget?.key || "全量已授权资产" : targetFilter,
       posture,
       focusFinding: finding,
     })
     onOpenAskWithPrompt(prompt)
   }
+
+  function openAiPlaybook(kind: SecurityAiPlaybookKind, assetContext = "") {
+    setAiDialogKind(kind)
+    setAiDialogAsset(assetContext)
+    setAiDialogOpen(true)
+  }
+
+  function handleJumpToSystemReport(systemName: string) {
+    setReportSliceMode("system")
+    setReportSliceValue(systemName)
+    setReportTitle(`${systemName} 安全整改通报`)
+    onPage({ section: "reports" })
+  }
+
+  const urgentColumns = useMemo<ColumnDef<SecurityFindingRow>[]>(
+    () => [
+      {
+        accessorKey: "severity",
+        header: "级别 / 优先级",
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={SEVERITY_BADGE_VARIANT[row.original.severity]}>
+              {SEVERITY_LABELS[row.original.severity]}
+            </Badge>
+            <Badge variant="outline">{row.original.priority}</Badge>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "title",
+        header: "风险问题与影响对象",
+        cell: ({ row }) => (
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <DataTableEllipsis maxWidth="lg" className="font-medium text-foreground">
+                {row.original.title}
+              </DataTableEllipsis>
+              {row.original.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
+              {row.original.externalExposed && <Badge variant="warning">外网可见</Badge>}
+            </div>
+            <DataTableEllipsis maxWidth="lg" className="font-mono text-xs text-muted-foreground">
+              {row.original.asset}
+            </DataTableEllipsis>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "pillar",
+        header: "支柱 / 来源能力",
+        cell: ({ row }) => (
+          <div className="space-y-0.5 text-xs">
+            <Badge variant="outline">{SECURITY_PILLAR_META[row.original.pillar].shortLabel}</Badge>
+            <div className="text-muted-foreground">{row.original.skillName}</div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "owner",
+        header: "归属系统 / 部门",
+        cell: ({ row }) => (
+          <div className="space-y-0.5 text-xs">
+            <div className="text-foreground">{row.original.businessSystem || "—"}</div>
+            <div className="text-muted-foreground">{row.original.owner}</div>
+          </div>
+        ),
+      },
+      {
+        id: "actions",
+        header: "闭环处置",
+        cell: ({ row }) => {
+          const matchingSkill = posture.skills.find((s) => s.slug === row.original.skillSlug)
+          return (
+            <DataTableRowActions
+              primary={
+                onOpenAskWithPrompt
+                  ? [{ label: "AI 研判", onClick: () => handleLaunchAiAudit(row.original) }]
+                  : []
+              }
+              items={[
+                ...(matchingSkill && onlineTargets.length > 0
+                  ? [{ label: "定向复测", onClick: () => void handleRunSkillNow(matchingSkill) }]
+                  : []),
+                ...(row.original.externalExposed && onOpenAskWithPrompt
+                  ? [
+                      {
+                        label: "应急关外网方案",
+                        onClick: () => openAiPlaybook("emergency_response", `${row.original.asset} (${row.original.title})`),
+                      },
+                    ]
+                  : []),
+                ...(onOpenInspectionRun
+                  ? [{ label: "原始取证", onClick: () => onOpenInspectionRun(row.original.runId) }]
+                  : []),
+              ]}
+            />
+          )
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onOpenAskWithPrompt, onOpenInspectionRun, onlineTargets.length, posture.skills],
+  )
 
   const deductionColumns = useMemo<ColumnDef<RootCauseDeduction>[]>(
     () => [
@@ -318,9 +510,7 @@ export function SecurityCenterHub({
             <DataTableEllipsis maxWidth="lg" className="font-medium text-foreground">
               {row.original.label}
             </DataTableEllipsis>
-            <DataTableEllipsis maxWidth="md" mono className="text-2xs text-muted-foreground">
-              {row.original.root_cause}
-            </DataTableEllipsis>
+            <div className="font-mono text-xs text-muted-foreground">{row.original.root_cause}</div>
           </div>
         ),
       },
@@ -335,48 +525,192 @@ export function SecurityCenterHub({
       },
       {
         accessorKey: "count",
-        header: "命中项数",
+        header: "命中数",
         cell: ({ row }) => <span className="font-mono text-xs">{row.original.count} 项</span>,
       },
       {
         accessorKey: "penalty",
         header: "封顶扣分",
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-destructive">
-            -{row.original.penalty} 分{row.original.capped ? "（已封顶）" : ""}
-          </span>
+          <div className="flex items-center gap-1.5 font-mono text-xs">
+            <span>-{row.original.penalty}</span>
+            {row.original.capped && <Badge variant="outline">已封顶</Badge>}
+          </div>
         ),
       },
     ],
     [],
   )
 
-  const gapColumns = useMemo<ColumnDef<SecurityCoverageGapRow>[]>(
+  const ownerColumns = useMemo<ColumnDef<SecurityOwnerRiskSummary>[]>(
     () => [
       {
-        accessorKey: "skillName",
-        header: "来源安全技能",
-        cell: ({ row }) => <DataTableEllipsis maxWidth="sm">{row.original.skillName}</DataTableEllipsis>,
+        accessorKey: "owner",
+        header: "归属部门 / 负责人",
+        cell: ({ row }) => <span className="font-medium text-foreground">{row.original.owner}</span>,
       },
       {
-        accessorKey: "module",
-        header: "未覆盖模块",
+        accessorKey: "systemCount",
+        header: "纳管资产",
         cell: ({ row }) => (
-          <DataTableEllipsis maxWidth="sm" mono className="text-xs">
-            {row.original.module}
+          <span className="font-mono text-xs text-muted-foreground">
+            系统 {row.original.systemCount} · 网站 {row.original.websiteCount} · 主机 {row.original.machineCount}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "criticalHighCount",
+        header: "高危 / 重点资产风险",
+        cell: ({ row }) => (
+          <span className={row.original.criticalHighCount > 0 ? "font-mono text-xs font-semibold text-destructive" : "font-mono text-xs text-muted-foreground"}>
+            高危+ {row.original.criticalHighCount}（重点 {row.original.keyAssetFindingCount}）
+          </span>
+        ),
+      },
+      {
+        accessorKey: "findingCount",
+        header: "风险合计",
+        cell: ({ row }) => <span className="font-mono text-xs">{row.original.findingCount} 项</span>,
+      },
+      {
+        id: "actions",
+        header: "操作",
+        cell: ({ row }) => (
+          <DataTableRowActions
+            primary={[
+              {
+                label: "部门通报",
+                onClick: () => {
+                  setReportSliceMode("owner")
+                  setReportSliceValue(row.original.owner)
+                  setReportTitle(`${row.original.owner} 安全风险整改通报`)
+                  onPage({ section: "reports" })
+                },
+              },
+            ]}
+          />
+        ),
+      },
+    ],
+    [onPage],
+  )
+
+  const findingColumns = useMemo<ColumnDef<SecurityFindingRow>[]>(
+    () => [
+      {
+        accessorKey: "severity",
+        header: "级别",
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <Badge variant={SEVERITY_BADGE_VARIANT[row.original.severity]}>
+              {SEVERITY_LABELS[row.original.severity]}
+            </Badge>
+            <span className="font-mono text-xs text-muted-foreground">{row.original.priority}</span>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "title",
+        header: "风险问题与影响对象",
+        cell: ({ row }) => (
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <DataTableEllipsis maxWidth="lg" className="font-medium text-foreground">
+                {row.original.title}
+              </DataTableEllipsis>
+              {row.original.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
+              {row.original.externalExposed && <Badge variant="warning">外网可见</Badge>}
+            </div>
+            <DataTableEllipsis maxWidth="lg" className="font-mono text-xs text-muted-foreground">
+              {row.original.asset}
+            </DataTableEllipsis>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "pillar",
+        header: "支柱 / 来源能力",
+        cell: ({ row }) => (
+          <div className="space-y-0.5 text-xs">
+            <Badge variant="outline">{SECURITY_PILLAR_META[row.original.pillar].shortLabel}</Badge>
+            <div className="text-muted-foreground">{row.original.skillName}</div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "evidence",
+        header: "脱敏取证",
+        cell: ({ row }) => (
+          <DataTableEllipsis maxWidth="lg" className="font-mono text-xs text-muted-foreground">
+            {row.original.evidence}
           </DataTableEllipsis>
         ),
       },
       {
+        accessorKey: "recommendation",
+        header: "加固建议",
+        cell: ({ row }) => (
+          <DataTableEllipsis maxWidth="lg" className="text-xs text-muted-foreground">
+            {row.original.recommendation}
+          </DataTableEllipsis>
+        ),
+      },
+      {
+        id: "actions",
+        header: "操作",
+        cell: ({ row }) => {
+          const matchingSkill = posture.skills.find((s) => s.slug === row.original.skillSlug)
+          return (
+            <DataTableRowActions
+              primary={
+                onOpenAskWithPrompt
+                  ? [{ label: "AI 复核", onClick: () => handleLaunchAiAudit(row.original) }]
+                  : []
+              }
+              items={[
+                ...(matchingSkill && onlineTargets.length > 0
+                  ? [{ label: "定向复测", onClick: () => void handleRunSkillNow(matchingSkill) }]
+                  : []),
+                ...(onOpenInspectionRun
+                  ? [{ label: "查看巡检", onClick: () => onOpenInspectionRun(row.original.runId) }]
+                  : []),
+              ]}
+            />
+          )
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onOpenAskWithPrompt, onOpenInspectionRun, onlineTargets.length, posture.skills],
+  )
+
+  const gapColumns = useMemo<ColumnDef<SecurityCoverageGapRow>[]>(
+    () => [
+      {
+        accessorKey: "pillar",
+        header: "支柱 / 能力",
+        cell: ({ row }) => (
+          <div className="space-y-0.5 text-xs">
+            <Badge variant="outline">{SECURITY_PILLAR_META[row.original.pillar].shortLabel}</Badge>
+            <div className="font-medium text-foreground">{row.original.skillName}</div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "module",
+        header: "盲区模块",
+        cell: ({ row }) => <span className="font-mono text-xs">{row.original.module}</span>,
+      },
+      {
         accessorKey: "reason",
-        header: "缺口原因",
+        header: "未覆盖原因",
         cell: ({ row }) => <DataTableEllipsis maxWidth="lg">{row.original.reason}</DataTableEllipsis>,
       },
       {
         accessorKey: "impact",
-        header: "评估边界影响",
+        header: "证据边界说明",
         cell: ({ row }) => (
-          <DataTableEllipsis maxWidth="xl" className="text-muted-foreground">
+          <DataTableEllipsis maxWidth="lg" className="text-xs text-muted-foreground">
             {row.original.impact}
           </DataTableEllipsis>
         ),
@@ -385,184 +719,17 @@ export function SecurityCenterHub({
     [],
   )
 
-  const recentRunColumns = useMemo<ColumnDef<MonitorRunRecord>[]>(
-    () => [
-      {
-        accessorKey: "id",
-        header: "执行编号",
-        cell: ({ row }) => (
-          <DataTableEllipsis maxWidth="sm" mono className="text-xs">
-            {row.original.id}
-          </DataTableEllipsis>
-        ),
-      },
-      {
-        accessorKey: "skills",
-        header: "安全技能",
-        cell: ({ row }) => (
-          <DataTableEllipsis maxWidth="md">
-            {(row.original.skills ?? []).join(", ") || "—"}
-          </DataTableEllipsis>
-        ),
-      },
-      {
-        accessorKey: "status",
-        header: "状态",
-        cell: ({ row }) => {
-          const st = describeMonitorStatus(row.original.status)
-          return <Badge variant={st.variant}>{st.label}</Badge>
-        },
-      },
-      {
-        accessorKey: "summary",
-        header: "摘要",
-        cell: ({ row }) => (
-          <DataTableEllipsis maxWidth="xl" className="text-muted-foreground">
-            {row.original.summary || `检查通过 ${row.original.passed_checks} · 告警 ${row.original.warning_checks} · 失败 ${row.original.failed_checks}`}
-          </DataTableEllipsis>
-        ),
-      },
-      {
-        accessorKey: "finished_at_ms",
-        header: "完成时间",
-        cell: ({ row }) => (
-          <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-            {formatDateTime(row.original.finished_at_ms || row.original.started_at_ms, { unit: "ms" })}
-          </span>
-        ),
-      },
-      {
-        id: "actions",
-        header: "操作",
-        meta: { sticky: "right", align: "right" },
-        cell: ({ row }) => (
-          <DataTableRowActions
-            primary={
-              onOpenInspectionRun
-                ? [
-                    {
-                      label: "查看明细",
-                      variant: "ghost",
-                      onClick: () => onOpenInspectionRun(row.original.id),
-                    },
-                  ]
-                : []
-            }
-          />
-        ),
-      },
-    ],
-    [onOpenInspectionRun],
-  )
-
-  const findingColumns = useMemo<ColumnDef<SecurityFindingRow>[]>(
-    () => [
-      {
-        accessorKey: "severity",
-        header: "级别 / 优先级",
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1.5">
-            <Badge variant={SEVERITY_BADGE_VARIANT[row.original.severity]}>
-              {SEVERITY_LABELS[row.original.severity]}
-            </Badge>
-            <span className="font-mono text-2xs text-muted-foreground">{row.original.priority}</span>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "title",
-        header: "风险问题与根因",
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <DataTableEllipsis maxWidth="lg" className="font-medium text-foreground">
-              {row.original.title}
-            </DataTableEllipsis>
-            <DataTableEllipsis maxWidth="md" mono className="text-2xs text-muted-foreground">
-              {row.original.root_cause}
-            </DataTableEllipsis>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "asset",
-        header: "影响资产",
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <DataTableEllipsis maxWidth="md" mono className="text-xs">
-              {row.original.asset}
-            </DataTableEllipsis>
-            <DataTableEllipsis maxWidth="sm" className="text-2xs text-muted-foreground">
-              目标：{row.original.targetKey}
-            </DataTableEllipsis>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "skillName",
-        header: "来源技能",
-        cell: ({ row }) => <Badge variant="outline">{row.original.skillName}</Badge>,
-      },
-      {
-        accessorKey: "evidence",
-        header: "脱敏证据与建议",
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <DataTableEllipsis maxWidth="lg" mono className="text-2xs text-muted-foreground">
-              {row.original.evidence}
-            </DataTableEllipsis>
-            <DataTableEllipsis maxWidth="lg" className="text-xs text-foreground">
-              {row.original.recommendation}
-            </DataTableEllipsis>
-          </div>
-        ),
-      },
-      {
-        id: "actions",
-        header: "操作",
-        meta: { sticky: "right", align: "right" },
-        cell: ({ row }) => (
-          <DataTableRowActions
-            primary={[
-              ...(onOpenAskWithPrompt
-                ? [
-                    {
-                      label: "AI 复核",
-                      variant: "primary" as const,
-                      onClick: () => handleLaunchAiAudit(row.original),
-                    },
-                  ]
-                : []),
-              ...(onOpenInspectionRun
-                ? [
-                    {
-                      label: "原始运行",
-                      variant: "ghost" as const,
-                      onClick: () => onOpenInspectionRun(row.original.runId),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        ),
-      },
-    ],
-    [onOpenAskWithPrompt, onOpenInspectionRun],
-  )
-
   const skillColumns = useMemo<ColumnDef<SecuritySkillDescriptor>[]>(
     () => [
       {
         accessorKey: "name",
-        header: "安全技能",
+        header: "安全能力 / 支柱",
         cell: ({ row }) => (
           <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5">
-              <DataTableEllipsis maxWidth="md" className="font-medium text-foreground">
-                {row.original.name}
-              </DataTableEllipsis>
-              <Badge variant={row.original.origin === "builtin" ? "primary" : "outline"}>
-                {ORIGIN_LABEL[row.original.origin]}
-              </Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-foreground">{row.original.name}</span>
+              <Badge variant="primary">{SECURITY_PILLAR_META[row.original.pillar].shortLabel}</Badge>
+              <Badge variant="outline">{ORIGIN_LABEL[row.original.origin]}</Badge>
             </div>
             <DataTableEllipsis maxWidth="lg" className="text-xs text-muted-foreground">
               {row.original.description || row.original.slug}
@@ -571,527 +738,616 @@ export function SecurityCenterHub({
         ),
       },
       {
-        accessorKey: "activeScheduleCount",
-        header: "定时策略",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs">
-            {row.original.activeScheduleCount} 启用 / {row.original.scheduleCount} 总计
-          </span>
-        ),
-      },
-      {
         accessorKey: "latestRun",
-        header: "最近扫描状态",
+        header: "最近扫描态",
         cell: ({ row }) => {
-          const latest = row.original.latestRun
-          if (!latest) return <Badge variant="default">待巡检</Badge>
-          const st = describeMonitorStatus(latest.status)
+          const run = row.original.latestRun
+          if (!run) return <Badge variant="outline">尚未执行</Badge>
+          const desc = describeMonitorStatus(run.status)
           return (
-            <div className="flex items-center gap-1.5">
-              <Badge variant={st.variant}>{st.label}</Badge>
-              <span className="whitespace-nowrap font-mono text-2xs text-muted-foreground">
-                {formatDateTime(latest.finished_at_ms || latest.started_at_ms, { unit: "ms" })}
-              </span>
+            <div className="space-y-0.5">
+              <Badge variant={desc.variant}>{desc.label}</Badge>
+              <div className="text-xs text-muted-foreground">
+                {formatDateTime(run.finished_at_ms || run.started_at_ms)}
+              </div>
             </div>
           )
         },
       },
       {
-        accessorKey: "findingCount",
-        header: "检出风险 / 盲区",
+        accessorKey: "activeScheduleCount",
+        header: "定时计划",
         cell: ({ row }) => (
-          <div className="flex items-center gap-1.5 font-mono text-xs">
-            <Badge variant={row.original.criticalHighCount > 0 ? "danger" : row.original.findingCount > 0 ? "warning" : "success"}>
-              {row.original.findingCount} 风险
-            </Badge>
-            {row.original.gapCount > 0 && (
-              <Badge variant="outline">{row.original.gapCount} 盲区</Badge>
-            )}
+          <span className="font-mono text-xs">
+            {row.original.activeScheduleCount} / {row.original.scheduleCount} 生效
+          </span>
+        ),
+      },
+      {
+        accessorKey: "findingCount",
+        header: "风险 / 盲区",
+        cell: ({ row }) => (
+          <div className="font-mono text-xs">
+            <span className={row.original.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
+              风险 {row.original.findingCount}（高危+ {row.original.criticalHighCount}）
+            </span>
+            {row.original.gapCount > 0 && <span className="ml-2 text-muted-foreground">盲区 {row.original.gapCount}</span>}
           </div>
         ),
       },
       {
         id: "actions",
         header: "操作",
-        meta: { sticky: "right", align: "right" },
-        cell: ({ row }) => {
-          const sk = row.original
-          const running = triggeringSlug === sk.slug
-          return (
-            <DataTableRowActions
-              primary={[
-                {
-                  label: running ? "扫描中…" : "立即扫描",
-                  variant: "primary",
-                  disabled: !sk.enabled || Boolean(triggeringSlug) || onlineTargets.length === 0,
-                  icon: <Play className="size-3" aria-hidden="true" />,
-                  onClick: () => void handleRunSkillNow(sk),
-                },
-                ...(sk.hasWorkbench && sk.pluginId && onOpenPlugin
-                  ? [
-                      {
-                        label: "看板",
-                        variant: "ghost" as const,
-                        icon: <ExternalLink className="size-3" aria-hidden="true" />,
-                        onClick: () => onOpenPlugin(sk.pluginId!),
-                      },
-                    ]
-                  : []),
-              ]}
-              items={
-                sk.latestRun && onOpenInspectionRun
-                  ? [
-                      {
-                        label: "查看最近一次执行报告",
-                        onClick: () => onOpenInspectionRun(sk.latestRun!.id),
-                      },
-                    ]
-                  : []
-              }
-            />
-          )
-        },
+        cell: ({ row }) => (
+          <DataTableRowActions
+            primary={[
+              {
+                label: triggeringSlug === row.original.slug ? "执行中…" : "立即扫描",
+                disabled: !row.original.enabled || triggeringSlug !== null || onlineTargets.length === 0,
+                onClick: () => void handleRunSkillNow(row.original),
+              },
+            ]}
+            items={
+              row.original.hasWorkbench && row.original.pluginId && onOpenPlugin
+                ? [{ label: "打开工作台", onClick: () => onOpenPlugin(row.original.pluginId!) }]
+                : []
+            }
+          />
+        ),
       },
     ],
-    [onOpenInspectionRun, onOpenPlugin, onlineTargets.length, triggeringSlug],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onOpenPlugin, onlineTargets.length, triggeringSlug],
   )
 
-  const scoreTone =
-    posture.scoreSummary.grade === "A" || posture.scoreSummary.grade === "B"
-      ? "success"
-      : posture.scoreSummary.grade === "C"
-        ? "warning"
-        : "danger"
-
-  const critHighCount =
-    posture.scoreSummary.severity_counts.critical + posture.scoreSummary.severity_counts.high
-  const medLowCount =
-    posture.scoreSummary.severity_counts.medium + posture.scoreSummary.severity_counts.low
+  const score = posture.scoreSummary
+  const critHigh = score.severity_counts.critical + score.severity_counts.high
+  const urgentKeyExt = posture.urgentQueue.filter((f) => f.isKeyAsset || f.externalExposed).length
+  const cov = posture.assets.coverage
+  const defenseAlertCount = posture.pillars.find((p) => p.pillar === "defense")?.findingCount ?? 0
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
-      <div className="space-y-4">
+    <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+      <div className="mx-auto max-w-7xl space-y-6">
         <PageHeader
           title="DoSecurity 安全中心"
+          description="四大安全能力支柱热插拔聚合、多维资产安全画像、自定义关注漏洞规则、AI 安全副驾与双轨正式安全报告。"
           badge={
-            <Badge variant={scoreTone === "danger" ? "danger" : scoreTone === "warning" ? "warning" : "success"}>
-              安全评级 {posture.scoreSummary.grade} · {posture.scoreSummary.score} 分
-            </Badge>
+            posture.lastCollectedAtMs ? (
+              <Badge variant="outline">最近采集：{formatDateTime(posture.lastCollectedAtMs)}</Badge>
+            ) : undefined
           }
-          description="统一编排主机安全、Web/Actuator 暴露面与已安装安全插件，聚合根因风险并输出双轨正式安全报告"
           actions={
-            <>
-              <div className="w-48">
-                <Select
-                  scale="sm"
-                  aria-label="按目标筛选安全态势"
-                  value={targetFilter}
-                  onChange={(e) => setTargetFilter(e.target.value)}
-                >
-                  <option value="all">全部已授权目标（{targets.length}）</option>
-                  {targets.map((t) => (
-                    <option key={t.key} value={t.key}>
-                      {t.cluster}/{t.instance}
-                      {t.status === "offline" ? "（离线）" : ""}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                disabled={refreshing || loading}
-                onClick={() => void loadData(undefined, "refresh")}
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                scale="sm"
+                aria-label="按目标范围筛选"
+                value={targetFilter}
+                onChange={(e) => setTargetFilter(e.target.value)}
               >
-                <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
-                {refreshing ? "刷新中…" : "刷新"}
-              </Button>
+                <option value="all">全部已授权目标 ({targets.length})</option>
+                {targets.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.key}
+                    {t.status === "offline" ? "（离线）" : ""}
+                  </option>
+                ))}
+              </Select>
               {onOpenAskWithPrompt && (
                 <Button
                   type="button"
                   size="sm"
                   variant="primary"
-                  disabled={onlineTargets.length === 0}
-                  onClick={() => handleLaunchAiAudit()}
+                  onClick={() => openAiPlaybook("vuln_hunt")}
                 >
                   <Sparkles className="size-3.5" aria-hidden="true" />
-                  AI 五层安全研判
+                  AI 安全副驾
                 </Button>
               )}
-            </>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={refreshing}
+                onClick={() => void loadData(undefined, "refresh")}
+              >
+                <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
+                刷新
+              </Button>
+            </div>
           }
+        />
+
+        <SegmentedControl<SecurityArea>
+          ariaLabel="DoSecurity 安全中心视图"
+          value={activeSection}
+          onChange={(section) => onPage({ section })}
+          className="flex-wrap"
+          options={[
+            { value: "overview", label: "全局态势", icon: <Shield className="size-3.5" aria-hidden="true" /> },
+            { value: "assets", label: `多维资产 (${cov.totalWebsites + cov.totalMachines})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
+            { value: "findings", label: `漏洞处置 (${posture.findings.length})`, icon: <ShieldAlert className="size-3.5" aria-hidden="true" /> },
+            { value: "skills", label: `能力与规则 (${posture.skills.length})`, icon: <Play className="size-3.5" aria-hidden="true" /> },
+            { value: "reports", label: "报告中心", icon: <FileText className="size-3.5" aria-hidden="true" /> },
+          ]}
         />
 
         {error && <StatusBanner tone="error">{error}</StatusBanner>}
         {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
 
-        <SegmentedControl
-          value={activeSection}
-          ariaLabel="DoSecurity 安全中心分栏"
-          onChange={(next) => onPage({ section: next })}
-          options={[
-            { value: "overview", label: "安全态势" },
-            { value: "findings", label: `风险与暴露面 (${posture.findings.length})` },
-            { value: "skills", label: `安全技能族 (${posture.skills.length})` },
-            { value: "reports", label: "双轨安全报告" },
-          ]}
-        />
-
         {loading ? (
-          <div role="status" aria-label="正在加载 DoSecurity 安全中心" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-28 w-full rounded-lg" />
-            ))}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
           </div>
         ) : activeSection === "overview" ? (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
-                label="综合安全评分（根因封顶）"
-                value={`${posture.scoreSummary.score} / 100`}
-                detail={`安全评级 ${posture.scoreSummary.grade} 级 · 涉及 ${posture.scannedTargetCount} 个目标`}
-                tone={scoreTone}
-                icon={<Shield className="size-4" aria-hidden="true" />}
+                label="安全综合评分"
+                value={`${score.score} 分`}
+                detail={`评级 ${score.grade} 级 · 根因封顶模型`}
+                tone={score.grade === "A" || score.grade === "B" ? "success" : score.grade === "C" ? "warning" : "danger"}
               />
               <StatCard
-                label="严重 / 高危风险 (P1)"
-                value={critHighCount}
-                detail={`严重 ${posture.scoreSummary.severity_counts.critical} 项 · 高危 ${posture.scoreSummary.severity_counts.high} 项`}
-                tone={critHighCount > 0 ? "danger" : "success"}
-                icon={<ShieldAlert className="size-4" aria-hidden="true" />}
+                label="紧急待处置（P0/P1）"
+                value={critHigh}
+                detail={`重点/外网高优 ${urgentKeyExt} · 中危 ${score.severity_counts.medium} · 低危 ${score.severity_counts.low}`}
+                tone={critHigh > 0 ? "danger" : "success"}
               />
               <StatCard
-                label="中危 / 低危基线 (P2/P3)"
-                value={medLowCount}
-                detail={`中危 ${posture.scoreSummary.severity_counts.medium} 项 · 低危 ${posture.scoreSummary.severity_counts.low} 项`}
-                tone={medLowCount > 0 ? "warning" : "default"}
-                icon={<AlertTriangle className="size-4" aria-hidden="true" />}
+                label="安全防线联动态势"
+                value={`${cov.activeDefenses} / ${cov.totalDefenses}`}
+                detail={`外网可见站点 ${cov.externalWebsites} · 防线告警 ${defenseAlertCount} 项`}
+                tone={defenseAlertCount > 0 ? "warning" : "default"}
               />
               <StatCard
-                label="安全技能与定时覆盖"
-                value={`${posture.enabledSkillCount} / ${posture.skills.length}`}
-                detail={`启用定时策略 ${posture.activeScheduleCount} 条 · 检测盲区 ${posture.coverageGaps.length} 项`}
-                tone={posture.coverageGaps.length > 0 ? "warning" : "primary"}
-                icon={<ShieldCheck className="size-4" aria-hidden="true" />}
+                label="真实扫描覆盖与盲区"
+                value={`${cov.coveredWebsites}/${cov.totalWebsites} 站`}
+                detail={`主机 ${cov.coveredMachines}/${cov.totalMachines} · 盲区 ${posture.coverageGaps.length} 项`}
+                tone={posture.coverageGaps.length > 0 ? "warning" : "success"}
               />
             </div>
 
-            {posture.scoreSummary.quality_audit.warnings.length > 0 && (
-              <StatusBanner tone="warning" compact>
-                {posture.scoreSummary.quality_audit.warnings.join("；")}
+            {posture.coverageGaps.length > 0 && (
+              <StatusBanner tone="warning">
+                当前存在 {posture.coverageGaps.length} 项检测覆盖盲区（例如未安装外部扫描器或部分主机未绑 SSH 凭据）。评分仅反映已覆盖模块现状，盲区绝不视作安全通过。
               </StatusBanner>
             )}
 
             <PageSection
-              title="根因归并扣分明细"
-              description="同一根因跨多站点或主机命中时按封顶模型计分，避免单类问题掩盖核心隐患"
+              title="四大安全能力支柱健康矩阵"
+              description="所有内置、官方与厂商安全插件（category: security）按支柱热插拔归位，点击可直达对应多维视图或能力列表。"
             >
-              {posture.scoreSummary.deductions.length === 0 ? (
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                {posture.pillars.map((p) => {
+                  const st = PILLAR_STATUS_BADGE[p.status]
+                  return (
+                    <Card key={p.pillar}>
+                      <CardHeader className="pb-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <CardTitle className="text-sm">{p.label}</CardTitle>
+                          <Badge variant={st.variant}>{st.label}</Badge>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-3 text-xs">
+                        <p className="text-muted-foreground">{p.description}</p>
+                        <div className="flex flex-wrap items-center gap-3 font-mono">
+                          <span>能力 {p.enabledSkillCount}/{p.skillCount}</span>
+                          <span className={p.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
+                            高危+ {p.criticalHighCount}
+                          </span>
+                          <span>风险 {p.findingCount}</span>
+                        </div>
+                        {p.headlineMetrics.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {p.headlineMetrics.slice(0, 2).map((m) => (
+                              <Badge key={`${p.pillar}-${m.key}`} variant="outline">
+                                {m.label} {m.value}{m.unit}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            onClick={() => {
+                              setPillarFilter(p.pillar)
+                              onPage({ section: "findings" })
+                            }}
+                          >
+                            看风险
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const nextLens: AssetLens =
+                                p.pillar === "surface"
+                                  ? "websites"
+                                  : p.pillar === "runtime"
+                                    ? "machines"
+                                    : p.pillar === "code"
+                                      ? "systems"
+                                      : "defenses"
+                              setAssetLens(nextLens)
+                              onPage({ section: "assets" })
+                            }}
+                          >
+                            看资产
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            </PageSection>
+
+            {onOpenAskWithPrompt && (
+              <PageSection
+                title="AI 安全副驾快捷作战入口"
+                description="通过对话直接调用安全能力，覆盖漏洞挖掘核验、外部安全通报解析、跨源入侵诊断与受控应急止血。"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("vuln_hunt")}>
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    重点资产漏洞挖掘核验
+                  </Button>
+                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("report_triage")}>
+                    <AlertTriangle className="size-3.5" aria-hidden="true" />
+                    粘贴外部安全通报解析处置
+                  </Button>
+                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("incident_diagnose")}>
+                    <ShieldAlert className="size-3.5" aria-hidden="true" />
+                    跨主机与防线联合诊断
+                  </Button>
+                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("emergency_response")}>
+                    <Zap className="size-3.5" aria-hidden="true" />
+                    应急受控止血方案（关外网/封 IP）
+                  </Button>
+                </div>
+              </PageSection>
+            )}
+
+            <PageSection
+              title="优先处置火情队列（Top 10）"
+              description="按「重点资产 × 外网暴露 × 严重级别 × 防线命中」自动加权排序，优先呈现最需要管理员立即处理的问题。"
+            >
+              {posture.urgentQueue.length === 0 ? (
                 <EmptyState
-                  icon={<ShieldCheck className="size-8" aria-hidden="true" />}
-                  title="当前已覆盖安全检查无扣分项"
-                  description="若尚未执行安全巡检，请前往「安全技能族」一键发起暴露面或主机安全扫描。"
-                  action={
-                    <Button size="sm" variant="primary" onClick={() => onPage({ section: "skills" })}>
-                      查看安全技能族
-                    </Button>
-                  }
+                  icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+                  title="当前暂无 P0/P1 紧急火情"
+                  description="已覆盖的安全巡检未检出严重/高危或重点资产风险；可前往「能力与规则」配置自定义关注清单并发起专项扫描。"
+                />
+              ) : (
+                <DataTable columns={urgentColumns} data={posture.urgentQueue} getRowId={(r) => r.uid} />
+              )}
+            </PageSection>
+
+            {posture.ownerLeaderboard.length > 0 && (
+              <PageSection
+                title="部门 / 负责人风险分布"
+                description="按归属部门汇总纳管系统、站点、主机与未闭环高危风险，一键直达部门脱敏整改通报。"
+              >
+                <DataTable columns={ownerColumns} data={posture.ownerLeaderboard} getRowId={(r) => r.owner} />
+              </PageSection>
+            )}
+
+            {score.deductions.length > 0 && (
+              <PageSection
+                title="根因归并扣分明细（封顶模型）"
+                description="同类风险按根因上限封顶扣分，防止单个配置问题刷屏拉低总分，同时确保严重漏洞立即压低评级。"
+              >
+                <DataTable columns={deductionColumns} data={score.deductions} getRowId={(r) => r.root_cause} />
+              </PageSection>
+            )}
+          </div>
+        ) : activeSection === "assets" ? (
+          <SecurityAssetsView
+            assets={posture.assets}
+            initialLens={assetLens}
+            onOpenPlugin={onOpenPlugin}
+            onLaunchAiWithContext={
+              onOpenAskWithPrompt
+                ? (kind, assetContext) => openAiPlaybook(kind, assetContext)
+                : undefined
+            }
+            onExportSystemReport={handleJumpToSystemReport}
+          />
+        ) : activeSection === "findings" ? (
+          <div className="space-y-6">
+            <FilterBar>
+              <div className="relative min-w-56 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+                <Input
+                  scale="sm"
+                  className="pl-8"
+                  placeholder="搜索风险标题、资产、系统、部门、规则或脱敏证据…"
+                  value={findingQuery}
+                  onChange={(e) => setFindingQuery(e.target.value)}
+                />
+              </div>
+              <Select scale="sm" aria-label="按级别筛选" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
+                <option value="all">全部级别</option>
+                <option value="critical">严重</option>
+                <option value="high">高危</option>
+                <option value="medium">中危</option>
+                <option value="low">低危</option>
+                <option value="info">信息</option>
+              </Select>
+              <Select scale="sm" aria-label="按安全支柱筛选" value={pillarFilter} onChange={(e) => setPillarFilter(e.target.value)}>
+                <option value="all">全部支柱</option>
+                <option value="surface">暴露面与关注漏洞</option>
+                <option value="runtime">主机与云原生运行态</option>
+                <option value="code">代码与供应链安全</option>
+                <option value="defense">安全防线与数据安全</option>
+              </Select>
+              <Select scale="sm" aria-label="按暴露面与重点资产筛选" value={exposureOnly} onChange={(e) => setExposureOnly(e.target.value)}>
+                <option value="all">全部资产</option>
+                <option value="external">仅外网可见</option>
+                <option value="key">仅重点资产</option>
+              </Select>
+              <Select scale="sm" aria-label="按来源能力筛选" value={skillFilter} onChange={(e) => setSkillFilter(e.target.value)}>
+                <option value="all">全部来源能力</option>
+                {posture.skills.map((sk) => (
+                  <option key={sk.slug} value={sk.slug}>
+                    {sk.name}
+                  </option>
+                ))}
+              </Select>
+            </FilterBar>
+
+            <PageSection
+              title="统一漏洞与风险处置台"
+              description="跨全部安全技能去重归并并关联资产属性，支持一键定向复测、AI 只读复核与原始证据追溯。"
+            >
+              {filteredFindings.length === 0 ? (
+                <EmptyState
+                  icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+                  title="当前筛选条件下无安全风险"
+                  description="可放宽筛选条件，或在「能力与规则」中触发新一轮关注漏洞与暴露面扫描。"
                 />
               ) : (
                 <DataTable
-                  columns={deductionColumns}
-                  data={posture.scoreSummary.deductions}
-                  getRowId={(row) => row.root_cause}
-                  density="compact"
+                  columns={findingColumns}
+                  data={filteredFindings}
+                  paginate
+                  initialPageSize={20}
+                  getRowId={(r) => r.uid}
                 />
               )}
             </PageSection>
 
             {posture.coverageGaps.length > 0 && (
               <PageSection
-                title="检测覆盖盲区（诚实边界声明）"
-                description="缺少外部工具、站点不可达或达到低速预算上限时记入盲区；盲区绝不视作安全通过"
+                title="诚实覆盖盲区清单"
+                description="记录所有未执行或缺少外部依赖的检查模块，方便管理员有针对性补齐凭据或工具能力。"
               >
-                <DataTable
-                  columns={gapColumns}
-                  data={posture.coverageGaps}
-                  getRowId={(row) => row.uid}
-                  density="compact"
-                />
+                <DataTable columns={gapColumns} data={posture.coverageGaps} getRowId={(r) => r.uid} />
               </PageSection>
-            )}
-
-            <PageSection
-              title="近期安全巡检执行记录"
-              description="展示 DoSecurity 技能族最近执行的只读安全扫描任务"
-            >
-              {posture.recentRuns.length === 0 ? (
-                <EmptyState
-                  icon={<Shield className="size-8" aria-hidden="true" />}
-                  title="暂无安全巡检执行记录"
-                  description="可在「安全技能族」中立即执行主机安全或 Web/Actuator 暴露面巡检。"
-                />
-              ) : (
-                <DataTable
-                  columns={recentRunColumns}
-                  data={posture.recentRuns.slice(0, 12)}
-                  getRowId={(row) => row.id}
-                  density="compact"
-                />
-              )}
-            </PageSection>
-          </div>
-        ) : activeSection === "findings" ? (
-          <div className="space-y-4">
-            <FilterBar className="justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-32">
-                  <Select
-                    scale="sm"
-                    aria-label="按风险级别筛选"
-                    value={severityFilter}
-                    onChange={(e) => setSeverityFilter(e.target.value)}
-                  >
-                    <option value="all">全部级别</option>
-                    <option value="critical">严重</option>
-                    <option value="high">高危</option>
-                    <option value="medium">中危</option>
-                    <option value="low">低危</option>
-                    <option value="info">信息</option>
-                  </Select>
-                </div>
-                <div className="w-48">
-                  <Select
-                    scale="sm"
-                    aria-label="按来源安全技能筛选"
-                    value={skillFilter}
-                    onChange={(e) => setSkillFilter(e.target.value)}
-                  >
-                    <option value="all">全部安全技能</option>
-                    {posture.skills.map((sk) => (
-                      <option key={sk.slug} value={sk.slug}>
-                        {sk.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  scale="sm"
-                  value={findingQuery}
-                  onChange={(e) => setFindingQuery(e.target.value)}
-                  placeholder="搜索风险标题、根因、资产或证据…"
-                  aria-label="搜索风险发现"
-                  className="pl-8"
-                />
-              </div>
-            </FilterBar>
-
-            {filteredFindings.length === 0 ? (
-              <EmptyState
-                icon={<ShieldCheck className="size-8" aria-hidden="true" />}
-                title={posture.findings.length === 0 ? "暂无跨技能风险发现" : "没有符合筛选条件的风险项"}
-                description={
-                  posture.findings.length === 0
-                    ? "请先在「安全技能族」发起一次主机安全或 Web/Actuator 暴露面巡检。"
-                    : "可清空筛选关键词或放宽级别与技能过滤。"
-                }
-              />
-            ) : (
-              <DataTable
-                columns={findingColumns}
-                data={filteredFindings}
-                getRowId={(row) => row.uid}
-                density="compact"
-                paginate
-                initialPageSize={20}
-              />
             )}
           </div>
         ) : activeSection === "skills" ? (
-          <div className="space-y-4">
-            <FilterBar className="justify-between">
-              <div className="text-xs text-muted-foreground">
-                自动聚合所有分类为 <code className="font-mono">security</code> 的内置核心、外部可安装与自定义安全技能（含定时联动与一键触发）
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
+          <div className="space-y-6">
+            {watchlistSkills.length > 0 && (
+              <PageSection
+                title="自定义关注漏洞与端口规则清单（Watchlist）"
+                description="无需改代码，管理员可随时新增或删改自己关注的只读 Web 探测路径与高危端口，保存后立即注入下一次扫描任务。"
+              >
+                <div className="space-y-4">
+                  {watchlistSkills.map((sk) => (
+                    <InlineCatalogManager
+                      key={sk.slug}
+                      skillSlug={sk.slug}
+                      schemas={sk.catalogSchemas}
+                      targets={targets}
+                      defaultTarget={selectedTarget}
+                    />
+                  ))}
+                </div>
+              </PageSection>
+            )}
+
+            <FilterBar>
+              <div className="relative min-w-56 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
                 <Input
                   scale="sm"
+                  className="pl-8"
+                  placeholder="搜索安全能力名称、标识或说明…"
                   value={skillQuery}
                   onChange={(e) => setSkillQuery(e.target.value)}
-                  placeholder="搜索安全技能名称或说明…"
-                  aria-label="搜索安全技能"
-                  className="pl-8"
                 />
               </div>
+              <Select scale="sm" aria-label="按支柱筛选能力" value={skillPillarFilter} onChange={(e) => setSkillPillarFilter(e.target.value)}>
+                <option value="all">全部安全支柱</option>
+                <option value="surface">暴露面与关注漏洞</option>
+                <option value="runtime">主机与云原生运行态</option>
+                <option value="code">代码与供应链安全</option>
+                <option value="defense">安全防线与数据安全</option>
+              </Select>
             </FilterBar>
 
-            {filteredSkills.length === 0 ? (
-              <EmptyState
-                icon={<Shield className="size-8" aria-hidden="true" />}
-                title="未发现匹配的安全技能"
-                description="可在插件中心启用内置安全插件，或上传分类为 security 的自定义安全巡检 Skill 包。"
-              />
-            ) : (
-              <DataTable
-                columns={skillColumns}
-                data={filteredSkills}
-                getRowId={(row) => row.slug}
-                density="compact"
-              />
-            )}
+            <PageSection
+              title="四大支柱安全能力目录"
+              description="自动发现所有已安装的内置、官方与厂商安全插件（category: security），支持一键扫描或进入专项配置工作台。"
+            >
+              {filteredSkills.length === 0 ? (
+                <EmptyState
+                  icon={<Shield className="size-8 text-muted-foreground" aria-hidden="true" />}
+                  title="未发现匹配的安全能力"
+                  description="可在「插件中心」启用内置安全技能或安装防火墙、审计、反代、数据安全与代码安全插件包。"
+                />
+              ) : (
+                <DataTable columns={skillColumns} data={filteredSkills} getRowId={(r) => r.slug} />
+              )}
+            </PageSection>
           </div>
         ) : (
-          <div className="space-y-4">
-            <FilterBar className="justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <SegmentedControl
+          <div className="space-y-6">
+            <PageSection
+              title="多维切片 × 双轨安全报告中心"
+              description="支持按全网、四大支柱、单个业务系统、归属部门或单个安全能力切片导出：内部技术复核版保留完整只读证据，对外脱敏通报版自动剥离内网 IP、CVE 与代码行号。"
+            >
+              <FilterBar>
+                <SegmentedControl<SecurityReportTrack>
+                  ariaLabel="选择报告轨道"
                   value={reportTrack}
-                  ariaLabel="选择安全报告受众轨道"
                   onChange={setReportTrack}
                   options={[
                     { value: "technical", label: "内部技术复核版" },
                     { value: "notice", label: "对外脱敏通报版" },
                   ]}
                 />
-                <div className="w-48">
-                  <Select
-                    scale="sm"
-                    aria-label="报告纳入技能范围"
-                    value={reportSkillScope}
-                    onChange={(e) => setReportSkillScope(e.target.value)}
-                  >
-                    <option value="all">全部安全技能聚合</option>
-                    {posture.skills.map((sk) => (
-                      <option key={sk.slug} value={sk.slug}>
-                        仅 {sk.name}
+                <Select
+                  scale="sm"
+                  aria-label="选择报告切片维度"
+                  value={reportSliceMode}
+                  onChange={(e) => {
+                    const next = e.target.value as "global" | "pillar" | "system" | "owner" | "skill"
+                    setReportSliceMode(next)
+                    setReportSliceValue("all")
+                  }}
+                >
+                  <option value="global">全网综合态势</option>
+                  <option value="pillar">按四大安全支柱</option>
+                  <option value="system">按业务系统</option>
+                  <option value="owner">按归属部门</option>
+                  <option value="skill">按单项安全能力</option>
+                </Select>
+                {reportSliceMode === "pillar" && (
+                  <Select scale="sm" aria-label="选择安全支柱" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="all">全部支柱</option>
+                    <option value="surface">暴露面与关注漏洞</option>
+                    <option value="runtime">主机与云原生运行态</option>
+                    <option value="code">代码与供应链安全</option>
+                    <option value="defense">安全防线与数据安全</option>
+                  </Select>
+                )}
+                {reportSliceMode === "system" && (
+                  <Select scale="sm" aria-label="选择业务系统" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="all">全部业务系统</option>
+                    {posture.assets.systems.map((sys) => (
+                      <option key={sys.assetId} value={sys.name}>
+                        {sys.name}
                       </option>
                     ))}
                   </Select>
-                </div>
-              </div>
+                )}
+                {reportSliceMode === "owner" && (
+                  <Select scale="sm" aria-label="选择归属部门" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="all">全部部门</option>
+                    {posture.ownerLeaderboard.map((o) => (
+                      <option key={o.owner} value={o.owner}>
+                        {o.owner}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                {reportSliceMode === "skill" && (
+                  <Select scale="sm" aria-label="选择安全能力" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="all">全部安全能力</option>
+                    {posture.skills.map((sk) => (
+                      <option key={sk.slug} value={sk.slug}>
+                        {sk.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                <Input
+                  scale="sm"
+                  className="min-w-48 flex-1"
+                  placeholder="自定义报告标题（留空使用默认）"
+                  value={reportTitle}
+                  onChange={(e) => setReportTitle(e.target.value)}
+                />
+                <Input
+                  scale="sm"
+                  className="min-w-44"
+                  placeholder="出具单位（默认：信息中心）"
+                  value={reportOrg}
+                  onChange={(e) => setReportOrg(e.target.value)}
+                />
+              </FilterBar>
+
+              <StatusBanner
+                tone={
+                  renderedReport.qa.status === "blocked"
+                    ? "error"
+                    : renderedReport.qa.status === "warning"
+                      ? "warning"
+                      : "success"
+                }
+              >
+                报告质量与脱敏门禁：
+                {renderedReport.qa.status === "pass"
+                  ? "通过"
+                  : renderedReport.qa.status === "warning"
+                    ? "通过（含盲区提示）"
+                    : "已拦截"}
+                {" · "}纳入风险 {renderedReport.findingCount} 项、盲区 {renderedReport.gapCount} 项、自动脱敏替换{" "}
+                {renderedReport.qa.redactionCount} 处
+                {renderedReport.qa.warnings.length > 0 ? ` — ${renderedReport.qa.warnings.join("；")}` : ""}
+              </StatusBanner>
+
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={() => setPreviewOpen(true)}
-                >
+                <Button type="button" size="sm" variant="default" onClick={() => setPreviewOpen(true)}>
                   <Eye className="size-3.5" aria-hidden="true" />
                   预览报告
                 </Button>
                 <Button
                   type="button"
                   size="sm"
-                  variant="default"
+                  variant="primary"
                   disabled={renderedReport.qa.status === "blocked"}
-                  onClick={() => downloadSecurityReportHtml(renderedReport.html, renderedReport.filename)}
+                  onClick={() => downloadSecurityReportHtml(renderedReport)}
                 >
                   <Download className="size-3.5" aria-hidden="true" />
-                  下载 HTML 报告
+                  导出单文件 HTML
                 </Button>
                 <Button
                   type="button"
                   size="sm"
-                  variant="primary"
+                  variant="default"
                   disabled={renderedReport.qa.status === "blocked"}
                   onClick={() => {
-                    const ok = printSecurityReportPdf(renderedReport.html)
-                    if (!ok) setError("浏览器拦截了打印弹窗，请允许弹窗或先下载 HTML 报告后打印为 PDF。")
+                    const ok = printSecurityReportPdf(renderedReport)
+                    if (!ok) setError("浏览器拦截了打印窗口，请允许弹窗或改用“导出单文件 HTML”。")
                   }}
                 >
                   <Printer className="size-3.5" aria-hidden="true" />
-                  打印 / 导出 A4 PDF
+                  打印 / 另存 A4 PDF
                 </Button>
+                {onOpenAskWithPrompt && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => handleLaunchAiAudit()}>
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
+                    在 AI 助手生成整改解读
+                  </Button>
+                )}
               </div>
-            </FilterBar>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label htmlFor="sec-report-title" className="text-xs font-medium text-muted-foreground">
-                  报告标题（可选）
-                </label>
-                <Input
-                  id="sec-report-title"
-                  scale="sm"
-                  value={reportTitle}
-                  onChange={(e) => setReportTitle(e.target.value)}
-                  placeholder={
-                    reportTrack === "notice"
-                      ? "默认：信息系统网络安全风险整改通报"
-                      : "默认：DoSecurity 安全态势与暴露面技术复核报告"
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="sec-report-org" className="text-xs font-medium text-muted-foreground">
-                  出具单位 / 部门（可选）
-                </label>
-                <Input
-                  id="sec-report-org"
-                  scale="sm"
-                  value={reportOrg}
-                  onChange={(e) => setReportOrg(e.target.value)}
-                  placeholder="默认：信息中心 / 安全运维团队"
-                />
-              </div>
-            </div>
-
-            <StatusBanner
-              tone={
-                renderedReport.qa.status === "blocked"
-                  ? "error"
-                  : renderedReport.qa.status === "warning"
-                    ? "warning"
-                    : "success"
-              }
-            >
-              {renderedReport.qa.status === "blocked"
-                ? `外发质检拦截：${renderedReport.qa.warnings.join("；")}`
-                : reportTrack === "notice"
-                  ? `对外脱敏通报版质检通过：已自动脱敏内网 IP、原始 CVE 编号、源码行号与疑似凭据共 ${renderedReport.qa.redactionCount} 处。${renderedReport.qa.warnings.length ? `提示：${renderedReport.qa.warnings.join("；")}` : ""}`
-                  : `内部技术复核版质检通过：保留资产地址与脱敏取证便于管理员复核，已拦截敏感凭据模式 ${renderedReport.qa.redactionCount} 处。${renderedReport.qa.warnings.length ? `提示：${renderedReport.qa.warnings.join("；")}` : ""}`}
-            </StatusBanner>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <StatCard
-                label="报告版本轨道"
-                value={reportTrack === "notice" ? "对外脱敏通报版" : "内部技术复核版"}
-                detail={renderedReport.filename}
-                icon={<FileText className="size-4" aria-hidden="true" />}
-              />
-              <StatCard
-                label="纳入安全评分"
-                value={`${reportPosture.scoreSummary.score} (${reportPosture.scoreSummary.grade})`}
-                detail={`涵盖 ${reportPosture.skills.length} 个安全技能`}
-                tone={scoreTone}
-              />
-              <StatCard
-                label="纳入风险发现"
-                value={renderedReport.findingCount}
-                detail={`覆盖盲区 ${renderedReport.gapCount} 项（独立声明）`}
-                tone={renderedReport.findingCount > 0 ? "warning" : "success"}
-              />
-              <StatCard
-                label="自动脱敏与 QA 门禁"
-                value={renderedReport.qa.status === "blocked" ? "已拦截" : "可交付"}
-                detail={`脱敏替换 ${renderedReport.qa.redactionCount} 处 · 检出泄露 ${renderedReport.qa.leakedPatterns.length} 处`}
-                tone={renderedReport.qa.status === "blocked" ? "danger" : "success"}
-              />
-            </div>
+            </PageSection>
           </div>
         )}
       </div>
+
+      {onOpenAskWithPrompt && (
+        <SecurityAiPlaybookDialog
+          key={`${aiDialogKind}:${aiDialogAsset}:${aiDialogOpen ? "open" : "closed"}`}
+          open={aiDialogOpen}
+          onOpenChange={setAiDialogOpen}
+          initialKind={aiDialogKind}
+          initialAssetContext={aiDialogAsset}
+          targetLabel={targetFilter === "all" ? selectedTarget?.key || "全量已授权资产" : targetFilter}
+          posture={posture}
+          onLaunchPrompt={onOpenAskWithPrompt}
+        />
+      )}
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent size="xl">
@@ -1100,15 +1356,15 @@ export function SecurityCenterHub({
               安全报告预览（{reportTrack === "notice" ? "对外脱敏通报版" : "内部技术复核版"}）
             </DialogTitle>
             <DialogDescription>
-              沙箱隔离只读预览（禁用脚本执行）；确认无误后可直接下载 HTML 或打印为 A4 PDF。
+              文件名：{renderedReport.filename} · 范围：{reportScopeLabel} · 脱敏替换 {renderedReport.qa.redactionCount} 处
             </DialogDescription>
           </DialogHeader>
-          <DialogBody className="p-0">
+          <DialogBody>
             <iframe
-              title="DoSecurity 双轨安全报告预览"
+              title="DoSecurity 报告预览"
               sandbox=""
               srcDoc={renderedReport.html}
-              className="h-96 min-h-96 w-full bg-background"
+              className="h-96 w-full rounded-md bg-background"
             />
           </DialogBody>
           <DialogFooter>
@@ -1118,25 +1374,12 @@ export function SecurityCenterHub({
             <Button
               type="button"
               size="sm"
-              variant="default"
-              disabled={renderedReport.qa.status === "blocked"}
-              onClick={() => downloadSecurityReportHtml(renderedReport.html, renderedReport.filename)}
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              下载 HTML
-            </Button>
-            <Button
-              type="button"
-              size="sm"
               variant="primary"
               disabled={renderedReport.qa.status === "blocked"}
-              onClick={() => {
-                const ok = printSecurityReportPdf(renderedReport.html)
-                if (!ok) setError("浏览器拦截了打印弹窗，请先下载 HTML 报告后打印为 PDF。")
-              }}
+              onClick={() => downloadSecurityReportHtml(renderedReport)}
             >
-              <Printer className="size-3.5" aria-hidden="true" />
-              打印 / 导出 A4 PDF
+              <Download className="size-3.5" aria-hidden="true" />
+              导出单文件 HTML
             </Button>
           </DialogFooter>
         </DialogContent>
