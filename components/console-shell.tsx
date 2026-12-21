@@ -2142,16 +2142,22 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onOpenMachineLedger={
               canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin }).ok
                 ? (machineId?: string) => {
-                    setAssetPage(machineId ? { section: "machines", machineId } : { section: "machines" })
-                    openView("assets")
+                    openAssetPage(machineId ? { section: "machines", machineId } : { section: "machines" })
+                    setAssetOrigin(null)
+                    setError("")
+                    setNeedsTarget(false)
+                    setView("assets")
                   }
                 : undefined
             }
             onOpenSystemsLedger={
               canNavigateDestination({ view: "assets", area: "systems" }, pluginState, { isAdmin }).ok
                 ? () => {
-                    setAssetPage({ section: "systems" })
-                    openView("assets")
+                    openAssetPage({ section: "systems" })
+                    setAssetOrigin(null)
+                    setError("")
+                    setNeedsTarget(false)
+                    setView("assets")
                   }
                 : undefined
             }

@@ -76,6 +76,7 @@ const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" |
 export function SecurityRiskSurfacesView({
   surfaces,
   initialLens = "web",
+  onLensChange,
   onOpenPlugin,
   onOpenMachineLedger,
   onOpenSystemsLedger,
@@ -85,6 +86,7 @@ export function SecurityRiskSurfacesView({
 }: {
   surfaces: SecurityRiskSurfaces
   initialLens?: SecuritySurfaceLens
+  onLensChange?: (next: SecuritySurfaceLens) => void
   onOpenPlugin?: (pluginId: string) => void
   onOpenMachineLedger?: (machineId?: string) => void
   onOpenSystemsLedger?: () => void
@@ -92,11 +94,21 @@ export function SecurityRiskSurfacesView({
   onLaunchAiWithContext?: (kind: "vuln_hunt" | "incident_diagnose" | "emergency_response", assetContext: string) => void
   onExportSystemReport?: (systemName: string) => void
 }) {
-  const [lens, setLens] = useState<SecuritySurfaceLens>(initialLens)
+  const [lens, setLensState] = useState<SecuritySurfaceLens>(initialLens)
+  const setLens = (next: SecuritySurfaceLens) => {
+    setLensState(next)
+    onLensChange?.(next)
+  }
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
   const [keyOnly, setKeyOnly] = useState("all")
   const [dossier, setDossier] = useState<SelectedRiskDossier | null>(null)
+  const hasActiveFilter = Boolean(query.trim()) || statusFilter !== "all" || keyOnly === "key"
+  const clearFilters = () => {
+    setQuery("")
+    setStatusFilter("all")
+    setKeyOnly("all")
+  }
 
   const cov = surfaces.coverage
 
@@ -576,8 +588,19 @@ export function SecurityRiskSurfacesView({
           {filteredWeb.length === 0 ? (
             <EmptyState
               icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="当前未发现高风险或外网暴露异常站点"
-              description="全量网站台账与可用性状态请在 DoOps「业务系统」中查看；如需专项排查可在「能力与规则」触发暴露面扫描。"
+              title={hasActiveFilter ? "0 个匹配的站点" : "当前未发现高风险或外网暴露异常站点"}
+              description={
+                hasActiveFilter
+                  ? `当前筛选条件${query.trim() ? `（关键词：“${query.trim()}”）` : ""}下没有匹配站点，不代表无安全风险。`
+                  : "全量网站台账与可用性状态请在 DoOps「业务系统」中查看；如需专项排查可在「能力与规则」触发暴露面扫描。"
+              }
+              action={
+                hasActiveFilter ? (
+                  <Button type="button" size="sm" variant="default" onClick={clearFilters}>
+                    清空筛选
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <DataTable columns={webColumns} data={filteredWeb} paginate initialPageSize={20} getRowId={(r) => r.uid} />
@@ -593,22 +616,33 @@ export function SecurityRiskSurfacesView({
             onOpenMachineLedger ? (
               <Button type="button" size="sm" variant="default" onClick={() => onOpenMachineLedger()}>
                 <ExternalLink className="size-3.5" aria-hidden="true" />
-                前往机器资产补齐 SSH 覆盖
+                前往机器资产查看主机覆盖
               </Button>
             ) : undefined
           }
         >
           {cov.totalHostsInCmdb > 0 && cov.scannedHosts < cov.totalHostsInCmdb && (
             <StatusBanner tone="info">
-              主机安全覆盖度：近期已安全巡检 {cov.scannedHosts} / {cov.totalHostsInCmdb} 台（其余{" "}
-              {cov.totalHostsInCmdb - cov.scannedHosts} 台未纳入或未绑定受管 SSH 凭据，请前往 DoOps「机器资产」维护）。
+              主机安全覆盖度：近期已安全巡检 {cov.scannedHosts} / {cov.totalHostsInCmdb} 台（另有{" "}
+              {cov.totalHostsInCmdb - cov.scannedHosts} 台未计入本次覆盖，具体原因需在 DoOps「机器资产」核实：可能为停用、未纳入、执行失败或尚未绑定凭据）。
             </StatusBanner>
           )}
           {filteredHosts.length === 0 ? (
             <EmptyState
               icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="当前已扫描主机未检出安全告警"
-              description="安全中心仅呈现涉险主机与安全取证；查看全量主机列表、资源水位与 SSH 凭据请前往 DoOps「机器资产」。"
+              title={hasActiveFilter ? "0 台匹配的主机" : "当前已扫描主机未检出安全告警"}
+              description={
+                hasActiveFilter
+                  ? `当前筛选条件${query.trim() ? `（关键词：“${query.trim()}”）` : ""}下没有匹配主机，不代表无安全风险。`
+                  : "安全中心仅呈现涉险主机与安全取证；查看全量主机列表、资源水位与 SSH 凭据请前往 DoOps「机器资产」。"
+              }
+              action={
+                hasActiveFilter ? (
+                  <Button type="button" size="sm" variant="default" onClick={clearFilters}>
+                    清空筛选
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <DataTable columns={hostColumns} data={filteredHosts} paginate initialPageSize={20} getRowId={(r) => r.uid} />
@@ -624,8 +658,19 @@ export function SecurityRiskSurfacesView({
           {filteredSystems.length === 0 ? (
             <EmptyState
               icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="当前暂无涉险业务系统或代码阻断项"
-              description="全量业务系统与代码仓库目录由 DoOps 资产台账维护；启用代码安全报告插件或暴露面扫描后，涉险系统将自动汇总至此。"
+              title={hasActiveFilter ? "0 个匹配的业务系统" : "当前暂无涉险业务系统或代码阻断项"}
+              description={
+                hasActiveFilter
+                  ? `当前筛选条件${query.trim() ? `（关键词：“${query.trim()}”）` : ""}下没有匹配业务系统，不代表无安全风险。`
+                  : "全量业务系统与代码仓库目录由 DoOps 资产台账维护；启用代码安全报告插件或暴露面扫描后，涉险系统将自动汇总至此。"
+              }
+              action={
+                hasActiveFilter ? (
+                  <Button type="button" size="sm" variant="default" onClick={clearFilters}>
+                    清空筛选
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <DataTable columns={systemColumns} data={filteredSystems} paginate initialPageSize={20} getRowId={(r) => r.uid} />

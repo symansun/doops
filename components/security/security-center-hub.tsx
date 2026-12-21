@@ -166,7 +166,20 @@ export function SecurityCenterHub({
   const [skillQuery, setSkillQuery] = useState("")
   const [skillPillarFilter, setSkillPillarFilter] = useState<string>("all")
   const [triggeringSlug, setTriggeringSlug] = useState<string | null>(null)
-  const [surfaceLens, setSurfaceLens] = useState<SecuritySurfaceLens>("web")
+  const [surfaceLens, setSurfaceLens] = useState<SecuritySurfaceLens>(() => {
+    if (typeof window === "undefined") return "web"
+    const raw = new URLSearchParams(window.location.search).get("lens")
+    if (raw === "web" || raw === "hosts" || raw === "systems" || raw === "defenses") return raw
+    return "web"
+  })
+  const updateSurfaceLens = useCallback((next: SecuritySurfaceLens) => {
+    setSurfaceLens(next)
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href)
+      url.searchParams.set("lens", next)
+      window.history.replaceState(null, "", url.toString())
+    }
+  }, [])
 
   // Report Center controls
   const [reportTrack, setReportTrack] = useState<SecurityReportTrack>("technical")
@@ -959,7 +972,7 @@ export function SecurityCenterHub({
                 <button
                   type="button"
                   onClick={() => {
-                    setSurfaceLens("web")
+                    updateSurfaceLens("web")
                     onPage({ section: "surfaces" })
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
@@ -974,7 +987,7 @@ export function SecurityCenterHub({
                 <button
                   type="button"
                   onClick={() => {
-                    setSurfaceLens("hosts")
+                    updateSurfaceLens("hosts")
                     onPage({ section: "surfaces" })
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
@@ -993,7 +1006,7 @@ export function SecurityCenterHub({
                 <button
                   type="button"
                   onClick={() => {
-                    setSurfaceLens("defenses")
+                    updateSurfaceLens("defenses")
                     onPage({ section: "surfaces" })
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
@@ -1196,6 +1209,7 @@ export function SecurityCenterHub({
           <SecurityRiskSurfacesView
             surfaces={posture.surfaces}
             initialLens={surfaceLens}
+            onLensChange={updateSurfaceLens}
             onOpenPlugin={onOpenPlugin}
             onOpenMachineLedger={onOpenMachineLedger}
             onOpenSystemsLedger={onOpenSystemsLedger}
@@ -1258,8 +1272,24 @@ export function SecurityCenterHub({
               {filteredFindings.length === 0 ? (
                 <EmptyState
                   icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-                  title="当前筛选条件下无安全风险"
-                  description="可放宽筛选条件，或在「能力与规则」中触发新一轮关注漏洞与暴露面扫描。"
+                  title={
+                    pillarFilter === "code"
+                      ? "暂无代码安全检查结果"
+                      : findingQuery.trim() || severityFilter !== "all" || pillarFilter !== "all" || skillFilter !== "all" || exposureOnly !== "all"
+                        ? "0 条匹配的风险发现"
+                        : posture.coverageGaps.length > 0
+                          ? "暂无已确认风险（存在覆盖缺口）"
+                          : "当前筛选条件下无安全风险"
+                  }
+                  description={
+                    pillarFilter === "code"
+                      ? "请前往「能力与规则」查看代码安全能力接入状态与最近执行记录。"
+                      : findingQuery.trim() || severityFilter !== "all" || pillarFilter !== "all" || skillFilter !== "all" || exposureOnly !== "all"
+                        ? "请放宽或清空筛选条件后重试。"
+                        : posture.coverageGaps.length > 0
+                          ? "当前仍有未完成检查或执行失败项，请先核查下方覆盖盲区或前往「自动化 → 执行记录」查看失败原因。"
+                          : "可前往「能力与规则」查看各能力最近执行状态。"
+                  }
                 />
               ) : (
                 <DataTable
