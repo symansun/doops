@@ -51,6 +51,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
   machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
   monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
+  skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --credential KEY=credName 临时注入 opaqueSecret）
   targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
   capabilities 检查 target Agent 的协议能力
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
@@ -211,6 +212,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 	case "monitor":
 		if err := runMonitorCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
+	case "skill":
+		if err := runSkillCommand(cmdArgs, *sessionName, servers, configErr, os.Stdout); err != nil {
 			fmt.Printf("Error: %v\n", err)
 			os.Exit(1)
 		}

@@ -565,6 +565,16 @@ target 授权、session 隔离和完整退出审计，使用命令自身的退�
 
 ## Ask
 
+Use `ask` for AI-assisted troubleshooting or changes on an authorized target. Both Web console AI chat and CLI `ask` share the same built-in `mcp_doops_skill_exec` tool so synced Skills requiring managed `opaqueSecret` credentials (`DOOPS_CRED_FILE_<KEY>`) run securely without exposing secret payloads.
+
+## Skill Run
+
+Run a synced Skill script deterministically on a target Agent with optional managed `opaqueSecret` credentials injected as one-shot `0600` `DOOPS_CRED_FILE_<KEY>` files (no shell interpolation, shredded on exit, double-layer output redaction):
+
+```bash
+doops -session <session> skill run --target <target> --skill <slug> --script scripts/<name> --credential <KEY>=<credential> -- <arg>
+```
+
 ```bash
 doops -session ops ask --target demo --msg '只读检查 Kubernetes 节点状态，给出结论和风险'
 ```

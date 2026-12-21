@@ -264,6 +264,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/git/", h.HandleGitHTTP)
 	mux.HandleFunc("/", h.HandlePublicProxy)
 	mux.HandleFunc("/v1/targets", h.HandleTargets)
+	mux.HandleFunc("/v1/targets/", newSkillExecHTTPHandler(h).Handle)
 	mux.HandleFunc("/v1/model-policy", h.HandleModelPolicy)
 	mux.HandleFunc("/v1/platform-monitor", h.HandlePlatformMonitor)
 	mux.HandleFunc("/v1/monitor/overview", h.HandleMonitorOverview)

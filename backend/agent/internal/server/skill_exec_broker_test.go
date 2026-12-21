@@ -1,0 +1,308 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSkillExecValidationBoundaries(t *testing.T) {
+	// Given invalid skill slugs, script traversal, and forbidden env vars,
+	// When normalizeSkillExecRequest validates them,
+	// Then every dangerous input is rejected fail-closed.
+	cases := []struct {
+		name string
+		req  skillExecRequest
+		want string
+	}{
+		{
+			name: "invalid skill slug",
+			req:  skillExecRequest{Skill: "../escape", Script: "scripts/run.sh"},
+			want: "invalid_skill_slug",
+		},
+		{
+			name: "script outside scripts dir",
+			req:  skillExecRequest{Skill: "demo", Script: "SKILL.md"},
+			want: "invalid_skill_script",
+		},
+		{
+			name: "script path traversal",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/../../etc/passwd"},
+			want: "invalid_skill_script",
+		},
+		{
+			name: "absolute script path",
+			req:  skillExecRequest{Skill: "demo", Script: "/etc/passwd"},
+			want: "invalid_skill_script",
+		},
+		{
+			name: "forbidden env NODE_OPTIONS",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/run.mjs", Env: map[string]string{"NODE_OPTIONS": "--require=/tmp/evil.js"}},
+			want: "forbidden_skill_env",
+		},
+		{
+			name: "forbidden env DOOPS_CRED_FILE override",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/run.sh", Env: map[string]string{"DOOPS_CRED_FILE_X": "/etc/shadow"}},
+			want: "forbidden_skill_env",
+		},
+		{
+			name: "forbidden env PATH",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/run.sh", Env: map[string]string{"PATH": "/tmp"}},
+			want: "forbidden_skill_env",
+		},
+		{
+			name: "invalid credential env key",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/run.sh", Credentials: map[string]string{"bad-key": "my-cred"}},
+			want: "invalid_credential_env_key",
+		},
+		{
+			name: "invalid credential resource name",
+			req:  skillExecRequest{Skill: "demo", Script: "scripts/run.sh", Credentials: map[string]string{"WRD_CRED": "https://evil.example/token"}},
+			want: "invalid_credential_name",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := normalizeSkillExecRequest(tc.req)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillExecSymlinkEscapeRejected(t *testing.T) {
+	// Given a symlink inside scripts/ pointing outside the skill directory,
+	// When resolveSkillExecCommand resolves it,
+	// Then it rejects the escape.
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.sh")
+	if err := os.WriteFile(outside, []byte("#!/bin/sh\necho pwned\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	scriptsDir := filepath.Join(root, "demo", "scripts")
+	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(scriptsDir, "escape.sh")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := resolveSkillExecCommand(root, "demo", "scripts/escape.sh", nil); err == nil || !strings.Contains(err.Error(), "escapes scripts/ boundary") {
+		t.Fatalf("expected symlink escape rejection, got err=%v", err)
+	}
+}
+
+func TestSkillExecOpaqueInjectionDoubleRedactionAndTimeoutShred(t *testing.T) {
+	// Given a synced skill script and a runtime opaque 0600 credential file with synthetic canaries,
+	// When executed via executeSkillScriptWithOpaqueFiles,
+	// Then the script can consume DOOPS_CRED_FILE_WRD_CREDENTIAL, any leaked raw/URL/base64 canary
+	// values in stdout/stderr are redacted, and timeout kills the process group cleanly.
+	root := t.TempDir()
+	scriptsDir := filepath.Join(root, "wangruida-reverse-proxy", "scripts")
+	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	canaryPass := "synth-wrd-" + randomHex(8) + "+/="
+	canaryURL := url.QueryEscape(canaryPass)
+	canaryB64 := base64.StdEncoding.EncodeToString([]byte(canaryPass))
+
+	scriptPath := filepath.Join(scriptsDir, "echo-check.sh")
+	scriptBody := `#!/bin/sh
+set -eu
+test -n "${DOOPS_CRED_FILE_WRD_CREDENTIAL:-}"
+cat "$DOOPS_CRED_FILE_WRD_CREDENTIAL"
+echo "arg1=$1"
+echo "raw=` + canaryPass + `"
+echo "url=` + canaryURL + `" >&2
+echo "b64=` + canaryB64 + `" >&2
+`
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	mat, err := materializeRuntimeOpaqueCredential(context.Background(), CredentialMaterializeRequest{
+		SessionID:      "sess-skill-exec-test",
+		CredentialID:   "cred_test",
+		GrantID:        "grant_test",
+		VersionID:      "ver_test",
+		CredentialType: CredentialTypeOpaque,
+		RuntimeEnvOnly: true,
+		Scope:          CredentialGrantScope{Cluster: "zheyin", Instance: "admin", Namespace: "doops", Use: CredentialUseOpaqueSecret},
+	}, map[string]string{
+		"base_url": "https://172.16.99.247:9443",
+		"username": "skill-robot",
+		"password": canaryPass,
+	}, runtimeOpaquePayloadDigest([]byte(canaryPass)))
+	if err != nil {
+		t.Fatalf("materializeRuntimeOpaqueCredential: %v", err)
+	}
+	defer shredRuntimeOpaqueDir(mat.ContextSocket, filepath.Dir(mat.ContextSocket))
+
+	resp, err := executeSkillScriptWithOpaqueFiles(
+		context.Background(),
+		root,
+		skillExecRequest{
+			Skill:          "wangruida-reverse-proxy",
+			Script:         "scripts/echo-check.sh",
+			Args:           []string{"jw.zjcm.edu.cn"},
+			TimeoutSeconds: 15,
+		},
+		map[string]string{"WRD_CREDENTIAL": mat.ContextSocket},
+		[]skillExecCredentialRefUsed{{EnvKey: "WRD_CREDENTIAL", Credential: "zjcm-wangruida-proxy"}},
+	)
+	if err != nil {
+		t.Fatalf("executeSkillScriptWithOpaqueFiles: %v", err)
+	}
+	if !resp.OK || resp.ExitCode != 0 {
+		t.Fatalf("expected exit 0, got ok=%v code=%d stderr=%q", resp.OK, resp.ExitCode, resp.Stderr)
+	}
+	if !strings.Contains(resp.Stdout, "arg1=jw.zjcm.edu.cn") {
+		t.Fatalf("expected arg1 in stdout, got %q", resp.Stdout)
+	}
+	for _, forbidden := range []string{canaryPass, canaryURL, canaryB64} {
+		if strings.Contains(resp.Stdout, forbidden) || strings.Contains(resp.Stderr, forbidden) {
+			t.Fatalf("canary %q leaked into output: stdout=%q stderr=%q", forbidden, resp.Stdout, resp.Stderr)
+		}
+	}
+	if resp.RedactedSecretHits < 3 {
+		t.Fatalf("expected >= 3 redacted secret hits, got %d", resp.RedactedSecretHits)
+	}
+
+	// Verify timeout terminates subprocess group promptly.
+	sleepScript := filepath.Join(scriptsDir, "slow.sh")
+	if err := os.WriteFile(sleepScript, []byte("#!/bin/sh\nsleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	timeoutResp, err := executeSkillScriptWithOpaqueFiles(
+		ctx,
+		root,
+		skillExecRequest{Skill: "wangruida-reverse-proxy", Script: "scripts/slow.sh", TimeoutSeconds: 5},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("timeout run returned unexpected error: %v", err)
+	}
+	if timeoutResp.OK {
+		t.Fatalf("expected timeout response OK=false, got %+v", timeoutResp)
+	}
+}
+
+func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
+	// Given an active session bound to the 0600 UDS broker with mocked Gateway reverse RPCs,
+	// When handleSkillExecMCPCall invokes a synced Skill script with a managed credential,
+	// Then acquire -> exec -> local shred -> release all execute in order with zero residual files or secret leaks.
+	skillsRoot := t.TempDir()
+	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", skillsRoot)
+	sockPath := filepath.Join("/tmp", "doops-skillexec-"+randomHex(6)+".sock")
+	t.Cleanup(func() { _ = os.Remove(sockPath) })
+	t.Setenv(envInventorySearchSock, sockPath)
+
+	scriptsDir := filepath.Join(skillsRoot, "wangruida-reverse-proxy", "scripts")
+	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	canaryVal := "broker-canary-" + randomHex(8)
+	scriptPath := filepath.Join(scriptsDir, "wrd-test.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nset -eu\ntest -f \"$DOOPS_CRED_FILE_WRD_CREDENTIAL\"\necho \"domain=$1\"\ncat \"$DOOPS_CRED_FILE_WRD_CREDENTIAL\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	var acquiredFile string
+	var acquiredCalled, releasedCalled bool
+	var releasedStatus string
+
+	unbind := bindSessionInventorySearch("sess-broker-1", "srch_test_token", func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		switch method {
+		case gatewayOpaqueAcquireMethod:
+			acquiredCalled = true
+			mat, err := materializeRuntimeOpaqueCredential(ctx, CredentialMaterializeRequest{
+				SessionID:      "sess-broker-1",
+				CredentialID:   "cred_wrd",
+				GrantID:        "grant_wrd",
+				VersionID:      "ver_wrd",
+				CredentialType: CredentialTypeOpaque,
+				RuntimeEnvOnly: true,
+				Scope:          CredentialGrantScope{Cluster: "zheyin", Instance: "admin", Namespace: "doops", Use: CredentialUseOpaqueSecret},
+			}, map[string]string{"password": canaryVal}, runtimeOpaquePayloadDigest([]byte(canaryVal)))
+			if err != nil {
+				return nil, err
+			}
+			acquiredFile = mat.ContextSocket
+			return json.Marshal(gatewayOpaqueAcquireResult{
+				Leases: []gatewayOpaqueLeaseDescriptor{{
+					LeaseID:        "oplease_1",
+					EnvKey:         "WRD_CREDENTIAL",
+					CredentialName: "zjcm-wangruida-proxy",
+					CredentialID:   "cred_wrd",
+					GrantID:        "grant_wrd",
+					VersionID:      "ver_wrd",
+					Namespace:      "doops",
+					FilePath:       mat.ContextSocket,
+				}},
+			})
+		case gatewayOpaqueReleaseMethod:
+			releasedCalled = true
+			raw, _ := json.Marshal(params)
+			var rel gatewayOpaqueReleaseParams
+			_ = json.Unmarshal(raw, &rel)
+			releasedStatus = rel.Status
+			return json.RawMessage(`{"released":1}`), nil
+		default:
+			t.Fatalf("unexpected reverse RPC method: %s", method)
+			return nil, nil
+		}
+	})
+	defer unbind()
+
+	rawArgs, _ := json.Marshal(skillExecRequest{
+		Skill:       "wangruida-reverse-proxy",
+		Script:      "scripts/wrd-test.sh",
+		Args:        []string{"jw.zjcm.edu.cn"},
+		Credentials: map[string]string{"WRD_CREDENTIAL": "zjcm-wangruida-proxy"},
+	})
+	out, err := handleSkillExecMCPCall(context.Background(), "sess-broker-1", rawArgs)
+	if err != nil {
+		t.Fatalf("handleSkillExecMCPCall: %v", err)
+	}
+	if !acquiredCalled || !releasedCalled || releasedStatus != "success" {
+		t.Fatalf("expected acquire+release(success), got acquire=%v release=%v status=%q", acquiredCalled, releasedCalled, releasedStatus)
+	}
+	if strings.Contains(out, canaryVal) {
+		t.Fatalf("canary secret leaked into MCP response: %s", out)
+	}
+	if !strings.Contains(out, "domain=jw.zjcm.edu.cn") || !strings.Contains(out, "[REDACTED_CREDENTIAL]") {
+		t.Fatalf("expected domain output and redaction marker, got: %s", out)
+	}
+	if _, statErr := os.Stat(acquiredFile); !os.IsNotExist(statErr) {
+		t.Fatalf("expected opaque credential file %s to be shredded after exit, statErr=%v", acquiredFile, statErr)
+	}
+}
+
+func TestParseTargetSkillRunPath(t *testing.T) {
+	c, i, s, ok := parseTargetSkillRunPath("/v1/targets/zheyin/admin/skills/wangruida-reverse-proxy/run")
+	if !ok || c != "zheyin" || i != "admin" || s != "wangruida-reverse-proxy" {
+		t.Fatalf("unexpected parse result: c=%q i=%q s=%q ok=%v", c, i, s, ok)
+	}
+	for _, bad := range []string{
+		"/v1/targets/zheyin/admin/skills/../run",
+		"/v1/targets/zheyin/admin/other/foo/run",
+		"/v1/targets/zheyin/admin/skills/BAD_SLUG/run",
+		"/v1/targets",
+	} {
+		if _, _, _, ok := parseTargetSkillRunPath(bad); ok {
+			t.Fatalf("expected path %q to be rejected", bad)
+		}
+	}
+}

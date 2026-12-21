@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.242] — 2026-12-21
+
+### Added
+
+- **统一受管 `opaqueSecret` 凭据 Skill 执行底座（Web 控制台 AI 助手 / CLI / 巡检三端一致）**：
+  - 新增内置 MCP 工具 `mcp_doops_skill_exec` 与 Agent `0600` 本地 UDS 路由 `/skill-exec`、Gateway 反向控制通道 `gateway/credential/opaque_acquire` / `opaque_release`：交互式 AI 会话（Web 控制台与 CLI `doops ask`）按当前登录用户身份向 Gateway 实时申请目标已绑定的 `active` `opaqueSecret` 凭据，经私有通道物化为一次性 `0600` 文件 `DOOPS_CRED_FILE_<KEY>`，无 `sh -c` 直接执行目标 Skill `scripts/` 下脚本，退出瞬间覆写清零粉碎并对 stdout/stderr 实施「凭据精确值 + 规则」双层强脱敏与完整 `ActionCredentialUse` 审计；
+  - 新增确定性直调接口 `POST /v1/targets/{cluster}/{instance}/skills/{slug}/run` 与 CLI 命令 `doops -session <s> skill run --target <t> --skill <slug> --script scripts/... --credential KEY=credName -- <args...>`，复用同一安全执行底座；
+  - 在 `skills/agent/system_prompt.md` 明确 `opaqueSecret` Skill 必须走 `mcp_doops_skill_exec`，且遇到凭据缺失或拒绝时 fail-fast 立即回报、严禁通过 `kubectl get secrets`/翻 `/tmp`/查审计日志绕行。
+
 ## [0.3.241] — 2026-12-21
 
 ### Changed

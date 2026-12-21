@@ -56,6 +56,7 @@ var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	diagnosticReadTool:             (*Gateway).handleDiagnosticReadTool,
 	skillSyncTool:                  (*Gateway).handleToolSkillSync,
 	skillsInspectTool:              (*Gateway).handleToolSkillsInspect,
+	skillExecInternalTool:          handleToolSkillExec,
 	mcpSyncTool:                    (*Gateway).handleToolMCPSync,
 	mcpInspectTool:                 (*Gateway).handleToolMCPInspect,
 }

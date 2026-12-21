@@ -231,8 +231,8 @@ func callK8SMCPToolDomain(
 		})
 	}
 	switch call.Name {
-	case inventorySearchMCPToolName, monitorReadMCPToolName:
-		// Read-only Gateway-scoped search/monitoring; session is strictly bound from cwd.
+	case inventorySearchMCPToolName, monitorReadMCPToolName, skillExecMCPToolName:
+		// Gateway-scoped session-bound broker tools; session is strictly bound from cwd.
 	case helmMCPToolName:
 		if !k8sMCPOperationAllowed(call.Arguments, helmMutationOperations) {
 			return helmMCPFailureResponse(request.ID, &helmToolFailure{
@@ -254,14 +254,17 @@ func callK8SMCPToolDomain(
 	default:
 		return mcpErrorResponse(request.ID, -32601, "unknown tool")
 	}
-	if call.Name == inventorySearchMCPToolName || call.Name == monitorReadMCPToolName {
+	if call.Name == inventorySearchMCPToolName || call.Name == monitorReadMCPToolName || call.Name == skillExecMCPToolName {
 		ctx, cancel := context.WithTimeout(ctx, timeouts.MCPToolTimeout-timeouts.MCPCallSettle)
 		defer cancel()
 		var result string
 		var err error
-		if call.Name == monitorReadMCPToolName {
+		switch call.Name {
+		case monitorReadMCPToolName:
 			result, err = handleMonitorReadMCPCall(ctx, boundSessionID, call.Arguments)
-		} else {
+		case skillExecMCPToolName:
+			result, err = handleSkillExecMCPCall(ctx, boundSessionID, call.Arguments)
+		default:
 			result, err = handleInventorySearchMCPCall(ctx, boundSessionID, call.Arguments)
 		}
 		if err != nil {

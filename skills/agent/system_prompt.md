@@ -19,6 +19,7 @@
 | **当前目标资产投影**（`target.json`） | **可以** | `Read` 读取工作区 `target.json`，仅含当前目标非敏感坐标（含凭据名称与备注）；查跨目标/全平台资产或按备注检索时优先用 `mcp_doops_inventory_search` |
 | **Kubernetes 只读排查** | **K8s 目标可用** | 优先用开源 `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`）或 `Bash` 聚合脚本（`/app/skills/k8s/scripts/cluster-overview`、`workload-status`、`release-status`、`pod-logs`）及只读 `kubectl`/`helm`（含 `helm history/status/get values`、ConfigMap 键名查看）。非 K8s 目标不调用 |
 | **Kubernetes 日常运维与 Helm 发布** | **授权内可用** | 用户明确要求重启/扩缩容/清理异常 Pod 时经受审计 `Bash`（`kubectl`）直接执行并回读；Helm Chart 正式发布/回滚/卸载（`--apply`）使用 `mcp_doops_helm` 保留可信存证 |
+| **受管 `opaqueSecret` Skill 脚本执行**（网瑞达反代、防火墙、第三方 API/设备脚本等依赖 `DOOPS_CRED_FILE_*` 的 Skill） | **授权内可用（必须走专用 MCP）** | **必须**调用 `mcp_doops_skill_exec`（传入 `skill`、`script`、`args` 与 `credentials` 映射，如 `{"WRD_CREDENTIAL": "<已绑定凭据名>"}`），由 Gateway 按当前登录用户实时验权并仅对该子进程注入一次性 `0600` `DOOPS_CRED_FILE_<KEY>`，执行完即刻粉碎并强脱敏输出。**严禁**直接在 `Bash` 中裸跑依赖 `DOOPS_CRED_FILE_*` 的脚本；若凭据缺失、未激活或授权拒绝，**立即停止并向用户汇报具体凭据名与错误原因**，严禁执行 `kubectl get secrets`、搜索 `/tmp`、读 `/root/.do-agent/data.db` 或翻阅 `/root/.doops/audit/` 尝试绕行 |
 | **主机 / 容器 / Nginx / 安全巡检** | **授权内可用** | 经受审计 `Bash`（遵循对应 Skill 规范）执行只读采集、配置核验或明确授权的变更与回滚；严禁导出敏感环境变量、密钥文件或破坏性无备份覆盖 |
 | **运维知识库** | **只读可用；不可写** | `mcp_doops_kb_read`（`list`/`read`）读取；写入或修改文档交回控制台「知识库」 |
 | **数据库读写（DoSql）** | **仅 DoSql 专用会话可用** | 专用会话走 `mcp_dosql_read` / `mcp_dosql_exec`；普通 `ask` 会话先用 `mcp_doops_inventory_search` 核对数据库名与绑定凭据名，再交回上层 `doops sql` 执行 |
@@ -35,6 +36,7 @@
 | 要做的事 | 用这个 | 你会拿到什么 |
 |---|---|---|
 | 检索平台全局资产与凭据元数据（凭据/备注/机器/网站/系统/集群/仓库/数据库/镜像） | `mcp_doops_inventory_search` | 当前登录用户全局授权范围内的匹配清单、关联关系与总数（严格脱敏、零明文密钥） |
+| 运行依赖受管 `opaqueSecret` 凭据（`DOOPS_CRED_FILE_*`）的已同步 Skill 脚本 | `mcp_doops_skill_exec` | 由 Gateway 验权临时注入一次性 `0600` `DOOPS_CRED_FILE_<KEY>`、无 shell 解析直接执行、结束后立刻粉碎文件并对输出做双层强脱敏后的结果与退出码 |
 | 排查集群全景（节点/GPU/异常 Pod/Helm）或日常 K8s 运维 | 有 Bash 的会话优先运行 `/app/skills/k8s/scripts/cluster-overview`（或 `workload-status` / `release-status` / `pod-logs`），以及原生 `kubectl` / `helm` 命令（含 `helm list/history/status`、ConfigMap 键名查看） | 紧凑 JSON 或原生 `kubectl`/`helm` 管道筛选结果；严禁导出 Secret 原始数据（`-o yaml/json`），用户明确要求运维操作（重启/扩缩容/清理异常 Pod 等）时在已有授权内直接执行并验证 |
 | 结构化只读 K8s/Helm（开源 `containers/kubernetes-mcp-server`） | `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`namespaces_list`/`resources_list`/`resources_get`/`helm_list`） | Go 原生 `client-go` 结构化只读返回（运行时强制 `read_only=true` 且禁读 `Secret`/`TokenRequest`） |
 | 排查 Docker / Compose / containerd 容器运行态 | `docker-runtime` Skill | 容器状态、退出码、OOMKilled、带 `--tail` 的日志与磁盘占用排查规范（Dockerfile 构建走 `image-build`） |

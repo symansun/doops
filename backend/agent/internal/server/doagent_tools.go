@@ -98,6 +98,7 @@ func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode s
 	for _, tool := range coreMCPReadToolsForTarget(mcpDomainDoops, kubernetes) {
 		tools = append(tools, coreMCPRuntimeToolName(mcpDomainDoops, tool))
 	}
+	tools = append(tools, coreMCPRuntimeToolName(mcpDomainDoops, skillExecMCPToolName))
 	if kubernetes {
 		tools = append(tools, k8sExternalMCPRuntimeToolNames()...)
 	}
