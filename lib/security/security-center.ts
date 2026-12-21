@@ -273,13 +273,16 @@ export interface SecurityPostureSummary {
 }
 
 export interface SecurityExecutiveBrief {
-  level: "critical" | "warning" | "healthy" | "uncovered"
+  level: "critical" | "incomplete" | "warning" | "healthy" | "uncovered"
   headline: string
   subline: string
   criticalHighCount: number
   totalFindings: number
   urgentKeyExternalCount: number
   coverageGapCount: number
+  incompleteReasons: string[]
+  failedDefenseCount: number
+  hostCoveragePct: number | null
   score: number
   grade: string
   lastCollectedAtMs: number
@@ -870,13 +873,25 @@ export function aggregateSecurityPosture(input: {
       0,
     )
     const headlineMetrics: SecurityMetricSample[] = []
+    const isGenericHostNoise = (m: SecurityMetricSample) =>
+      pillarId === "defense" && /(cpu|memory|mem_|disk|load|swap)/i.test(`${m.key} ${m.label}`)
     for (const sk of pSkills) {
-      for (const m of sk.latestMetrics.slice(0, 2)) {
+      for (const m of sk.latestMetrics) {
+        if (isGenericHostNoise(m)) continue
         if (headlineMetrics.length < 4) headlineMetrics.push(m)
       }
     }
+    const hasFailedRun = pSkills.some(
+      (s) => s.latestRun?.status === "failed" || s.latestRun?.status === "error",
+    )
     const status: SecurityPillarSummary["status"] =
-      critHigh > 0 ? "critical" : pFindings.length > 0 || pGaps.length > 0 ? "warning" : hasRun ? "pass" : "uncovered"
+      critHigh > 0
+        ? "critical"
+        : pFindings.length > 0 || pGaps.length > 0 || hasFailedRun
+          ? "warning"
+          : hasRun
+            ? "pass"
+            : "uncovered"
     return {
       pillar: pillarId,
       label: meta.label,
@@ -1104,7 +1119,11 @@ export function aggregateSecurityPosture(input: {
       const status: SecurityDefenseRow["status"] =
         sk.criticalHighCount > 0 || sk.latestRun?.status === "critical"
           ? "critical"
-          : sk.findingCount > 0 || checkIssues > 0 || sk.latestRun?.status === "warning"
+          : sk.findingCount > 0 ||
+              checkIssues > 0 ||
+              sk.latestRun?.status === "warning" ||
+              sk.latestRun?.status === "failed" ||
+              sk.latestRun?.status === "error"
             ? "warning"
             : hasData
               ? "healthy"
@@ -1276,26 +1295,44 @@ export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): Se
   const subjects = summarizeTopSubjects(primaryPool, 2)
   const subjectText = subjects.names.length > 0 ? `（涉及 ${subjects.names.join("、")}${subjects.hasMore ? " 等" : ""}）` : ""
 
+  const failedDefenseCount = posture.surfaces.defenses.filter((d) => {
+    const sk = posture.skills.find((s) => s.slug === d.slug)
+    return sk?.latestRun?.status === "failed" || sk?.latestRun?.status === "error"
+  }).length
+  const hostCoveragePct =
+    cov.totalHostsInCmdb > 0 ? Math.round((cov.scannedHosts / cov.totalHostsInCmdb) * 1000) / 10 : null
+
+  const incompleteReasons: string[] = []
+  for (const p of posture.pillars) {
+    if ((p.pillar === "surface" || p.pillar === "runtime") && p.enabledSkillCount > 0 && p.status === "uncovered") {
+      incompleteReasons.push(`${p.shortLabel}尚未完成首次有效采集`)
+    }
+  }
+  if (hostCoveragePct !== null && hostCoveragePct < 50) {
+    incompleteReasons.push(`主机安全覆盖仅 ${cov.scannedHosts}/${cov.totalHostsInCmdb}（${hostCoveragePct}%）`)
+  }
+  if (failedDefenseCount > 0) {
+    incompleteReasons.push(`${failedDefenseCount} 项安全防线执行失败`)
+  }
+  if (coverageGapCount > 0) {
+    incompleteReasons.push(`存在 ${coverageGapCount} 项检测盲区`)
+  }
+
   let level: SecurityExecutiveBrief["level"]
   let headline: string
 
   if (criticalHighCount > 0) {
     level = "critical"
     headline = `需立即处置：发现 ${criticalHighCount} 项严重/高危风险${subjectText}，请优先处理首条火情`
-  } else if (totalFindings > 0) {
-    level = "warning"
-    headline = `暂未发现 P0/P1 高危，但有 ${totalFindings} 项中低危告警${subjectText}待排期治理`
   } else if (posture.lastCollectedAtMs === 0) {
     level = "uncovered"
     headline = `尚未完成首轮安全巡检，可在「能力与规则」一键发起暴露面与主机安全扫描`
-  } else if (coverageGapCount > 0 || (cov.totalHostsInCmdb > 0 && cov.scannedHosts === 0)) {
+  } else if (incompleteReasons.length > 0) {
+    level = "incomplete"
+    headline = `评估不完整：${incompleteReasons.slice(0, 3).join("、")}，暂不给出安全 A 级结论`
+  } else if (totalFindings > 0) {
     level = "warning"
-    const gapParts: string[] = []
-    if (coverageGapCount > 0) gapParts.push(`${coverageGapCount} 项检测盲区`)
-    if (cov.totalHostsInCmdb > 0 && cov.scannedHosts < cov.totalHostsInCmdb) {
-      gapParts.push(`主机已覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb}`)
-    }
-    headline = `已覆盖检查暂无告警，但存在 ${gapParts.join("、")}，盲区不视作安全通过`
+    headline = `暂未发现 P0/P1 高危，但有 ${totalFindings} 项中低危告警${subjectText}待排期治理`
   } else {
     level = "healthy"
     headline = `当前安全态势平稳：已覆盖范围内无待处置风险（${posture.scoreSummary.score} 分 · ${posture.scoreSummary.grade} 级）`
@@ -1306,6 +1343,7 @@ export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): Se
   if (sev.medium + sev.low > 0) subParts.push(`中危 ${sev.medium} / 低危 ${sev.low}`)
   if (cov.externalExposedWebsites > 0) subParts.push(`外网暴露 ${cov.externalExposedWebsites} 站`)
   if (cov.totalHostsInCmdb > 0) subParts.push(`主机安全覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb}`)
+  if (failedDefenseCount > 0) subParts.push(`防线异常 ${failedDefenseCount} 项`)
   if (coverageGapCount > 0) subParts.push(`检测盲区 ${coverageGapCount} 项`)
 
   return {
@@ -1316,6 +1354,9 @@ export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): Se
     totalFindings,
     urgentKeyExternalCount,
     coverageGapCount,
+    incompleteReasons,
+    failedDefenseCount,
+    hostCoveragePct,
     score: posture.scoreSummary.score,
     grade: posture.scoreSummary.grade,
     lastCollectedAtMs: posture.lastCollectedAtMs,

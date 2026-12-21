@@ -39,11 +39,12 @@ export interface SecurityHeadlineItem {
 }
 
 export interface SecurityHeadlineBrief {
-  level: "critical" | "warning" | "healthy" | "uncovered"
+  level: "critical" | "incomplete" | "warning" | "healthy" | "uncovered"
   headline: string
   subline: string
   criticalHighCount: number
   totalFindings: number
+  failedDefenseCount: number
   coverageGapCount: number
   score: number
   grade: string
@@ -83,11 +84,12 @@ export function toSecurityNavBadge(
       label: `安全中心有 ${brief.criticalHighCount} 项严重/高危风险待处置`,
     }
   }
-  if (brief.totalFindings > 0) {
+  if (brief.totalFindings > 0 || brief.failedDefenseCount > 0) {
+    const count = brief.totalFindings + brief.failedDefenseCount
     return {
-      count: brief.totalFindings,
+      count,
       tone: "warning",
-      label: `安全中心有 ${brief.totalFindings} 项中低危安全告警待排期`,
+      label: `安全中心有 ${count} 项告警或防线异常待处理`,
     }
   }
   return null
@@ -109,11 +111,11 @@ export async function fetchSecurityHeadlineBrief(
   }
 
   try {
-    const runsRes = await fetchMonitorRuns(session, { limit: 24 }, signal)
+    const runsRes = await fetchMonitorRuns(session, { limit: 60 }, signal)
     const runs = runsRes.runs ?? []
     if (signal?.aborted) return null
     const slugSet = new Set(skills.map((s) => s.slug))
-    const latestIds = selectLatestRunIdsPerSkill(runs, slugSet, 4)
+    const latestIds = selectLatestRunIdsPerSkill(runs, slugSet, 12)
     const detailResults = await Promise.allSettled(
       latestIds.map((id) => fetchMonitorRunDetail(session, id, signal)),
     )
@@ -136,6 +138,7 @@ export async function fetchSecurityHeadlineBrief(
       subline: exec.subline,
       criticalHighCount: exec.criticalHighCount,
       totalFindings: exec.totalFindings,
+      failedDefenseCount: exec.failedDefenseCount,
       coverageGapCount: exec.coverageGapCount,
       score: exec.score,
       grade: exec.grade,

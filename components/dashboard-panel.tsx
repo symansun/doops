@@ -356,7 +356,9 @@ export function DashboardPanel({
 
   const secCritHigh = securityEnabled && securityBrief ? securityBrief.criticalHighCount : 0
   const secTopUrgent = securityEnabled && securityBrief && secCritHigh > 0 ? securityBrief.topItems : []
-  const infraCritical = attention.items.filter((i) => i.severity === "critical")
+  const infraCritical = attention.items.filter(
+    (i) => i.severity === "critical" && !/gateway_draining|Gateway is restarting/i.test(`${i.title} ${i.detail}`),
+  )
   const totalIssueCount = attention.total + secCritHigh
   const hasCriticalIssue = infraCritical.length > 0 || secCritHigh > 0
   const hasRedLineAlert = hasCriticalIssue

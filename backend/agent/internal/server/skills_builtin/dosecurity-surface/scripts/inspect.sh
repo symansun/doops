@@ -91,8 +91,12 @@ ENABLE_NUCLEI_ALLOWLIST = _env_bool("DOOPS_INPUT_ENABLE_NUCLEI_ALLOWLIST", False
 SCAN_DEPTH = os.environ.get("DOOPS_INPUT_SCAN_DEPTH", "standard").strip().lower()
 if SCAN_DEPTH not in ("standard", "deep"):
     SCAN_DEPTH = "standard"
-DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 150, 20, 3000)
-MAX_REQUESTS = _env_int("DOOPS_INPUT_MAX_REQUESTS", 400, 20, 5000)
+DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 50, 10, 3000)
+MAX_REQUESTS = _env_int("DOOPS_INPUT_MAX_REQUESTS", 360 if SCAN_DEPTH == "standard" else 1200, 20, 5000)
+MAX_URLS = _env_int("DOOPS_INPUT_MAX_URLS", 40 if SCAN_DEPTH == "standard" else 200, 5, 500)
+DEADLINE_SEC = _env_int("DOOPS_INPUT_DEADLINE_SEC", 55, 15, 300)
+START_MONOTONIC = time.monotonic()
+deadline_hit = False
 
 SECURITY_HEADERS = (
     ("content-security-policy", "medium", "missing-csp-header", "缺少 Content-Security-Policy 响应头"),
@@ -513,7 +517,11 @@ def add_finding(fid_prefix, severity, root_cause, title, asset, evidence, recomm
 
 
 def _consume_budget():
-    global requests_used, budget_hit
+    global requests_used, budget_hit, deadline_hit
+    if (time.monotonic() - START_MONOTONIC) >= DEADLINE_SEC:
+        budget_hit = True
+        deadline_hit = True
+        return False
     if requests_used >= MAX_REQUESTS:
         budget_hit = True
         return False
@@ -565,6 +573,15 @@ if not urls:
         "detail": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空），未执行 Web 暴露面扫描；请在业务系统/网站台账登记站点后复跑",
     })
 else:
+    if len(urls) > MAX_URLS:
+        deferred_urls = len(urls) - MAX_URLS
+        coverage_gaps.append({
+            "module": "surface-fast-scan-cap",
+            "reason": "重点快扫上限为前 %d 个站点，本轮暂未覆盖其余 %d 个站点" % (MAX_URLS, deferred_urls),
+            "impact": "未纳入快扫的站点不代表无风险；如需全量覆盖请切换 deep 模式分批执行",
+        })
+        urls = urls[:MAX_URLS]
+
     host_risk_counts = {}
     host_actuator_counts = {}
     base_contexts = []
@@ -580,14 +597,19 @@ else:
         host_actuator_counts.setdefault(host_key, 0)
 
         if not _consume_budget():
+            reason = (
+                "达到单轮安全扫描软截止时间（%d 秒），已优雅结束并保留已完成结果" % DEADLINE_SEC
+                if deadline_hit
+                else "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS
+            )
             coverage_gaps.append({
-                "module": "surface-request-budget",
-                "reason": "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS,
+                "module": "surface-time-budget" if deadline_hit else "surface-request-budget",
+                "reason": reason,
                 "impact": "剩余 %d 个站点未完成基础探活与安全头检查，结果不代表无暴露风险" % (len(urls) - idx + 1),
             })
             break
 
-        root_code, root_hdrs, _, root_hash, _ = _http_probe(u, method="GET", timeout=6.0, follow_redirects=True)
+        root_code, root_hdrs, _, root_hash, _ = _http_probe(u, method="GET", timeout=3.0, follow_redirects=True)
         if root_code == 0:
             coverage_gaps.append({
                 "module": "http-reachability",

@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.257] — 2026-12-21
+
+### Fixed
+
+- **修复线上端到端实测发现的 DoSecurity 可信度、超时与体验问题**：
+  - **根治 `dosecurity-surface` 85 秒超时强杀**：新增 `DOOPS_INPUT_DEADLINE_SEC`（默认 55 秒）软截止时间保护与 `DOOPS_INPUT_MAX_URLS`（standard 默认前 40 站、deep 200 站）分级快扫上限，收紧单次根探活超时至 3s 与默认低速间隔至 50ms；触及预算时优雅结束并保留已完成站点的全部真实 findings/metrics，将未扫完站点如实写入 `coverage_gaps`；
+  - **终结低覆盖率虚假「A 级 · 100 分」**：`buildSecurityExecutiveBrief` 新增 `incomplete`（评估不完整）状态，当任一核心支柱未完成首次有效采集、主机安全覆盖率 `< 50%`、安全防线执行失败或存在检测盲区时，严禁展示绿色 `A 级 100 分` 并直接点名缺口；同步收紧报告中心 QA 门禁与默认内联摘要预览卡；
+  - **过滤「防线与数据安全」卡片中的通用主机噪声指标**：剔除 `CPU / 内存 / 磁盘 / 负载` 指标，只突出安全与业务指标；
+  - **拆分 Watchlist 与设备节点台账并清理技术黑话**：安全中心「能力与规则」仅置顶规则类目录（`path`/`port`），将设备节点类目录收进默认折叠区；移除 `InlineCatalogManager` 中裸露的 `DOOPS_PLUGIN_*` 环境变量名；
+  - **发版滚动更新 `ChunkLoadError` 友好兜底与交互对齐**：`PluginErrorBoundary` 识别 `ChunkLoadError / Failed to load chunk` 并提示「控制台已更新至新版本 · 立即刷新页面」；将首页红线中的瞬态 `gateway_draining` 重启提示降噪分离；AI 安全副驾按钮文案明确为「预填并打开 AI 安全会话」。
+
 ## [0.3.256] — 2026-12-21
 
 ### Changed

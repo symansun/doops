@@ -259,8 +259,28 @@ export function SecurityCenterHub({
     [assetContext, discoveredSkills, runDetails, runs, schedules, targetFilter],
   )
 
-  const watchlistSkills = useMemo(
-    () => posture.skills.filter((s) => s.catalogSchemas.length > 0),
+  const ruleSchemasSkills = useMemo(
+    () =>
+      posture.skills
+        .map((sk) => ({
+          ...sk,
+          ruleSchemas: sk.catalogSchemas.filter((sc) =>
+            sc.fields.some((f) => f.type === "path" || f.type === "port"),
+          ),
+        }))
+        .filter((sk) => sk.ruleSchemas.length > 0),
+    [posture.skills],
+  )
+  const deviceCatalogSkills = useMemo(
+    () =>
+      posture.skills
+        .map((sk) => ({
+          ...sk,
+          deviceSchemas: sk.catalogSchemas.filter(
+            (sc) => !sc.fields.some((f) => f.type === "path" || f.type === "port"),
+          ),
+        }))
+        .filter((sk) => sk.deviceSchemas.length > 0),
     [posture.skills],
   )
 
@@ -708,7 +728,7 @@ export function SecurityCenterHub({
   const verdictToneClasses =
     brief.level === "critical"
       ? "border-destructive/40 bg-destructive/5"
-      : brief.level === "warning"
+      : brief.level === "incomplete" || brief.level === "warning"
         ? "border-warning/40 bg-warning/5"
         : brief.level === "healthy"
           ? "border-success/35 bg-success/5"
@@ -717,11 +737,18 @@ export function SecurityCenterHub({
   const gradeBadgeVariant: "danger" | "warning" | "success" | "outline" =
     brief.level === "critical"
       ? "danger"
-      : brief.level === "warning"
+      : brief.level === "incomplete" || brief.level === "warning"
         ? "warning"
         : brief.level === "healthy"
           ? "success"
           : "outline"
+
+  const gradeBadgeLabel =
+    brief.level === "incomplete"
+      ? `评估不完整 · 已覆盖 ${score.score} 分`
+      : brief.level === "uncovered"
+        ? "待首次采集"
+        : `${score.grade} 级 · ${score.score} 分`
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
@@ -806,12 +833,18 @@ export function SecurityCenterHub({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={gradeBadgeVariant}>
-                      {score.grade} 级 · {score.score} 分
+                      {gradeBadgeLabel}
                     </Badge>
                     {brief.level === "critical" && (
                       <Badge variant="danger">
                         <AlertTriangle className="mr-1 size-3" aria-hidden="true" />
                         紧急待处置
+                      </Badge>
+                    )}
+                    {brief.level === "incomplete" && (
+                      <Badge variant="warning">
+                        <AlertTriangle className="mr-1 size-3" aria-hidden="true" />
+                        覆盖率不足
                       </Badge>
                     )}
                     <h2 className="text-sm font-semibold text-foreground sm:text-base">
@@ -1202,23 +1235,42 @@ export function SecurityCenterHub({
           </div>
         ) : activeSection === "skills" ? (
           <div className="space-y-6">
-            {watchlistSkills.length > 0 && (
+            {ruleSchemasSkills.length > 0 && (
               <PageSection
-                title="自定义关注漏洞与端口规则清单（Watchlist）"
-                description="无需改代码，管理员可随时新增或删改自己关注的只读 Web 探测路径与高危端口，保存后立即注入下一次扫描任务。"
+                title="自定义关注漏洞与端口规则清单"
+                description="管理员可随时新增或删改只读 Web 探测路径与高危端口，保存后自动应用于下一次扫描任务。"
               >
                 <div className="space-y-4">
-                  {watchlistSkills.map((sk) => (
+                  {ruleSchemasSkills.map((sk) => (
                     <InlineCatalogManager
                       key={sk.slug}
                       skillSlug={sk.slug}
-                      schemas={sk.catalogSchemas}
+                      schemas={sk.ruleSchemas}
                       targets={targets}
                       defaultTarget={selectedTarget}
                     />
                   ))}
                 </div>
               </PageSection>
+            )}
+
+            {deviceCatalogSkills.length > 0 && (
+              <details className="rounded-xl border border-border bg-card p-3.5">
+                <summary className="cursor-pointer select-none text-sm font-medium text-foreground">
+                  安全防线设备与纳管节点台账（{deviceCatalogSkills.length} 类 · 默认折叠）
+                </summary>
+                <div className="mt-3 space-y-4">
+                  {deviceCatalogSkills.map((sk) => (
+                    <InlineCatalogManager
+                      key={sk.slug}
+                      skillSlug={sk.slug}
+                      schemas={sk.deviceSchemas}
+                      targets={targets}
+                      defaultTarget={selectedTarget}
+                    />
+                  ))}
+                </div>
+              </details>
             )}
 
             <FilterBar>
@@ -1347,26 +1399,30 @@ export function SecurityCenterHub({
                 tone={
                   renderedReport.qa.status === "blocked"
                     ? "error"
-                    : renderedReport.qa.status === "warning"
+                    : renderedReport.qa.status === "warning" || brief.level === "incomplete"
                       ? "warning"
                       : "success"
                 }
               >
                 报告质量与脱敏门禁：
-                {renderedReport.qa.status === "pass"
-                  ? "通过"
-                  : renderedReport.qa.status === "warning"
-                    ? "通过（含盲区提示）"
-                    : "已拦截"}
+                {renderedReport.qa.status === "blocked"
+                  ? "已拦截"
+                  : renderedReport.qa.status === "warning" || brief.level === "incomplete"
+                    ? "可导出（含覆盖缺口提示）"
+                    : "通过"}
                 {" · "}纳入风险 {renderedReport.findingCount} 项、盲区 {renderedReport.gapCount} 项、自动脱敏替换{" "}
                 {renderedReport.qa.redactionCount} 处
-                {renderedReport.qa.warnings.length > 0 ? ` — ${renderedReport.qa.warnings.join("；")}` : ""}
+                {renderedReport.qa.warnings.length > 0
+                  ? ` — ${renderedReport.qa.warnings.join("；")}`
+                  : brief.incompleteReasons.length > 0
+                    ? ` — ${brief.incompleteReasons.join("、")}`
+                    : ""}
               </StatusBanner>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" size="sm" variant="default" onClick={() => setPreviewOpen(true)}>
                   <Eye className="size-3.5" aria-hidden="true" />
-                  预览报告
+                  全屏放大预览
                 </Button>
                 <Button
                   type="button"
@@ -1397,6 +1453,60 @@ export function SecurityCenterHub({
                     在 AI 助手生成整改解读
                   </Button>
                 )}
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2.5">
+                  <div className="space-y-0.5">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {reportTitle.trim() ||
+                        (reportTrack === "notice" ? "安全风险脱敏整改通报" : "DoSecurity 内部安全技术复核报告")}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      出具单位：{reportOrg.trim() || "信息中心"} · 轨道：
+                      {reportTrack === "notice" ? "对外脱敏通报版" : "内部技术复核版"} · 文件名：
+                      {renderedReport.filename}
+                    </p>
+                  </div>
+                  <Badge
+                    variant={
+                      renderedReport.qa.status === "blocked"
+                        ? "danger"
+                        : renderedReport.qa.status === "warning" || brief.level === "incomplete"
+                          ? "warning"
+                          : "success"
+                    }
+                  >
+                    {renderedReport.qa.status === "blocked"
+                      ? "敏感内容拦截"
+                      : renderedReport.qa.status === "warning" || brief.level === "incomplete"
+                        ? "存在覆盖缺口"
+                        : "完整性达标"}
+                  </Badge>
+                </div>
+                <div className="grid gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-lg bg-muted/40 p-2.5">
+                    <div className="text-muted-foreground">评估结论</div>
+                    <div className="mt-0.5 font-semibold text-foreground">{gradeBadgeLabel}</div>
+                  </div>
+                  <div className="rounded-lg bg-muted/40 p-2.5">
+                    <div className="text-muted-foreground">纳入风险条目</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">{renderedReport.findingCount} 项</div>
+                  </div>
+                  <div className="rounded-lg bg-muted/40 p-2.5">
+                    <div className="text-muted-foreground">主机安全覆盖</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">
+                      {cov.totalHostsInCmdb > 0 ? `${cov.scannedHosts}/${cov.totalHostsInCmdb}` : "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-muted/40 p-2.5">
+                    <div className="text-muted-foreground">自动脱敏替换</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">{renderedReport.qa.redactionCount} 处</div>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {brief.headline}。点击上方「全屏放大预览」查看完整排版版式，或直接导出 HTML / 打印 A4 PDF。
+                </p>
               </div>
             </PageSection>
           </div>

@@ -148,7 +148,7 @@ export function SecurityAiPlaybookDialog({
           </Button>
           <Button type="button" variant="primary" size="sm" onClick={handleLaunch}>
             <Sparkles className="size-3.5" aria-hidden="true" />
-            带上下文启动 AI 安全会话
+            预填并打开 AI 安全会话
           </Button>
         </DialogFooter>
       </DialogContent>

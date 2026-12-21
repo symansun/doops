@@ -571,7 +571,7 @@ export function SecurityRiskSurfacesView({
       {lens === "web" && (
         <PageSection
           title="对外暴露面与站点安全风险"
-          description={`仅聚焦外网可见或检出暴露漏洞的入口（全量 ${cov.totalWebsitesInCmdb} 个网站台账由 DoOps「业务系统」维护，安全中心不重复维护台账）。`}
+          description={`仅聚焦外网可见或检出暴露漏洞的入口（已纳管去重域名 ${cov.totalWebsitesInCmdb} 个，全量业务系统与站点入口由 DoOps「业务系统」维护）。`}
         >
           {filteredWeb.length === 0 ? (
             <EmptyState

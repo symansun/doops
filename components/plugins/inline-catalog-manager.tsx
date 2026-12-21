@@ -109,7 +109,7 @@ export function InlineCatalogManager({
       await assetPost("catalog", buildPluginCatalogPayload(check.normalized, op))
       setDraft(null)
       setNotice(
-        `${op === "create" ? "已登记" : "已更新"}${activeSchema.label}「${check.normalized.name}」，下次执行插件时将自动注入 ${activeSchema.env_var}。`,
+        `${op === "create" ? "已登记" : "已更新"}${activeSchema.label}「${check.normalized.name}」，下次执行时自动生效。`,
       )
       await loadRows()
     } catch (err) {
@@ -144,9 +144,6 @@ export function InlineCatalogManager({
             <Database className="size-4 text-primary" aria-hidden="true" />
             <span>{activeSchema.label}</span>
             <Badge variant="outline">{visibleRows.length} 条</Badge>
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-              {activeSchema.env_var}
-            </code>
           </CardTitle>
           <div className="flex flex-wrap items-center gap-1.5">
             {schemas.length > 1 &&
@@ -314,7 +311,7 @@ export function InlineCatalogManager({
           </p>
         ) : visibleRows.length === 0 ? (
           <p className="py-2 text-muted-foreground">
-            尚未登记任何「{activeSchema.label}」条目。点击右上角「登记条目」并绑定到目标 Agent 后，插件执行时将自动拉取并注入 <code>{activeSchema.env_var}</code>。
+            尚未登记任何「{activeSchema.label}」条目。点击右上角「登记条目」并绑定到目标 Agent 后，下次执行时将自动生效。
           </p>
         ) : (
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
