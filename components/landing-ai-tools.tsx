@@ -53,10 +53,16 @@ const TABS: {
 
 const READ_MCP_TOOLS = [
   {
-    name: "mcp_doops_k8s_read",
-    scope: "Kubernetes 只读",
-    ops: "get · describe · logs · events · top · helm list/values(仅键名)",
-    guard: "禁止读取 Secret / ServiceAccount，不回退自由 kubectl",
+    name: "mcp_doops_inventory_search",
+    scope: "全局资产与凭据元数据检索",
+    ops: "credential · machine · website · system · cluster · repository · database · image",
+    guard: "严格按当前登录用户授权范围收敛，零密钥明文返回",
+  },
+  {
+    name: "mcp_doops_monitor_read",
+    scope: "巡检与监控证据只读",
+    ops: "overview · runs · run_detail（含状态分布、告警与脱敏摘要）",
+    guard: "紧凑分页输出与自动脱敏，仅返回用户授权目标数据",
   },
   {
     name: "mcp_dosql_read",
@@ -73,6 +79,12 @@ const READ_MCP_TOOLS = [
 ]
 
 const WRITE_MCP_TOOLS = [
+  {
+    name: "mcp_doops_skill_exec",
+    scope: "受管凭据 Skill 受控执行",
+    ops: "无 sh -c 直接执行已同步 Skill scripts/ 脚本 + 临时 0600 DOOPS_CRED_FILE_<KEY>",
+    guard: "Gateway 实时验权与审计，退出即物理粉碎并实施值级+规则双层强脱敏",
+  },
   {
     name: "mcp_doops_helm",
     scope: "Helm 证据化交付（--apply）",

@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.249] — 2026-12-21
+
+### Changed
+
+- **统一巡检脚本执行器至 `doops_skill_exec`（彻底消除巡检与聊天/CLI 双轨封装）**：
+  - `monitor_engine_runner.go` 的 `script` 巡检模式改为直接通过受控内部工具 `doops_skill_exec` 执行，与交互式 AI 助手（`mcp_doops_skill_exec`）和 CLI（`doops skill run`）共享无 `sh -c` 直接执行、值级+规则双层强脱敏与一次性 0600 临时凭据粉碎底座（对尚未升级的旧版 Agent 保留过渡期回退）；
+  - 清理前端 `landing-ai-tools.tsx` 与 `/docs` 中已退役的 `mcp_doops_k8s_read` 残留文案，同步展示 `mcp_doops_inventory_search`、`mcp_doops_monitor_read` 与 `mcp_doops_skill_exec`，并在 `lib/agent-execution-stream.ts` 与 `lib/humanize-messages.ts` 补齐 `mcp_doops_skill_exec` 时间线摘要（Skill/脚本/参数/凭据名与退出码）。
+
 ## [0.3.248] — 2026-12-21
 
 ### Fixed

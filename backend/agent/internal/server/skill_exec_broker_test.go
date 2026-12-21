@@ -337,3 +337,33 @@ func TestRuntimeOpaqueMaterializationAvoidsSessionSelfDeadlock(t *testing.T) {
 		t.Fatalf("expected target-mutation for K8s Secret materialization, got %q", gotSecret)
 	}
 }
+
+func TestSkillExecInternalSystemEnvAllowlist(t *testing.T) {
+	// Given internal monitor system_env keys,
+	// When validated by isAllowedInternalSkillSystemEnvKey and buildMonitorSkillSystemEnv,
+	// Then DOOPS_TARGET_*/DOOPS_RUN_ID/DOOPS_INPUT_*/catalog DOOPS_* are allowed while
+	// DOOPS_CRED_FILE_*/DOOPS_TOKEN*/DOOPS_AGENT_*/PATH/NODE_OPTIONS are rejected.
+	for _, allowed := range []string{"DOOPS_TARGET_CLUSTER", "DOOPS_TARGET_INSTANCE", "DOOPS_RUN_ID", "DOOPS_INPUT_DOMAIN", "DOOPS_CATALOG_SITES"} {
+		if !isAllowedInternalSkillSystemEnvKey(allowed) {
+			t.Fatalf("expected %q to be allowed in internal system_env", allowed)
+		}
+	}
+	for _, blocked := range []string{"DOOPS_CRED_FILE_WRD", "DOOPS_TOKEN", "DOOPS_AGENT_SECRET", "DOOPS_SKILL_DIR", "PATH", "NODE_OPTIONS", "LD_PRELOAD"} {
+		if isAllowedInternalSkillSystemEnvKey(blocked) {
+			t.Fatalf("expected %q to be blocked in internal system_env", blocked)
+		}
+	}
+
+	env := buildMonitorSkillSystemEnv(
+		monitorTargetRef{Cluster: "cluster-a", Instance: "node-a"},
+		"run_123",
+		map[string]string{"DOMAIN": "app.example.com"},
+		map[string]string{"DOOPS_CATALOG_SITES": "5", "DOOPS_CRED_FILE_X": "/tmp/evil"},
+	)
+	if env["DOOPS_TARGET_CLUSTER"] != "cluster-a" || env["DOOPS_RUN_ID"] != "run_123" || env["DOOPS_INPUT_DOMAIN"] != "app.example.com" || env["DOOPS_CATALOG_SITES"] != "5" {
+		t.Fatalf("unexpected monitor system env: %+v", env)
+	}
+	if _, leaked := env["DOOPS_CRED_FILE_X"]; leaked {
+		t.Fatalf("DOOPS_CRED_FILE_* must never pass through buildMonitorSkillSystemEnv: %+v", env)
+	}
+}

@@ -46,6 +46,64 @@ export interface AgentExecutionEntry {
 }
 
 const SHELL_TOOL_RE = /^(?:bash|shell|doops_shell|mcp_doops_shell|doops_exec)$/i
+const SKILL_EXEC_TOOL_RE = /^(?:mcp_doops_skill_exec|doops_skill_exec|skill_exec)$/i
+
+function extractSkillExecArgs(
+  toolName: string,
+  inputObj: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (!inputObj) return null
+  if (SKILL_EXEC_TOOL_RE.test(toolName)) return inputObj
+  // Support generic mcp_call wrapper: { server: "doops", tool: "skill_exec", arguments: { ... } }
+  if (
+    toolName.toLowerCase() === "mcp_call" &&
+    inputObj.server === "doops" &&
+    inputObj.tool === "skill_exec"
+  ) {
+    return asRecord(inputObj.arguments)
+  }
+  return null
+}
+
+function summarizeSkillExecCall(args: Record<string, unknown>): string | undefined {
+  const skill = typeof args.skill === "string" ? args.skill.trim() : ""
+  const script = typeof args.script === "string" ? args.script.trim() : ""
+  if (!skill && !script) return undefined
+  const base = skill && script ? `${skill}/${script}` : skill || script
+  const argList = Array.isArray(args.args)
+    ? args.args.filter((v): v is string => typeof v === "string" && v.length > 0).slice(0, 6)
+    : []
+  const creds = asRecord(args.credentials)
+  const credTags = creds
+    ? Object.entries(creds)
+        .filter(([k, v]) => k.trim() && typeof v === "string" && v.trim())
+        .map(([k, v]) => `${k}→${(v as string).trim()}`)
+    : []
+  const parts = [base]
+  if (argList.length > 0) parts.push(argList.join(" "))
+  if (credTags.length > 0) parts.push(`(凭据: ${credTags.join(", ")})`)
+  return parts.join(" ")
+}
+
+function parseSkillExecOutputMeta(output: string): { exitCode?: number; durationMs?: number } {
+  const trimmed = output.trim()
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return {}
+  try {
+    const parsed = asRecord(JSON.parse(trimmed))
+    if (!parsed) return {}
+    const exitCode =
+      typeof parsed.exit_code === "number" && Number.isSafeInteger(parsed.exit_code)
+        ? parsed.exit_code
+        : undefined
+    const durationMs =
+      typeof parsed.duration_ms === "number" && Number.isFinite(parsed.duration_ms) && parsed.duration_ms >= 0
+        ? parsed.duration_ms
+        : undefined
+    return { exitCode, durationMs }
+  } catch {
+    return {}
+  }
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
@@ -135,9 +193,17 @@ export function extractAgentExecutionEntries(
       undefined
 
     const rawExit = inputObj?.exitCode
-    const exitCode = typeof rawExit === "number" && Number.isSafeInteger(rawExit) ? rawExit : undefined
+    const outputText = readOutput(item)
+    const skillExecArgs = extractSkillExecArgs(toolName, inputObj)
+    const skillExecMeta = skillExecArgs ? parseSkillExecOutputMeta(outputText) : {}
+    const exitCode =
+      typeof rawExit === "number" && Number.isSafeInteger(rawExit)
+        ? rawExit
+        : skillExecMeta.exitCode
+    const durationMs = readDurationMs(item.timing) ?? skillExecMeta.durationMs
 
     const summary =
+      (skillExecArgs ? summarizeSkillExecCall(skillExecArgs) : undefined) ||
       (typeof inputObj?.path === "string" && inputObj.path.trim()) ||
       (typeof item.detail === "string" && item.detail.trim()) ||
       (item.title && item.title.trim() !== toolName ? item.title.trim() : undefined)
@@ -146,16 +212,16 @@ export function extractAgentExecutionEntries(
       id: item.id,
       index: entries.length + 1,
       turnId: item.execution?.turnId,
-      toolName,
+      toolName: skillExecArgs ? "mcp_doops_skill_exec" : toolName,
       semanticKey,
       isShell,
       ...(command ? { command } : {}),
       ...(summary ? { summary } : {}),
       ...(cwd ? { cwd } : {}),
       ...(exitCode !== undefined ? { exitCode } : {}),
-      ...(readDurationMs(item.timing) !== undefined ? { durationMs: readDurationMs(item.timing) } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
       status: normalizeStatus(item.status),
-      output: readOutput(item),
+      output: outputText,
     })
   }
   return entries

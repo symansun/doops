@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"sort"
@@ -941,11 +942,51 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 				err = credErr
 			} else {
 				defer cleanupCreds()
-				command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, inputs, catalogInputs, credEnvFiles)
-				rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
-					"session_id": sessionID,
-					"command":    command,
+				credFiles := make(map[string]string, len(credEnvFiles))
+				for envName, filePath := range credEnvFiles {
+					key := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(envName)), "DOOPS_CRED_FILE_")
+					if key != "" {
+						credFiles[key] = filePath
+					}
+				}
+				sysEnv := buildMonitorSkillSystemEnv(target, runID, inputs, catalogInputs)
+				execRaw, execErr := h.runMonitorTool(callCtx, &item, skillExecInternalTool, map[string]any{
+					"session_id":      sessionID,
+					"skill":           sk.Slug,
+					"script":          entrypoint,
+					"timeout_seconds": 85,
+					"cred_files":      credFiles,
+					"system_env":      sysEnv,
 				}, monitorScriptSource(sk, entrypoint))
+				if execErr != nil && strings.Contains(execErr.Error(), "Unknown tool over WS: "+skillExecInternalTool) {
+					// Transitional fallback for pre-v0.3.247 Agents that do not yet expose doops_skill_exec.
+					item.Evidence["legacy_shell_fallback"] = true
+					command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, inputs, catalogInputs, credEnvFiles)
+					rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
+						"session_id": sessionID,
+						"command":    command,
+					}, monitorScriptSource(sk, entrypoint))
+				} else if execErr != nil {
+					err = execErr
+				} else {
+					var execResp skillExecResponse
+					if unmarshalErr := json.Unmarshal([]byte(execRaw), &execResp); unmarshalErr != nil {
+						rawOut = execRaw
+					} else {
+						item.Evidence["executor"] = skillExecInternalTool
+						if execResp.RedactedSecretHits > 0 {
+							item.Evidence["redacted_secret_hits"] = execResp.RedactedSecretHits
+						}
+						rawOut = execResp.Stdout
+						if !execResp.OK {
+							detail := strings.TrimSpace(execResp.Stderr)
+							if detail == "" {
+								detail = strings.TrimSpace(execResp.Stdout)
+							}
+							err = fmt.Errorf("skill script exited with code %d: %s", execResp.ExitCode, trimTail(sanitizeSecretText(detail), 240))
+						}
+					}
+				}
 			}
 		}
 	} else {
@@ -1003,6 +1044,33 @@ var reservedSkillSystemEnvKeys = map[string]bool{
 	"DOOPS_TARGET_CLUSTER":  true,
 	"DOOPS_TARGET_INSTANCE": true,
 	"DOOPS_RUN_ID":          true,
+}
+
+func buildMonitorSkillSystemEnv(
+	target monitorTargetRef,
+	runID string,
+	inputs map[string]string,
+	catalogEnv ...map[string]string,
+) map[string]string {
+	out := map[string]string{
+		"DOOPS_TARGET_CLUSTER":  strings.TrimSpace(target.Cluster),
+		"DOOPS_TARGET_INSTANCE": strings.TrimSpace(target.Instance),
+		"DOOPS_RUN_ID":          strings.TrimSpace(runID),
+	}
+	for _, env := range catalogEnv {
+		for rawKey, val := range env {
+			key := strings.ToUpper(strings.TrimSpace(rawKey))
+			if strings.HasPrefix(key, "DOOPS_") && isSafeShellEnvKey(key) && !reservedSkillSystemEnvKeys[key] && !strings.HasPrefix(key, "DOOPS_CRED_FILE_") {
+				out[key] = redactSecretText(val)
+			}
+		}
+	}
+	for key, val := range inputs {
+		if pluginInputKeyPattern.MatchString(key) {
+			out["DOOPS_INPUT_"+key] = redactSecretText(val)
+		}
+	}
+	return out
 }
 
 func buildSkillEntrypointCommand(

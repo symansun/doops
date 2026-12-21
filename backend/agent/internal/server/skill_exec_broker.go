@@ -424,12 +424,41 @@ func redactSkillExecOutput(text string, secretValues []string) (string, int) {
 	return out, hits
 }
 
+func isAllowedInternalSkillSystemEnvKey(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if upper == "" || !skillExecEnvKeyPattern.MatchString(upper) {
+		return false
+	}
+	if strings.HasPrefix(upper, "DOOPS_CRED_FILE_") || strings.HasPrefix(upper, "DOOPS_TOKEN") || strings.HasPrefix(upper, "DOOPS_AGENT_") {
+		return false
+	}
+	if upper == "DOOPS_SKILL_DIR" || upper == "DOOPS_SKILL_SLUG" {
+		return false
+	}
+	switch upper {
+	case "DOOPS_TARGET_CLUSTER", "DOOPS_TARGET_INSTANCE", "DOOPS_RUN_ID":
+		return true
+	}
+	return strings.HasPrefix(upper, "DOOPS_INPUT_") || strings.HasPrefix(upper, "DOOPS_")
+}
+
 func executeSkillScriptWithOpaqueFiles(
 	ctx context.Context,
 	skillsRoot string,
 	req skillExecRequest,
 	credFiles map[string]string,
 	usedCreds []skillExecCredentialRefUsed,
+) (skillExecResponse, error) {
+	return executeSkillScriptWithOpaqueFilesAndSystemEnv(ctx, skillsRoot, req, credFiles, usedCreds, nil)
+}
+
+func executeSkillScriptWithOpaqueFilesAndSystemEnv(
+	ctx context.Context,
+	skillsRoot string,
+	req skillExecRequest,
+	credFiles map[string]string,
+	usedCreds []skillExecCredentialRefUsed,
+	systemEnv map[string]string,
 ) (skillExecResponse, error) {
 	normalized, err := normalizeSkillExecRequest(req)
 	if err != nil {
@@ -468,6 +497,21 @@ func executeSkillScriptWithOpaqueFiles(
 		"DOOPS_SKILL_DIR="+skillDir,
 		"DOOPS_SKILL_SLUG="+normalized.Skill,
 	)
+	if len(systemEnv) > 0 {
+		sysKeys := make([]string, 0, len(systemEnv))
+		for k := range systemEnv {
+			sysKeys = append(sysKeys, k)
+		}
+		sort.Strings(sysKeys)
+		for _, k := range sysKeys {
+			upper := strings.ToUpper(strings.TrimSpace(k))
+			val := systemEnv[k]
+			if !isAllowedInternalSkillSystemEnvKey(upper) || strings.Contains(val, "\x00") {
+				return skillExecResponse{}, fmt.Errorf("forbidden_skill_system_env: %q", k)
+			}
+			baseEnv = append(baseEnv, upper+"="+val)
+		}
+	}
 	for k, v := range normalized.Env {
 		baseEnv = append(baseEnv, k+"="+v)
 	}
@@ -1002,6 +1046,7 @@ type internalSkillExecToolParams struct {
 	skillExecRequest
 	CredFiles map[string]string            `json:"cred_files,omitempty"`
 	UsedCreds []skillExecCredentialRefUsed `json:"used_creds,omitempty"`
+	SystemEnv map[string]string            `json:"system_env,omitempty"`
 }
 
 func handleToolSkillExec(gw *Gateway, call toolInvocation) {
@@ -1017,12 +1062,13 @@ func handleToolSkillExec(gw *Gateway, call toolInvocation) {
 			}
 		}
 	}()
-	resp, err := executeSkillScriptWithOpaqueFiles(
+	resp, err := executeSkillScriptWithOpaqueFilesAndSystemEnv(
 		call.ctx,
 		gw.skillsRootDir(),
 		params.skillExecRequest,
 		params.CredFiles,
 		params.UsedCreds,
+		params.SystemEnv,
 	)
 	if err != nil {
 		call.writeJSON(buildErrorResponse(call.reqID, -32603, sanitizeSecretText(err.Error())))

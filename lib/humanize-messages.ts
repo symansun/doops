@@ -623,6 +623,8 @@ const AUDIT_STATUS_LABELS: Record<string, string> = {
 const INTERNAL_TOOL_DESCRIPTIONS: Record<string, { label: string; compactAction: string }> = {
   doops_shell: { label: "系统自动巡检采集", compactAction: "巡检" },
   doops_skill_sync: { label: "同步巡检工具包到节点", compactAction: "同步" },
+  doops_skill_exec: { label: "运行受管凭据 Skill 脚本", compactAction: "Skill" },
+  mcp_doops_skill_exec: { label: "运行受管凭据 Skill 脚本", compactAction: "Skill" },
   doops_node_info: { label: "自动探测节点基础信息", compactAction: "探测" },
   doops_credential_materialize: { label: "下发托管凭据到节点", compactAction: "凭据" },
   doops_credential_cleanup: { label: "清理节点托管凭据", compactAction: "凭据" },
