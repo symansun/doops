@@ -395,15 +395,27 @@ export function AgentUiPanel({
       if (agentList.supported) {
         setHistoryMode("agent")
         setHistoryTruncated(false)
+        const sanitizeHistoryTitle = (raw: string) =>
+          raw
+            .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+            .replace(/<system-reminder>[\s\S]*$/i, "")
+            .replace(/\s+/g, " ")
+            .trim()
         setHistory(
-          agentList.sessions.map((item) => ({
-            id: item.session_id,
-            title: item.title || item.session_id,
-            preview: item.last_message_preview,
-            latest: item.updated_at || item.created_at || "",
-            count: item.message_count,
-            turnCount: item.turn_count,
-          })),
+          agentList.sessions
+            .filter((item) => !item.session_id.startsWith("run-ai-"))
+            .map((item) => {
+              const cleanedTitle = sanitizeHistoryTitle(item.title || "")
+              const cleanedPreview = sanitizeHistoryTitle(item.last_message_preview || "")
+              return {
+                id: item.session_id,
+                title: cleanedTitle || item.session_id,
+                preview: cleanedPreview,
+                latest: item.updated_at || item.created_at || "",
+                count: item.message_count,
+                turnCount: item.turn_count,
+              }
+            }),
         )
         return
       }

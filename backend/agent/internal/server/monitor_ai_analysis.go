@@ -338,10 +338,39 @@ func extractMonitorAIVerdict(summary string) string {
 	return ""
 }
 
-// dedupeRepeatedAIOutput collapses exact duplicated halves emitted when a
-// runtime appends the terminal assistant message twice.
-func dedupeRepeatedAIOutput(s string) string {
+// stripLeadingToolProgressTokens removes concatenated "[tool:<name>] <status>"
+// prefixes emitted by legacy runtimes that mix tool lifecycle events into text output.
+func stripLeadingToolProgressTokens(s string) string {
 	trimmed := strings.TrimSpace(s)
+	for strings.HasPrefix(trimmed, "[tool:") {
+		closeIdx := strings.IndexByte(trimmed, ']')
+		if closeIdx <= len("[tool:") {
+			break
+		}
+		rest := strings.TrimLeft(trimmed[closeIdx+1:], " \t")
+		// Consume a single lowercase/underscore status token (e.g. in_progress, completed, failed).
+		end := 0
+		for end < len(rest) {
+			c := rest[end]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+				end++
+				continue
+			}
+			break
+		}
+		if end == 0 {
+			break
+		}
+		trimmed = strings.TrimLeft(rest[end:], " \t\r\n")
+	}
+	return trimmed
+}
+
+// dedupeRepeatedAIOutput collapses exact duplicated halves emitted when a
+// runtime appends the terminal assistant message twice (even if legacy tool
+// lifecycle tokens were prefixed before the first copy).
+func dedupeRepeatedAIOutput(s string) string {
+	trimmed := stripLeadingToolProgressTokens(s)
 	n := len(trimmed)
 	if n < 80 {
 		return trimmed

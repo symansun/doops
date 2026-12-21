@@ -25,7 +25,10 @@ const (
 	doagentSessionPreviewMaxRunes  = 120
 )
 
-var doagentMachineJSONSessionPattern = regexp.MustCompile(`-json-\d+-\d+$`)
+var (
+	doagentMachineJSONSessionPattern = regexp.MustCompile(`-json-\d+-\d+$`)
+	doagentSystemReminderPattern     = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
+)
 
 type agentSessionSummary struct {
 	SessionID          string `json:"session_id"`
@@ -38,7 +41,8 @@ type agentSessionSummary struct {
 }
 
 func isInternalMachineJSONSession(sessionID string) bool {
-	return doagentMachineJSONSessionPattern.MatchString(strings.TrimSpace(sessionID))
+	sid := strings.TrimSpace(sessionID)
+	return doagentMachineJSONSessionPattern.MatchString(sid) || strings.HasPrefix(sid, "run-ai-")
 }
 
 func (gw *Gateway) handleAgentHistoryWS(ctx context.Context, doopsSessionID string) (string, error) {
@@ -382,7 +386,7 @@ func mergeLiveDoagentSessions(byID map[string]agentSessionSummary, rawResult int
 		if msgCount <= 0 {
 			continue
 		}
-		title := collapseWhitespace(redactSecretText(strings.TrimSpace(stringField(item, "title"))))
+		title := collapseWhitespace(redactSecretText(stripDoopsInjectedUserContext(strings.TrimSpace(stringField(item, "title")))))
 		if title == "" {
 			title = sid
 		}
@@ -563,6 +567,11 @@ const (
 // doops-agent prepends/appends to user prompts on reused or credential-bound turns.
 func stripDoopsInjectedUserContext(raw string) string {
 	s := raw
+	// Strip runtime-injected <system-reminder> memory/context blocks.
+	s = doagentSystemReminderPattern.ReplaceAllString(s, "")
+	if idx := strings.Index(s, "<system-reminder>"); idx >= 0 {
+		s = s[:idx]
+	}
 	// Strip runtime-injected credential binding / DoSQL failure suffixes.
 	for _, marker := range []string{doopsCredentialBindingsMarker, doopsDoSQLResolutionFailed} {
 		if idx := strings.Index(s, marker); idx >= 0 {

@@ -115,6 +115,13 @@ func TestRunBatchMonitorAIAnalysisDegradesHonestly(t *testing.T) {
 	if got := dedupeRepeatedAIOutput(dup + "\n" + dup); got != dup {
 		t.Fatalf("expected repeated AI output to collapse, got len=%d want=%d", len(got), len(dup))
 	}
+	prefixed := "[tool:Skill] in_progress[tool:Skill] completed" + dup + "\n" + dup
+	if got := dedupeRepeatedAIOutput(prefixed); got != dup {
+		t.Fatalf("expected tool-prefixed repeated AI output to collapse, got %q", got)
+	}
+	if got := stripLeadingToolProgressTokens("[tool:Bash] in_progress[tool:Bash] completed 结论正常"); got != "结论正常" {
+		t.Fatalf("unexpected stripped tool prefix: %q", got)
+	}
 }
 
 func TestExtractNetworkIPv4sAndClockSkewAndModelOverride(t *testing.T) {

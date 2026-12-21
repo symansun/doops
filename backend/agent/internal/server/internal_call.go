@@ -244,17 +244,24 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	}
 	dispatched = true
 
-	var out strings.Builder
+	var (
+		out               strings.Builder
+		hasAssistantDelta bool
+	)
 	relayErr := agent.relayToolCall(opCtx, params, h.opts.OperationTimeout, func(msg gatewayWSMessage) error {
 		if method, _ := msg.Parsed["method"].(string); method == "notifications/message" {
 			if tool == "doops_credential_import" {
 				return nil
 			}
 			if p, ok := msg.Parsed["params"].(map[string]interface{}); ok {
-				if kind, _ := p["kind"].(string); kind == "progress" {
+				kind, _ := p["kind"].(string)
+				if kind == "progress" || kind == "tool" {
 					return nil
 				}
 				if chunk, ok := p["data"].(string); ok {
+					if kind == "assistant_delta" && strings.TrimSpace(chunk) != "" {
+						hasAssistantDelta = true
+					}
 					out.WriteString(chunk)
 				}
 			}
@@ -267,7 +274,8 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 				if rawErr, ok := result["isError"]; ok && fmt.Sprintf("%v", rawErr) == "true" {
 					isErr = true
 				}
-				if text != "" && shouldAppendInternalResultText(result, isErr) {
+				skipDuplicateStreamed := tool == "doops_agent_prompt" && !isErr && hasAssistantDelta
+				if text != "" && !skipDuplicateStreamed && shouldAppendInternalResultText(result, isErr) {
 					if out.Len() > 0 {
 						out.WriteString("\n")
 					}

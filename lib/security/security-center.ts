@@ -1621,10 +1621,12 @@ export function buildSecurityAiAuditPrompt(opts: {
       .filter(Boolean)
       .join(" / ")
     return [
-      `请使用 dosecurity 技能按照五层纵深只读审计规范，针对风险「${f.title}」（级别 ${SEVERITY_LABELS[f.severity]}，支柱 ${SECURITY_PILLAR_META[f.pillar].label}，根因 ${f.root_cause}，来源能力 ${f.skillName}，影响对象 ${f.asset}${tags ? `，标签 ${tags}` : ""}）进行只读复核与溯源：`,
-      `1. 核对脱敏证据（${f.evidence}）确认可达性与真实影响面，排除误报；`,
-      `2. 如涉及外网暴露或活跃攻击，同时评估反代关外网/防火墙封禁的应急止血方案（先输出方案与回滚步骤，绝不未经确认执行）；`,
-      `3. 给出分优先级的加固方案、配置变更前备份与复验命令，严禁输出任何敏感正文或凭据。`,
+      `请针对安全风险「${f.title}」（级别 ${SEVERITY_LABELS[f.severity]}，支柱 ${SECURITY_PILLAR_META[f.pillar].label}，根因 ${f.root_cause}，来源 ${f.skillName}，对象 ${f.asset}${tags ? `，标签 ${tags}` : ""}）做快速只读复核：`,
+      `已知脱敏证据：${f.evidence}`,
+      `请按以下灵活方式推进（不要机械走完整套五层审计流程，优先快出结论）：`,
+      `1. 若已知证据已足够判定，请直接给出定性（真风险 / 疑似误报 / 待补证）、真实影响面与简明加固建议；`,
+      `2. 仅当证据不足或需要确认现状时，再按需执行 1 次针对性只读核验；`,
+      `3. 若我需要进一步深挖、关联日志或生成应急止血/回滚方案，我们再在当前会话继续展开。默认只读，严禁输出敏感正文或凭据。`,
     ].join("\n")
   }
   const sev = opts.posture.scoreSummary.severity_counts

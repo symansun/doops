@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.264] — 2026-12-22
+
+### Fixed
+
+- **修复 AI 输出噪声、历史会话污染与单点复核过慢问题**：
+  - **过滤工具状态前缀并消除报告重复**：`runInternalToolCall` 不再将 `kind="tool"` 进度事件（如 `[tool:Skill] in_progress`）拼入输出，且在 `doops_agent_prompt` 已有流式 `assistant_delta` 时不再重复追加终态 `result` 文本；同时增强 `dedupeRepeatedAIOutput` 兼容旧版 Agent 前导工具标记的重复去重。
+  - **清理历史会话标题与内部自动会话**：`doagent_history` 与前端历史会话列表剥离运行时注入的 `<system-reminder>` 记忆块，并默认隐藏后台自动研判产生的 `run-ai-*` 会话。
+  - **优化单条风险「AI 复核」提示词灵活性**：不再对单点风险强行套用完整五层审计与多轮 shell 探测流程，改为优先基于已知脱敏证据快速给出结论、仅按需执行 1 次只读核验，并可在同一会话灵活展开深挖。
+
 ## [0.3.263] — 2026-12-22
 
 ### Fixed

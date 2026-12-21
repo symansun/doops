@@ -327,3 +327,21 @@ func TestWorkspaceGCAndCleanWorkspacePreserveActiveAgentSessions(t *testing.T) {
 		t.Fatalf("clean workspace must preserve .agent/sessions history: %v", err)
 	}
 }
+
+func TestDoagentHistoryStripsSystemReminderAndHidesRunAISessions(t *testing.T) {
+	if !isInternalMachineJSONSession("run-ai-run_e8ae907554b507ed") {
+		t.Fatalf("expected run-ai-* session to be treated as internal")
+	}
+	if isInternalMachineJSONSession("console-de2c4e6c") {
+		t.Fatalf("expected interactive console-* session to remain visible")
+	}
+	raw := "<system-reminder>\n## Relevant memories from prior sessions\n- User: 你是 DoOps 巡检研判\n</system-reminder>\n请复核 auth 站点暴露面"
+	got := stripDoopsInjectedUserContext(raw)
+	if got != "请复核 auth 站点暴露面" {
+		t.Fatalf("expected <system-reminder> stripped, got %q", got)
+	}
+	unclosed := "<system-reminder>\n## Relevant memories truncated"
+	if got := stripDoopsInjectedUserContext(unclosed); got != "" {
+		t.Fatalf("expected unclosed <system-reminder> stripped, got %q", got)
+	}
+}
