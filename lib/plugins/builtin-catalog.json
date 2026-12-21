@@ -101,6 +101,7 @@
       "name": "DoSecurity 安全中心",
       "description": "统一安全态势、Web/Actuator 暴露面与主机安全巡检技能族、跨技能风险治理与双轨合规安全报告。",
       "category": "security",
+      "access": "platform_admin",
       "nav_ids": [
         "security-center"
       ],
@@ -207,6 +208,7 @@
       "name": "资产登记（CMDB）",
       "description": "机器资产登记及平台管理中的 Agent 可管理范围。",
       "category": "infrastructure",
+      "access": "platform_admin",
       "nav_ids": [
         "ledger-machines"
       ],

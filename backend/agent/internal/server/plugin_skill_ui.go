@@ -235,6 +235,7 @@ type SkillPluginMeta struct {
 	Name        string   `yaml:"name" json:"name"`
 	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
 	Category    string   `yaml:"category,omitempty" json:"category"`
+	Access      string   `yaml:"access,omitempty" json:"access,omitempty"`
 	Pillar      string   `yaml:"pillar,omitempty" json:"pillar,omitempty"`
 	Icon        string   `yaml:"icon,omitempty" json:"icon"`
 	Scenarios   []string `yaml:"scenarios,omitempty" json:"scenarios"`
@@ -527,6 +528,12 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		return m, &pluginManifestError{Field: "plugin.category", Reason: "分类仅支持 observability / infrastructure / delivery / data / ops / security"}
 	}
 	m.Plugin.Category = cat
+
+	access, ok := normalizeCapabilityAccess(m.Plugin.Access)
+	if !ok {
+		return m, &pluginManifestError{Field: "plugin.access", Reason: "访问级别仅支持 target_member / platform_admin"}
+	}
+	m.Plugin.Access = access
 
 	pillar := strings.ToLower(strings.TrimSpace(m.Plugin.Pillar))
 	if pillar != "" && !pluginAllowedPillars[pillar] {

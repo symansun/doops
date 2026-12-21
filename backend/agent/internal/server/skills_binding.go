@@ -420,6 +420,11 @@ func (h *GatewayHub) handleSkillActionRun(
 		}
 		return 503, "skill_store_unavailable", "读取 Skill 失败"
 	}
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+	if !userCanAccessSkill(isAdmin, auth, sk) {
+		recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+		return 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage
+	}
 	if !sk.Enabled || !skillAllowedForMonitorRun(sk, auth, "manual", false) {
 		return 400, "unknown_skill", unknownSkillMessage([]string{slug})
 	}

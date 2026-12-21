@@ -3,8 +3,25 @@ import rawBuiltinL2Manifests from "./builtin-l2-manifests.json" with { type: "js
 
 export type PluginTier = "builtin" | "declarative"
 export type PluginCategory = "observability" | "infrastructure" | "delivery" | "data" | "ops" | "security"
+export type CapabilityAccess = "target_member" | "platform_admin"
 export type SecurityPillar = "surface" | "runtime" | "code" | "defense"
 export type PluginDependencyStatus = "ready" | "disabled" | "missing"
+
+export function resolvePluginAccess(
+  source: {
+    access?: CapabilityAccess
+    category?: string
+    scope?: "system" | "custom"
+    manifest?: { plugin?: { access?: CapabilityAccess; category?: string } } | null
+  } | null | undefined,
+): CapabilityAccess {
+  if (!source) return "target_member"
+  if (source.scope === "custom") return "target_member"
+  const explicit = source.access ?? source.manifest?.plugin?.access
+  if (explicit === "platform_admin" || explicit === "target_member") return explicit
+  const cat = (source.manifest?.plugin?.category ?? source.category ?? "").trim().toLowerCase()
+  return cat === "security" ? "platform_admin" : "target_member"
+}
 
 export interface PluginScenarioDefinition {
   id: string
@@ -19,6 +36,7 @@ export interface BuiltinPluginDefinition {
   name: string
   description: string
   category: PluginCategory
+  access?: CapabilityAccess
   nav_ids: string[]
   target_tabs: string[]
   required_skills: string[]
@@ -110,6 +128,7 @@ export interface SkillPluginMeta {
   name: string
   description?: string
   category: PluginCategory
+  access?: CapabilityAccess
   pillar?: SecurityPillar
   icon: string
   scenarios: string[]
@@ -274,6 +293,7 @@ export interface PluginView {
   name: string
   description: string
   category: PluginCategory
+  access?: CapabilityAccess
   nav_ids?: string[]
   target_tabs?: string[]
   requires_kubernetes?: boolean
@@ -290,6 +310,7 @@ export interface PluginOwnerRef {
   name: string
   description: string
   tier: PluginTier
+  access?: CapabilityAccess
   scope?: "system" | "custom"
   skill_slug?: string
   skill_enabled?: boolean

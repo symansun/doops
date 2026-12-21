@@ -205,8 +205,8 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 	if !state.Supported || state.Configured || state.ScenarioID != "all-in-one" || state.Revision != 0 || state.Customized {
 		t.Fatalf("unexpected default state: %+v", state)
 	}
-	if len(state.Scenarios) != 5 || len(state.Plugins) != 15 {
-		t.Fatalf("got %d scenarios, %d plugins, want 5 and 15 (9 L1 + 6 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
+	if len(state.Scenarios) != 5 || len(state.Plugins) != 11 {
+		t.Fatalf("got %d scenarios, %d plugins for non-admin, want 5 and 11 (7 target_member L1 + 4 target_member Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
 	}
 	for _, p := range state.Plugins {
 		if p.Manifest != nil && p.Manifest.Plugin.OptIn {
@@ -231,10 +231,17 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 		t.Fatalf("304 ETag = %q, want %q", notMod.Header().Get("ETag"), etag)
 	}
 
-	// Admin also gets 200 cleanly.
+	// Admin gets 200 with all 15 plugins (including the 4 platform_admin L1/L2 plugins).
 	adminRec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", adminTok, nil, nil)
 	if adminRec.Code != http.StatusOK {
 		t.Fatalf("admin GET /v1/plugins = %d, want 200", adminRec.Code)
+	}
+	var adminState PluginStateResponse
+	if err := json.Unmarshal(adminRec.Body.Bytes(), &adminState); err != nil {
+		t.Fatalf("unmarshal admin response: %v", err)
+	}
+	if len(adminState.Plugins) != 15 {
+		t.Fatalf("admin got %d plugins, want 15 (9 L1 + 6 Core builtin L2+)", len(adminState.Plugins))
 	}
 }
 

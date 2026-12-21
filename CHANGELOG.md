@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.268] — 2026-12-22
+
+### Security
+
+- **引入通用能力访问分级模型（`access: target_member | platform_admin`），前后端全链路收口平台级与安全能力权限**：
+  - **声明式访问分级单一事实源（零 DDL、保持双维授权底座）**：在内置 L1 插件目录（`plugin_catalog.go` → `lib/plugins/builtin-catalog.json`）与 L2 声明式 `plugin.yaml`（`plugin.access` → `lib/plugins/builtin-l2-manifests.json`）中统一支持 `target_member | platform_admin`；未显式声明时，`category: security` 系统能力默认归属 `platform_admin`（存量已安装外部安全插件零改造立即生效），`doops.security`、`doops.cmdb`、`skill.host-security`、`skill.dosecurity-surface` 显式声明 `platform_admin`，任意其他领域插件（如计费/合规/平台治理）亦可通过 `plugin.access: platform_admin` 通用接入。
+  - **Gateway 全路径统一强拦截（`capability_access.go`）**：在不读取插件 UI 开关表、不增加 God Object 方法的前提下，统一在 `GET /v1/plugins`、`GET /v1/skills`、`POST /v1/skills`（`action=run`）、`POST /v1/targets/{c}/{i}/skills/{slug}/run`、`GET/POST /v1/monitor/runs`（含复检与计划触发）、`GET /v1/monitor/schedules`、`GET /v1/monitor/metrics`、`GET /v1/monitor/metrics/latest`、`GET/POST /v1/assets/catalog`（插件自定义目录）及 `mcp_doops_monitor_read` 落实 `platform_admin` 门禁，普通用户列表自动隔离且直接越权调用返回 `403 capability_admin_required`。
+  - **Web 控制台统一消费 `access` 元数据**：为 `security-center` 标记 `admin: true`，`isAdminDestination` / `canNavigateDestination` / `resolveConsoleNavItems` 统一识别并阻断普通用户访问「DoSecurity 安全中心」及任意 `platform_admin` L2 插件工作台，且普通用户不再触发 `fetchSecurityHeadlineBrief` 后台拉取或显示安全红点。
+
 ## [0.3.267] — 2026-12-22
 
 ### Fixed

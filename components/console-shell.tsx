@@ -780,7 +780,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const clearInterruptedNotices = useCallback(() => setInterruptedNotices([]), [])
 
   useEffect(() => {
-    if (!session || !pluginState || !isPluginEnabled(pluginState, "doops.security")) {
+    if (!session || !sessionIsAdmin(session) || !pluginState || !isPluginEnabled(pluginState, "doops.security")) {
       setSecurityBrief(null)
       return
     }
@@ -2117,6 +2117,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onRunningChange={setSkillRunning}
           />
         </PluginErrorBoundary>
+      ) : view === "security" && !isAdmin ? (
+        <ConsolePage variant="prose" contentClassName="space-y-3">
+          <StatusBanner tone="warning">
+            当前账号不是平台管理员，无法访问「DoSecurity 安全中心」等平台级安全治理能力。
+          </StatusBanner>
+          <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+        </ConsolePage>
       ) : view === "security" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? "doops.security"} pluginName={currentOwningPlugin?.name ?? "DoSecurity 安全中心"} onGoHome={() => openView(CONSOLE_HOME)}>
           <SecurityCenterHub
@@ -2208,6 +2215,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       ) : view === "plugin" ? (
         (() => {
           const activeL2 = findPluginView(pluginState, activePluginId)
+          if (!isAdmin && isAdminDestination({ view: "plugin", pluginId: activePluginId }, pluginState)) {
+            return (
+              <ConsolePage variant="prose" contentClassName="space-y-3">
+                <StatusBanner tone="warning">
+                  当前账号不是平台管理员，无法访问该平台级插件工作台。
+                </StatusBanner>
+                <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+              </ConsolePage>
+            )
+          }
           if (!activeL2) {
             return (
               <ConsolePage variant="prose" contentClassName="space-y-3">

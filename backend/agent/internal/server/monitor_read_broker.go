@@ -270,14 +270,25 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 		if (cluster != "") != (instance != "") || (cluster != "" && (!monitorID(cluster) || !monitorID(instance))) {
 			return nil, &api.RPCError{Code: -32602, Message: "cluster and instance must both be valid when filtering runs"}
 		}
-		if cluster != "" && !h.monitorStore.UserIsPlatformAdmin(auth.UserID) && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
+		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+		if cluster != "" && !isAdmin && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 			return nil, &api.RPCError{Code: -32003, Message: "monitor_target_forbidden"}
 		}
 		skill := strings.ToLower(strings.TrimSpace(req.Skill))
 		if skill != "" && !skillSlugPattern.MatchString(skill) {
 			return nil, &api.RPCError{Code: -32602, Message: "invalid skill slug"}
 		}
+		var adminSkills map[string]bool
+		if !isAdmin {
+			adminSkills = adminOnlySystemSkillSlugs(ctx, h.skillsStore, h.monitorStore)
+			if skill != "" && adminSkills[skill] {
+				return nil, &api.RPCError{Code: -32003, Message: capabilityAdminRequiredCode}
+			}
+		}
 		fetchLimit := offset + limit + 1
+		if !isAdmin && len(adminSkills) > 0 && fetchLimit < 250 {
+			fetchLimit = min(500, fetchLimit*2)
+		}
 		if fetchLimit > 500 {
 			fetchLimit = 500
 		}
@@ -296,6 +307,9 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 		})
 		if err != nil {
 			return nil, &api.RPCError{Code: -32000, Message: "monitor_runs_unavailable"}
+		}
+		if !isAdmin && len(adminSkills) > 0 {
+			allRuns = filterVisibleMonitorRunsForAccess(false, allRuns, adminSkills)
 		}
 		hasMore := false
 		runs := allRuns
@@ -334,6 +348,12 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 				return nil, &api.RPCError{Code: -32004, Message: "monitor_run_not_found"}
 			}
 			return nil, &api.RPCError{Code: -32000, Message: "monitor_run_unavailable"}
+		}
+		if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) {
+			adminSkills := adminOnlySystemSkillSlugs(ctx, h.skillsStore, h.monitorStore)
+			if monitorRunRequiresPlatformAdmin(run, items, adminSkills) {
+				return nil, &api.RPCError{Code: -32003, Message: capabilityAdminRequiredCode}
+			}
 		}
 		run.Summary = redactSecretText(run.Summary)
 		q := strings.ToLower(strings.TrimSpace(req.Query))

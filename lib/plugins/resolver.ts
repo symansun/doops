@@ -11,18 +11,25 @@ import {
 } from "../console-views.ts"
 import type { ConsoleRouteState } from "../console-url.ts"
 import {
+  BUILTIN_L2_MANIFESTS,
   BUILTIN_PLUGIN_CATALOG,
   DEFAULT_PLUGIN_SCENARIO_ID,
+  resolvePluginAccess,
   type BuiltinPluginDefinition,
   type PluginOwnerRef,
   type PluginScenarioDefinition,
   type PluginStateResponse,
   type PluginView,
+  type SkillPluginManifest,
   type SkillPluginTargetMode,
 } from "./types.ts"
 
 const PLUGIN_BY_ID = new Map<string, BuiltinPluginDefinition>(
   BUILTIN_PLUGIN_CATALOG.plugins.map((plugin) => [plugin.id, plugin]),
+)
+
+const BUILTIN_L2_BY_ID = new Map<string, SkillPluginManifest>(
+  BUILTIN_L2_MANIFESTS.map((manifest) => [manifest.plugin.id, manifest]),
 )
 
 const PLUGIN_BY_NAV_ID = new Map<string, BuiltinPluginDefinition>()
@@ -172,6 +179,7 @@ export function buildDefaultPluginState(options: {
   updatedAtMs?: number
   staleOverrides?: string[]
   extraPlugins?: PluginView[]
+  isAdmin?: boolean
 } = {}): PluginStateResponse {
   const scenarioId = SCENARIO_BY_ID.has(options.scenarioId ?? "")
     ? (options.scenarioId as string)
@@ -179,20 +187,25 @@ export function buildDefaultPluginState(options: {
   const scenario = SCENARIO_BY_ID.get(scenarioId)!
   const defaultSet = new Set(scenario.defaults)
   const overrides = options.overrides ?? {}
+  const includeAdminOnly = options.isAdmin !== false
 
   let customCount = 0
-  const plugins: PluginView[] = BUILTIN_PLUGIN_CATALOG.plugins.map((plugin) => {
+  const plugins: PluginView[] = []
+  for (const plugin of BUILTIN_PLUGIN_CATALOG.plugins) {
     const scenarioDefault = defaultSet.has(plugin.id)
     const hasOverride = Object.prototype.hasOwnProperty.call(overrides, plugin.id)
     const effective = hasOverride ? Boolean(overrides[plugin.id]) : scenarioDefault
     const override = hasOverride ? Boolean(overrides[plugin.id]) : null
     if (hasOverride && effective !== scenarioDefault) customCount++
-    return {
+    const access = resolvePluginAccess(plugin)
+    if (!includeAdminOnly && access === "platform_admin") continue
+    plugins.push({
       id: plugin.id,
       tier: plugin.tier,
       name: plugin.name,
       description: plugin.description,
       category: plugin.category,
+      access,
       nav_ids: [...plugin.nav_ids],
       target_tabs: [...plugin.target_tabs],
       requires_kubernetes: plugin.requires_kubernetes,
@@ -203,15 +216,17 @@ export function buildDefaultPluginState(options: {
         skills: plugin.required_skills.map((slug) => ({ slug, state: "ready" })),
         mcp: plugin.required_mcp.map((slug) => ({ slug, state: "ready" })),
       },
-    }
-  })
+    })
+  }
 
   if (options.extraPlugins?.length) {
     for (const extra of options.extraPlugins) {
       if (extra.override !== null && extra.override !== extra.scenario_default) {
         customCount++
       }
-      plugins.push(extra)
+      const access = resolvePluginAccess(extra)
+      if (!includeAdminOnly && access === "platform_admin") continue
+      plugins.push({ ...extra, access })
     }
   }
 
@@ -233,8 +248,11 @@ export function isPluginEnabled(state: PluginStateResponse | null | undefined, p
   if (!state) return true
   const found = state.plugins.find((plugin) => plugin.id === pluginId)
   if (!found) {
-    // Unknown declarative L2 plugin is never enabled.
-    return !pluginId.startsWith("skill.")
+    // Unknown declarative L2 plugin or admin-only L1 plugin omitted for non-admin callers is not enabled.
+    if (pluginId.startsWith("skill.")) return false
+    const builtin = PLUGIN_BY_ID.get(pluginId)
+    if (builtin && resolvePluginAccess(builtin) === "platform_admin") return false
+    return true
   }
   return found.effective
 }
@@ -245,6 +263,7 @@ function toOwnerRef(plugin: BuiltinPluginDefinition | PluginView): PluginOwnerRe
     name: plugin.name,
     description: plugin.description,
     tier: plugin.tier,
+    access: resolvePluginAccess(plugin),
     scope: "scope" in plugin ? plugin.scope : undefined,
     skill_slug: "skill_slug" in plugin ? plugin.skill_slug : undefined,
     skill_enabled: "skill_enabled" in plugin ? plugin.skill_enabled : undefined,
@@ -259,6 +278,18 @@ function resolvePluginOwnerById(
   if (fromState) return toOwnerRef(fromState)
   const builtin = PLUGIN_BY_ID.get(pluginId)
   if (builtin) return toOwnerRef(builtin)
+  const builtinL2 = BUILTIN_L2_BY_ID.get(pluginId)
+  if (builtinL2) {
+    return {
+      id: builtinL2.plugin.id,
+      name: builtinL2.plugin.name,
+      description: builtinL2.plugin.description ?? "",
+      tier: "declarative",
+      access: resolvePluginAccess({ manifest: builtinL2, category: builtinL2.plugin.category }),
+      scope: "system",
+      skill_slug: pluginId.slice("skill.".length),
+    }
+  }
   if (pluginId.startsWith("skill.")) {
     return {
       id: pluginId,
@@ -432,6 +463,7 @@ export function resolveConsoleNavItems({
     if (entry.admin && !isAdmin) continue
     const owner = pluginOwningNavEntry(entry.id)
     if (owner) {
+      if (!isAdmin && resolvePluginAccess(owner) === "platform_admin") continue
       if (!pluginsReady) continue
       if (pluginState && !isPluginEnabled(pluginState, owner.id)) continue
     }
@@ -461,9 +493,16 @@ export type NavigationCheckResult =
 // Unified cross-page navigation guard used by AssetInventory, ResourceCatalog,
 // AutomationPanel, and Dashboard widgets so jumps into disabled plugins fail
 // gracefully with a clear disabled reason instead of landing on dead views.
-export function isAdminDestination(dest: ConsoleNavEntry["destination"]): boolean {
-  if (dest.view === "admin") return true
+export function isAdminDestination(
+  dest: ConsoleNavEntry["destination"],
+  pluginState?: PluginStateResponse | null,
+): boolean {
+  if (dest.view === "admin" || dest.view === "security") return true
   if (dest.view === "deploy" && (dest.section === "upgrade" || dest.section === "onboard")) {
+    return true
+  }
+  const owner = pluginOwningDestination(dest, pluginState)
+  if (owner?.access === "platform_admin") {
     return true
   }
   return ALL_CONSOLE_NAV_ENTRIES.some((entry) => {
@@ -494,7 +533,7 @@ export function canNavigateDestination(
   pluginState: PluginStateResponse | null | undefined,
   options: { kubernetesAvailable?: boolean; isAdmin?: boolean; targetMode?: string } = {},
 ): NavigationCheckResult {
-  if (options.isAdmin === false && isAdminDestination(dest)) {
+  if (options.isAdmin === false && isAdminDestination(dest, pluginState)) {
     return {
       ok: false,
       reason: dest.view === "admin" ? "仅平台管理员可访问平台管理" : "仅平台管理员可访问该页面",

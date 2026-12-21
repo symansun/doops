@@ -4,6 +4,7 @@ import { consoleFetch, isNetworkError } from "../network-error.ts"
 import {
   BUILTIN_PLUGIN_CATALOG,
   DEFAULT_PLUGIN_SCENARIO_ID,
+  resolvePluginAccess,
   type PluginMutationRequest,
   type PluginMutationResponse,
   type PluginStateResponse,
@@ -37,6 +38,7 @@ function buildDemoL2Plugins(scenarioId: string, overrides: Record<string, boolea
       name: manifest.plugin.name,
       description: manifest.plugin.description ?? "",
       category: manifest.plugin.category,
+      access: resolvePluginAccess({ manifest, category: manifest.plugin.category }),
       effective,
       scenario_default: def,
       override: hasOv ? Boolean(overrides[id]) : null,
@@ -132,7 +134,7 @@ export function resetDemoPluginStore(): void {
   }
 }
 
-function demoPluginStateSnapshot(): PluginStateResponse {
+function demoPluginStateSnapshot(isAdmin = true): PluginStateResponse {
   return buildDefaultPluginState({
     supported: true,
     configured: demoStore.configured,
@@ -142,6 +144,7 @@ function demoPluginStateSnapshot(): PluginStateResponse {
     updatedBy: demoStore.updatedBy,
     updatedAtMs: demoStore.updatedAtMs,
     extraPlugins: buildDemoL2Plugins(demoStore.scenarioId, demoStore.overrides),
+    isAdmin,
   })
 }
 
@@ -157,10 +160,11 @@ export async function fetchPluginState(
   options: { etag?: string; signal?: AbortSignal } = {},
 ): Promise<PluginFetchResult> {
   if (session.demo) {
+    const isAdmin = sessionIsAdmin(session)
     return {
       kind: "ok",
-      state: demoPluginStateSnapshot(),
-      etag: `"demo-r${demoStore.revision}"`,
+      state: demoPluginStateSnapshot(isAdmin),
+      etag: `"demo-${isAdmin ? "admin" : "user"}-r${demoStore.revision}"`,
     }
   }
   try {

@@ -171,7 +171,7 @@ const NAV: ConsoleNavEntry[] = [
   // Unified observability & DoSecurity center (监控中心).
   { id: "situational-awareness", label: "业务态势", admin: true, destination: { view: "observability", area: "situation" } },
   { id: "resource-monitor", label: "机器资源", destination: { view: "observability", area: "monitor" } },
-  { id: "security-center", label: "安全中心", destination: { view: "security", area: "overview" } },
+  { id: "security-center", label: "安全中心", admin: true, destination: { view: "security", area: "overview" } },
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "observability", area: "board" } },
 
   // Unified plugin center + CI/CD & platform governance (扩展与交付).

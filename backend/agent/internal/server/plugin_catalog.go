@@ -52,6 +52,7 @@ type BuiltinPluginDefinition struct {
 	Name               string   `json:"name"`
 	Description        string   `json:"description"`
 	Category           string   `json:"category"` // observability | infrastructure | delivery | data | ops | security
+	Access             string   `json:"access,omitempty"` // target_member | platform_admin
 	NavIDs             []string `json:"nav_ids"`
 	TargetTabs         []string `json:"target_tabs"`
 	RequiredSkills     []string `json:"required_skills"`
@@ -93,6 +94,7 @@ type PluginView struct {
 	Name               string                 `json:"name"`
 	Description        string                 `json:"description"`
 	Category           string                 `json:"category"`
+	Access             string                 `json:"access,omitempty"` // target_member | platform_admin
 	NavIDs             []string               `json:"nav_ids,omitempty"`
 	TargetTabs         []string               `json:"target_tabs,omitempty"`
 	RequiresKubernetes bool                   `json:"requires_kubernetes,omitempty"`
@@ -228,6 +230,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Name:           "DoSecurity 安全中心",
 				Description:    "统一安全态势、Web/Actuator 暴露面与主机安全巡检技能族、跨技能风险治理与双轨合规安全报告。",
 				Category:       "security",
+				Access:         CapabilityAccessPlatformAdmin,
 				NavIDs:         []string{"security-center"},
 				TargetTabs:     []string{},
 				RequiredSkills: []string{"host-security", "dosecurity-surface"},
@@ -295,6 +298,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Name:           "资产登记（CMDB）",
 				Description:    "机器资产登记及平台管理中的 Agent 可管理范围。",
 				Category:       "infrastructure",
+				Access:         CapabilityAccessPlatformAdmin,
 				NavIDs:         []string{"ledger-machines"},
 				TargetTabs:     []string{},
 				RequiredSkills: []string{"inspect-host"},
@@ -441,6 +445,11 @@ func buildPluginStateResponse(
 			mcpDeps = append(mcpDeps, PluginDependencyState{Slug: slug, State: st})
 		}
 
+		access := resolveBuiltinPluginAccess(p)
+		if !isAdmin && access == CapabilityAccessPlatformAdmin {
+			continue
+		}
+
 		plugins = append(plugins, PluginView{
 			ID:                 p.ID,
 			Tier:               p.Tier,
@@ -448,6 +457,7 @@ func buildPluginStateResponse(
 			Name:               p.Name,
 			Description:        p.Description,
 			Category:           p.Category,
+			Access:             access,
 			NavIDs:             append([]string(nil), p.NavIDs...),
 			TargetTabs:         append([]string(nil), p.TargetTabs...),
 			RequiresKubernetes: p.RequiresKubernetes,
@@ -551,6 +561,10 @@ func buildPluginStateResponse(
 
 		isBuiltin := sk.Scope == "system" && isBuiltinSystemSkill(sk.Slug)
 		canDelete := (sk.Scope == "custom" && (ownerIsMe || isAdmin)) || (sk.Scope == "system" && isAdmin && !isBuiltin)
+		access := resolveSkillAccess(sk)
+		if !isAdmin && access == CapabilityAccessPlatformAdmin {
+			continue
+		}
 
 		plugins = append(plugins, PluginView{
 			ID:              pluginID,
@@ -564,6 +578,7 @@ func buildPluginStateResponse(
 			Name:            name,
 			Description:     desc,
 			Category:        cat,
+			Access:          access,
 			Effective:       effective,
 			ScenarioDefault: def,
 			Override:        ov,

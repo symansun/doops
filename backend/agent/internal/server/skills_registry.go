@@ -43,8 +43,9 @@ type platformSkillRecord struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	Scope       string `json:"scope"`    // system | custom
-	Category    string `json:"category"` // inspection | security | ops
+	Scope       string `json:"scope"`            // system | custom
+	Category    string `json:"category"`         // inspection | security | ops
+	Access      string `json:"access,omitempty"` // target_member | platform_admin
 	// Entrypoint and ExecMode are derived from the Skill package itself
 	// (SKILL.md frontmatter plus files); there is no builtin_strategy /
 	// strategy_id side channel (SKILL_FIRST_INSPECTION_SPEC.md 2.3, defect D9).
@@ -571,7 +572,14 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 详情")
 				return
 			}
-			if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) && rec.Scope == "system" {
+			isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+			if !userCanAccessSkill(isAdmin, auth, rec) {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+				writeSkillHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+				return
+			}
+			rec.Access = resolveSkillAccess(rec)
+			if !isAdmin && rec.Scope == "system" {
 				rec.RunCount = 0
 				rec.LastRunAtMs = 0
 			}
@@ -585,7 +593,9 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 列表")
 			return
 		}
-		if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) {
+		isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+		items = filterVisibleSkillsForCaller(isAdmin, auth, items)
+		if !isAdmin {
 			for i := range items {
 				if items[i].Scope == "system" {
 					items[i].RunCount = 0

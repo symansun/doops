@@ -15,6 +15,7 @@ export interface PlatformSkillRecord {
   description: string
   scope: "system" | "custom"
   category: "inspection" | "security" | "ops"
+  access?: "target_member" | "platform_admin"
   enabled: boolean
   skill_md?: string
   files?: PlatformSkillFile[]

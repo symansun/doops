@@ -61,6 +61,22 @@ func (s *skillExecHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if s.hub.skillsStore != nil {
+		isAdmin := s.hub.skillsStore.UserIsPlatformAdmin(auth.UserID)
+		if !isAdmin {
+			if sk, skErr := s.hub.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, strings.ToLower(strings.TrimSpace(slug))); skErr == nil {
+				if !userCanAccessSkill(false, auth, sk) {
+					recordAuthForbidden(s.hub.lifecycleStore, s.hub.securityAudit, r, auth, cluster, instance, capabilityAdminRequiredCode)
+					writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
+						Error:   capabilityAdminRequiredCode,
+						Code:    capabilityAdminRequiredCode,
+						Message: capabilityAdminRequiredMessage,
+					})
+					return
+				}
+			}
+		}
+	}
 
 	var body targetSkillRunHTTPRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&body); err != nil {

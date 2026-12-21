@@ -12,7 +12,11 @@
 
 DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugins）** 架构，使不同运维场景按需装配控制台能力而不破坏平台安全与开放边界：
 
-1. **授权模型不变**：目标授权仍是 `(user, cluster, instance)` 与平台管理员标记 `is_admin`。插件开关只控制控制台 UI 装配与路由可见性，**绝不**演化为按操作/按插件权限门禁。`TestPluginTablesOnlyReadByPluginFiles` 强制阻止授权、RPC、执行和巡检调度路径引用 `platform_plugin_*` 表。
+1. **授权模型不变与统一能力访问分级**：目标授权仍是 `(user, cluster, instance)` 与平台管理员标记 `is_admin`，绝不引入按钮级 RBAC 或按操作授权。插件开关只控制控制台 UI 装配与路由可见性，**绝不**演化为权限开关；`TestPluginTablesOnlyReadByPluginFiles` 强制阻止授权、RPC、执行和巡检调度路径引用 `platform_plugin_*` 表。与双主体模型对应，所有内置 L1 插件、L2 声明式 `plugin.yaml` 插件与系统 Skill 统一声明两级访问契约 **`access: target_member | platform_admin`**（零 DDL）：
+   - `target_member`（默认）：面向拥有对应目标授权的普通成员与管理员（如数据库、网站、镜像、K8s 工作负载、单目标监控、常规巡检及用户自有自定义 Skill）；
+   - `platform_admin`：仅平台管理员可见、可读、可触发与可维护（如 `doops.security`、`doops.cmdb`、全部 `category: security` 安全技能/外部安全设备插件，以及任意其他分类中显式声明 `plugin.access: platform_admin` 的平台治理能力）；
+   - 未显式填写 `plugin.access` 时，`category: security` 系统能力默认归属 `platform_admin`（存量已安装外部安全插件零改造立即生效），其余分类及自定义 Skill（`scope: custom`）默认 `target_member`；
+   - Gateway 单一策略模块 `capability_access.go` 统一在 `GET /v1/plugins`、`GET /v1/skills`、`POST /v1/skills`（`action=run`）、`POST /v1/targets/{c}/{i}/skills/{slug}/run`、`GET/POST /v1/monitor/runs`、`GET /v1/monitor/schedules`、`GET /v1/monitor/metrics(/latest)`、`GET/POST /v1/assets/catalog`（`plugin:<slug>:<key>`）与 `mcp_doops_monitor_read` 强门禁拦截（直接越权访问返回 `403 capability_admin_required`），前端则通过单一事实源 `access` 字段驱动导航隐藏与路由守卫。
 2. **绝不触碰后端运行态与 CLI**：切换场景包或隐藏插件**绝不**修改 `platform_skills.enabled`、`platform_mcp_servers.enabled` 或 `monitor_schedules.enabled`，不删除任何台账/巡检/凭据历史数据，也不阻断 CLI（`doops`）与自动化脚本。
 3. **单一事实源**：内置 L1 插件与 5 套场景预设只在 `backend/agent/internal/server/plugin_catalog.go` 定义一次，导出为 `lib/plugins/builtin-catalog.json` 入库；Go 侧 `TestPluginCatalogJSONInSync` 与前端 `lib/plugins/plugins.test.mjs` 双向守卫零漂移。
 4. **严格 CSP 不降级**：遵守 `next.config.mjs` 的生产安全响应头（无 `'unsafe-eval'`、`frame-ancestors 'none'`、`connect-src 'self'`），绝不支持在主窗口执行未受信任的第三方 JS。

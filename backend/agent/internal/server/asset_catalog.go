@@ -499,26 +499,30 @@ func pluginCatalogIdentity(schema *SkillPluginCatalogSchema, r catalogRow) (stri
 	return string(b), true
 }
 
-func (h *GatewayHub) resolvePluginCatalogSchema(ctx context.Context, auth TokenAuth, kind string) (*SkillPluginCatalogSchema, bool) {
+func (h *GatewayHub) resolvePluginCatalogSchema(ctx context.Context, auth TokenAuth, kind string) (*SkillPluginCatalogSchema, bool, bool) {
 	slug, schemaKey, ok := parsePluginCatalogKind(kind)
 	if !ok || h == nil || h.skillsStore == nil {
-		return nil, false
+		return nil, false, false
 	}
 	sk, err := h.skillsStore.GetPlatformSkill(ctx, auth, slug)
 	if err != nil {
-		return nil, false
+		return nil, false, false
+	}
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+	if !userCanAccessSkill(isAdmin, auth, sk) {
+		return nil, true, false
 	}
 	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
 	if manifest == nil || strings.TrimSpace(sk.UIManifestError) != "" {
-		return nil, false
+		return nil, false, false
 	}
 	for i := range manifest.CatalogSchemas {
 		if manifest.CatalogSchemas[i].Key == schemaKey {
 			sc := manifest.CatalogSchemas[i]
-			return &sc, true
+			return &sc, false, true
 		}
 	}
-	return nil, false
+	return nil, false, false
 }
 func catalogText(v string, optional bool) bool {
 	return optional && v == "" || assetLabel.MatchString(v) && inventoryMetadata(v)
@@ -578,8 +582,13 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 		}
 		var pluginSchema *SkillPluginCatalogSchema
 		if len(catalogFields[kind]) == 0 {
-			var ok bool
-			pluginSchema, ok = h.resolvePluginCatalogSchema(ctx, a, kind)
+			var forbidden, ok bool
+			pluginSchema, forbidden, ok = h.resolvePluginCatalogSchema(ctx, a, kind)
+			if forbidden {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, a, "", "", capabilityAdminRequiredCode)
+				catalogHTTP(w, nil, machineInventoryProblem{http.StatusForbidden, capabilityAdminRequiredCode, capabilityAdminRequiredMessage})
+				return
+			}
 			if !ok {
 				catalogHTTP(w, nil, assetIssue(400, "invalid_kind"))
 				return
@@ -606,8 +615,13 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 		}
 		var pluginSchema *SkillPluginCatalogSchema
 		if len(catalogFields[req.Kind]) == 0 {
-			var ok bool
-			pluginSchema, ok = h.resolvePluginCatalogSchema(ctx, a, req.Kind)
+			var forbidden, ok bool
+			pluginSchema, forbidden, ok = h.resolvePluginCatalogSchema(ctx, a, req.Kind)
+			if forbidden {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, a, req.Cluster, req.Instance, capabilityAdminRequiredCode)
+				catalogHTTP(w, nil, machineInventoryProblem{http.StatusForbidden, capabilityAdminRequiredCode, capabilityAdminRequiredMessage})
+				return
+			}
 			if !ok {
 				catalogHTTP(w, nil, assetIssue(400, "invalid_record"))
 				return

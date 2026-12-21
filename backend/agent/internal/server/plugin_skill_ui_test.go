@@ -63,8 +63,9 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
 	}
 
-	// 2. GET /v1/plugins exposes all 6 Core builtin declarative L2+ plugins with manifests and builtin=true.
-	rec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
+	// 2. GET /v1/plugins exposes all 6 Core builtin declarative L2+ plugins to platform admins,
+	// while omitting platform_admin security plugins for ordinary members.
+	rec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", adminTok, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/plugins = %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -84,6 +85,19 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		}
 		if p.Tier != "declarative" || p.Scope != "system" || !p.Builtin || p.CanDelete || !p.Effective || p.Manifest == nil {
 			t.Fatalf("unexpected Core builtin L2+ plugin view %s: %+v", id, p)
+		}
+	}
+	userRec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
+	if userRec.Code != http.StatusOK {
+		t.Fatalf("user GET /v1/plugins = %d (%s)", userRec.Code, userRec.Body.String())
+	}
+	var userState PluginStateResponse
+	if err := json.Unmarshal(userRec.Body.Bytes(), &userState); err != nil {
+		t.Fatalf("unmarshal user plugins: %v", err)
+	}
+	for _, p := range userState.Plugins {
+		if p.Access == CapabilityAccessPlatformAdmin {
+			t.Fatalf("ordinary user GET /v1/plugins must omit platform_admin plugin %s", p.ID)
 		}
 	}
 	for _, decoupled := range []string{
@@ -106,7 +120,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	if sw.Code != http.StatusOK {
 		t.Fatalf("apply host-security-ops = %d (%s)", sw.Code, sw.Body.String())
 	}
-	rec2 := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
+	rec2 := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", adminTok, nil, nil)
 	var state2 PluginStateResponse
 	_ = json.Unmarshal(rec2.Body.Bytes(), &state2)
 	byID2 := map[string]PluginView{}

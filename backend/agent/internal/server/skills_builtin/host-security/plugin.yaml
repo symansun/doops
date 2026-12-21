@@ -5,6 +5,7 @@ plugin:
   name: 主机安全治理
   description: 一站式核查挖矿木马、反弹 Shell 与隐匿进程、持久化后门与特权账号、违规代理/外联、SSH 爆破与加固基线
   category: security
+  access: platform_admin
   pillar: runtime
   icon: shield
   scenarios:

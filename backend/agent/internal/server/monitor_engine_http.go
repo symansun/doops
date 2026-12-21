@@ -123,6 +123,10 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		}
 		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 		schedules = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, isAdmin, schedules)
+		if !isAdmin {
+			adminSkills := adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+			schedules = filterVisibleMonitorSchedulesForAccess(false, schedules, adminSkills)
+		}
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
@@ -380,6 +384,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 		if subPath != "" {
 			if active, ok := h.monitorRunning.Load("version:" + subPath); ok {
 				serveActiveVersionRun(w, r, h, auth, active.(activeVersionRun))
@@ -393,6 +398,14 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				}
 				writeMonitorHTTPError(w, 503, "monitor_run_unavailable", "无法读取巡检执行明细")
 				return
+			}
+			if !isAdmin {
+				adminSkills := adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+				if monitorRunRequiresPlatformAdmin(run, items, adminSkills) {
+					recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+					writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+					return
+				}
 			}
 			if serveVersionRun(w, r, h, auth, run, items) {
 				return
@@ -410,15 +423,28 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			writeMonitorHTTPError(w, 400, "invalid_skill", "Skill 标识格式无效")
 			return
 		}
+		var adminSkills map[string]bool
+		if !isAdmin {
+			adminSkills = adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+			if skill != "" && adminSkills[skill] {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+				writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+				return
+			}
+		}
 		cluster := strings.TrimSpace(q.Get("cluster"))
 		instance := strings.TrimSpace(q.Get("instance"))
 		if (cluster != "") != (instance != "") || (cluster != "" && (!monitorID(cluster) || !monitorID(instance))) {
 			writeMonitorHTTPError(w, 400, "invalid_monitor_target", "按目标筛选执行记录须同时提供有效的 cluster 与 instance")
 			return
 		}
-		if cluster != "" && !h.monitorStore.UserIsPlatformAdmin(auth.UserID) && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
+		if cluster != "" && !isAdmin && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 			writeMonitorHTTPError(w, 403, "monitor_target_forbidden", "当前账号无权查看该目标的执行记录")
 			return
+		}
+		queryLimit := limit
+		if !isAdmin && len(adminSkills) > 0 && queryLimit > 0 && queryLimit < 250 {
+			queryLimit = min(500, queryLimit*2)
 		}
 		runs, err := h.monitorStore.ListMonitorRunsFiltered(r.Context(), auth, monitorRunListFilter{
 			ScheduleID: strings.TrimSpace(q.Get("schedule_id")),
@@ -426,11 +452,17 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			Status:     strings.TrimSpace(q.Get("status")),
 			Cluster:    cluster,
 			Instance:   instance,
-			Limit:      limit,
+			Limit:      queryLimit,
 		})
 		if err != nil {
 			writeMonitorHTTPError(w, 503, "monitor_runs_unavailable", "无法读取巡检执行记录列表")
 			return
+		}
+		if !isAdmin && len(adminSkills) > 0 {
+			runs = filterVisibleMonitorRunsForAccess(false, runs, adminSkills)
+			if limit > 0 && len(runs) > limit {
+				runs = runs[:limit]
+			}
 		}
 		resp := map[string]any{"runs": runs}
 		if cluster != "" {
@@ -454,6 +486,16 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
+		}
+		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+		var adminSkills map[string]bool
+		if !isAdmin {
+			adminSkills = adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+			if requestedSkillsContainAdminOnly(req.Skills, adminSkills) {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+				writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+				return
+			}
 		}
 		// An explicit skill selection is a promise about what will run: refuse a slug
 		// the registry does not know or has disabled instead of starting a run that can
@@ -499,6 +541,11 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				writeMonitorHTTPError(w, 404, "retest_run_not_found", "待复检的历史运行记录不存在")
 				return
 			}
+			if !isAdmin && monitorRunRequiresPlatformAdmin(prevRun, prevItems, adminSkills) {
+				recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+				writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+				return
+			}
 			retestMap := map[string][]api.MonitorInspectAsset{}
 			for _, it := range prevItems {
 				if it.Status == "warning" || it.Status == "critical" || it.Status == "error" || it.Status == "offline" {
@@ -529,7 +576,12 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				writeMonitorHTTPError(w, 503, "schedule_load_failed", "读取计划失败")
 				return
 			}
-			if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) {
+			if !isAdmin {
+				if monitorScheduleRequiresPlatformAdmin(sched, adminSkills) {
+					recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", capabilityAdminRequiredCode)
+					writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+					return
+				}
 				visible := false
 				if sched.ScopeMode == "targets" {
 					for _, t := range sched.Targets {
@@ -686,9 +738,18 @@ func (h *GatewayHub) HandleMonitorMetrics(w http.ResponseWriter, r *http.Request
 		writeMonitorHTTPError(w, 400, "invalid_monitor_metrics_range", "时间范围仅支持 1h、6h、24h、7d、30d")
 		return
 	}
-	if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
+	isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+	if !isAdmin && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 		writeMonitorHTTPError(w, 403, "monitor_metrics_forbidden", "无权查看该目标的指标时序")
 		return
+	}
+	if !isAdmin {
+		adminSkills := adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+		if adminSkills[skill] {
+			recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, cluster, instance, capabilityAdminRequiredCode)
+			writeMonitorHTTPError(w, 403, capabilityAdminRequiredCode, capabilityAdminRequiredMessage)
+			return
+		}
 	}
 	now := time.Now().UTC()
 	toMs := now.UnixMilli()
@@ -732,6 +793,10 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 	rawKeys := strings.TrimSpace(q.Get("keys"))
 
 	isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+	var adminSkills map[string]bool
+	if !isAdmin {
+		adminSkills = adminOnlySystemSkillSlugs(r.Context(), h.skillsStore, h.monitorStore)
+	}
 	allow := func(cluster, instance string) bool {
 		if isAdmin {
 			return true
@@ -764,10 +829,26 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 			writeMonitorHTTPError(w, 400, "invalid_monitor_metrics_query", fmt.Sprintf("pairs 参数单批须包含 1 至 %d 组指标对", maxLatestMonitorMetricPairs))
 			return
 		}
-		items, err := h.monitorStore.ListLatestInspectionMetricPairs(r.Context(), pairs, allow)
-		if err != nil {
-			writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
-			return
+		queryPairs := pairs
+		if !isAdmin && len(adminSkills) > 0 {
+			filtered := make([]monitorLatestMetricPair, 0, len(pairs))
+			for _, p := range pairs {
+				if !adminSkills[p.Skill] {
+					filtered = append(filtered, p)
+				}
+			}
+			queryPairs = filtered
+		}
+		var items []monitorLatestMetricItem
+		if len(queryPairs) > 0 {
+			var listErr error
+			items, listErr = h.monitorStore.ListLatestInspectionMetricPairs(r.Context(), queryPairs, allow)
+			if listErr != nil {
+				writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
+				return
+			}
+		} else {
+			items = []monitorLatestMetricItem{}
 		}
 		writeJSONHTTP(w, monitorLatestMetricsResponse{
 			Items: items,
@@ -825,10 +906,26 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	items, err := h.monitorStore.ListLatestInspectionMetrics(r.Context(), skills, keys, allow)
-	if err != nil {
-		writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
-		return
+	querySkills := skills
+	if !isAdmin && len(adminSkills) > 0 {
+		filtered := make([]string, 0, len(skills))
+		for _, s := range skills {
+			if !adminSkills[s] {
+				filtered = append(filtered, s)
+			}
+		}
+		querySkills = filtered
+	}
+	var items []monitorLatestMetricItem
+	if len(querySkills) > 0 {
+		var listErr error
+		items, listErr = h.monitorStore.ListLatestInspectionMetrics(r.Context(), querySkills, keys, allow)
+		if listErr != nil {
+			writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
+			return
+		}
+	} else {
+		items = []monitorLatestMetricItem{}
 	}
 	writeJSONHTTP(w, monitorLatestMetricsResponse{
 		Items: items,
@@ -866,6 +963,9 @@ func (h *GatewayHub) skillAllowedForMonitorPlan(ctx context.Context, sk platform
 		return false
 	}
 	if sk.Scope == "system" {
+		if resolveSkillAccess(sk) == CapabilityAccessPlatformAdmin && plan.TriggerKind != "scheduled" {
+			return h.monitorStore != nil && plan.Auth.UserID != "" && h.monitorStore.UserIsPlatformAdmin(plan.Auth.UserID)
+		}
 		return true
 	}
 	if plan.TriggerKind == "scheduled" || plan.ScheduleID != "" {

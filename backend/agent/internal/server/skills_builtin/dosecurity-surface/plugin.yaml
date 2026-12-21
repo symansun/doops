@@ -5,6 +5,7 @@ plugin:
   name: 关注漏洞与暴露面扫描
   description: 模块化规则包（Spring/Java、中间件控制台、源码配置泄露、Web/TLS/DNS、高危端口与可选白名单 Nuclei）+ 管理员自定义关注清单的低速只读安全扫描
   category: security
+  access: platform_admin
   pillar: surface
   icon: radar
   scenarios:
