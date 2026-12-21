@@ -223,6 +223,17 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	if recordManifest != nil {
 		recordManifest(use)
 	}
+	if tool == "doops_agent_prompt" && h.hub != nil && strings.TrimSpace(auth.UserID) != "" {
+		searchTTL := h.opts.OperationTimeout + 5*time.Minute
+		if deadline, ok := opCtx.Deadline(); ok {
+			if rem := time.Until(deadline) + 5*time.Minute; rem > searchTTL {
+				searchTTL = rem
+			}
+		}
+		searchToken := registerInventorySearchSession(auth, agent.Key, searchTTL)
+		defer unregisterInventorySearchSession(searchToken)
+		params.SearchToken = searchToken
+	}
 	guarded := requiresExecutionOutcomeGuard(action, tool, rawArgs, resourceKey)
 	h.markOperationRunning(opID)
 	opCtx = h.withExecutionOwner(opCtx, agent, resourceKey, opID)

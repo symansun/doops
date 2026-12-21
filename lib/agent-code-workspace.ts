@@ -30,11 +30,12 @@ function normalizeCodePath(path: string): string | null {
 function contentType(path: string): string {
   const extension = path.split(".").pop()?.toLowerCase()
   const types: Record<string, string> = {
-    css: "text/css", csv: "text/csv", go: "text/x-go", html: "text/html",
-    java: "text/x-java-source", js: "text/javascript", json: "application/json",
-    md: "text/markdown", py: "text/x-python", rs: "text/x-rust", sh: "text/x-shellscript",
-    sql: "application/sql", ts: "text/typescript", tsx: "text/tsx", yaml: "application/yaml",
-    yml: "application/yaml",
+    css: "text/css", csv: "text/csv", gif: "image/gif", go: "text/x-go", html: "text/html",
+    java: "text/x-java-source", jpeg: "image/jpeg", jpg: "image/jpeg", js: "text/javascript",
+    json: "application/json", md: "text/markdown", pdf: "application/pdf", png: "image/png",
+    py: "text/x-python", rs: "text/x-rust", sh: "text/x-shellscript", sql: "application/sql",
+    svg: "image/svg+xml", ts: "text/typescript", tsx: "text/tsx", webp: "image/webp",
+    yaml: "application/yaml", yml: "application/yaml",
   }
   return (extension && types[extension]) || "text/plain"
 }

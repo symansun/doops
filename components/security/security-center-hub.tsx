@@ -211,7 +211,7 @@ export function SecurityCenterHub({
             schedules: [] as MonitorScheduleRecord[],
             defaults: {},
           })),
-          fetchMonitorRuns(session, { limit: 80 }, signal),
+          fetchMonitorRuns(session, { limit: 200 }, signal),
           fetchSecurityAssetContext(signal).catch(() => createEmptySecurityAssetContext()),
         ])
         if (signal?.aborted) return
@@ -226,7 +226,7 @@ export function SecurityCenterHub({
 
         const discovered = discoverSecuritySkills(pluginState, nextPlatformSkills)
         const slugSet = new Set(discovered.map((s) => s.slug))
-        const latestIds = selectLatestRunIdsPerSkill(nextRuns, slugSet, 14)
+        const latestIds = selectLatestRunIdsPerSkill(nextRuns, slugSet, 18)
         if (latestIds.length === 0) {
           setRunDetails([])
           return

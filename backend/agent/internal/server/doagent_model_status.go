@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -14,13 +15,16 @@ type agentModelChannelStatus struct {
 }
 
 type agentModelRuntimeStatus struct {
-	status        string
-	source        string
-	provider      string
-	model         string
-	models        []string
-	settingsFound bool
-	channels      []agentModelChannelStatus
+	status          string
+	source          string
+	provider        string
+	model           string
+	models          []string
+	settingsFound   bool
+	channels        []agentModelChannelStatus
+	providerBaseURL string
+	providerAPIKey  string
+	providerKind    string
 }
 
 func stripPersonalProviderPrefix(id string) string {
@@ -119,7 +123,7 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 		if status.provider == "" {
 			status.provider = firstSettingsProvider(providers)
 		}
-		status.models = modelsForSettingsProvider(providers, status.provider)
+		status.models = mergeProviderModels(status.model, modelsForSettingsProvider(providers, status.provider))
 	}
 	if len(status.models) == 0 && strings.TrimSpace(status.model) != "" {
 		status.models = []string{status.model}
@@ -140,6 +144,9 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 	}
 
 	apiKey, baseURL := providerCredentials(providers, status.provider)
+	status.providerAPIKey = strings.TrimSpace(apiKey)
+	status.providerBaseURL = strings.TrimSpace(baseURL)
+	status.providerKind = providerKind(providers, status.provider)
 	switch {
 	case strings.TrimSpace(apiKey) == "":
 		status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "error", Message: "API key is empty"}
@@ -235,14 +242,56 @@ func modelsForSettingsProvider(providers map[string]interface{}, provider string
 	cfg, _ := providers[provider].(map[string]interface{})
 	modelsMap, _ := cfg["models"].(map[string]interface{})
 	models := make([]string, 0, len(modelsMap))
+	seen := make(map[string]struct{}, len(modelsMap))
 	for model := range modelsMap {
-		if strings.Contains(model, "/") {
-			models = append(models, model)
-		} else {
-			models = append(models, provider+"/"+model)
+		qualified := qualifyProviderModel(provider, model)
+		if qualified == "" {
+			continue
+		}
+		if _, dup := seen[qualified]; dup {
+			continue
+		}
+		seen[qualified] = struct{}{}
+		models = append(models, qualified)
+	}
+	sort.Strings(models)
+	return models
+}
+
+func qualifyProviderModel(provider, model string) string {
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	if model == "" || provider == "" {
+		return model
+	}
+	if strings.HasPrefix(model, provider+"/") {
+		return model
+	}
+	return provider + "/" + model
+}
+
+func mergeProviderModels(primary string, lists ...[]string) []string {
+	const maxModels = 64
+	out := make([]string, 0, 16)
+	seen := make(map[string]struct{}, 16)
+	add := func(m string) {
+		m = strings.TrimSpace(m)
+		if m == "" || len(out) >= maxModels {
+			return
+		}
+		if _, ok := seen[m]; ok {
+			return
+		}
+		seen[m] = struct{}{}
+		out = append(out, m)
+	}
+	add(primary)
+	for _, list := range lists {
+		for _, m := range list {
+			add(m)
 		}
 	}
-	return models
+	return out
 }
 
 func providerCredentials(providers map[string]interface{}, provider string) (string, string) {
@@ -254,6 +303,13 @@ func providerCredentials(providers map[string]interface{}, provider string) (str
 		apiKey, _ = options["api_key"].(string)
 	}
 	return apiKey, baseURL
+}
+
+func providerKind(providers map[string]interface{}, provider string) string {
+	cfg, _ := providers[provider].(map[string]interface{})
+	options, _ := cfg["options"].(map[string]interface{})
+	kind, _ := options["kind"].(string)
+	return strings.ToLower(strings.TrimSpace(kind))
 }
 
 func providerModelKey(provider, model string) string {

@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.262] — 2026-12-22
+
+### Fixed
+
+- **AI 助手报告预览、模型切换与安全中心覆盖闭环修复**：
+  - **补齐 `pdfjs-dist` 依赖与 PDF MIME 声明**：安装 `@agent-cloud/agent-ui` 所需的 `pdfjs-dist@6.5.438` 并在 `lib/agent-code-workspace.ts` 补齐 `pdf` 及常见图片 MIME 映射，修复 AI 助手右侧「成果」面板在线预览 PDF 报 `成果加载失败，请重试` 的问题。
+  - **打通 Web AI 助手按会话切换模型**：Agent 元数据接口支持缓存式发现当前模型服务可用的 OpenAI 兼容模型列表（不暴露底层 `baseURL` 或凭据），`lib/doops-acp-transport.ts` 解除单模型只读锁定并实现 `updateConfiguration` 透传所选 `model` 至后端 `session/setModel`。
+  - **修复定时巡检后台 AI 研判 `monitor_read` 401**：`runInternalToolCall` 在调用 `doops_agent_prompt` 时按调度授权主体签发并回收 `searchToken`，消除后台研判日志中的 `monitor_read_unavailable: no active authorized session`。
+  - **修复安全中心主机覆盖坍塌与 `runtime` 告警漏提**：`selectLatestRunIdsPerSkill` 在存在更新的单机手测时保留更大范围的周期巡检，`security-center-hub` 扩大拉取窗口至 200 条，`synthesizeCheckFindingsIfNeeded` 同步覆盖 `runtime` 支柱的降级告警。
+  - **固化 TrueType 中文字体**：在 `backend/Dockerfile.base.light` 增装 `fonts-wqy-microhei`，避免 Chromium 无头导出 PDF 退化为 Type 3 字体。
+
 ## [0.3.261] — 2026-12-21
 
 ### Fixed

@@ -50,7 +50,7 @@ RUN test "$(/usr/local/bin/do-agent --version)" = "do-agent ${DO_AGENT_VERSION}"
     && /usr/local/bin/do-agent --help >/dev/null \
     && if command -v apt-get >/dev/null 2>&1; then \
         apt-get update \
-        && apt-get install -y --no-install-recommends bash ca-certificates curl git iproute2 openssh-client sshpass tini procps psmisc python3 python3-yaml nodejs skopeo fonts-noto-cjk poppler-utils \
+        && apt-get install -y --no-install-recommends bash ca-certificates curl git iproute2 openssh-client sshpass tini procps psmisc python3 python3-yaml nodejs skopeo fonts-noto-cjk fonts-wqy-microhei poppler-utils \
         && { apt-get purge -y --auto-remove openssh-server rsync sudo || true; } \
         && fc-cache -fv >/dev/null 2>&1 || true \
         && rm -rf /var/lib/apt/lists/*; \

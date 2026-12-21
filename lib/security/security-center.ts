@@ -457,18 +457,30 @@ export function selectLatestRunIdsPerSkill(
   const chosen: string[] = []
   const seenRun = new Set<string>()
   const coveredSkill = new Set<string>()
+  const maxTargetsBySkill = new Map<string, number>()
 
   for (const run of sorted) {
     if (chosen.length >= maxRuns) break
+    if (seenRun.has(run.id)) continue
     const matched = (run.skills ?? [])
       .map((s) => s.trim().toLowerCase())
       .filter((s) => securitySlugs.has(s))
     if (matched.length === 0) continue
+    const targetCount = Math.max(0, Number(run.total_targets ?? 0))
     const addsNewSkill = matched.some((slug) => !coveredSkill.has(slug))
-    if (!addsNewSkill || seenRun.has(run.id)) continue
+    // Preserve broader scheduled runs (e.g. 110-host daily patrol) when a newer ad-hoc single-host check exists.
+    const widensCoverage = matched.some(
+      (slug) => coveredSkill.has(slug) && targetCount > (maxTargetsBySkill.get(slug) ?? 0),
+    )
+    if (!addsNewSkill && !widensCoverage) continue
     seenRun.add(run.id)
     chosen.push(run.id)
-    for (const slug of matched) coveredSkill.add(slug)
+    for (const slug of matched) {
+      coveredSkill.add(slug)
+      if (targetCount > (maxTargetsBySkill.get(slug) ?? 0)) {
+        maxTargetsBySkill.set(slug, targetCount)
+      }
+    }
   }
   return chosen
 }
@@ -538,7 +550,7 @@ function synthesizeCheckFindingsIfNeeded(
 ): InspectionFinding[] {
   const existing = normalizeInspectionFindings(artifactJson)
   if (existing.length > 0) return existing
-  if (pillar !== "defense" && pillar !== "code") return []
+  if (pillar !== "defense" && pillar !== "code" && pillar !== "runtime") return []
   const obj = asObject(artifactJson)
   const rawChecks = obj?.checks
   if (!Array.isArray(rawChecks)) return []
@@ -557,9 +569,11 @@ function synthesizeCheckFindingsIfNeeded(
         ? /secret|凭据/.test(`${name} ${detail}`.toLowerCase())
           ? "code-security-secret"
           : "code-security-blocking"
-        : /数据|库|权限|加密|模拟/.test(`${name} ${detail}`.toLowerCase())
-          ? "data-security-gap"
-          : "defense-threat-alert"
+        : pillar === "runtime"
+          ? "host-security-baseline"
+          : /数据|库|权限|加密|模拟/.test(`${name} ${detail}`.toLowerCase())
+            ? "data-security-gap"
+            : "defense-threat-alert"
     promoted.push({
       id: `${pillar.toUpperCase()}-CHK-${String(idx + 1).padStart(3, "0")}`,
       severity: sev,
@@ -571,7 +585,9 @@ function synthesizeCheckFindingsIfNeeded(
       recommendation:
         pillar === "code"
           ? "在代码安全报告工作台复核该阻断项或疑似凭据详情，修复后重新交付验证。"
-          : "在对应安全防线工作台或 AI 安全副驾核查具体命中策略、来源 IP 与受影响对象。",
+          : pillar === "runtime"
+            ? "在主机安全治理工作台或 AI 安全副驾只读复核对应主机的进程、登录日志与安全基线，确认后再执行加固。"
+            : "在对应安全防线工作台或 AI 安全副驾核查具体命中策略、来源 IP 与受影响对象。",
       priority: sev === "high" ? "P1" : "P2",
     })
   })

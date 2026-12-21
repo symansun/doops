@@ -331,6 +331,38 @@ export function resolveMetadataModel(metadata: Record<string, unknown>): string 
   return model.trim()
 }
 
+export function resolveMetadataModels(metadata: Record<string, unknown>, primaryModel: string): string[] {
+  const provider = typeof metadata.provider === "string" ? metadata.provider.trim() : ""
+  const normalize = (raw: unknown): string => {
+    if (typeof raw !== "string") return ""
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed === "unconfigured") return ""
+    if (provider && trimmed === `${provider}/unconfigured`) return ""
+    if (provider && !trimmed.startsWith(`${provider}/`)) {
+      return `${provider}/${trimmed}`
+    }
+    return trimmed
+  }
+  const primary = primaryModel.trim()
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (candidate: string) => {
+    if (!candidate || seen.has(candidate)) return
+    seen.add(candidate)
+    out.push(candidate)
+  }
+  push(primary)
+  const rawList = Array.isArray(metadata.models)
+    ? metadata.models
+    : Array.isArray((metadata.metadata as { models?: unknown } | null)?.models)
+      ? ((metadata.metadata as { models: unknown[] }).models)
+      : []
+  for (const entry of rawList) {
+    push(normalize(entry))
+  }
+  return out
+}
+
 export interface ControlPlanePlanCallbackPayload {
   sessionId: string
   message: string
@@ -363,6 +395,9 @@ export function createDoopsAcpTransport(options: {
   const activeTurns = new Map<string, ActiveTurnControl>()
   let supportsAgentLiveTurn = false
   let pendingAttach: ActiveAttachProbe | null = null
+  let defaultModel = ""
+  let selectedModel = ""
+  let availableModels: string[] = []
 
   async function consumeAskRpcStream(
     response: Response,
@@ -1096,6 +1131,12 @@ export function createDoopsAcpTransport(options: {
         throw new Error("DoAgent metadata 不是合法 JSON")
       }
       const model = resolveMetadataModel(metadata)
+      defaultModel = model
+      availableModels = resolveMetadataModels(metadata, model)
+      if (!selectedModel || !availableModels.includes(selectedModel)) {
+        selectedModel = model
+      }
+      const canSwitchModel = !readOnly && availableModels.length > 1
       supportsAgentLiveTurn = metadata.live_turn_schema === AGENT_LIVE_TURN_SCHEMA
       const activeProbe = !readOnly && supportsAgentLiveTurn ? await probeActiveTurn() : null
 
@@ -1142,9 +1183,9 @@ export function createDoopsAcpTransport(options: {
           {
             id: "model",
             label: "模型",
-            value: model,
-            options: [{ value: model, label: model }],
-            readOnly: true,
+            value: selectedModel,
+            options: availableModels.map((candidate) => ({ value: candidate, label: candidate })),
+            readOnly: !canSwitchModel,
           },
         ],
         capabilities: {
@@ -1152,12 +1193,24 @@ export function createDoopsAcpTransport(options: {
           queueMessage: !readOnly,
           interrupt: !readOnly,
           resolvePermission: false,
-          updateConfiguration: false,
+          updateConfiguration: canSwitchModel,
           terminal: false,
           executeToolAction: false,
           extensions: readOnly ? [] : [APPLY_EXTENSION],
         },
       }
+    },
+
+    async updateConfiguration(_sessionId: string, patch: Record<string, unknown>): Promise<void> {
+      if (readOnly) {
+        throw new Error("原发布回执只读，无法切换模型")
+      }
+      if (!("model" in patch)) return
+      const nextModel = typeof patch.model === "string" ? patch.model.trim() : ""
+      if (!nextModel || !availableModels.includes(nextModel)) {
+        throw new Error("所选模型不在当前目标可用模型列表中")
+      }
+      selectedModel = nextModel
     },
 
     async send(params: SimpleAgentSendParams): Promise<void> {
@@ -1233,6 +1286,7 @@ export function createDoopsAcpTransport(options: {
         params.commandId,
         {
           instruction,
+          ...(selectedModel && selectedModel !== defaultModel ? { model: selectedModel } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
         },
         false,

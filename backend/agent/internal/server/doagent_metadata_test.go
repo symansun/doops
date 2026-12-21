@@ -185,3 +185,88 @@ func TestMarshalDoagentHistorySanitizesNestedMessages(t *testing.T) {
 		t.Fatalf("history was not sanitized: %s", history)
 	}
 }
+
+func TestAgentMetadataDiscoversUpstreamOpenAIModelsWithoutLeakingSecrets(t *testing.T) {
+	const apiKeyCanary = "synthetic-discovery-key-9911"
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	previousSettingsFile := doagentSettingsFile
+	doagentSettingsFile = settingsPath
+	t.Cleanup(func() { doagentSettingsFile = previousSettingsFile })
+
+	var seenAuth string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		seenAuth = r.Header.Get("Authorization")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"object": "list",
+			"data": []map[string]string{
+				{"id": "deepseek-v4.1-flash"},
+				{"id": "ollama/qwen4:35b-a3b"},
+				{"id": "minimax-m3.1"},
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	if err := os.WriteFile(settingsPath, []byte(`{
+  "model": "openai/ollama/qwen4:35b-a3b",
+  "provider": {
+    "openai": {
+      "options": {"apiKey": "`+apiKeyCanary+`", "baseURL": "`+upstream.URL+`/v1", "kind": "openai"},
+      "models": {"ollama/qwen4:35b-a3b": {"type": "text"}}
+    }
+  }
+}`), 0600); err != nil {
+		t.Fatalf("write settings: %v", err)
+	}
+
+	doagent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode rpc: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      req["id"],
+			"result": map[string]interface{}{
+				"_meta": map[string]interface{}{"model": "openai/ollama/qwen4:35b-a3b"},
+			},
+		})
+	}))
+	defer doagent.Close()
+	t.Setenv("DO_AGENT_URL", doagent.URL)
+
+	got, err := NewGateway().handleAgentMetadataWS(context.Background(), "discover-models")
+	if err != nil {
+		t.Fatalf("metadata: %v", err)
+	}
+	if seenAuth != "Bearer "+apiKeyCanary {
+		t.Fatalf("expected upstream bearer auth, got %q", seenAuth)
+	}
+	if strings.Contains(got, apiKeyCanary) {
+		t.Fatalf("metadata leaked apiKey canary: %s", got)
+	}
+	var meta struct {
+		Status string   `json:"status"`
+		Model  string   `json:"model"`
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(got), &meta); err != nil {
+		t.Fatalf("unmarshal metadata: %v", err)
+	}
+	if meta.Status != "connected" || meta.Model != "openai/ollama/qwen4:35b-a3b" {
+		t.Fatalf("unexpected status/model: %+v", meta)
+	}
+	want := []string{"openai/ollama/qwen4:35b-a3b", "openai/deepseek-v4.1-flash", "openai/minimax-m3.1"}
+	if len(meta.Models) != len(want) {
+		t.Fatalf("models = %v, want %v", meta.Models, want)
+	}
+	for i := range want {
+		if meta.Models[i] != want[i] {
+			t.Fatalf("models[%d] = %q, want %q (all=%v)", i, meta.Models[i], want[i], meta.Models)
+		}
+	}
+}
