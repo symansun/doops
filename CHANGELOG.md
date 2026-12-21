@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.255] — 2026-12-21
+
+### Added
+
+- **Agent 基础镜像补齐中文 PDF 排版与校验依赖**：`backend/Dockerfile.base.light` 新增 `fonts-noto-cjk` 与 `poppler-utils`（`pdfinfo`/`pdftotext`/`pdffonts`/`pdftoppm`），复用镜像内已有 Chromium 支持服务端直出不缺字（零方框）的中文 A4 PDF 报告与自动化 QA 校验。
+- **`dosecurity` Skill 内置双轨 A4 PDF/HTML 渲染器 `scripts/render-html-report-pdf.py`**：纯 Python 标准库 + Chromium headless，支持 `technical` / `notice` 双轨模板、SVG 柱图、KPI 卡片、勾选清单、封面标题平衡换行、预渲染脱敏拦截（拦截内网 IP/掩码网段/CVE/源码行号/疑似密钥）与 `pdffonts` 中文字体嵌入校验。
+
+### Changed
+
+- **全面升级 `dosecurity` Skill 与 `references/deep-audit-playbook.md`**：扩展排障触发词（覆盖 SSH 爆破、登录失败、巡检告警、误报复核、日志取证），补齐平台工具链路由（`mcp_doops_inventory_search`、`mcp_doops_monitor_read` 分页与双轮对比、`mcp_doops_ssh_exec`、`mcp_doops_skill_exec`），新增 L3 主机日志取证 8 步 SOP（认证时间窗与 `Accepted`、`logrotate` 阈值与尾窗占比、`btmp` 起点、并发特征、时钟三核、`UID=0` `wtmp`、回环监听进程、边界设备旁证）与报告落盘 `ls -lh` 验收纪律。
+
 ## [0.3.254] — 2026-12-21
 
 ### Changed
