@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.238] — 2026-12-21
+
+### Changed
+
+- **升级内置 DoAgent 运行时锁定至 `0.3.7`（`e7574fa3`）**：
+  - 将 `backend/runtime-versions.env` 中的 `DO_AGENT_VERSION` 从 `0.3.4` 升级至 `0.3.7`（固定不可变 OCI index/platform digest），纳入上游 `0.3.5`–`0.3.7` 修复与加固：流式 `ThinkingDelta` 与签名思考块透传、修复 OpenAI/Anthropic 流式 `finish_reason` 硬编码导致的工具参数截断恢复失效、补齐 Gemini SSE 流式客户端、统一 4 桶互斥 Token 缓存计量、收紧 `command_safety` 4 级权限与 `ExecuteCode`/`WebFetch` 安全边界（含 DNS 重绑定 SSRF 防护与响应体大小上限）、修复 `413` PTL 重试与压缩回滚死锁、消除 Prefix Cache 每轮击穿、增加优雅排空与多副本 Turn 所有权/`approve_once` 保护。
+
 ## [0.3.237] — 2026-12-21
 
 ### Fixed
