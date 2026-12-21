@@ -89,13 +89,14 @@ fi
 
 python3 - <<'PY'
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import subprocess
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
@@ -131,6 +132,20 @@ PROC_ROOT = os.environ.get("DOOPS_SEC_PROC_ROOT", "/proc")
 ETC_ROOT = os.environ.get("DOOPS_SEC_ETC_ROOT", "/etc")
 VAR_ROOT = os.environ.get("DOOPS_SEC_VAR_ROOT", "/var")
 ROOT_HOME = os.environ.get("DOOPS_SEC_ROOT_HOME", "/root")
+OPT_ROOT = os.environ.get("DOOPS_SEC_OPT_ROOT", "/opt")
+SYSTEMD_ROOTS = [
+    p for p in os.environ.get(
+        "DOOPS_SEC_SYSTEMD_ROOTS",
+        "/etc/systemd/system:/usr/lib/systemd/system:/lib/systemd/system",
+    ).split(":") if p
+]
+CHECK_DOCKER = _env_bool("DOOPS_SEC_CHECK_DOCKER", True)
+SENSITIVE_EXPOSED_PORTS = {"3306", "5432", "6379", "2377", "7946", "9001", "9200", "15672", "27017", "3000"}
+TUNNEL_CONFIG_DIRS = ("frp", "nps", "chisel", "cloudflared", "rathole")
+TUNNEL_UNIT_RE = re.compile(
+    r"^(?:frpc|frps|nps|npc|chisel|cloudflared|rathole|ew_for_linux)(?:[-_.].*)?\.(?:service|timer)$",
+    re.IGNORECASE,
+)
 
 MINER_PATTERNS = (
     "xmrig", "xmr-stak", "xmrstak", "minerd", "cpuminer", "ethminer",
@@ -281,9 +296,10 @@ def target_identity():
 
 
 def run_rc(cmd, timeout=8):
+    # Use raw bytes + decode for Python 3.6 compatibility (avoid Py 3.7+ string-mode kwarg).
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        return r.returncode, r.stdout or ""
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        return r.returncode, (r.stdout or b"").decode("utf-8", errors="replace")
     except Exception:
         return 1, ""
 
@@ -321,11 +337,75 @@ persistence_hits = []
 proxy_suspects = []
 ssh_issues = []
 auth_issues = []
+perm_issues = []
 pending_updates = 0
 updates_note = ""
 auth_fail_count = 0
+auth_loopback_fail_count = 0
+auth_stale_count = 0
 auth_top_ips = []
 auth_note = ""
+selinux_mode = "unknown"
+AUTH_WINDOW_HOURS = 24
+SYSLOG_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def is_loopback_peer(peer):
+    """Return True for loopback IPv4/IPv6/IPv4-mapped peers (local IPC, not outbound C2)."""
+    host = re.sub(r":\d+$", "", peer.strip()).strip("[]")
+    if "%" in host:
+        host = host.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped.is_loopback
+    return False
+
+
+def parse_auth_log_time(line, now_local):
+    """Parse syslog ('Sep  2 11:57:21') or ISO-8601 prefix into naive local datetime, or None."""
+    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?", line)
+    if m_iso:
+        base = m_iso.group(1).replace("T", " ")
+        tz_raw = (m_iso.group(2) or "").replace(":", "")
+        try:
+            dt = datetime.strptime(base, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+        if tz_raw:
+            if tz_raw == "Z":
+                offset = timezone.utc
+            else:
+                sign = 1 if tz_raw[0] == "+" else -1
+                offset = timezone(timedelta(hours=sign * int(tz_raw[1:3]), minutes=sign * int(tz_raw[3:5])))
+            return dt.replace(tzinfo=offset).astimezone().replace(tzinfo=None)
+        return dt
+    m_sys = re.match(r"^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\b", line)
+    if m_sys:
+        month = SYSLOG_MONTHS.get(m_sys.group(1).lower())
+        if not month:
+            return None
+        try:
+            dt = datetime(
+                now_local.year, month, int(m_sys.group(2)),
+                int(m_sys.group(3)), int(m_sys.group(4)), int(m_sys.group(5)),
+            )
+        except ValueError:
+            return None
+        if dt > now_local + timedelta(hours=24):
+            try:
+                dt = dt.replace(year=now_local.year - 1)
+            except ValueError:
+                return None
+        return dt
+    return None
 
 my_pid = str(os.getpid())
 cpu_cores = os.cpu_count() or 2
@@ -719,11 +799,47 @@ if CHECK_PROXY and shutil.which("ss"):
             if not m_peer:
                 continue
             dport = m_peer.group(1)
-            if dport in SUSPICIOUS_OUTBOUND_PORTS and dport not in ALLOW_PORTS and peer not in seen_out:
+            if dport in SUSPICIOUS_OUTBOUND_PORTS and dport not in ALLOW_PORTS and not is_loopback_peer(peer) and peer not in seen_out:
                 seen_out.add(peer)
                 item = {"category": "proxy", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "outbound", "reason": f"检测到疑似矿池/C2 高危端口外联（目标 {peer}）"}
                 proxy_suspects.append(item)
                 findings.append(item)
+
+# 5b. Dormant/disabled tunnel configs & systemd units on disk (metadata only; never read contents/tokens).
+if CHECK_PROXY:
+    seen_tunnel_artifacts = set()
+    for tdir in TUNNEL_CONFIG_DIRS:
+        full_tdir = os.path.join(ETC_ROOT, tdir)
+        if not os.path.isdir(full_tdir):
+            continue
+        try:
+            entries = sorted(os.scandir(full_tdir), key=lambda e: e.name)[:10]
+        except Exception:
+            continue
+        for ent in entries:
+            if not ent.is_file(follow_symlinks=False):
+                continue
+            disp = ent.path
+            if disp not in seen_tunnel_artifacts:
+                seen_tunnel_artifacts.add(disp)
+                item = {"category": "proxy", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": tdir, "reason": f"发现残留或未启用的隧道配置文件（{disp}，未读取内容）"}
+                proxy_suspects.append(item)
+                findings.append(item)
+    for sroot in SYSTEMD_ROOTS:
+        for scan_dir in (sroot, os.path.join(sroot, "multi-user.target.wants")):
+            if not os.path.isdir(scan_dir):
+                continue
+            try:
+                entries = sorted(os.scandir(scan_dir), key=lambda e: e.name)
+            except Exception:
+                continue
+            for ent in entries:
+                if TUNNEL_UNIT_RE.match(ent.name) and ent.name not in seen_tunnel_artifacts:
+                    seen_tunnel_artifacts.add(ent.name)
+                    enabled_tag = "（开机自启）" if scan_dir.endswith("multi-user.target.wants") else ""
+                    item = {"category": "proxy", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": "systemd", "reason": f"发现穿透/代理相关 systemd 单元 {ent.name}{enabled_tag}"}
+                    proxy_suspects.append(item)
+                    findings.append(item)
 
 # 6. SSH hardening baseline (strictly read-only).
 sshd_cfg = os.path.join(ETC_ROOT, "ssh", "sshd_config")
@@ -763,33 +879,168 @@ if PROFILE != "quick":
     if auth_log:
         ip_counter = Counter()
         fail_re = re.compile(r"(?:Failed password|Invalid user|authentication failure).*?(?:from|rhost=)\s*(\d{1,3}(?:\.\d{1,3}){3})")
+        now_local = datetime.now()
+        auth_cutoff = now_local - timedelta(hours=AUTH_WINDOW_HOURS)
         for ln in read_tail_lines(auth_log, max_lines=4000):
             if "sshd" not in ln:
                 continue
             mf = fail_re.search(ln)
             if mf:
+                ts = parse_auth_log_time(ln, now_local)
+                if ts is not None and ts < auth_cutoff:
+                    auth_stale_count += 1
+                    continue
                 auth_fail_count += 1
-                ip_counter[mf.group(1)] += 1
+                src_ip = mf.group(1)
+                if is_loopback_peer(src_ip):
+                    auth_loopback_fail_count += 1
+                ip_counter[src_ip] += 1
         auth_top_ips = [{"ip": ip, "count": cnt} for ip, cnt in ip_counter.most_common(3)]
+        if auth_loopback_fail_count >= 20:
+            issue = {"category": "auth", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "sshd", "reason": f"近 {AUTH_WINDOW_HOURS}h 回环地址高频 SSH 登录失败（{auth_loopback_fail_count} 次），疑似反向穿透隧道掩盖公网攻击源 IP（重点排查 frpc/nps/chisel/cloudflared）"}
+            auth_issues.append(issue)
+            findings.append(issue)
         if auth_fail_count >= 1000:
             top_str = ", ".join(f"{x['ip']}({x['count']}次)" for x in auth_top_ips)
-            issue = {"category": "auth", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "sshd", "reason": f"近期 SSH 暴力破解高频告警（尾部日志命中 {auth_fail_count} 次，Top 源 IP：{top_str}）"}
+            issue = {"category": "auth", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "sshd", "reason": f"近 {AUTH_WINDOW_HOURS}h SSH 暴力破解高频告警（命中 {auth_fail_count} 次，Top 源 IP：{top_str}）"}
             auth_issues.append(issue)
             findings.append(issue)
         elif auth_fail_count >= 200:
             top_str = ", ".join(f"{x['ip']}({x['count']}次)" for x in auth_top_ips)
-            issue = {"category": "auth", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": "sshd", "reason": f"近期 SSH 登录失败偏高（尾部日志命中 {auth_fail_count} 次，Top 源 IP：{top_str}）"}
+            issue = {"category": "auth", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": "sshd", "reason": f"近 {AUTH_WINDOW_HOURS}h SSH 登录失败偏高（命中 {auth_fail_count} 次，Top 源 IP：{top_str}）"}
             auth_issues.append(issue)
             findings.append(issue)
     else:
         auth_note = "未发现可读的 auth.log / secure 日志"
+
+# 7b. Sensitive file permissions & Docker exposure / escape baseline (metadata only, skipped in quick profile).
+docker_checked = False
+if PROFILE != "quick":
+    selinux_cfg = os.path.join(ETC_ROOT, "selinux", "config")
+    if os.path.isfile(selinux_cfg):
+        try:
+            with open(selinux_cfg, "r", encoding="utf-8", errors="ignore") as f:
+                for raw_line in f:
+                    s_line = raw_line.split("#", 1)[0].strip().lower()
+                    if s_line.startswith("selinux="):
+                        selinux_mode = s_line.split("=", 1)[1].strip()
+                        break
+        except Exception:
+            pass
+    if SENSITIVITY == "strict" and selinux_mode == "disabled":
+        issue = {"category": "permissions", "severity": "warning", "confidence": "baseline", "pid": "-", "comm": "selinux", "reason": "SELinux 处于 disabled 状态（严格模式建议评估强制访问控制）"}
+        perm_issues.append(issue)
+        findings.append(issue)
+
+    # World-writable /opt dirs & executables (non-sticky, non-symlink, bounded scan).
+    if os.path.isdir(OPT_ROOT):
+        opt_scanned = 0
+        opt_hits = 0
+        stack = [(OPT_ROOT, 0)]
+        while stack and opt_scanned < 500 and opt_hits < 5:
+            cur_dir, depth = stack.pop()
+            try:
+                st_cur = os.lstat(cur_dir)
+                opt_scanned += 1
+                mode_cur = st_cur.st_mode & 0o7777
+                if (mode_cur & 0o002) and not (mode_cur & 0o1000) and not os.path.islink(cur_dir):
+                    opt_hits += 1
+                    issue = {"category": "permissions", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"目录存在全局可写权限（{oct(mode_cur)}）：{cur_dir}"}
+                    perm_issues.append(issue)
+                    findings.append(issue)
+            except Exception:
+                continue
+            if depth >= 2:
+                continue
+            try:
+                entries = sorted(os.scandir(cur_dir), key=lambda e: e.name)
+            except Exception:
+                continue
+            for ent in entries:
+                if opt_scanned >= 500 or opt_hits >= 5:
+                    break
+                if ent.is_symlink():
+                    continue
+                if depth == 0 and ent.name.lower() in PROTECTED_OPT_DIRNAMES:
+                    continue
+                if ent.is_dir(follow_symlinks=False):
+                    stack.append((ent.path, depth + 1))
+                elif ent.is_file(follow_symlinks=False):
+                    opt_scanned += 1
+                    try:
+                        mode_f = ent.stat(follow_symlinks=False).st_mode & 0o7777
+                        if (mode_f & 0o002) and not (mode_f & 0o1000):
+                            opt_hits += 1
+                            sev = "critical" if (mode_f & 0o111) else "warning"
+                            issue = {"category": "permissions", "severity": sev, "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"文件存在全局可写权限（{oct(mode_f)}）：{ent.path}"}
+                            perm_issues.append(issue)
+                            findings.append(issue)
+                    except Exception:
+                        pass
+
+    # World-readable tunnel configuration metadata (never read file contents).
+    for tdir in TUNNEL_CONFIG_DIRS:
+        full_tdir = os.path.join(ETC_ROOT, tdir)
+        if not os.path.isdir(full_tdir):
+            continue
+        try:
+            for ent in sorted(os.scandir(full_tdir), key=lambda e: e.name)[:10]:
+                if not ent.is_file(follow_symlinks=False):
+                    continue
+                mode_t = ent.stat(follow_symlinks=False).st_mode & 0o7777
+                if mode_t & 0o004:
+                    issue = {"category": "permissions", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"隧道配置存在全局可读权限（{oct(mode_t)}）：{ent.path}（建议收紧为 0600）"}
+                    perm_issues.append(issue)
+                    findings.append(issue)
+        except Exception:
+            pass
+
+    # Docker RW docker.sock mounts & sensitive ports bound on 0.0.0.0 / :: (metadata only; never inspect env).
+    if CHECK_DOCKER and shutil.which("docker"):
+        drc, dout = run_rc(["docker", "ps", "-q"], timeout=4)
+        if drc == 0 and dout.strip():
+            docker_checked = True
+            cids = [x.strip() for x in dout.splitlines() if x.strip()][:40]
+            fmt = '{{.Name}}|{{range .Mounts}}{{if eq .Destination "/var/run/docker.sock"}}sock_rw={{.RW}};{{end}}{{end}}|{{range $p,$b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}'
+            irc, iout = run_rc(["docker", "inspect", "--format", fmt] + cids, timeout=5)
+            if irc == 0 and iout.strip():
+                seen_docker_ports = set()
+                for ln in iout.splitlines():
+                    segs = ln.split("|")
+                    if len(segs) < 3:
+                        continue
+                    cname = segs[0].lstrip("/")
+                    mounts_meta = segs[1]
+                    ports_meta = segs[2]
+                    if "sock_rw=true;" in mounts_meta:
+                        issue = {"category": "permissions", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 以可写方式挂载 /var/run/docker.sock（存在容器逃逸风险）"}
+                        perm_issues.append(issue)
+                        findings.append(issue)
+                    for item_p in ports_meta.split(";"):
+                        if "=" not in item_p:
+                            continue
+                        _, binding = item_p.split("=", 1)
+                        if ":" not in binding:
+                            continue
+                        hip, hport = binding.rsplit(":", 1)
+                        if hport in SENSITIVE_EXPOSED_PORTS and hip in ("", "0.0.0.0", "::"):
+                            dedup_k = (cname, hport)
+                            if dedup_k not in seen_docker_ports:
+                                seen_docker_ports.add(dedup_k)
+                                issue = {"category": "permissions", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 将敏感管理/数据库端口 {hport} 暴露至 {hip or '0.0.0.0'}（Docker 可能绕过宿主机防火墙）"}
+                                perm_issues.append(issue)
+                                findings.append(issue)
 
 # 8. Pending security updates & core package baseline (strictly read-only, bounded timeout, skipped in quick profile).
 effective_check_updates = CHECK_UPDATES and PROFILE != "quick"
 packages = []
 pkg_mgr = "unknown"
 reboot_required = False
-KEY_PKGS = ("openssl", "openssh-server", "openssh-client", "curl", "sudo", "nginx", "ca-certificates", "bash")
+KEY_PKGS = (
+    "openssl", "openssh-server", "openssh-client", "curl", "sudo", "nginx",
+    "ca-certificates", "bash", "containerd.io", "docker-ce", "systemd",
+    "glibc", "libc6", "polkit", "policykit-1", "python3", "redis", "grafana",
+)
 if effective_check_updates:
     reboot_required = os.path.exists("/var/run/reboot-required")
     if shutil.which("dpkg-query"):
@@ -840,6 +1091,7 @@ persist_st = "critical" if any(x["severity"] == "critical" for x in persistence_
 proxy_st = "pass" if not CHECK_PROXY else ("critical" if any(x["severity"] == "critical" for x in proxy_suspects) else ("warning" if proxy_suspects else "pass"))
 ssh_st = "critical" if any(x["severity"] == "critical" for x in ssh_issues) else ("warning" if ssh_issues else "pass")
 auth_st = "pass" if PROFILE == "quick" else ("critical" if any(x["severity"] == "critical" for x in auth_issues) else ("warning" if auth_issues else "pass"))
+perm_st = "pass" if PROFILE == "quick" else ("critical" if any(x["severity"] == "critical" for x in perm_issues) else ("warning" if perm_issues else "pass"))
 upd_st = "pass" if not effective_check_updates else ("critical" if pending_updates >= 50 else ("warning" if pending_updates >= 10 else "pass"))
 
 confirmed_count = sum(1 for x in findings if x.get("confidence") == "confirmed")
@@ -850,13 +1102,14 @@ risk_total = (
     + len(proxy_suspects)
     + len(ssh_issues)
     + len(auth_issues)
+    + len(perm_issues)
     + (1 if upd_st in ("warning", "critical") else 0)
 )
-statuses = [mining_st, proc_st, persist_st, proxy_st, ssh_st, auth_st, upd_st]
+statuses = [mining_st, proc_st, persist_st, proxy_st, ssh_st, auth_st, perm_st, upd_st]
 overall = "critical" if "critical" in statuses else ("warning" if "warning" in statuses else "pass")
 
 summary = (
-    f"共检出 {risk_total} 项安全风险（高确信 {confirmed_count} 项：挖矿 {len(mining_suspects)}、异常进程 {len(process_anomalies)}、持久化后门 {len(persistence_hits)}、代理/外联 {len(proxy_suspects)}、SSH 基线 {len(ssh_issues)}、爆破 {auth_fail_count} 次、待更新包 {pending_updates}）"
+    f"共检出 {risk_total} 项安全风险（高确信 {confirmed_count} 项：挖矿 {len(mining_suspects)}、异常进程 {len(process_anomalies)}、持久化后门 {len(persistence_hits)}、代理/外联 {len(proxy_suspects)}、SSH 基线 {len(ssh_issues)}、爆破 {auth_fail_count} 次、文件/容器基线 {len(perm_issues)}、待更新包 {pending_updates}）"
     if risk_total > 0
     else f"主机网络安全基线通过（模式：{PROFILE}/{SENSITIVITY}，SSH 失败 {auth_fail_count} 次，待更新包 {pending_updates} 个）"
 )
@@ -870,6 +1123,7 @@ metrics = [
     {"key": "sec_proxy_suspects", "label": "违规代理/外联", "value": len(proxy_suspects), "unit": "条", "status": proxy_st},
     {"key": "sec_ssh_issues", "label": "SSH 基线缺口", "value": len(ssh_issues), "unit": "项", "status": ssh_st},
     {"key": "sec_ssh_bruteforce", "label": "近期 SSH 爆破", "value": auth_fail_count, "unit": "次", "status": auth_st},
+    {"key": "sec_perm_issues", "label": "文件/容器基线", "value": len(perm_issues), "unit": "项", "status": perm_st},
     {"key": "sec_pending_updates", "label": "待更新软件包", "value": pending_updates, "unit": "个", "status": upd_st},
 ]
 
@@ -877,9 +1131,10 @@ checks = [
     {"id": "sec.mining", "name": "挖矿与异常算力进程扫描", "category": "security", "status": mining_st, "value": f"{len(mining_suspects)} 个", "detail": ps_note or ("未发现挖矿或异常算力进程" if not mining_suspects else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in mining_suspects))},
     {"id": "sec.process", "name": "异常与隐匿进程扫描", "category": "security", "status": proc_st, "value": f"{len(process_anomalies)} 个", "detail": ps_note or ("未发现反弹 Shell、(deleted) 内存驻留或伪装内核线程" if not process_anomalies else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in process_anomalies))},
     {"id": "sec.persistence", "name": "持久化后门与特权账号", "category": "security", "status": persist_st, "value": f"{len(persistence_hits)} 项", "detail": "未发现额外 UID=0 账号、ld.so.preload 劫持或恶意计划任务" if not persistence_hits else "; ".join(x["reason"] for x in persistence_hits)},
-    {"id": "sec.proxy", "name": "违规代理与高危外联检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理与外联检测" if not CHECK_PROXY else ("未发现违规代理进程、代理端口或矿池/C2 外联" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
+    {"id": "sec.proxy", "name": "违规代理与高危外联检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理与外联检测" if not CHECK_PROXY else ("未发现违规代理进程、残留配置、代理端口或矿池/C2 外联" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
     {"id": "sec.ssh", "name": "SSH 加固配置基线", "category": "security", "status": ssh_st, "value": f"{len(ssh_issues)} 项缺口", "detail": "未发现 SSH 弱配置或未安装 sshd" if not ssh_issues else "; ".join(x["reason"] for x in ssh_issues)},
-    {"id": "sec.auth", "name": "SSH 暴力破解审计", "category": "security", "status": auth_st, "value": "已跳过" if PROFILE == "quick" else f"{auth_fail_count} 次失败", "detail": "快速模式已跳过日志审计" if PROFILE == "quick" else (auth_note or (f"近期尾部日志记录 {auth_fail_count} 次失败尝试" + (f"（Top IP：{', '.join(x['ip'] + '(' + str(x['count']) + ')' for x in auth_top_ips)}）" if auth_top_ips else "")))},
+    {"id": "sec.auth", "name": "SSH 暴力破解审计", "category": "security", "status": auth_st, "value": "已跳过" if PROFILE == "quick" else f"{auth_fail_count} 次失败", "detail": "快速模式已跳过日志审计" if PROFILE == "quick" else (auth_note or (f"近 {AUTH_WINDOW_HOURS}h 记录 {auth_fail_count} 次失败尝试" + (f"（含回环 {auth_loopback_fail_count} 次，疑似隧道掩盖）" if auth_loopback_fail_count >= 20 else "") + (f"（Top IP：{', '.join(x['ip'] + '(' + str(x['count']) + ')' for x in auth_top_ips)}）" if auth_top_ips else "") + (f"；另有 {auth_stale_count} 条超过 {AUTH_WINDOW_HOURS}h 的历史记录未计入" if auth_stale_count else "")))},
+    {"id": "sec.permissions", "name": "文件与容器安全基线", "category": "security", "status": perm_st, "value": "已跳过" if PROFILE == "quick" else f"{len(perm_issues)} 项", "detail": "快速模式已跳过文件与容器基线" if PROFILE == "quick" else ("; ".join(x["reason"] for x in perm_issues) if perm_issues else f"未发现 /opt 全局可写、隧道配置全局可读或高危容器挂载/暴露（SELinux={selinux_mode}，Docker检查={'已执行' if docker_checked else '未启用/无权限'}）")},
     {"id": "sec.updates", "name": "核心组件与待更新补丁", "category": "security", "status": upd_st, "value": "已跳过" if not effective_check_updates else f"{pending_updates} 个" + ("（需重启）" if reboot_required else ""), "detail": "已按输入参数关闭或快速模式跳过补丁检查" if not effective_check_updates else (updates_note or f"包管理器 {pkg_mgr} · 已盘点 {len(packages)} 个核心组件 · 待更新软件包 {pending_updates} 个" + (" · 存在 /var/run/reboot-required" if reboot_required else ""))},
 ]
 
@@ -894,6 +1149,7 @@ charts = [
             {"label": "持久化后门", "value": len(persistence_hits), "status": persist_st},
             {"label": "代理与外联", "value": len(proxy_suspects), "status": proxy_st},
             {"label": "SSH 基线", "value": len(ssh_issues), "status": ssh_st},
+            {"label": "文件/容器基线", "value": len(perm_issues), "status": perm_st},
             {"label": "待更新包", "value": pending_updates, "status": upd_st},
         ],
     }
@@ -904,6 +1160,7 @@ baseline = {
     "uid0_accounts": sorted(set(uid0_accounts)),
     "authorized_keys_sha256": auth_keys_sha,
     "cron_digest": cron_digest,
+    "selinux": selinux_mode,
 }
 
 suspect_processes = [

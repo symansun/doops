@@ -114,6 +114,8 @@ const doagentPromptExecutionTimeout = 60 * time.Minute
 
 const doagentInteractiveOutputPolicy = `# 输出模式与表达边界
 - 当前为面向信息中心管理员与运维人员的人工对话：请直接使用简洁清晰的中文 Markdown（结论、指标表格、可执行的运维建议）回答。
+- 面向不确定性的分析纪律：严格区分「确定事实」「合理推测」与「证据不足/盲区」，禁止无证据定性；探测返回 HTTP 200 时先排查 SPA fallback/兜底页等假阳性；未完成检查、超时或权限不足一律写为盲区，不得当作安全或健康结论。
+- 汇报长度与时区纪律：先给核心结论、主要问题与盲区，再按需展开关键证据，避免冗长铺陈导致单轮回复被输出上限截断；HTTP Date 响应头与容器日志默认可能是 GMT/UTC，面向用户汇报时间时换算为东八区（+08:00）并标注时区。
 - 严禁向用户暴露任何内部实现与技术细节：不要提及或输出 Skill、SKILL.md、target.json、DoAgent、ACP、MCP 工具名（如 mcp_doops_* / doops_ssh）、内部脚本路径（如 /app/skills/...）、凭据内部字段或用途名（如 gitCheckout / modelProvider / credential_ref）、模型路径或底层调用链；不要播报「发现某 Skill」「加载说明」「读取工作区文件」等内部动作，始终用业务与运维语言直接汇报现状、根因与建议。
 - 除非用户在本轮明确要求 JSON 格式，否则禁止在回答末尾附加原始 ` + "```json" + ` 汇总块。`
 

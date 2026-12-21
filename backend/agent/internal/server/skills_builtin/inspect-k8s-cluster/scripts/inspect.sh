@@ -68,20 +68,24 @@ def emit(intro, payload):
 def kget(args, timeout=15):
     try:
         req_timeout = max(5, min(10, int(timeout) - 3))
-        r = subprocess.run(["kubectl", "--request-timeout=%ds" % req_timeout] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        r = subprocess.run(["kubectl", "--request-timeout=%ds" % req_timeout] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        out = (r.stdout or b"").decode("utf-8", errors="replace")
+        err = (r.stderr or b"").decode("utf-8", errors="replace")
         if r.returncode != 0:
-            return None, r.stderr.strip() or f"exit {r.returncode}"
-        return json.loads(r.stdout), ""
+            return None, err.strip() or f"exit {r.returncode}"
+        return json.loads(out), ""
     except Exception as e:
         return None, str(e)
 
 def krun(args, timeout=25):
     """kubectl 文本子命令（top 只支持表格输出）；失败返回 (None, 原因)。"""
     try:
-        r = subprocess.run(["kubectl", "--request-timeout=10s"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        r = subprocess.run(["kubectl", "--request-timeout=10s"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        out = (r.stdout or b"").decode("utf-8", errors="replace")
+        err = (r.stderr or b"").decode("utf-8", errors="replace")
         if r.returncode != 0:
-            return None, r.stderr.strip() or "exit %d" % r.returncode
-        return r.stdout, ""
+            return None, err.strip() or "exit %d" % r.returncode
+        return out, ""
     except Exception as e:
         return None, str(e)
 

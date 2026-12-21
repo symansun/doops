@@ -224,8 +224,8 @@ def read_text(path):
 
 def run_cmd(cmd, timeout=5):
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        return r.stdout if r.returncode == 0 else ""
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        return (r.stdout or b"").decode("utf-8", errors="replace") if r.returncode == 0 else ""
     except Exception:
         return ""
 
@@ -753,10 +753,10 @@ def collect_local_containers():
         if not shutil.which(cand):
             continue
         try:
-            r = subprocess.run([cand, "info", "--format", "{{.ContainersRunning}}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=2)
+            r = subprocess.run([cand, "info", "--format", "{{.ContainersRunning}}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
             if r.returncode == 0:
                 runtime = cand
-                hint = (r.stdout or "").strip()
+                hint = (r.stdout or b"").decode("utf-8", errors="replace").strip()
                 if hint.isdigit():
                     running_hint = int(hint)
                 break
@@ -767,16 +767,18 @@ def collect_local_containers():
     if running_hint == 0:
         return runtime, [], [], ""
     try:
-        r = subprocess.run([runtime, "stats", "--no-stream", "--format", "{{json .}}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=4)
+        r = subprocess.run([runtime, "stats", "--no-stream", "--format", "{{json .}}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
+        stats_out = (r.stdout or b"").decode("utf-8", errors="replace")
+        stats_err = (r.stderr or b"").decode("utf-8", errors="replace")
         if r.returncode != 0:
-            err_msg = (r.stderr or r.stdout or ("stats exited %d" % r.returncode)).strip()
+            err_msg = (stats_err or stats_out or ("stats exited %d" % r.returncode)).strip()
             return runtime, [], [], err_msg or ("stats exited %d" % r.returncode)
     except Exception as e:
         return runtime, [], [], str(e) or "stats exception"
     containers = []
     c_series = []
     seen = set()
-    for line in (r.stdout or "").splitlines():
+    for line in stats_out.splitlines():
         line = line.strip()
         if not line:
             continue
@@ -946,8 +948,8 @@ def collect_rate_series(slab_bytes):
 
 def run_cmd_rc(cmd, timeout=3):
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        return r.returncode, r.stdout, r.stderr
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        return r.returncode, (r.stdout or b"").decode("utf-8", errors="replace"), (r.stderr or b"").decode("utf-8", errors="replace")
     except FileNotFoundError:
         return 127, "", "not_found"
     except Exception as e:

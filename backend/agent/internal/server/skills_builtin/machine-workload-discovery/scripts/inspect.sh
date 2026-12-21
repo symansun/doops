@@ -54,12 +54,9 @@ def run_cmd(cmd, timeout=5):
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=timeout,
         )
-        return r.returncode, (r.stdout or "").strip()
+        return r.returncode, (r.stdout or b"").decode("utf-8", errors="replace").strip()
     except Exception:
         return 1, ""
 

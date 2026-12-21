@@ -29,6 +29,7 @@ var coreMCPContracts = []coreMCPContract{
 		Domain:     mcpDomainDoops,
 		Tools: []coreMCPToolContract{
 			{Name: inventorySearchMCPToolName, ReadOnly: true},
+			{Name: monitorReadMCPToolName, ReadOnly: true},
 			{Name: helmMCPToolName, KubernetesOnly: true},
 			{Name: kbReadMCPToolName, ReadOnly: true},
 		},
@@ -112,6 +113,8 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 		switch name {
 		case inventorySearchMCPToolName:
 			tools = append(tools, inventorySearchMCPToolDefinition())
+		case monitorReadMCPToolName:
+			tools = append(tools, monitorReadMCPToolDefinition())
 		case helmMCPToolName:
 			tools = append(tools, helmMCPToolDefinition())
 		case kbReadMCPToolName:

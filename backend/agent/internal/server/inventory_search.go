@@ -159,6 +159,10 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 		if h == nil || agent == nil {
 			return
 		}
+		if method == gatewayMonitorReadMethod {
+			handleGatewayMonitorReadReverseRPC(h, agent, id, rawParams)
+			return
+		}
 		if method != gatewayInventorySearchMethod {
 			_ = agent.writeJSON(api.JSONRPCResponse{
 				JSONRPC: "2.0",

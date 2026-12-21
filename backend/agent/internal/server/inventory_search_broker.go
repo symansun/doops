@@ -80,6 +80,7 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/search", handleLocalInventorySearchBrokerHTTP)
+	mux.HandleFunc("/monitor-read", handleLocalMonitorReadBrokerHTTP)
 	srv := &http.Server{Handler: mux}
 	inventorySearchBroker.socketPath = sockPath
 	inventorySearchBroker.listener = listener

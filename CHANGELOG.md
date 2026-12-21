@@ -6,6 +6,24 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.235] — 2026-12-21
+
+### Added
+
+- **对话侧新增只读巡检与告警读取能力（`monitor_read`）**：
+  - 在 `doops` Core MCP 中新增只读工具 `monitor_read`（复用既有临时 `search_token` 与反向 RPC 通道，零新增数据表），支持 `runs`、`run_detail`（含按主机/关键字过滤与敏感文本脱敏）和 `overview`，使 AI 排查时能直接调取真实巡检告警证据而不再因缺乏告警原文陷入黑盒猜测。
+  - 在交互式系统提示词中加入不确定性分析纪律（严格区分确定事实/合理推测/盲区、先排 SPA 兜底假阳性）、精简防截断提示以及 GMT/UTC 转东八区（`+08:00`）时间标注规范。
+- **`host-security` 内置安全巡检增强（8 大维度）**：
+  - 新增 `sec.permissions`（`sec_perm_issues`）文件与容器安全基线检查：有界扫描 `/opt` 全局可写目录/可执行文件、隧道配置全局可读权限元数据（不读取文件内容/令牌）、容器可写挂载 `/var/run/docker.sock` 与敏感数据库/管理端口暴露至 `0.0.0.0`/`::`，并记录 `SELinux` 模式。
+  - `sec.proxy` 新增残留或未启用隧道配置及 `systemd` 单元元数据检测（`frp`/`nps`/`chisel`/`cloudflared`/`rathole`，不读取内容）。
+  - `sec.auth` 新增回环地址高频 SSH 失败告警（近 24h `>= 20` 次），识别疑似反向穿透隧道掩盖公网攻击源 IP 的情形。
+  - `sec.updates` 核心组件清单补齐 `containerd.io`、`docker-ce`、`systemd`、`glibc`/`libc6`、`polkit`/`policykit-1`、`python3`、`redis`、`grafana`。
+
+### Fixed
+
+- **修复全部 5 个内置巡检 Skill 在 Python 3.6 主机上子命令静默失败（`rc=1`）**：移除 `host-security`、`inspect-host`、`inspect-k8s-cluster`、`inspect-app-web` 与 `machine-workload-discovery` 中 `subprocess.run` 的 Python 3.7+ 字符串模式参数，改为字节输出 + UTF-8 容错解码，恢复老旧发行版上的进程、端口、容器、GPU 与补丁检测覆盖。
+- **修复 `host-security` 两项常见误报**：`sec.proxy` 排除纯回环地址本地 IPC 外联（避免本地 RPC/消息队列误报为矿池/C2）；`sec.auth` 增加兼容 Python 3.6 的近 24h 时间窗过滤，避免未轮转历史旧日志反复触发告警。
+
 ## [0.3.234] — 2026-12-20
 
 ### Fixed

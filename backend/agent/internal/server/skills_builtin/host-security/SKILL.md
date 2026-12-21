@@ -8,14 +8,15 @@ exec_mode: auto
 # 主机网络安全与合规治理 Skill
 
 ## 目的与边界
-- 查什么：面向无 Agent 受管 SSH 批量巡检的综合主机网络安全包，覆盖 **7 大维度**：
+- 查什么：面向无 Agent 受管 SSH 批量巡检的综合主机网络安全包，覆盖 **8 大维度**：
   1. `sec.mining`：挖矿木马（进程名、矿池参数、base64 ELF、CPU 高算力低内存、RandomX 大页、GPU 矿工、残留文件）；
   2. `sec.process`：异常与隐匿进程（反弹 Shell、`(deleted)` 内存驻留可执行文件、伪装内核线程名、`/tmp` & `/dev/shm` 直接执行）；
   3. `sec.persistence`：持久化后门与特权账号（非 `root` 的 `UID=0` 账号、`/etc/ld.so.preload` 劫持、`cron`/`rc.local` 含 `curl|sh` 或 `base64 -d` 执行链、`authorized_keys` 异常 `command=`）；
-  4. `sec.proxy`：违规代理/内网穿透（`clash`/`v2ray`/`frpc`/`nps`/`chisel`/`gost`/`cloudflared` 等）与矿池/C2 端口异常 `ESTABLISHED` 外联；
+  4. `sec.proxy`：违规代理/内网穿透（`clash`/`v2ray`/`frpc`/`nps`/`chisel`/`gost`/`cloudflared` 等活跃进程、残留配置与 systemd 单元元数据）及矿池/C2 端口异常 `ESTABLISHED` 外联（排除纯回环本地 IPC）；
   5. `sec.ssh`：SSH 加固基线（`PermitEmptyPasswords`、`PermitRootLogin`、`PasswordAuthentication`）；
-  6. `sec.auth`：SSH 暴力破解审计（有界读取 `auth.log`/`secure` 尾部 4000 行，输出 Top 攻击源 IP）；
-  7. `sec.updates`：本地包管理器待更新安全补丁数。
+  6. `sec.auth`：SSH 暴力破解审计（有界读取 `auth.log`/`secure` 尾部 4000 行，仅统计近 24h，输出 Top 攻击源 IP，并单独告警回环地址高频失败疑似反向隧道掩盖）；
+  7. `sec.permissions`：文件与容器安全基线（`/opt` 全局可写目录/文件、隧道配置全局可读元数据、`docker.sock` 可写挂载及敏感管理/数据库端口绑定 `0.0.0.0`/`::`）；
+  8. `sec.updates`：核心运行时/容器/数据库组件版本基线与本地包管理器待更新安全补丁数。
 - 与专项包的分工：本包已统一合并并取代旧分叉 `inspect-crypto-mining`、`inspect-proxy-evasion` 与 `inspect-package-vuln`，一站式覆盖异常进程、代理/穿透外联、核心软件包版本基线与待更新补丁。
 - 不做什么：严格只读、零落盘；不终止进程、不修改配置、不输出完整命令行中的凭据/环境变量。
 
@@ -35,10 +36,11 @@ exec_mode: auto
 - `sec.mining`：挖矿木马进程、矿池参数、base64 ELF、高算力低内存异常进程、RandomX 大页、GPU 矿工与残留文件。
 - `sec.process`：反弹 Shell（`/dev/tcp`、`bash -i`、`nc -e`、`socat`）、`(deleted)` 内存驻留进程、伪装内核线程与 `/tmp`、`/dev/shm` 直接执行。
 - `sec.persistence`：非 `root` 的 `UID=0` 特权账号、`/etc/ld.so.preload` 劫持、恶意 `cron`/`rc.local` 持久化与异常 `authorized_keys`。
-- `sec.proxy`：违规代理/内网穿透进程与矿池/C2 端口异常 `ESTABLISHED` 外联。
+- `sec.proxy`：违规代理/内网穿透进程、残留隧道配置/systemd 单元元数据与矿池/C2 端口异常 `ESTABLISHED` 外联（排除纯回环 IPC）。
 - `sec.ssh`：SSH 加固配置基线（`PermitEmptyPasswords`、`PermitRootLogin`、`PasswordAuthentication`）。
-- `sec.auth`：SSH 暴力破解日志尾部审计与 Top 攻击源 IP 统计。
-- `sec.updates`：包管理器待更新安全补丁盘点。
+- `sec.auth`：近 24h SSH 暴力破解日志尾部审计、Top 攻击源 IP 统计及回环地址隧道掩盖检测。
+- `sec.permissions`：`/opt` 全局可写、隧道配置全局可读元数据、`docker.sock` 可写挂载及敏感端口暴露检测。
+- `sec.updates`：核心运行时/容器组件版本盘点与包管理器待更新安全补丁统计。
 - `sec.runtime`：运行环境降级提示（目标主机缺失 `python3` 时以 POSIX `sh` 模式降级执行）。
 
 ## 指标
@@ -48,7 +50,8 @@ exec_mode: auto
 - `sec_persistence_hits`：持久化后门与特权账号命中数（项）。
 - `sec_mining_suspects`：疑似挖矿进程与矿池外联线索数（个）。
 - `sec_proxy_suspects`：违规代理/隧道与高危外联命中数（个）。
-- `sec_ssh_bruteforce`：高危 SSH 暴力破解攻击源 IP 数（个）。
+- `sec_ssh_bruteforce`：近 24h SSH 暴力破解失败次数（次）。
+- `sec_perm_issues`：文件权限与容器暴露/逃逸风险项（项）。
 - `sec_pending_updates`：待更新安全补丁包数（个）。
 
 ## 失败与降级

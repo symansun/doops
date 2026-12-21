@@ -335,7 +335,7 @@ func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {
 					a.cancelPending(queue, true)
 				}
 			}
-		} else if method == gatewayInventorySearchMethod && a.onReverseRPC != nil {
+		} else if (method == gatewayInventorySearchMethod || method == gatewayMonitorReadMethod) && a.onReverseRPC != nil {
 			var reverseReq struct {
 				ID     any             `json:"id"`
 				Params json.RawMessage `json:"params"`
