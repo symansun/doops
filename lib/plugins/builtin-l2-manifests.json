@@ -81,13 +81,13 @@
         {
           "key": "PROFILE",
           "label": "巡检档位",
-          "description": "快速档跳过补丁与日志审计（\u003c3s）；标准档执行全部 7 项网络安全检查",
+          "description": "快速档跳过补丁、权限与日志审计（\u003c3s）；标准档执行全部 8 项网络安全检查",
           "type": "select",
           "default": "standard",
           "options": [
             {
               "value": "standard",
-              "label": "标准全量（7 项）"
+              "label": "标准全量（8 项）"
             },
             {
               "value": "quick",
@@ -251,6 +251,13 @@
               "unit": "次",
               "warn_threshold": 200,
               "crit_threshold": 1000
+            },
+            {
+              "key": "sec_perm_issues",
+              "label": "文件/容器基线",
+              "unit": "项",
+              "warn_threshold": 1,
+              "crit_threshold": 2
             },
             {
               "key": "sec_pending_updates",

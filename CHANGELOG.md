@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.237] — 2026-12-21
+
+### Fixed
+
+- **同步内置插件清单与 MCP 契约测试**：从更新后的 `host-security/plugin.yaml` 重新生成 `lib/plugins/builtin-l2-manifests.json`，并对齐 `k8s_mcp_stdio_test.go` 中 `monitor_read` 工具列表断言。
+
 ## [0.3.236] — 2026-12-21
 
 ### Fixed
