@@ -75,6 +75,8 @@ import {
 import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
 import { isPluginEnabled } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
+import type { SecurityHeadlineBrief } from "@/lib/security/security-brief"
+import { SEVERITY_LABELS } from "@/lib/security/security-center"
 import { HomePluginWidgetGrid } from "./plugins/home-widget-grid"
 import {
   ServerIcon,
@@ -135,6 +137,7 @@ export function DashboardPanel({
   onRefresh,
   onDeployAgent,
   pluginState,
+  securityBrief,
   onOpenDestination,
   onOpenTargetTool,
   onOpenInspectionRun,
@@ -146,6 +149,7 @@ export function DashboardPanel({
   onRefresh: () => void
   onDeployAgent: () => void
   pluginState?: PluginStateResponse | null
+  securityBrief?: SecurityHeadlineBrief | null
   onOpenDestination?: (dest: ConsoleNavEntry["destination"]) => void
   onOpenTargetTool?: (target: Target, tab: TargetTab) => void
   onOpenInspectionRun?: (runId: string) => void
@@ -181,6 +185,7 @@ export function DashboardPanel({
 
   const isAdmin = sessionIsAdmin(session)
   const inspectionEnabled = isPluginEnabled(pluginState, "doops.inspection")
+  const securityEnabled = isPluginEnabled(pluginState, "doops.security")
   const automationEnabled = isPluginEnabled(pluginState, "doops.automation")
   const cmdbEnabled = isPluginEnabled(pluginState, "doops.cmdb")
   const k8sEnabled = isPluginEnabled(pluginState, "doops.k8s")
@@ -349,8 +354,12 @@ export function DashboardPanel({
       ? activityTabOverride
       : resolveDefaultActivityTab({ auditDenied, hasInspectionRuns: shouldLoadMonitor && inspectionRuns.length > 0 })
 
-  const totalIssueCount = attention.total
-  const hasCriticalIssue = attention.items.some((i) => i.severity === "critical")
+  const secCritHigh = securityEnabled && securityBrief ? securityBrief.criticalHighCount : 0
+  const secTopUrgent = securityEnabled && securityBrief && secCritHigh > 0 ? securityBrief.topItems : []
+  const infraCritical = attention.items.filter((i) => i.severity === "critical")
+  const totalIssueCount = attention.total + secCritHigh
+  const hasCriticalIssue = infraCritical.length > 0 || secCritHigh > 0
+  const hasRedLineAlert = hasCriticalIssue
   const statusPillText = formatDashboardStatusLine({
     onlineAgents: metrics.agentConnections,
     activeOps: metrics.activeOps,
@@ -440,6 +449,53 @@ export function DashboardPanel({
           </StatusBanner>
         )}
 
+        {hasRedLineAlert && (
+          <section
+            aria-label="今日必看红线告警"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2.5"
+          >
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
+              <Badge variant="danger">
+                <AlertTriangle size={11} className="mr-1" aria-hidden="true" />
+                今日必看
+              </Badge>
+              <span className="font-medium text-foreground">
+                {[
+                  secCritHigh > 0 && securityBrief ? securityBrief.headline : "",
+                  infraCritical.length > 0
+                    ? `基础设施严重异常 ${infraCritical.length} 项（${infraCritical[0].title}${infraCritical.length > 1 ? " 等" : ""}）`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join("；")}
+              </span>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {secCritHigh > 0 && onOpenDestination && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => onOpenDestination({ view: "security", area: "overview" })}
+                >
+                  处理安全高危
+                  <ChevronRightIcon width={13} height={13} />
+                </Button>
+              )}
+              {infraCritical.length > 0 && inspectionEnabled && onOpenDestination && (
+                <Button
+                  size="sm"
+                  variant="default"
+                  onClick={() =>
+                    onOpenDestination({ view: "observability", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
+                  }
+                >
+                  查看严重异常
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
+
         {targets.length > 0 && <Grid className="mb-4" cols={2} lgCols={4} gap={3}>
           <KpiCard
             label="在线 Agent"
@@ -476,9 +532,8 @@ export function DashboardPanel({
             hint={
               totalIssueCount > 0
                 ? [
-                    attention.items.filter((i) => i.severity === "critical").length > 0
-                      ? `${attention.items.filter((i) => i.severity === "critical").length} 严重`
-                      : "",
+                    secCritHigh > 0 ? `安全高危 ${secCritHigh}` : "",
+                    infraCritical.length > 0 ? `${infraCritical.length} 严重` : "",
                     attention.items.filter((i) => i.severity === "warning").length > 0
                       ? `${attention.items.filter((i) => i.severity === "warning").length} 告警/提醒`
                       : "",
@@ -553,11 +608,13 @@ export function DashboardPanel({
           </div>
         )}
 
-        {attention.total > 0 && (
+        {(attention.total > 0 || secCritHigh > 0) && (
           <AttentionSection
             session={session}
             items={attention.items}
-            total={attention.total}
+            total={attention.total + secCritHigh}
+            securityItems={secTopUrgent}
+            securityCriticalCount={secCritHigh}
             isAdmin={isAdmin}
             inspectionEnabled={inspectionEnabled}
             automationEnabled={automationEnabled}
@@ -844,6 +901,8 @@ function AttentionSection({
   session,
   items,
   total,
+  securityItems = [],
+  securityCriticalCount = 0,
   isAdmin,
   inspectionEnabled,
   automationEnabled,
@@ -854,6 +913,8 @@ function AttentionSection({
   session: Session
   items: DashboardAttentionItem[]
   total: number
+  securityItems?: SecurityHeadlineBrief["topItems"]
+  securityCriticalCount?: number
   isAdmin: boolean
   inspectionEnabled: boolean
   automationEnabled: boolean
@@ -874,7 +935,7 @@ function AttentionSection({
     durationMins: number
     reason: string
   } | null>(null)
-  const hasCritical = items.some((i) => i.severity === "critical")
+  const hasCritical = items.some((i) => i.severity === "critical") || securityCriticalCount > 0
   const displayed = expanded ? items : items.slice(0, DEFAULT_VISIBLE_ALERTS)
   const hiddenCount = Math.max(0, items.length - displayed.length)
 
@@ -1068,6 +1129,33 @@ function AttentionSection({
         </div>
       )}
       <div className="divide-y divide-border/50">
+        {securityItems.map((sec) => (
+          <div key={`sec:${sec.uid}`} className="py-2 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
+                <Badge variant="danger">安全 · {SEVERITY_LABELS[sec.severity]}</Badge>
+                {sec.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
+                {sec.externalExposed && <Badge variant="warning">外网可见</Badge>}
+                <span className="truncate font-medium text-foreground">{sec.title}</span>
+                <span className="min-w-0 truncate font-mono text-muted-foreground" title={sec.asset}>
+                  {sec.asset}
+                </span>
+              </div>
+              {onOpenDestination && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onOpenDestination({ view: "security", area: "overview" })}
+                  >
+                    前往安全中心
+                    <ChevronRightIcon width={13} height={13} />
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
         {displayed.map((item) => {
           const runSummary = item.kind === "failed_run" && item.runId ? runAnomalies[item.runId] : undefined
           const inferredTargetKey =

@@ -33,6 +33,12 @@ import {
   Skeleton,
 } from "./ui"
 
+export interface ConsoleNavBadge {
+  count: number
+  tone: "danger" | "warning"
+  label: string
+}
+
 export function ConsoleNav({
   view,
   tab,
@@ -47,6 +53,7 @@ export function ConsoleNav({
   kubernetesAvailable,
   pluginState,
   pluginsReady = true,
+  navBadges,
   onNavigate,
   mobileOpen,
   onDismiss,
@@ -64,6 +71,7 @@ export function ConsoleNav({
   kubernetesAvailable?: boolean
   pluginState?: PluginStateResponse | null
   pluginsReady?: boolean
+  navBadges?: Partial<Record<string, ConsoleNavBadge>>
   onNavigate: (entry: ConsoleNavEntry) => void
   mobileOpen: boolean
   onDismiss: () => void
@@ -121,13 +129,14 @@ export function ConsoleNav({
         : entry.id === "credentials"
           ? "平台级与个人凭据目录（目标工作台内可查看当前目标绑定凭据）"
           : undefined
+    const badge = navBadges?.[entry.id]
     return (
       <SidebarMenuItem key={entry.id}>
         <SidebarMenuButton
           size={mobile ? "touch" : "default"}
           disabled={disabled}
           isActive={isActive(entry)}
-          title={title}
+          title={badge ? `${entry.label} · ${badge.label}` : title}
           onClick={() => {
             if (mobile) onDismiss()
             onNavigate(entry)
@@ -135,6 +144,18 @@ export function ConsoleNav({
         >
           <Icon width={16} height={16} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{entry.label}</span>
+          {badge && badge.count > 0 && (
+            <span
+              aria-label={badge.label}
+              className={`ml-auto inline-flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-2xs font-semibold leading-none ${
+                badge.tone === "danger"
+                  ? "bg-destructive text-destructive-foreground"
+                  : "bg-warning/20 text-warning"
+              }`}
+            >
+              {badge.count > 99 ? "99+" : badge.count}
+            </span>
+          )}
         </SidebarMenuButton>
       </SidebarMenuItem>
     )

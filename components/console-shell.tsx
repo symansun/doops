@@ -16,6 +16,12 @@ import { assetGet, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
+import {
+  fetchSecurityHeadlineBrief,
+  invalidateSecurityBriefCache,
+  toSecurityNavBadge,
+  type SecurityHeadlineBrief,
+} from "@/lib/security/security-brief"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
@@ -254,6 +260,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [pluginStatus, setPluginStatus] = useState<"loading" | "ready" | "unsupported" | "error">("loading")
   const [pluginError, setPluginError] = useState("")
   const [pluginNetworkError, setPluginNetworkError] = useState(false)
+  const [securityBrief, setSecurityBrief] = useState<SecurityHeadlineBrief | null>(null)
+  const [securityBriefTick, setSecurityBriefTick] = useState(0)
   const pluginEtagRef = useRef("")
   const activeMountedPluginRef = useRef<string | null>(null)
   const pluginStateRef = useRef<PluginStateResponse | null>(null)
@@ -770,6 +778,28 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }, [session, refreshPlugins])
 
   const clearInterruptedNotices = useCallback(() => setInterruptedNotices([]), [])
+
+  useEffect(() => {
+    if (!session || !pluginState || !isPluginEnabled(pluginState, "doops.security")) {
+      setSecurityBrief(null)
+      return
+    }
+    const ctrl = new AbortController()
+    let alive = true
+    void fetchSecurityHeadlineBrief(session, pluginState, ctrl.signal, {
+      force: securityBriefTick > 0,
+    }).then((brief) => {
+      if (alive && !ctrl.signal.aborted) {
+        setSecurityBrief(brief)
+      }
+    })
+    return () => {
+      alive = false
+      ctrl.abort()
+    }
+  }, [session, pluginState, securityBriefTick])
+
+  const securityNavBadge = useMemo(() => toSecurityNavBadge(securityBrief), [securityBrief])
 
   useEffect(() => {
     setOffline(typeof navigator !== "undefined" && navigator.onLine === false)
@@ -1626,6 +1656,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         kubernetesAvailable={clusterAvailable}
         pluginState={pluginState}
         pluginsReady={pluginsReady}
+        navBadges={securityNavBadge ? { "security-center": securityNavBadge } : undefined}
         onNavigate={navigateEntry}
       />
       <main className="console-workspace flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1814,8 +1845,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       )}
       {view === CONSOLE_HOME ? (
         <DashboardPanel session={session} targets={targets} directory={directory} loading={loading}
-          onRefresh={() => refresh("user")} onDeployAgent={openAgentSetup}
+          onRefresh={() => {
+            invalidateSecurityBriefCache(session)
+            setSecurityBriefTick((t) => t + 1)
+            refresh("user")
+          }}
+          onDeployAgent={openAgentSetup}
           pluginState={pluginState}
+          securityBrief={securityBrief}
           onOpenDestination={navigateDestination}
           onOpenTargetTool={(target, targetTab) => openTargetConsoleTool(target, targetTab)}
           onOpenInspectionRun={(runId) => {

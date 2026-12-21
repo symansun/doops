@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertTriangle,
+  ChevronRight,
   Download,
   ExternalLink,
   Eye,
@@ -27,10 +28,6 @@ import {
 import {
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   DataTable,
   DataTableEllipsis,
   DataTableRowActions,
@@ -49,7 +46,6 @@ import {
   SegmentedControl,
   Select,
   Skeleton,
-  StatCard,
   StatusBanner,
   type ColumnDef,
 } from "@/components/ui"
@@ -79,6 +75,7 @@ import {
   SEVERITY_LABELS,
   aggregateSecurityPosture,
   buildSecurityAiAuditPrompt,
+  buildSecurityExecutiveBrief,
   discoverSecuritySkills,
   selectLatestRunIdsPerSkill,
   sliceSecurityPosture,
@@ -312,7 +309,8 @@ export function SecurityCenterHub({
   const filteredFindings = useMemo(() => {
     const q = findingQuery.trim().toLowerCase()
     return posture.findings.filter((item) => {
-      if (severityFilter !== "all" && item.severity !== severityFilter) return false
+      if (severityFilter === "critical_high" && item.severity !== "critical" && item.severity !== "high") return false
+      if (severityFilter !== "all" && severityFilter !== "critical_high" && item.severity !== severityFilter) return false
       if (pillarFilter !== "all" && item.pillar !== pillarFilter) return false
       if (skillFilter !== "all" && item.skillSlug !== skillFilter) return false
       if (exposureOnly === "external" && !item.externalExposed) return false
@@ -397,98 +395,6 @@ export function SecurityCenterHub({
     setReportTitle(`${systemName} 安全整改通报`)
     onPage({ section: "reports" })
   }
-
-  const urgentColumns = useMemo<ColumnDef<SecurityFindingRow>[]>(
-    () => [
-      {
-        accessorKey: "severity",
-        header: "级别 / 优先级",
-        cell: ({ row }) => (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={SEVERITY_BADGE_VARIANT[row.original.severity]}>
-              {SEVERITY_LABELS[row.original.severity]}
-            </Badge>
-            <Badge variant="outline">{row.original.priority}</Badge>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "title",
-        header: "风险问题与影响对象",
-        cell: ({ row }) => (
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <DataTableEllipsis maxWidth="lg" className="font-medium text-foreground">
-                {row.original.title}
-              </DataTableEllipsis>
-              {row.original.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
-              {row.original.externalExposed && <Badge variant="warning">外网可见</Badge>}
-            </div>
-            <DataTableEllipsis maxWidth="lg" className="font-mono text-xs text-muted-foreground">
-              {row.original.asset}
-            </DataTableEllipsis>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "pillar",
-        header: "支柱 / 来源能力",
-        cell: ({ row }) => (
-          <div className="space-y-0.5 text-xs">
-            <Badge variant="outline">{SECURITY_PILLAR_META[row.original.pillar].shortLabel}</Badge>
-            <div className="text-muted-foreground">{row.original.skillName}</div>
-          </div>
-        ),
-      },
-      {
-        accessorKey: "owner",
-        header: "归属系统 / 部门",
-        cell: ({ row }) => (
-          <div className="space-y-0.5 text-xs">
-            <div className="text-foreground">{row.original.businessSystem || "—"}</div>
-            <div className="text-muted-foreground">{row.original.owner}</div>
-          </div>
-        ),
-      },
-      {
-        id: "actions",
-        header: "闭环处置",
-        cell: ({ row }) => {
-          const matchingSkill = posture.skills.find((s) => s.slug === row.original.skillSlug)
-          return (
-            <DataTableRowActions
-              primary={
-                onOpenAskWithPrompt
-                  ? [{ label: "AI 研判", onClick: () => handleLaunchAiAudit(row.original) }]
-                  : []
-              }
-              items={[
-                ...(matchingSkill && onlineTargets.length > 0
-                  ? [{ label: "定向复测", onClick: () => void handleRunSkillNow(matchingSkill) }]
-                  : []),
-                ...(row.original.externalExposed && onOpenAskWithPrompt
-                  ? [
-                      {
-                        label: "应急关外网方案",
-                        onClick: () => openAiPlaybook("emergency_response", `${row.original.asset} (${row.original.title})`),
-                      },
-                    ]
-                  : []),
-                ...(onOpenMachineLedger && row.original.machineAssetId
-                  ? [{ label: "在机器资产中打开", onClick: () => onOpenMachineLedger(row.original.machineAssetId!) }]
-                  : []),
-                ...(onOpenInspectionRun
-                  ? [{ label: "原始取证", onClick: () => onOpenInspectionRun(row.original.runId) }]
-                  : []),
-              ]}
-            />
-          )
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onOpenAskWithPrompt, onOpenInspectionRun, onOpenMachineLedger, onlineTargets.length, posture.skills],
-  )
 
   const deductionColumns = useMemo<ColumnDef<RootCauseDeduction>[]>(
     () => [
@@ -790,8 +696,8 @@ export function SecurityCenterHub({
   )
 
   const score = posture.scoreSummary
-  const critHigh = score.severity_counts.critical + score.severity_counts.high
-  const urgentKeyExt = posture.urgentQueue.filter((f) => f.isKeyAsset || f.externalExposed).length
+  const brief = useMemo(() => buildSecurityExecutiveBrief(posture), [posture])
+  const critHigh = brief.criticalHighCount
   const cov = posture.surfaces.coverage
   const defenseAlertCount = posture.pillars.find((p) => p.pillar === "defense")?.findingCount ?? 0
   const riskSurfaceCount =
@@ -799,12 +705,29 @@ export function SecurityCenterHub({
     posture.surfaces.hostRisks.length +
     posture.surfaces.defenses.length
 
+  const verdictToneClasses =
+    brief.level === "critical"
+      ? "border-destructive/40 bg-destructive/5"
+      : brief.level === "warning"
+        ? "border-warning/40 bg-warning/5"
+        : brief.level === "healthy"
+          ? "border-success/35 bg-success/5"
+          : "border-border bg-card"
+
+  const gradeBadgeVariant: "danger" | "warning" | "success" | "outline" =
+    brief.level === "critical"
+      ? "danger"
+      : brief.level === "warning"
+        ? "warning"
+        : brief.level === "healthy"
+          ? "success"
+          : "outline"
+
   return (
     <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-      <div className="mx-auto max-w-7xl space-y-6">
+      <div className="mx-auto max-w-7xl space-y-5">
         <PageHeader
           title="DoSecurity 安全中心"
-          description="聚焦安全风险与防线治理：四大支柱安全聚合、对外暴露面与涉险告警、自定义关注漏洞规则、AI 安全副驾与双轨合规报告（基础资产台账归属 DoOps 资产模块）。"
           badge={
             posture.lastCollectedAtMs ? (
               <Badge variant="outline">最近采集：{formatDateTime(posture.lastCollectedAtMs)}</Badge>
@@ -869,176 +792,323 @@ export function SecurityCenterHub({
         {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
 
         {loading ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Skeleton className="h-24" />
-            <Skeleton className="h-24" />
-            <Skeleton className="h-24" />
-            <Skeleton className="h-24" />
+          <div className="space-y-3">
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-44 w-full" />
           </div>
         ) : activeSection === "overview" ? (
-          <div className="space-y-6">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <StatCard
-                label="安全综合评分"
-                value={`${score.score} 分`}
-                detail={`评级 ${score.grade} 级 · 根因封顶模型`}
-                tone={score.grade === "A" || score.grade === "B" ? "success" : score.grade === "C" ? "warning" : "danger"}
-              />
-              <StatCard
-                label="紧急待处置（P0/P1）"
-                value={critHigh}
-                detail={`重点/外网高优 ${urgentKeyExt} · 中危 ${score.severity_counts.medium} · 低危 ${score.severity_counts.low}`}
-                tone={critHigh > 0 ? "danger" : "success"}
-              />
-              <StatCard
-                label="安全防线联动态势"
-                value={`${cov.activeDefenses} / ${cov.totalDefenses}`}
-                detail={`外网暴露面 ${cov.externalExposedWebsites} 站 · 防线告警 ${defenseAlertCount} 项`}
-                tone={defenseAlertCount > 0 ? "warning" : "default"}
-              />
-              <StatCard
-                label="涉险面与检测盲区"
-                value={`${cov.atRiskWebsites} 站 / ${cov.atRiskHosts} 机`}
-                detail={`主机安全覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb} · 盲区 ${posture.coverageGaps.length} 项`}
-                tone={posture.coverageGaps.length > 0 ? "warning" : "success"}
-              />
-            </div>
+          <div className="space-y-5">
+            <section
+              aria-label="安全态势一句话研判"
+              className={`space-y-3 rounded-xl border p-4 ${verdictToneClasses}`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={gradeBadgeVariant}>
+                      {score.grade} 级 · {score.score} 分
+                    </Badge>
+                    {brief.level === "critical" && (
+                      <Badge variant="danger">
+                        <AlertTriangle className="mr-1 size-3" aria-hidden="true" />
+                        紧急待处置
+                      </Badge>
+                    )}
+                    <h2 className="text-sm font-semibold text-foreground sm:text-base">
+                      {brief.headline}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{brief.subline}</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {brief.topUrgent[0] && onOpenAskWithPrompt ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={brief.level === "critical" ? "danger" : "primary"}
+                      onClick={() => handleLaunchAiAudit(brief.topUrgent[0])}
+                    >
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      处置首条火情
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      onClick={() => onPage({ section: "skills" })}
+                    >
+                      <Play className="size-3.5" aria-hidden="true" />
+                      发起安全扫描
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    onClick={() => {
+                      setReportTrack("notice")
+                      onPage({ section: "reports" })
+                    }}
+                  >
+                    <FileText className="size-3.5" aria-hidden="true" />
+                    导出脱敏通报
+                  </Button>
+                </div>
+              </div>
 
-            {posture.coverageGaps.length > 0 && (
-              <StatusBanner tone="warning">
-                当前存在 {posture.coverageGaps.length} 项检测覆盖盲区。评分仅反映已覆盖模块现状，盲区绝不视作安全通过。
-              </StatusBanner>
-            )}
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSeverityFilter(critHigh > 0 ? "critical_high" : "all")
+                    setPillarFilter("all")
+                    onPage({ section: "findings" })
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    critHigh > 0
+                      ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
+                      : "border-border bg-background/80 text-foreground hover:bg-muted/60"
+                  }`}
+                >
+                  <span>P0/P1 高危</span>
+                  <span className="font-mono font-semibold">{critHigh}</span>
+                  <ChevronRight className="size-3 opacity-70" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSurfaceLens("web")
+                    onPage({ section: "surfaces" })
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+                >
+                  <span>对外暴露面</span>
+                  <span className="font-mono font-semibold">{cov.externalExposedWebsites} 站</span>
+                  {cov.atRiskWebsites > 0 && (
+                    <span className="font-mono text-destructive">涉险 {cov.atRiskWebsites}</span>
+                  )}
+                  <ChevronRight className="size-3 opacity-70" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSurfaceLens("hosts")
+                    onPage({ section: "surfaces" })
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+                >
+                  <span>涉险主机</span>
+                  <span className={`font-mono font-semibold ${cov.atRiskHosts > 0 ? "text-destructive" : ""}`}>
+                    {cov.atRiskHosts} 台
+                  </span>
+                  {cov.totalHostsInCmdb > 0 && (
+                    <span className="font-mono text-muted-foreground">
+                      覆盖 {cov.scannedHosts}/{cov.totalHostsInCmdb}
+                    </span>
+                  )}
+                  <ChevronRight className="size-3 opacity-70" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSurfaceLens("defenses")
+                    onPage({ section: "surfaces" })
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+                >
+                  <span>安全防线</span>
+                  <span className="font-mono font-semibold">
+                    {cov.activeDefenses}/{cov.totalDefenses}
+                  </span>
+                  {defenseAlertCount > 0 && (
+                    <span className="font-mono text-warning">告警 {defenseAlertCount}</span>
+                  )}
+                  <ChevronRight className="size-3 opacity-70" aria-hidden="true" />
+                </button>
+                {posture.coverageGaps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onPage({ section: "findings" })}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning/15"
+                  >
+                    <span>检测盲区</span>
+                    <span className="font-mono font-semibold">{posture.coverageGaps.length} 项</span>
+                    <ChevronRight className="size-3 opacity-70" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </section>
 
             <PageSection
-              title="四大安全能力支柱健康矩阵"
-              description="所有内置、官方与厂商安全插件（category: security）按支柱热插拔归位，点击可下钻至对应安全风险面或漏洞处置台。"
+              title="此刻最需优先处置"
+              actions={
+                posture.findings.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSeverityFilter("all")
+                      setPillarFilter("all")
+                      onPage({ section: "findings" })
+                    }}
+                  >
+                    查看全部漏洞 ({posture.findings.length})
+                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                  </Button>
+                ) : undefined
+              }
             >
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              {brief.topUrgent.length === 0 ? (
+                <EmptyState
+                  icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+                  title="当前暂无紧急待处置风险"
+                  description="已覆盖巡检未检出高危或暴露异常；可在「能力与规则」维护自定义关注漏洞规则并发起复测。"
+                  action={
+                    <Button type="button" size="sm" variant="default" onClick={() => onPage({ section: "skills" })}>
+                      管理关注规则与能力
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="divide-y divide-border/60 rounded-xl border border-border bg-card">
+                  {brief.topUrgent.map((item, idx) => {
+                    const matchingSkill = posture.skills.find((s) => s.slug === item.skillSlug)
+                    return (
+                      <div
+                        key={item.uid}
+                        className="flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-muted-foreground">
+                              #{idx + 1}
+                            </span>
+                            <Badge variant={SEVERITY_BADGE_VARIANT[item.severity]}>
+                              {SEVERITY_LABELS[item.severity]}
+                            </Badge>
+                            {item.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
+                            {item.externalExposed && <Badge variant="warning">外网可见</Badge>}
+                            <Badge variant="outline">{SECURITY_PILLAR_META[item.pillar].shortLabel}</Badge>
+                            <span className="font-medium text-foreground">{item.title}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                            <span className="font-mono text-foreground/90">{item.asset}</span>
+                            {item.businessSystem && <span>系统：{item.businessSystem}</span>}
+                            <span>归属：{item.owner}</span>
+                            <span>来源：{item.skillName}</span>
+                          </div>
+                          {item.evidence && (
+                            <p className="truncate font-mono text-xs text-muted-foreground" title={item.evidence}>
+                              {item.evidence}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {onOpenAskWithPrompt && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              onClick={() => handleLaunchAiAudit(item)}
+                            >
+                              <Sparkles className="size-3.5" aria-hidden="true" />
+                              AI 复核
+                            </Button>
+                          )}
+                          {item.externalExposed && onOpenAskWithPrompt && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="default"
+                              onClick={() => openAiPlaybook("emergency_response", `${item.asset} (${item.title})`)}
+                            >
+                              <Zap className="size-3.5" aria-hidden="true" />
+                              应急止血
+                            </Button>
+                          )}
+                          {matchingSkill && onlineTargets.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={triggeringSlug === matchingSkill.slug}
+                              onClick={() => void handleRunSkillNow(matchingSkill)}
+                            >
+                              复测
+                            </Button>
+                          )}
+                          {item.machineAssetId && onOpenMachineLedger && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => onOpenMachineLedger(item.machineAssetId!)}
+                            >
+                              <ExternalLink className="size-3.5" aria-hidden="true" />
+                              机器资产
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </PageSection>
+
+            <PageSection title="四大安全支柱概览">
+              <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
                 {posture.pillars.map((p) => {
                   const st = PILLAR_STATUS_BADGE[p.status]
                   return (
-                    <Card key={p.pillar}>
-                      <CardHeader className="pb-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <CardTitle className="text-sm">{p.label}</CardTitle>
-                          <Badge variant={st.variant}>{st.label}</Badge>
+                    <button
+                      key={p.pillar}
+                      type="button"
+                      onClick={() => {
+                        setPillarFilter(p.pillar)
+                        setSeverityFilter("all")
+                        onPage({ section: "findings" })
+                      }}
+                      className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:bg-muted/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-foreground">{p.shortLabel}</span>
+                        <Badge variant={st.variant}>{st.label}</Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+                        <span className={p.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
+                          高危+ {p.criticalHighCount}
+                        </span>
+                        <span className="text-muted-foreground">风险 {p.findingCount}</span>
+                        <span className="text-muted-foreground">能力 {p.enabledSkillCount}/{p.skillCount}</span>
+                      </div>
+                      {p.headlineMetrics[0] && (
+                        <div className="truncate font-mono text-xs text-muted-foreground">
+                          {p.headlineMetrics[0].label}：{p.headlineMetrics[0].value}
+                          {p.headlineMetrics[0].unit}
                         </div>
-                      </CardHeader>
-                      <CardContent className="space-y-3 text-xs">
-                        <p className="text-muted-foreground">{p.description}</p>
-                        <div className="flex flex-wrap items-center gap-3 font-mono">
-                          <span>能力 {p.enabledSkillCount}/{p.skillCount}</span>
-                          <span className={p.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
-                            高危+ {p.criticalHighCount}
-                          </span>
-                          <span>风险 {p.findingCount}</span>
-                        </div>
-                        {p.headlineMetrics.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {p.headlineMetrics.slice(0, 2).map((m) => (
-                              <Badge key={`${p.pillar}-${m.key}`} variant="outline">
-                                {m.label} {m.value}{m.unit}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="default"
-                            onClick={() => {
-                              setPillarFilter(p.pillar)
-                              onPage({ section: "findings" })
-                            }}
-                          >
-                            看风险
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              const nextLens: SecuritySurfaceLens =
-                                p.pillar === "surface"
-                                  ? "web"
-                                  : p.pillar === "runtime"
-                                    ? "hosts"
-                                    : p.pillar === "code"
-                                      ? "systems"
-                                      : "defenses"
-                              setSurfaceLens(nextLens)
-                              onPage({ section: "surfaces" })
-                            }}
-                          >
-                            看风险面
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
+                      )}
+                    </button>
                   )
                 })}
               </div>
             </PageSection>
 
-            {onOpenAskWithPrompt && (
-              <PageSection
-                title="AI 安全副驾快捷作战入口"
-                description="通过对话直接调用安全能力，覆盖漏洞挖掘核验、外部安全通报解析、跨源入侵诊断与受控应急止血。"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("vuln_hunt")}>
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    重点资产漏洞挖掘核验
-                  </Button>
-                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("report_triage")}>
-                    <AlertTriangle className="size-3.5" aria-hidden="true" />
-                    粘贴外部安全通报解析处置
-                  </Button>
-                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("incident_diagnose")}>
-                    <ShieldAlert className="size-3.5" aria-hidden="true" />
-                    跨主机与防线联合诊断
-                  </Button>
-                  <Button type="button" size="sm" variant="default" onClick={() => openAiPlaybook("emergency_response")}>
-                    <Zap className="size-3.5" aria-hidden="true" />
-                    应急受控止血方案（关外网/封 IP）
-                  </Button>
-                </div>
-              </PageSection>
-            )}
-
-            <PageSection
-              title="优先处置火情队列（Top 10）"
-              description="按「重点资产 × 外网暴露 × 严重级别 × 防线命中」自动加权排序，优先呈现最需要管理员立即处理的安全问题。"
-            >
-              {posture.urgentQueue.length === 0 ? (
-                <EmptyState
-                  icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-                  title="当前暂无 P0/P1 紧急火情"
-                  description="已覆盖的安全巡检未检出严重/高危或重点暴露风险；可前往「能力与规则」维护自定义关注清单并发起专项扫描。"
-                />
-              ) : (
-                <DataTable columns={urgentColumns} data={posture.urgentQueue} getRowId={(r) => r.uid} />
-              )}
-            </PageSection>
-
             {posture.ownerLeaderboard.length > 0 && (
-              <PageSection
-                title="部门 / 负责人风险分布"
-                description="仅按安全风险归属统计涉险对象与高危数，一键直达部门脱敏整改通报。"
-              >
+              <PageSection title="部门 / 负责人风险排行">
                 <DataTable columns={ownerColumns} data={posture.ownerLeaderboard} getRowId={(r) => r.owner} />
               </PageSection>
             )}
 
             {score.deductions.length > 0 && (
-              <PageSection
-                title="根因归并扣分明细（封顶模型）"
-                description="同类风险按根因上限封顶扣分，防止单个配置问题刷屏拉低总分，同时确保严重漏洞立即压低评级。"
-              >
+              <details className="space-y-3">
+                <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground hover:text-foreground">
+                  展开根因归并扣分细则（共 {score.deductions.length} 类 · 封顶模型）
+                </summary>
                 <DataTable columns={deductionColumns} data={score.deductions} getRowId={(r) => r.root_cause} />
-              </PageSection>
+              </details>
             )}
           </div>
         ) : activeSection === "surfaces" ? (
@@ -1071,8 +1141,9 @@ export function SecurityCenterHub({
               </div>
               <Select scale="sm" aria-label="按级别筛选" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
                 <option value="all">全部级别</option>
-                <option value="critical">严重</option>
-                <option value="high">高危</option>
+                <option value="critical_high">严重 + 高危 (P0/P1)</option>
+                <option value="critical">仅严重</option>
+                <option value="high">仅高危</option>
                 <option value="medium">中危</option>
                 <option value="low">低危</option>
                 <option value="info">信息</option>

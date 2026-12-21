@@ -272,6 +272,20 @@ export interface SecurityPostureSummary {
   lastCollectedAtMs: number
 }
 
+export interface SecurityExecutiveBrief {
+  level: "critical" | "warning" | "healthy" | "uncovered"
+  headline: string
+  subline: string
+  criticalHighCount: number
+  totalFindings: number
+  urgentKeyExternalCount: number
+  coverageGapCount: number
+  score: number
+  grade: string
+  lastCollectedAtMs: number
+  topUrgent: SecurityFindingRow[]
+}
+
 export type SecurityAiPlaybookKind =
   | "vuln_hunt"
   | "report_triage"
@@ -1226,6 +1240,86 @@ export function sliceSecurityPosture(
     urgentQueue: findings.slice(0, 10),
     coverageGaps,
     scoreSummary,
+  }
+}
+
+function summarizeTopSubjects(rows: readonly SecurityFindingRow[], limit = 2): { names: string[]; hasMore: boolean } {
+  const seen = new Set<string>()
+  const names: string[] = []
+  let overflow = false
+  for (const r of rows) {
+    const dom = normalizeSecurityDomain(r.asset)
+    const label = (r.businessSystem || dom || r.asset || "").trim()
+    if (!label || seen.has(label)) continue
+    seen.add(label)
+    if (names.length < limit) {
+      names.push(label)
+    } else {
+      overflow = true
+      break
+    }
+  }
+  return { names, hasMore: overflow }
+}
+
+export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): SecurityExecutiveBrief {
+  const sev = posture.scoreSummary.severity_counts
+  const criticalHighCount = sev.critical + sev.high
+  const totalFindings = posture.findings.length
+  const urgentKeyExternalCount = posture.findings.filter((f) => f.isKeyAsset || f.externalExposed).length
+  const coverageGapCount = posture.coverageGaps.length
+  const cov = posture.surfaces.coverage
+  const topUrgent = (posture.urgentQueue.length > 0 ? posture.urgentQueue : posture.findings).slice(0, 5)
+
+  const criticalRows = posture.findings.filter((f) => f.severity === "critical" || f.severity === "high")
+  const primaryPool = criticalRows.length > 0 ? criticalRows : topUrgent
+  const subjects = summarizeTopSubjects(primaryPool, 2)
+  const subjectText = subjects.names.length > 0 ? `（涉及 ${subjects.names.join("、")}${subjects.hasMore ? " 等" : ""}）` : ""
+
+  let level: SecurityExecutiveBrief["level"]
+  let headline: string
+
+  if (criticalHighCount > 0) {
+    level = "critical"
+    headline = `需立即处置：发现 ${criticalHighCount} 项严重/高危风险${subjectText}，请优先处理首条火情`
+  } else if (totalFindings > 0) {
+    level = "warning"
+    headline = `暂未发现 P0/P1 高危，但有 ${totalFindings} 项中低危告警${subjectText}待排期治理`
+  } else if (posture.lastCollectedAtMs === 0) {
+    level = "uncovered"
+    headline = `尚未完成首轮安全巡检，可在「能力与规则」一键发起暴露面与主机安全扫描`
+  } else if (coverageGapCount > 0 || (cov.totalHostsInCmdb > 0 && cov.scannedHosts === 0)) {
+    level = "warning"
+    const gapParts: string[] = []
+    if (coverageGapCount > 0) gapParts.push(`${coverageGapCount} 项检测盲区`)
+    if (cov.totalHostsInCmdb > 0 && cov.scannedHosts < cov.totalHostsInCmdb) {
+      gapParts.push(`主机已覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb}`)
+    }
+    headline = `已覆盖检查暂无告警，但存在 ${gapParts.join("、")}，盲区不视作安全通过`
+  } else {
+    level = "healthy"
+    headline = `当前安全态势平稳：已覆盖范围内无待处置风险（${posture.scoreSummary.score} 分 · ${posture.scoreSummary.grade} 级）`
+  }
+
+  const subParts: string[] = []
+  if (urgentKeyExternalCount > 0) subParts.push(`重点/外网关联 ${urgentKeyExternalCount} 项`)
+  if (sev.medium + sev.low > 0) subParts.push(`中危 ${sev.medium} / 低危 ${sev.low}`)
+  if (cov.externalExposedWebsites > 0) subParts.push(`外网暴露 ${cov.externalExposedWebsites} 站`)
+  if (cov.totalHostsInCmdb > 0) subParts.push(`主机安全覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb}`)
+  if (coverageGapCount > 0) subParts.push(`检测盲区 ${coverageGapCount} 项`)
+
+  return {
+    level,
+    headline,
+    subline: subParts.join(" · ") || "基于最近一次已授权安全巡检聚合",
+    criticalHighCount,
+    totalFindings,
+    urgentKeyExternalCount,
+    coverageGapCount,
+    score: posture.scoreSummary.score,
+    grade: posture.scoreSummary.grade,
+    lastCollectedAtMs: posture.lastCollectedAtMs,
+    topUrgent,
   }
 }
 
