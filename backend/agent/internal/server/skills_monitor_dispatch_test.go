@@ -42,7 +42,10 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode run request: %v", err)
 	}
-	runRaw := f.http(t, operator, "POST", "/v1/monitor/runs", string(body), 200)
+	// Non-admin cannot execute a batch containing platform_admin skills.
+	f.http(t, operator, "POST", "/v1/monitor/runs", string(body), 403)
+	// Platform admin can execute every builtin skill package (target_member + platform_admin).
+	runRaw := f.http(t, f.admin, "POST", "/v1/monitor/runs", string(body), 200)
 	var runResp struct {
 		Run   monitorRunRecord       `json:"run"`
 		Items []monitorRunItemRecord `json:"items"`

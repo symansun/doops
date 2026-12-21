@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.270] — 2026-12-22
+
+### Fixed
+
+- **同步存量 Skill 巡检分发与目录单测到通用能力访问分级契约**：更新 `TestAllBuiltinSkillsProduceRunnableItems` 与 `TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver`，同时验证普通用户按 `target_member` 视角过滤且越权执行 `platform_admin` 能力被拒绝、平台管理员可执行并可见全部内置 Skill。
+
 ## [0.3.269] — 2026-12-22
 
 ### Fixed

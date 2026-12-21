@@ -16,7 +16,20 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	skillsRoot := t.TempDir()
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", skillsRoot)
 
-	// 1. Built-in system skills are seeded automatically and readable by all users.
+	// 1. Built-in system skills are seeded automatically: platform admins see all 6
+	//    (including platform_admin security skills), while non-admins see the 4
+	//    target_member system skills.
+	adminListRaw := f.http(t, f.admin, "GET", "/v1/skills", "", 200)
+	var adminListResp struct {
+		Skills []platformSkillRecord `json:"skills"`
+	}
+	if err := json.Unmarshal(adminListRaw, &adminListResp); err != nil {
+		t.Fatalf("decode admin skills list: %v", err)
+	}
+	if len(adminListResp.Skills) != 6 {
+		t.Fatalf("expected 6 seeded builtin system skills for admin, got %d", len(adminListResp.Skills))
+	}
+
 	listRaw := f.http(t, operator, "GET", "/v1/skills", "", 200)
 	var listResp struct {
 		Skills []platformSkillRecord `json:"skills"`
@@ -24,8 +37,8 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	if err := json.Unmarshal(listRaw, &listResp); err != nil {
 		t.Fatalf("decode skills list: %v", err)
 	}
-	if len(listResp.Skills) != 6 {
-		t.Fatalf("expected 6 seeded builtin system skills, got %d", len(listResp.Skills))
+	if len(listResp.Skills) != 4 {
+		t.Fatalf("expected 4 target_member builtin system skills for non-admin, got %d", len(listResp.Skills))
 	}
 	var foundVM bool
 	for _, sk := range listResp.Skills {
