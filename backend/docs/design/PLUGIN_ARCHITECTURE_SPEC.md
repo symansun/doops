@@ -33,7 +33,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | 插件 ID | 名称 | 接管入口 | 目标页签 | 依赖能力（仅展示就绪态） | 能力过滤 |
 |---|---|---|---|---|---|
 | `doops.inspection` | 业务态势与监控 | 业务态势、机器资源、Agent 连接与用量 | `monitor` | Skill `inspect-host` | — |
-| `doops.security` | DoSecurity 安全中心 | 安全中心（`?view=security`，涵盖全局态势、多维资产安全聚合、漏洞处置、能力与关注规则清单、AI 安全副驾与多维双轨报告） | — | Skill `host-security`、`dosecurity-surface` | 按四大支柱（`surface/runtime/code/defense`）动态聚合全部 `category=security` 内置/外部/厂商/自定义技能（零硬编码 slug） |
+| `doops.security` | DoSecurity 安全中心 | 安全中心（`?view=security[&area=overview\|surfaces\|findings\|skills\|reports]`，涵盖全局态势、纯安全风险面、漏洞处置、能力与关注规则清单、AI 安全副驾与多维双轨报告；不复制 DoOps CMDB 机器/网站全量台账，仅通过只读上下文桥消费归属与重点资产标签并深链跳转至 `doops.cmdb` / `doops.delivery`） | — | Skill `host-security`、`dosecurity-surface` | 按四大支柱（`surface/runtime/code/defense`）动态聚合全部 `category=security` 内置/外部/厂商/自定义技能（零硬编码 slug） |
 | `doops.k8s` | Kubernetes 治理 | 集群资产（全局台账） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | 仅目标级 K8s 实时工作台与「发布工作负载」受 `kubernetes_available !== false` 门控，全局集群资产台账不受单目标状态禁用 |
 | `doops.delivery` | 应用发布与交付 | 代码仓库、发布工作负载、文件工作区、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |

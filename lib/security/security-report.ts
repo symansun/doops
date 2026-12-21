@@ -219,7 +219,7 @@ export function renderSecurityReport(
   const scopeLabel = clean(rawScope)
 
   const score = posture.scoreSummary
-  const cov = posture.assets.coverage
+  const cov = posture.surfaces.coverage
   const gradeTone =
     score.grade === "A" || score.grade === "B"
       ? "score-ok"
@@ -402,7 +402,7 @@ export function renderSecurityReport(
       <div class="meta-row">
         <span>安全能力：${posture.skills.length} 项</span>
         <span>涉及目标：${posture.scannedTargetCount} 个</span>
-        <span>纳管网站/主机：${cov.totalWebsites} / ${cov.totalMachines}</span>
+        <span>涉险站点/主机：${cov.atRiskWebsites} / ${cov.atRiskHosts}</span>
         <span>风险发现：${posture.findings.length} 项</span>
         <span>生成时间：${escapeHtml(generatedAt)}</span>
       </div>
@@ -420,8 +420,8 @@ export function renderSecurityReport(
       <div class="kpi-box"><div class="kpi-label">高危风险 (P1)</div><div class="kpi-value">${score.severity_counts.high}</div></div>
       <div class="kpi-box"><div class="kpi-label">中危风险 (P2)</div><div class="kpi-value">${score.severity_counts.medium}</div></div>
       <div class="kpi-box"><div class="kpi-label">低危 / 提示</div><div class="kpi-value">${score.severity_counts.low + score.severity_counts.info}</div></div>
-      <div class="kpi-box"><div class="kpi-label">网站覆盖（外网 ${cov.externalWebsites}）</div><div class="kpi-value">${cov.coveredWebsites} / ${cov.totalWebsites}</div></div>
-      <div class="kpi-box"><div class="kpi-label">主机覆盖（重点 ${cov.keyMachines}）</div><div class="kpi-value">${cov.coveredMachines} / ${cov.totalMachines}</div></div>
+      <div class="kpi-box"><div class="kpi-label">涉险站点（外网暴露 ${cov.externalExposedWebsites}）</div><div class="kpi-value">${cov.atRiskWebsites} / ${cov.totalWebsitesInCmdb}</div></div>
+      <div class="kpi-box"><div class="kpi-label">涉险主机（已扫 ${cov.scannedHosts}/${cov.totalHostsInCmdb}）</div><div class="kpi-value">${cov.atRiskHosts}</div></div>
       <div class="kpi-box"><div class="kpi-label">安全防线在线接入</div><div class="kpi-value">${cov.activeDefenses} / ${cov.totalDefenses}</div></div>
       <div class="kpi-box"><div class="kpi-label">覆盖盲区（不视作健康）</div><div class="kpi-value">${posture.coverageGaps.length}</div></div>
     </div>

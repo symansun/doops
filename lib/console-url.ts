@@ -62,7 +62,7 @@ const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
 const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
-const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "assets", "findings", "skills", "reports"])
+const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "surfaces", "findings", "skills", "reports"])
 const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
@@ -251,8 +251,9 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       : "board"
     observabilityPage = parseObservabilityPage(params, area)
   } else if (view === "security") {
-    const area: SecurityArea = VALID_SECURITY_AREAS.has(rawArea as SecurityArea)
-      ? (rawArea as SecurityArea)
+    const normalizedArea = rawArea === "assets" ? "surfaces" : rawArea
+    const area: SecurityArea = VALID_SECURITY_AREAS.has(normalizedArea as SecurityArea)
+      ? (normalizedArea as SecurityArea)
       : "overview"
     securityPage = { section: area }
   } else if (view === "extensions") {

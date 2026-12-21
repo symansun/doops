@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.254] — 2026-12-21
+
+### Changed
+
+- **厘清 DoOps CMDB 资产台账与 DoSecurity 安全中心的模块边界（零重复资产表）**：
+  - 抽取只读上下文桥 `lib/security/asset-context.ts` 作为 `doops.security` 读取 DoOps CMDB 元数据（归属部门、重点资产标记、暴露面标签与总量基数）的唯一适配层，`lib/security/security-center.ts` 与 `components/security/*` 彻底解除对 `lib/assets.ts` 的直接耦合（新增单测守卫禁止回退）；
+  - 移除安全中心内复制 CMDB 全量机器/网站台账的「多维资产」视图，重构为纯安全维度的 **「安全风险面」**（`?view=security&area=surfaces`，兼容旧书签 `?area=assets`），仅聚焦 **对外暴露面**、**涉险主机**（附如实覆盖率横幅而非平铺未巡检全量机器）、**应用与代码风险**与 **安全防线** 4 个安全风险视角；
+  - 打通 `ConsoleShell` 跨模块深链回调（受 `canNavigateDestination` 权限与插件状态门控），管理员可从安全风险面及单对象侧滑档案一键跳转至 DoOps 原生「机器资产」「业务系统」或「代码仓库」处理主机、SSH 凭据与台账治理。
+
 ## [0.3.253] — 2026-12-21
 
 ### Fixed

@@ -20,7 +20,10 @@ import {
 } from "lucide-react"
 import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
 import { SecurityAiPlaybookDialog } from "@/components/security/security-ai-dialog"
-import { SecurityAssetsView, type AssetLens } from "@/components/security/security-assets-view"
+import {
+  SecurityRiskSurfacesView,
+  type SecuritySurfaceLens,
+} from "@/components/security/security-risk-surfaces"
 import {
   Badge,
   Button,
@@ -50,11 +53,6 @@ import {
   StatusBanner,
   type ColumnDef,
 } from "@/components/ui"
-import {
-  assetGet,
-  type BusinessSystemRecord,
-  type MachineAssetRecord,
-} from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
 import type { SecurityArea, SecurityPage } from "@/lib/console-views"
 import { formatDateTime } from "@/lib/format"
@@ -72,6 +70,11 @@ import {
 import type { PluginStateResponse, SecurityPillar } from "@/lib/plugins/types"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import {
+  createEmptySecurityAssetContext,
+  fetchSecurityAssetContext,
+  type SecurityAssetContext,
+} from "@/lib/security/asset-context"
+import {
   SECURITY_PILLAR_META,
   SEVERITY_LABELS,
   aggregateSecurityPosture,
@@ -80,7 +83,6 @@ import {
   selectLatestRunIdsPerSkill,
   sliceSecurityPosture,
   type SecurityAiPlaybookKind,
-  type SecurityCatalogAssetSummary,
   type SecurityCoverageGapRow,
   type SecurityFindingRow,
   type SecurityOwnerRiskSummary,
@@ -128,6 +130,9 @@ export function SecurityCenterHub({
   onOpenPlugin,
   onOpenInspectionRun,
   onOpenAskWithPrompt,
+  onOpenMachineLedger,
+  onOpenSystemsLedger,
+  onOpenRepositoryCatalog,
 }: {
   session: Session
   targets: Target[]
@@ -138,6 +143,9 @@ export function SecurityCenterHub({
   onOpenPlugin?: (pluginId: string) => void
   onOpenInspectionRun?: (runId: string) => void
   onOpenAskWithPrompt?: (prompt: string) => void
+  onOpenMachineLedger?: (machineId?: string) => void
+  onOpenSystemsLedger?: () => void
+  onOpenRepositoryCatalog?: () => void
 }) {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -147,10 +155,9 @@ export function SecurityCenterHub({
   const [schedules, setSchedules] = useState<MonitorScheduleRecord[]>([])
   const [runs, setRuns] = useState<MonitorRunRecord[]>([])
   const [runDetails, setRunDetails] = useState<MonitorRunDetailData[]>([])
-  const [machines, setMachines] = useState<MachineAssetRecord[]>([])
-  const [systems, setSystems] = useState<BusinessSystemRecord[]>([])
-  const [repositories, setRepositories] = useState<SecurityCatalogAssetSummary[]>([])
-  const [images, setImages] = useState<SecurityCatalogAssetSummary[]>([])
+  const [assetContext, setAssetContext] = useState<SecurityAssetContext>(() =>
+    createEmptySecurityAssetContext(),
+  )
 
   const [targetFilter, setTargetFilter] = useState<string>("all")
   const [severityFilter, setSeverityFilter] = useState<string>("all")
@@ -161,7 +168,7 @@ export function SecurityCenterHub({
   const [skillQuery, setSkillQuery] = useState("")
   const [skillPillarFilter, setSkillPillarFilter] = useState<string>("all")
   const [triggeringSlug, setTriggeringSlug] = useState<string | null>(null)
-  const [assetLens, setAssetLens] = useState<AssetLens>("websites")
+  const [surfaceLens, setSurfaceLens] = useState<SecuritySurfaceLens>("web")
 
   // Report Center controls
   const [reportTrack, setReportTrack] = useState<SecurityReportTrack>("technical")
@@ -177,7 +184,6 @@ export function SecurityCenterHub({
   const [aiDialogAsset, setAiDialogAsset] = useState("")
 
   const activeSection: SecurityArea = page.section ?? "overview"
-
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
 
   const loadData = useCallback(
@@ -186,7 +192,7 @@ export function SecurityCenterHub({
       else setRefreshing(true)
       setError("")
       try {
-        const [skillsRes, schedRes, runsRes, machinesRes, systemsRes, reposRes, imagesRes] = await Promise.all([
+        const [skillsRes, schedRes, runsRes, nextAssetContext] = await Promise.all([
           fetchPlatformSkills(session, { category: "security" }, signal).catch(() => ({
             skills: [] as PlatformSkillRecord[],
           })),
@@ -195,22 +201,7 @@ export function SecurityCenterHub({
             defaults: {},
           })),
           fetchMonitorRuns(session, { limit: 80 }, signal),
-          assetGet<{ machines?: MachineAssetRecord[] }>("machines", undefined, signal).catch(() => ({
-            machines: [] as MachineAssetRecord[],
-          })),
-          assetGet<{ systems?: BusinessSystemRecord[] }>("systems", undefined, signal).catch(() => ({
-            systems: [] as BusinessSystemRecord[],
-          })),
-          assetGet<{ records?: SecurityCatalogAssetSummary[] }>(
-            "catalog",
-            new URLSearchParams({ kind: "repository" }),
-            signal,
-          ).catch(() => ({ records: [] as SecurityCatalogAssetSummary[] })),
-          assetGet<{ records?: SecurityCatalogAssetSummary[] }>(
-            "catalog",
-            new URLSearchParams({ kind: "image" }),
-            signal,
-          ).catch(() => ({ records: [] as SecurityCatalogAssetSummary[] })),
+          fetchSecurityAssetContext(signal).catch(() => createEmptySecurityAssetContext()),
         ])
         if (signal?.aborted) return
 
@@ -220,10 +211,7 @@ export function SecurityCenterHub({
         setPlatformSkills(nextPlatformSkills)
         setSchedules(nextSchedules)
         setRuns(nextRuns)
-        setMachines(Array.isArray(machinesRes.machines) ? machinesRes.machines : [])
-        setSystems(Array.isArray(systemsRes.systems) ? systemsRes.systems : [])
-        setRepositories(Array.isArray(reposRes.records) ? reposRes.records : [])
-        setImages(Array.isArray(imagesRes.records) ? imagesRes.records : [])
+        setAssetContext(nextAssetContext)
 
         const discovered = discoverSecuritySkills(pluginState, nextPlatformSkills)
         const slugSet = new Set(discovered.map((s) => s.slug))
@@ -268,13 +256,12 @@ export function SecurityCenterHub({
         schedules,
         runs,
         runDetails,
-        inventory: { machines, systems, repositories, images },
+        assetContext,
         targetFilter: targetFilter === "all" ? undefined : targetFilter,
       }),
-    [discoveredSkills, images, machines, repositories, runDetails, runs, schedules, systems, targetFilter],
+    [assetContext, discoveredSkills, runDetails, runs, schedules, targetFilter],
   )
 
-  // Dynamically discover any security skill declaring custom catalog_schemas (e.g. Watchlist rules/ports)
   const watchlistSkills = useMemo(
     () => posture.skills.filter((s) => s.catalogSchemas.length > 0),
     [posture.skills],
@@ -391,16 +378,16 @@ export function SecurityCenterHub({
   function handleLaunchAiAudit(finding?: SecurityFindingRow) {
     if (!onOpenAskWithPrompt) return
     const prompt = buildSecurityAiAuditPrompt({
-      targetLabel: targetFilter === "all" ? selectedTarget?.key || "全量已授权资产" : targetFilter,
+      targetLabel: targetFilter === "all" ? selectedTarget?.key || "全量已授权范围" : targetFilter,
       posture,
       focusFinding: finding,
     })
     onOpenAskWithPrompt(prompt)
   }
 
-  function openAiPlaybook(kind: SecurityAiPlaybookKind, assetContext = "") {
+  function openAiPlaybook(kind: SecurityAiPlaybookKind, assetContextText = "") {
     setAiDialogKind(kind)
-    setAiDialogAsset(assetContext)
+    setAiDialogAsset(assetContextText)
     setAiDialogOpen(true)
   }
 
@@ -487,6 +474,9 @@ export function SecurityCenterHub({
                       },
                     ]
                   : []),
+                ...(onOpenMachineLedger && row.original.machineAssetId
+                  ? [{ label: "在机器资产中打开", onClick: () => onOpenMachineLedger(row.original.machineAssetId!) }]
+                  : []),
                 ...(onOpenInspectionRun
                   ? [{ label: "原始取证", onClick: () => onOpenInspectionRun(row.original.runId) }]
                   : []),
@@ -497,7 +487,7 @@ export function SecurityCenterHub({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onOpenAskWithPrompt, onOpenInspectionRun, onlineTargets.length, posture.skills],
+    [onOpenAskWithPrompt, onOpenInspectionRun, onOpenMachineLedger, onlineTargets.length, posture.skills],
   )
 
   const deductionColumns = useMemo<ColumnDef<RootCauseDeduction>[]>(
@@ -550,13 +540,9 @@ export function SecurityCenterHub({
         cell: ({ row }) => <span className="font-medium text-foreground">{row.original.owner}</span>,
       },
       {
-        accessorKey: "systemCount",
-        header: "纳管资产",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            系统 {row.original.systemCount} · 网站 {row.original.websiteCount} · 主机 {row.original.machineCount}
-          </span>
-        ),
+        accessorKey: "affectedObjects",
+        header: "涉险对象数",
+        cell: ({ row }) => <span className="font-mono text-xs">{row.original.affectedObjects} 处</span>,
       },
       {
         accessorKey: "criticalHighCount",
@@ -671,6 +657,9 @@ export function SecurityCenterHub({
                 ...(matchingSkill && onlineTargets.length > 0
                   ? [{ label: "定向复测", onClick: () => void handleRunSkillNow(matchingSkill) }]
                   : []),
+                ...(onOpenMachineLedger && row.original.machineAssetId
+                  ? [{ label: "在机器资产中打开", onClick: () => onOpenMachineLedger(row.original.machineAssetId!) }]
+                  : []),
                 ...(onOpenInspectionRun
                   ? [{ label: "查看巡检", onClick: () => onOpenInspectionRun(row.original.runId) }]
                   : []),
@@ -681,7 +670,7 @@ export function SecurityCenterHub({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onOpenAskWithPrompt, onOpenInspectionRun, onlineTargets.length, posture.skills],
+    [onOpenAskWithPrompt, onOpenInspectionRun, onOpenMachineLedger, onlineTargets.length, posture.skills],
   )
 
   const gapColumns = useMemo<ColumnDef<SecurityCoverageGapRow>[]>(
@@ -803,15 +792,19 @@ export function SecurityCenterHub({
   const score = posture.scoreSummary
   const critHigh = score.severity_counts.critical + score.severity_counts.high
   const urgentKeyExt = posture.urgentQueue.filter((f) => f.isKeyAsset || f.externalExposed).length
-  const cov = posture.assets.coverage
+  const cov = posture.surfaces.coverage
   const defenseAlertCount = posture.pillars.find((p) => p.pillar === "defense")?.findingCount ?? 0
+  const riskSurfaceCount =
+    posture.surfaces.webExposures.length +
+    posture.surfaces.hostRisks.length +
+    posture.surfaces.defenses.length
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
       <div className="mx-auto max-w-7xl space-y-6">
         <PageHeader
           title="DoSecurity 安全中心"
-          description="四大安全能力支柱热插拔聚合、多维资产安全画像、自定义关注漏洞规则、AI 安全副驾与双轨正式安全报告。"
+          description="聚焦安全风险与防线治理：四大支柱安全聚合、对外暴露面与涉险告警、自定义关注漏洞规则、AI 安全副驾与双轨合规报告（基础资产台账归属 DoOps 资产模块）。"
           badge={
             posture.lastCollectedAtMs ? (
               <Badge variant="outline">最近采集：{formatDateTime(posture.lastCollectedAtMs)}</Badge>
@@ -865,7 +858,7 @@ export function SecurityCenterHub({
           className="flex-wrap"
           options={[
             { value: "overview", label: "全局态势", icon: <Shield className="size-3.5" aria-hidden="true" /> },
-            { value: "assets", label: `多维资产 (${cov.totalWebsites + cov.totalMachines})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
+            { value: "surfaces", label: `安全风险面 (${riskSurfaceCount})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
             { value: "findings", label: `漏洞处置 (${posture.findings.length})`, icon: <ShieldAlert className="size-3.5" aria-hidden="true" /> },
             { value: "skills", label: `能力与规则 (${posture.skills.length})`, icon: <Play className="size-3.5" aria-hidden="true" /> },
             { value: "reports", label: "报告中心", icon: <FileText className="size-3.5" aria-hidden="true" /> },
@@ -900,26 +893,26 @@ export function SecurityCenterHub({
               <StatCard
                 label="安全防线联动态势"
                 value={`${cov.activeDefenses} / ${cov.totalDefenses}`}
-                detail={`外网可见站点 ${cov.externalWebsites} · 防线告警 ${defenseAlertCount} 项`}
+                detail={`外网暴露面 ${cov.externalExposedWebsites} 站 · 防线告警 ${defenseAlertCount} 项`}
                 tone={defenseAlertCount > 0 ? "warning" : "default"}
               />
               <StatCard
-                label="真实扫描覆盖与盲区"
-                value={`${cov.coveredWebsites}/${cov.totalWebsites} 站`}
-                detail={`主机 ${cov.coveredMachines}/${cov.totalMachines} · 盲区 ${posture.coverageGaps.length} 项`}
+                label="涉险面与检测盲区"
+                value={`${cov.atRiskWebsites} 站 / ${cov.atRiskHosts} 机`}
+                detail={`主机安全覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb} · 盲区 ${posture.coverageGaps.length} 项`}
                 tone={posture.coverageGaps.length > 0 ? "warning" : "success"}
               />
             </div>
 
             {posture.coverageGaps.length > 0 && (
               <StatusBanner tone="warning">
-                当前存在 {posture.coverageGaps.length} 项检测覆盖盲区（例如未安装外部扫描器或部分主机未绑 SSH 凭据）。评分仅反映已覆盖模块现状，盲区绝不视作安全通过。
+                当前存在 {posture.coverageGaps.length} 项检测覆盖盲区。评分仅反映已覆盖模块现状，盲区绝不视作安全通过。
               </StatusBanner>
             )}
 
             <PageSection
               title="四大安全能力支柱健康矩阵"
-              description="所有内置、官方与厂商安全插件（category: security）按支柱热插拔归位，点击可直达对应多维视图或能力列表。"
+              description="所有内置、官方与厂商安全插件（category: security）按支柱热插拔归位，点击可下钻至对应安全风险面或漏洞处置台。"
             >
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {posture.pillars.map((p) => {
@@ -967,19 +960,19 @@ export function SecurityCenterHub({
                             size="sm"
                             variant="ghost"
                             onClick={() => {
-                              const nextLens: AssetLens =
+                              const nextLens: SecuritySurfaceLens =
                                 p.pillar === "surface"
-                                  ? "websites"
+                                  ? "web"
                                   : p.pillar === "runtime"
-                                    ? "machines"
+                                    ? "hosts"
                                     : p.pillar === "code"
                                       ? "systems"
                                       : "defenses"
-                              setAssetLens(nextLens)
-                              onPage({ section: "assets" })
+                              setSurfaceLens(nextLens)
+                              onPage({ section: "surfaces" })
                             }}
                           >
-                            看资产
+                            看风险面
                           </Button>
                         </div>
                       </CardContent>
@@ -1017,13 +1010,13 @@ export function SecurityCenterHub({
 
             <PageSection
               title="优先处置火情队列（Top 10）"
-              description="按「重点资产 × 外网暴露 × 严重级别 × 防线命中」自动加权排序，优先呈现最需要管理员立即处理的问题。"
+              description="按「重点资产 × 外网暴露 × 严重级别 × 防线命中」自动加权排序，优先呈现最需要管理员立即处理的安全问题。"
             >
               {posture.urgentQueue.length === 0 ? (
                 <EmptyState
                   icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
                   title="当前暂无 P0/P1 紧急火情"
-                  description="已覆盖的安全巡检未检出严重/高危或重点资产风险；可前往「能力与规则」配置自定义关注清单并发起专项扫描。"
+                  description="已覆盖的安全巡检未检出严重/高危或重点暴露风险；可前往「能力与规则」维护自定义关注清单并发起专项扫描。"
                 />
               ) : (
                 <DataTable columns={urgentColumns} data={posture.urgentQueue} getRowId={(r) => r.uid} />
@@ -1033,7 +1026,7 @@ export function SecurityCenterHub({
             {posture.ownerLeaderboard.length > 0 && (
               <PageSection
                 title="部门 / 负责人风险分布"
-                description="按归属部门汇总纳管系统、站点、主机与未闭环高危风险，一键直达部门脱敏整改通报。"
+                description="仅按安全风险归属统计涉险对象与高危数，一键直达部门脱敏整改通报。"
               >
                 <DataTable columns={ownerColumns} data={posture.ownerLeaderboard} getRowId={(r) => r.owner} />
               </PageSection>
@@ -1048,14 +1041,17 @@ export function SecurityCenterHub({
               </PageSection>
             )}
           </div>
-        ) : activeSection === "assets" ? (
-          <SecurityAssetsView
-            assets={posture.assets}
-            initialLens={assetLens}
+        ) : activeSection === "surfaces" ? (
+          <SecurityRiskSurfacesView
+            surfaces={posture.surfaces}
+            initialLens={surfaceLens}
             onOpenPlugin={onOpenPlugin}
+            onOpenMachineLedger={onOpenMachineLedger}
+            onOpenSystemsLedger={onOpenSystemsLedger}
+            onOpenRepositoryCatalog={onOpenRepositoryCatalog}
             onLaunchAiWithContext={
               onOpenAskWithPrompt
-                ? (kind, assetContext) => openAiPlaybook(kind, assetContext)
+                ? (kind, assetCtx) => openAiPlaybook(kind, assetCtx)
                 : undefined
             }
             onExportSystemReport={handleJumpToSystemReport}
@@ -1068,7 +1064,7 @@ export function SecurityCenterHub({
                 <Input
                   scale="sm"
                   className="pl-8"
-                  placeholder="搜索风险标题、资产、系统、部门、规则或脱敏证据…"
+                  placeholder="搜索风险标题、影响对象、系统、部门、规则或脱敏证据…"
                   value={findingQuery}
                   onChange={(e) => setFindingQuery(e.target.value)}
                 />
@@ -1089,7 +1085,7 @@ export function SecurityCenterHub({
                 <option value="defense">安全防线与数据安全</option>
               </Select>
               <Select scale="sm" aria-label="按暴露面与重点资产筛选" value={exposureOnly} onChange={(e) => setExposureOnly(e.target.value)}>
-                <option value="all">全部资产</option>
+                <option value="all">全部风险</option>
                 <option value="external">仅外网可见</option>
                 <option value="key">仅重点资产</option>
               </Select>
@@ -1105,7 +1101,7 @@ export function SecurityCenterHub({
 
             <PageSection
               title="统一漏洞与风险处置台"
-              description="跨全部安全技能去重归并并关联资产属性，支持一键定向复测、AI 只读复核与原始证据追溯。"
+              description="跨全部安全技能去重归并并关联风险标签，支持一键定向复测、AI 只读复核与原始证据追溯。"
             >
               {filteredFindings.length === 0 ? (
                 <EmptyState
@@ -1193,7 +1189,7 @@ export function SecurityCenterHub({
           <div className="space-y-6">
             <PageSection
               title="多维切片 × 双轨安全报告中心"
-              description="支持按全网、四大支柱、单个业务系统、归属部门或单个安全能力切片导出：内部技术复核版保留完整只读证据，对外脱敏通报版自动剥离内网 IP、CVE 与代码行号。"
+              description="支持按全网、四大支柱、涉险业务系统、归属部门或单项安全能力切片导出：内部技术复核版保留完整只读证据，对外脱敏通报版自动剥离内网 IP、CVE 与代码行号。"
             >
               <FilterBar>
                 <SegmentedControl<SecurityReportTrack>
@@ -1217,7 +1213,7 @@ export function SecurityCenterHub({
                 >
                   <option value="global">全网综合态势</option>
                   <option value="pillar">按四大安全支柱</option>
-                  <option value="system">按业务系统</option>
+                  <option value="system">按涉险业务系统</option>
                   <option value="owner">按归属部门</option>
                   <option value="skill">按单项安全能力</option>
                 </Select>
@@ -1231,11 +1227,11 @@ export function SecurityCenterHub({
                   </Select>
                 )}
                 {reportSliceMode === "system" && (
-                  <Select scale="sm" aria-label="选择业务系统" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
-                    <option value="all">全部业务系统</option>
-                    {posture.assets.systems.map((sys) => (
-                      <option key={sys.assetId} value={sys.name}>
-                        {sys.name}
+                  <Select scale="sm" aria-label="选择涉险业务系统" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="all">全部涉险系统</option>
+                    {posture.surfaces.systemRisks.map((sys) => (
+                      <option key={sys.uid} value={sys.systemName}>
+                        {sys.systemName}
                       </option>
                     ))}
                   </Select>
@@ -1343,7 +1339,7 @@ export function SecurityCenterHub({
           onOpenChange={setAiDialogOpen}
           initialKind={aiDialogKind}
           initialAssetContext={aiDialogAsset}
-          targetLabel={targetFilter === "all" ? selectedTarget?.key || "全量已授权资产" : targetFilter}
+          targetLabel={targetFilter === "all" ? selectedTarget?.key || "全量已授权范围" : targetFilter}
           posture={posture}
           onLaunchPrompt={onOpenAskWithPrompt}
         />

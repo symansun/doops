@@ -9,6 +9,7 @@ import {
   Search,
   Server,
   Shield,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from "lucide-react"
@@ -38,29 +39,30 @@ import { formatDateTime } from "@/lib/format"
 import type { FindingSeverity } from "@/lib/inspection-scoring"
 import {
   SEVERITY_LABELS,
-  type SecurityDefenseAssetRow,
-  type SecurityMachineAssetRow,
-  type SecurityMultiDimAssets,
-  type SecuritySystemAssetRow,
-  type SecurityWebsiteAssetRow,
+  type SecurityDefenseRow,
+  type SecurityHostRiskRow,
+  type SecurityRiskSurfaces,
+  type SecuritySystemRiskRow,
+  type SecurityWebExposureRow,
 } from "@/lib/security/security-center"
 
-export type AssetLens = "websites" | "machines" | "systems" | "defenses"
+export type SecuritySurfaceLens = "web" | "hosts" | "systems" | "defenses"
 
-type SelectedDossier =
-  | { lens: "websites"; item: SecurityWebsiteAssetRow }
-  | { lens: "machines"; item: SecurityMachineAssetRow }
-  | { lens: "systems"; item: SecuritySystemAssetRow }
-  | { lens: "defenses"; item: SecurityDefenseAssetRow }
+type SelectedRiskDossier =
+  | { lens: "web"; item: SecurityWebExposureRow }
+  | { lens: "hosts"; item: SecurityHostRiskRow }
+  | { lens: "systems"; item: SecuritySystemRiskRow }
+  | { lens: "defenses"; item: SecurityDefenseRow }
 
-const ASSET_STATUS_BADGE: Record<
-  "critical" | "warning" | "healthy" | "uncovered",
-  { label: string; variant: "danger" | "warning" | "success" | "outline" }
+const RISK_STATUS_BADGE: Record<
+  "critical" | "warning" | "monitored" | "healthy" | "uncovered",
+  { label: string; variant: "danger" | "warning" | "primary" | "success" | "outline" }
 > = {
   critical: { label: "严重/高危", variant: "danger" },
   warning: { label: "存在告警", variant: "warning" },
-  healthy: { label: "已覆盖正常", variant: "success" },
-  uncovered: { label: "待覆盖", variant: "outline" },
+  monitored: { label: "外网暴露监测中", variant: "primary" },
+  healthy: { label: "运行正常", variant: "success" },
+  uncovered: { label: "待首次采集", variant: "outline" },
 }
 
 const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" | "default"> = {
@@ -71,71 +73,77 @@ const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" |
   info: "default",
 }
 
-export function SecurityAssetsView({
-  assets,
-  initialLens = "websites",
+export function SecurityRiskSurfacesView({
+  surfaces,
+  initialLens = "web",
   onOpenPlugin,
+  onOpenMachineLedger,
+  onOpenSystemsLedger,
+  onOpenRepositoryCatalog,
   onLaunchAiWithContext,
   onExportSystemReport,
 }: {
-  assets: SecurityMultiDimAssets
-  initialLens?: AssetLens
+  surfaces: SecurityRiskSurfaces
+  initialLens?: SecuritySurfaceLens
   onOpenPlugin?: (pluginId: string) => void
+  onOpenMachineLedger?: (machineId?: string) => void
+  onOpenSystemsLedger?: () => void
+  onOpenRepositoryCatalog?: () => void
   onLaunchAiWithContext?: (kind: "vuln_hunt" | "incident_diagnose" | "emergency_response", assetContext: string) => void
   onExportSystemReport?: (systemName: string) => void
 }) {
-  const [lens, setLens] = useState<AssetLens>(initialLens)
+  const [lens, setLens] = useState<SecuritySurfaceLens>(initialLens)
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
-  const [exposureFilter, setExposureFilter] = useState("all")
   const [keyOnly, setKeyOnly] = useState("all")
-  const [dossier, setDossier] = useState<SelectedDossier | null>(null)
+  const [dossier, setDossier] = useState<SelectedRiskDossier | null>(null)
 
-  const filteredWebsites = useMemo(() => {
+  const cov = surfaces.coverage
+
+  const filteredWeb = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return assets.websites.filter((w) => {
+    return surfaces.webExposures.filter((w) => {
       if (statusFilter !== "all" && w.status !== statusFilter) return false
-      if (exposureFilter !== "all" && w.exposure !== exposureFilter) return false
       if (keyOnly === "key" && !w.isKeyAsset) return false
       if (!q) return true
-      return `${w.name} ${w.domain} ${w.systemName} ${w.owner} ${w.tags.join(" ")}`.toLowerCase().includes(q)
+      return `${w.name} ${w.domain} ${w.systemName} ${w.owner}`.toLowerCase().includes(q)
     })
-  }, [assets.websites, exposureFilter, keyOnly, query, statusFilter])
+  }, [keyOnly, query, statusFilter, surfaces.webExposures])
 
-  const filteredMachines = useMemo(() => {
+  const filteredHosts = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return assets.machines.filter((m) => {
-      if (statusFilter !== "all" && m.status !== statusFilter) return false
-      if (keyOnly === "key" && !m.isKeyAsset) return false
+    return surfaces.hostRisks.filter((h) => {
+      if (statusFilter !== "all" && h.status !== statusFilter) return false
+      if (keyOnly === "key" && !h.isKeyAsset) return false
       if (!q) return true
-      return `${m.name} ${m.ip} ${m.assetId} ${m.owner} ${m.os} ${m.tags.join(" ")}`.toLowerCase().includes(q)
+      return `${h.hostLabel} ${h.ip} ${h.owner} ${h.sysTag}`.toLowerCase().includes(q)
     })
-  }, [assets.machines, keyOnly, query, statusFilter])
+  }, [keyOnly, query, statusFilter, surfaces.hostRisks])
 
   const filteredSystems = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return assets.systems.filter((s) => {
+    return surfaces.systemRisks.filter((s) => {
       if (statusFilter !== "all" && s.status !== statusFilter) return false
       if (keyOnly === "key" && !s.isKeyAsset) return false
       if (!q) return true
-      return `${s.name} ${s.owner} ${s.domains.join(" ")}`.toLowerCase().includes(q)
+      return `${s.systemName} ${s.owner}`.toLowerCase().includes(q)
     })
-  }, [assets.systems, keyOnly, query, statusFilter])
+  }, [keyOnly, query, statusFilter, surfaces.systemRisks])
 
   const filteredDefenses = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return assets.defenses.filter((d) => {
+    return surfaces.defenses.filter((d) => {
       if (statusFilter !== "all" && d.status !== statusFilter) return false
       if (!q) return true
       return `${d.name} ${d.description} ${d.targetKey}`.toLowerCase().includes(q)
     })
-  }, [assets.defenses, query, statusFilter])
+  }, [query, statusFilter, surfaces.defenses])
 
-  const websiteColumns = useMemo<ColumnDef<SecurityWebsiteAssetRow>[]>(
+  const webColumns = useMemo<ColumnDef<SecurityWebExposureRow>[]>(
     () => [
       {
         accessorKey: "name",
-        header: "网站 / 域名",
+        header: "暴露入口 / 域名",
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -178,11 +186,11 @@ export function SecurityAssetsView({
       },
       {
         accessorKey: "findingCount",
-        header: "暴露面与漏洞",
+        header: "安全漏洞与暴露命中",
         cell: ({ row }) => (
           <div className="space-y-0.5 font-mono text-xs">
             <span className={row.original.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
-              共 {row.original.findingCount} 项（高危+ {row.original.criticalHighCount}）
+              风险 {row.original.findingCount}（高危+ {row.original.criticalHighCount}）
             </span>
             <div className="text-muted-foreground">
               Java/Actuator {row.original.actuatorCount} · 敏感/规则 {row.original.exposedPathCount} · TLS {row.original.tlsIssueCount}
@@ -192,21 +200,21 @@ export function SecurityAssetsView({
       },
       {
         accessorKey: "status",
-        header: "安全态",
+        header: "暴露态",
         cell: ({ row }) => {
-          const st = ASSET_STATUS_BADGE[row.original.status]
+          const st = RISK_STATUS_BADGE[row.original.status]
           return <Badge variant={st.variant}>{st.label}</Badge>
         },
       },
       {
         id: "actions",
-        header: "操作",
+        header: "安全处置",
         cell: ({ row }) => (
           <DataTableRowActions
             primary={[
               {
-                label: "安全档案",
-                onClick: () => setDossier({ lens: "websites", item: row.original }),
+                label: "风险取证",
+                onClick: () => setDossier({ lens: "web", item: row.original }),
               },
             ]}
             items={
@@ -230,32 +238,24 @@ export function SecurityAssetsView({
     [onLaunchAiWithContext],
   )
 
-  const machineColumns = useMemo<ColumnDef<SecurityMachineAssetRow>[]>(
+  const hostColumns = useMemo<ColumnDef<SecurityHostRiskRow>[]>(
     () => [
       {
-        accessorKey: "name",
-        header: "主机 / 管理 IP",
+        accessorKey: "hostLabel",
+        header: "涉险主机 / IP",
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <DataTableEllipsis maxWidth="md" className="font-medium text-foreground">
-                {row.original.name}
+                {row.original.hostLabel}
               </DataTableEllipsis>
               {row.original.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
             </div>
             <div className="font-mono text-xs text-muted-foreground">
-              {row.original.ip} · {row.original.os}
+              {row.original.ip}
+              {row.original.sysTag ? ` · sys:${row.original.sysTag}` : ""}
             </div>
           </div>
-        ),
-      },
-      {
-        accessorKey: "hasSshCredential",
-        header: "采集通道",
-        cell: ({ row }) => (
-          <Badge variant={row.original.hasSshCredential ? "success" : "outline"}>
-            {row.original.hasSshCredential ? "已绑受管 SSH" : "未绑 SSH 凭据"}
-          </Badge>
         ),
       },
       {
@@ -267,71 +267,74 @@ export function SecurityAssetsView({
               风险 {row.original.findingCount}（高危+ {row.original.criticalHighCount}）
             </span>
             <div className="text-muted-foreground">
-              主机 {row.original.runtimeFindingCount} · 端口 {row.original.portExposureCount} · 防线 {row.original.defenseAlertCount}
+              主机安全 {row.original.runtimeFindingCount} · 高危端口 {row.original.portExposureCount} · 防线命中 {row.original.defenseAlertCount}
             </div>
           </div>
         ),
       },
       {
         accessorKey: "owner",
-        header: "归属 / 业务标签",
-        cell: ({ row }) => (
-          <div className="space-y-0.5 text-xs">
-            <div className="text-foreground">{row.original.owner}</div>
-            <div className="font-mono text-muted-foreground">{row.original.sysTag || "—"}</div>
-          </div>
-        ),
+        header: "归属部门",
+        cell: ({ row }) => <span className="text-xs text-foreground">{row.original.owner}</span>,
       },
       {
         accessorKey: "status",
-        header: "安全态",
+        header: "风险态",
         cell: ({ row }) => {
-          const st = ASSET_STATUS_BADGE[row.original.status]
+          const st = RISK_STATUS_BADGE[row.original.status]
           return <Badge variant={st.variant}>{st.label}</Badge>
         },
       },
       {
         id: "actions",
-        header: "操作",
+        header: "安全处置",
         cell: ({ row }) => (
           <DataTableRowActions
             primary={[
               {
-                label: "安全档案",
-                onClick: () => setDossier({ lens: "machines", item: row.original }),
+                label: "安全取证",
+                onClick: () => setDossier({ lens: "hosts", item: row.original }),
               },
             ]}
-            items={
-              onLaunchAiWithContext
+            items={[
+              ...(onLaunchAiWithContext
                 ? [
                     {
                       label: "AI 入侵溯源",
                       onClick: () =>
                         onLaunchAiWithContext(
                           "incident_diagnose",
-                          `主机 ${row.original.name} (${row.original.ip}, ${row.original.assetId})`,
+                          `涉险主机 ${row.original.hostLabel} (${row.original.ip})`,
                         ),
                     },
                   ]
-                : []
-            }
+                : []),
+              ...(onOpenMachineLedger && row.original.machineAssetId
+                ? [
+                    {
+                      label: "在机器资产中打开",
+                      onClick: () => onOpenMachineLedger(row.original.machineAssetId!),
+                    },
+                  ]
+                : []),
+            ]}
           />
         ),
       },
     ],
-    [onLaunchAiWithContext],
+    [onLaunchAiWithContext, onOpenMachineLedger],
   )
 
-  const systemColumns = useMemo<ColumnDef<SecuritySystemAssetRow>[]>(
+  const systemColumns = useMemo<ColumnDef<SecuritySystemRiskRow>[]>(
     () => [
       {
-        accessorKey: "name",
-        header: "业务系统 / 归属",
+        accessorKey: "systemName",
+        header: "涉险系统 / 代码范围",
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <DataTableEllipsis maxWidth="md" className="font-medium text-foreground">
-                {row.original.name}
+                {row.original.systemName}
               </DataTableEllipsis>
               {row.original.isKeyAsset && <Badge variant="danger">重点系统</Badge>}
             </div>
@@ -340,56 +343,50 @@ export function SecurityAssetsView({
         ),
       },
       {
-        accessorKey: "websiteCount",
-        header: "关联资产拓扑",
-        cell: ({ row }) => (
-          <div className="font-mono text-xs text-muted-foreground">
-            站点 {row.original.websiteCount}（外网 {row.original.externalWebsiteCount}） · 主机 {row.original.machineCount} · 仓库 {row.original.repositoryCount}
-          </div>
-        ),
-      },
-      {
         accessorKey: "codeBlockingCount",
-        header: "代码安全",
+        header: "代码安全风险",
         cell: ({ row }) => (
           <div className="font-mono text-xs">
             {row.original.codeOpenCount > 0 ? (
               <span className={row.original.codeBlockingCount > 0 || row.original.codeSecretCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
-                阻断 {row.original.codeBlockingCount} · 凭据 {row.original.codeSecretCount} · 待修 {row.original.codeOpenCount}
+                阻断 {row.original.codeBlockingCount} · 疑似凭据 {row.original.codeSecretCount} · 待修 {row.original.codeOpenCount}
               </span>
             ) : (
-              <span className="text-muted-foreground">暂无代码阻断项</span>
+              <span className="text-muted-foreground">无代码阻断项</span>
             )}
           </div>
         ),
       },
       {
         accessorKey: "totalFindingCount",
-        header: "全栈风险汇总",
+        header: "跨层安全风险汇总",
         cell: ({ row }) => (
-          <div className="font-mono text-xs">
+          <div className="space-y-0.5 font-mono text-xs">
             <span className={row.original.criticalHighCount > 0 ? "font-semibold text-destructive" : "text-foreground"}>
               合计 {row.original.totalFindingCount}（高危+ {row.original.criticalHighCount}）
             </span>
+            <div className="text-muted-foreground">
+              暴露面 {row.original.webFindingCount} · 主机 {row.original.hostFindingCount} · 外网入口 {row.original.externalExposureCount}
+            </div>
           </div>
         ),
       },
       {
         accessorKey: "status",
-        header: "综合态",
+        header: "风险态",
         cell: ({ row }) => {
-          const st = ASSET_STATUS_BADGE[row.original.status]
+          const st = RISK_STATUS_BADGE[row.original.status]
           return <Badge variant={st.variant}>{st.label}</Badge>
         },
       },
       {
         id: "actions",
-        header: "操作",
+        header: "安全处置",
         cell: ({ row }) => (
           <DataTableRowActions
             primary={[
               {
-                label: "全栈档案",
+                label: "风险明细",
                 onClick: () => setDossier({ lens: "systems", item: row.original }),
               },
             ]}
@@ -398,7 +395,7 @@ export function SecurityAssetsView({
                 ? [
                     {
                       label: "生成整改通报",
-                      onClick: () => onExportSystemReport(row.original.name),
+                      onClick: () => onExportSystemReport(row.original.systemName),
                     },
                   ]
                 : []
@@ -410,11 +407,11 @@ export function SecurityAssetsView({
     [onExportSystemReport],
   )
 
-  const defenseColumns = useMemo<ColumnDef<SecurityDefenseAssetRow>[]>(
+  const defenseColumns = useMemo<ColumnDef<SecurityDefenseRow>[]>(
     () => [
       {
         accessorKey: "name",
-        header: "安全防线 / 联动组件",
+        header: "安全防线 / 数据安全组件",
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="font-medium text-foreground">{row.original.name}</div>
@@ -426,7 +423,7 @@ export function SecurityAssetsView({
       },
       {
         accessorKey: "metrics",
-        header: "核心态势指标",
+        header: "核心态势读数",
         cell: ({ row }) =>
           row.original.metrics.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
@@ -462,7 +459,7 @@ export function SecurityAssetsView({
         accessorKey: "status",
         header: "防线态",
         cell: ({ row }) => {
-          const st = ASSET_STATUS_BADGE[row.original.status]
+          const st = RISK_STATUS_BADGE[row.original.status]
           return <Badge variant={st.variant}>{st.label}</Badge>
         },
       },
@@ -497,29 +494,42 @@ export function SecurityAssetsView({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl<AssetLens>
-          ariaLabel="选择多维资产视角"
+        <SegmentedControl<SecuritySurfaceLens>
+          ariaLabel="选择安全风险视角"
           value={lens}
           onChange={(next) => {
             setLens(next)
             setQuery("")
             setStatusFilter("all")
-            setExposureFilter("all")
             setKeyOnly("all")
           }}
+          className="flex-wrap"
           options={[
-            { value: "websites", label: `网站与暴露面 (${assets.websites.length})`, icon: <Globe className="size-3.5" aria-hidden="true" /> },
-            { value: "machines", label: `服务器与主机 (${assets.machines.length})`, icon: <Server className="size-3.5" aria-hidden="true" /> },
-            { value: "systems", label: `业务系统与代码 (${assets.systems.length})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
-            { value: "defenses", label: `安全防线与数据 (${assets.defenses.length})`, icon: <Shield className="size-3.5" aria-hidden="true" /> },
+            { value: "web", label: `对外暴露面 (${surfaces.webExposures.length})`, icon: <Globe className="size-3.5" aria-hidden="true" /> },
+            { value: "hosts", label: `涉险主机 (${surfaces.hostRisks.length})`, icon: <Server className="size-3.5" aria-hidden="true" /> },
+            { value: "systems", label: `应用与代码风险 (${surfaces.systemRisks.length})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
+            { value: "defenses", label: `安全防线 (${surfaces.defenses.length})`, icon: <Shield className="size-3.5" aria-hidden="true" /> },
           ]}
         />
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>主机覆盖 {assets.coverage.coveredMachines}/{assets.coverage.totalMachines}</span>
-          <span>·</span>
-          <span>网站外网可见 {assets.coverage.externalWebsites}/{assets.coverage.totalWebsites}</span>
-          <span>·</span>
-          <span>防线接入 {assets.coverage.activeDefenses}/{assets.coverage.totalDefenses}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onOpenSystemsLedger && (
+            <Button type="button" size="sm" variant="ghost" onClick={onOpenSystemsLedger}>
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              业务系统台账 ({cov.totalSystemsInCmdb})
+            </Button>
+          )}
+          {onOpenMachineLedger && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => onOpenMachineLedger()}>
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              机器资产台账 ({cov.totalHostsInCmdb})
+            </Button>
+          )}
+          {onOpenRepositoryCatalog && (
+            <Button type="button" size="sm" variant="ghost" onClick={onOpenRepositoryCatalog}>
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              代码仓库 ({cov.totalRepositoriesInCmdb})
+            </Button>
+          )}
         </div>
       </div>
 
@@ -530,76 +540,92 @@ export function SecurityAssetsView({
             scale="sm"
             className="pl-8"
             placeholder={
-              lens === "websites"
-                ? "搜索站点名、域名、系统或部门…"
-                : lens === "machines"
-                  ? "搜索主机名、IP、标签或系统…"
+              lens === "web"
+                ? "搜索外网暴露站点、域名或归属部门…"
+                : lens === "hosts"
+                  ? "搜索涉险主机名、IP、归属部门或 sys 标签…"
                   : lens === "systems"
-                    ? "搜索业务系统、负责人或关联域名…"
+                    ? "搜索涉险业务系统或归属部门…"
                     : "搜索防线名称或设备描述…"
             }
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <Select scale="sm" aria-label="按安全态筛选" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="all">全部安全态</option>
+        <Select scale="sm" aria-label="按风险态筛选" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="all">全部状态</option>
           <option value="critical">严重/高危</option>
           <option value="warning">存在告警</option>
-          <option value="healthy">已覆盖正常</option>
-          <option value="uncovered">待覆盖盲区</option>
+          {lens === "web" && <option value="monitored">外网暴露监测中</option>}
+          {lens === "defenses" && <option value="healthy">运行正常</option>}
+          {lens === "defenses" && <option value="uncovered">待首次采集</option>}
         </Select>
-        {lens === "websites" && (
-          <Select scale="sm" aria-label="按暴露面筛选" value={exposureFilter} onChange={(e) => setExposureFilter(e.target.value)}>
-            <option value="all">全部暴露面</option>
-            <option value="external">仅外网可见</option>
-            <option value="internal">仅内网可见</option>
-            <option value="unknown">暴露面待确认</option>
-          </Select>
-        )}
         {lens !== "defenses" && (
           <Select scale="sm" aria-label="按资产重要性筛选" value={keyOnly} onChange={(e) => setKeyOnly(e.target.value)}>
-            <option value="all">全部等级资产</option>
+            <option value="all">全部等级</option>
             <option value="key">仅重点资产</option>
           </Select>
         )}
       </FilterBar>
 
-      {lens === "websites" && (
-        <PageSection title="网站与暴露面安全视图" description="融合业务系统台账、反向代理外网策略与实时 PV、关注漏洞与暴露面扫描结果，按重点资产 × 外网暴露 × 风险级别优先排序。">
-          {filteredWebsites.length === 0 ? (
+      {lens === "web" && (
+        <PageSection
+          title="对外暴露面与站点安全风险"
+          description={`仅聚焦外网可见或检出暴露漏洞的入口（全量 ${cov.totalWebsitesInCmdb} 个网站台账由 DoOps「业务系统」维护，安全中心不重复维护台账）。`}
+        >
+          {filteredWeb.length === 0 ? (
             <EmptyState
-              icon={<Globe className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="暂无匹配的网站安全档案"
-              description="请先在「业务系统」登记网站或安装反向代理插件后运行暴露面扫描。"
+              icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+              title="当前未发现高风险或外网暴露异常站点"
+              description="全量网站台账与可用性状态请在 DoOps「业务系统」中查看；如需专项排查可在「能力与规则」触发暴露面扫描。"
             />
           ) : (
-            <DataTable columns={websiteColumns} data={filteredWebsites} paginate initialPageSize={20} getRowId={(r) => r.uid} />
+            <DataTable columns={webColumns} data={filteredWeb} paginate initialPageSize={20} getRowId={(r) => r.uid} />
           )}
         </PageSection>
       )}
 
-      {lens === "machines" && (
-        <PageSection title="服务器与主机安全视图" description="聚合机器台账、受管 SSH 主机安全扫描、高危端口监听及安全防线按 IP 交叉命中的风险，未覆盖机器诚实标注待覆盖。">
-          {filteredMachines.length === 0 ? (
+      {lens === "hosts" && (
+        <PageSection
+          title="涉险主机与运行安全告警"
+          description="仅展示检出主机安全风险、高危端口暴露或防线按 IP 命中的涉险主机；全量机器登记、OS 与受管 SSH 凭据由 DoOps「机器资产」统一维护。"
+          actions={
+            onOpenMachineLedger ? (
+              <Button type="button" size="sm" variant="default" onClick={() => onOpenMachineLedger()}>
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+                前往机器资产补齐 SSH 覆盖
+              </Button>
+            ) : undefined
+          }
+        >
+          {cov.totalHostsInCmdb > 0 && cov.scannedHosts < cov.totalHostsInCmdb && (
+            <StatusBanner tone="info">
+              主机安全覆盖度：近期已安全巡检 {cov.scannedHosts} / {cov.totalHostsInCmdb} 台（其余{" "}
+              {cov.totalHostsInCmdb - cov.scannedHosts} 台未纳入或未绑定受管 SSH 凭据，请前往 DoOps「机器资产」维护）。
+            </StatusBanner>
+          )}
+          {filteredHosts.length === 0 ? (
             <EmptyState
-              icon={<Server className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="暂无匹配的服务器安全档案"
-              description="当前筛选条件下无匹配机器，或当前账号无权查看全量机器台账。"
+              icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+              title="当前已扫描主机未检出安全告警"
+              description="安全中心仅呈现涉险主机与安全取证；查看全量主机列表、资源水位与 SSH 凭据请前往 DoOps「机器资产」。"
             />
           ) : (
-            <DataTable columns={machineColumns} data={filteredMachines} paginate initialPageSize={20} getRowId={(r) => r.uid} />
+            <DataTable columns={hostColumns} data={filteredHosts} paginate initialPageSize={20} getRowId={(r) => r.uid} />
           )}
         </PageSection>
       )}
 
       {lens === "systems" && (
-        <PageSection title="业务系统、应用与代码全栈视图" description="按业务系统汇总关联网站暴露面、承载主机安全、K8s 命名空间与代码安全报告（阻断/凭据/待修），便于按系统或部门推进整改。">
+        <PageSection
+          title="应用与代码安全风险汇聚"
+          description="仅聚合存在代码安全阻断/疑似凭据或关联暴露面/主机安全风险的业务系统，点击可一键出具单系统双轨整改通报。"
+        >
           {filteredSystems.length === 0 ? (
             <EmptyState
-              icon={<Layers className="size-8 text-muted-foreground" aria-hidden="true" />}
-              title="暂无匹配的业务系统安全档案"
-              description="请先在「业务系统」登记系统或接入代码安全报告插件。"
+              icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+              title="当前暂无涉险业务系统或代码阻断项"
+              description="全量业务系统与代码仓库目录由 DoOps 资产台账维护；启用代码安全报告插件或暴露面扫描后，涉险系统将自动汇总至此。"
             />
           ) : (
             <DataTable columns={systemColumns} data={filteredSystems} paginate initialPageSize={20} getRowId={(r) => r.uid} />
@@ -608,12 +634,15 @@ export function SecurityAssetsView({
       )}
 
       {lens === "defenses" && (
-        <PageSection title="安全防线与数据安全联动视图" description="集中汇总出口防火墙、上网行为审计、应用交付反向代理、数据安全平台与 WAF 的实时健康态、威胁指标与策略缺口。">
+        <PageSection
+          title="安全防线与数据安全态势"
+          description="DoSecurity 原生防线视角：集中汇总出口防火墙、上网行为审计、应用交付反代网关、数据安全平台与 WAF 的实时态势与策略缺口。"
+        >
           {filteredDefenses.length === 0 ? (
             <EmptyState
               icon={<Shield className="size-8 text-muted-foreground" aria-hidden="true" />}
               title="尚未接入安全防线或数据安全插件"
-              description="安装并启用防火墙、行为审计、反向代理或数据安全平台等外部 L2 安全插件（category: security）后将自动聚合至此。"
+              description="安装并启用防火墙、行为审计、反向代理或数据安全平台等安全插件（category: security）后将自动聚合至此。"
             />
           ) : (
             <DataTable columns={defenseColumns} data={filteredDefenses} paginate initialPageSize={20} getRowId={(r) => r.uid} />
@@ -626,23 +655,29 @@ export function SecurityAssetsView({
           {dossier && (
             <>
               <SheetHeader>
-                <SheetTitle>{dossier.item.name}</SheetTitle>
+                <SheetTitle>
+                  {dossier.lens === "hosts"
+                    ? dossier.item.hostLabel
+                    : dossier.lens === "systems"
+                      ? dossier.item.systemName
+                      : dossier.item.name}
+                </SheetTitle>
                 <SheetDescription>
-                  {dossier.lens === "websites"
+                  {dossier.lens === "web"
                     ? `${dossier.item.domain} · ${dossier.item.owner}`
-                    : dossier.lens === "machines"
-                      ? `${dossier.item.ip} · ${dossier.item.os} · ${dossier.item.owner}`
+                    : dossier.lens === "hosts"
+                      ? `涉险主机取证 · ${dossier.item.ip} · ${dossier.item.owner}`
                       : dossier.lens === "systems"
-                        ? `业务系统安全全栈画像 · 负责人 ${dossier.item.owner}`
-                        : `安全防线实时遥测 · 目标 ${dossier.item.targetKey}`}
+                        ? `系统安全风险汇聚 · 归属 ${dossier.item.owner}`
+                        : `安全防线实时态势 · 目标 ${dossier.item.targetKey}`}
                 </SheetDescription>
               </SheetHeader>
               <SheetBody className="space-y-4 overflow-y-auto px-4 py-4 text-xs">
-                {dossier.lens === "websites" && (
+                {dossier.lens === "web" && (
                   <>
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={ASSET_STATUS_BADGE[dossier.item.status].variant}>
-                        {ASSET_STATUS_BADGE[dossier.item.status].label}
+                      <Badge variant={RISK_STATUS_BADGE[dossier.item.status].variant}>
+                        {RISK_STATUS_BADGE[dossier.item.status].label}
                       </Badge>
                       <Badge variant={dossier.item.exposure === "external" ? "danger" : "primary"}>
                         {dossier.item.accessStrategy}
@@ -653,9 +688,9 @@ export function SecurityAssetsView({
                       )}
                     </div>
                     <div className="space-y-2">
-                      <div className="font-medium text-foreground">关联风险发现（{dossier.item.findings.length} 项）</div>
+                      <div className="font-medium text-foreground">检出安全风险（{dossier.item.findings.length} 项）</div>
                       {dossier.item.findings.length === 0 ? (
-                        <StatusBanner tone="success">当前已覆盖扫描未检出该站点安全风险。</StatusBanner>
+                        <StatusBanner tone="info">当前为外网可见监测站点，尚未检出高危暴露漏洞。</StatusBanner>
                       ) : (
                         <div className="divide-y divide-border">
                           {dossier.item.findings.map((f) => (
@@ -674,45 +709,29 @@ export function SecurityAssetsView({
                   </>
                 )}
 
-                {dossier.lens === "machines" && (
+                {dossier.lens === "hosts" && (
                   <>
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={ASSET_STATUS_BADGE[dossier.item.status].variant}>
-                        {ASSET_STATUS_BADGE[dossier.item.status].label}
-                      </Badge>
-                      <Badge variant={dossier.item.hasSshCredential ? "success" : "outline"}>
-                        {dossier.item.hasSshCredential ? "已绑受管 SSH" : "未绑 SSH 凭据"}
+                      <Badge variant={RISK_STATUS_BADGE[dossier.item.status].variant}>
+                        {RISK_STATUS_BADGE[dossier.item.status].label}
                       </Badge>
                       {dossier.item.isKeyAsset && <Badge variant="danger">重点资产</Badge>}
                       {dossier.item.sysTag && <Badge variant="outline">sys:{dossier.item.sysTag}</Badge>}
                     </div>
-                    {!dossier.item.hasSshCredential && (
-                      <StatusBanner tone="warning">
-                        该主机尚未绑定受管 SSH 凭据，可能存在主机内异常进程与后门检测盲区；请在「机器资产」绑定凭据后纳入巡检。
-                      </StatusBanner>
-                    )}
                     <div className="space-y-2">
-                      <div className="font-medium text-foreground">跨源关联风险（{dossier.item.findings.length} 项）</div>
-                      {dossier.item.findings.length === 0 ? (
-                        <StatusBanner tone={dossier.item.status === "uncovered" ? "info" : "success"}>
-                          {dossier.item.status === "uncovered"
-                            ? "尚无该主机的安全扫描记录，请触发主机安全巡检。"
-                            : "当前扫描周期未检出该主机高危风险。"}
-                        </StatusBanner>
-                      ) : (
-                        <div className="divide-y divide-border">
-                          {dossier.item.findings.map((f) => (
-                            <div key={f.uid} className="space-y-1 py-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant={SEVERITY_BADGE[f.severity]}>{SEVERITY_LABELS[f.severity]}</Badge>
-                                <span className="font-medium text-foreground">{f.title}</span>
-                              </div>
-                              <div className="font-mono text-muted-foreground">{f.evidence}</div>
-                              <div className="text-muted-foreground">建议：{f.recommendation}</div>
+                      <div className="font-medium text-foreground">跨源安全告警（{dossier.item.findings.length} 项）</div>
+                      <div className="divide-y divide-border">
+                        {dossier.item.findings.map((f) => (
+                          <div key={f.uid} className="space-y-1 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={SEVERITY_BADGE[f.severity]}>{SEVERITY_LABELS[f.severity]}</Badge>
+                              <span className="font-medium text-foreground">{f.title}</span>
                             </div>
-                          ))}
-                        </div>
-                      )}
+                            <div className="font-mono text-muted-foreground">{f.evidence}</div>
+                            <div className="text-muted-foreground">建议：{f.recommendation}</div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </>
                 )}
@@ -720,34 +739,32 @@ export function SecurityAssetsView({
                 {dossier.lens === "systems" && (
                   <>
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={ASSET_STATUS_BADGE[dossier.item.status].variant}>
-                        {ASSET_STATUS_BADGE[dossier.item.status].label}
+                      <Badge variant={RISK_STATUS_BADGE[dossier.item.status].variant}>
+                        {RISK_STATUS_BADGE[dossier.item.status].label}
                       </Badge>
-                      <Badge variant="outline">站点 {dossier.item.websiteCount}（外网 {dossier.item.externalWebsiteCount}）</Badge>
-                      <Badge variant="outline">主机 {dossier.item.machineCount}</Badge>
-                      <Badge variant="outline">仓库 {dossier.item.repositoryCount}</Badge>
+                      <Badge variant="outline">暴露面风险 {dossier.item.webFindingCount}</Badge>
+                      <Badge variant="outline">主机风险 {dossier.item.hostFindingCount}</Badge>
                       {dossier.item.codeBlockingCount > 0 && (
                         <Badge variant="danger">代码阻断 {dossier.item.codeBlockingCount}</Badge>
                       )}
+                      {dossier.item.codeSecretCount > 0 && (
+                        <Badge variant="danger">疑似凭据 {dossier.item.codeSecretCount}</Badge>
+                      )}
                     </div>
                     <div className="space-y-2">
-                      <div className="font-medium text-foreground">全栈关联风险（{dossier.item.findings.length} 项）</div>
-                      {dossier.item.findings.length === 0 ? (
-                        <StatusBanner tone="success">当前该业务系统关联资产未检出风险发现。</StatusBanner>
-                      ) : (
-                        <div className="divide-y divide-border">
-                          {dossier.item.findings.map((f) => (
-                            <div key={f.uid} className="space-y-1 py-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant={SEVERITY_BADGE[f.severity]}>{SEVERITY_LABELS[f.severity]}</Badge>
-                                <span className="font-medium text-foreground">{f.title}</span>
-                              </div>
-                              <div className="font-mono text-muted-foreground">{f.asset}</div>
-                              <div className="text-muted-foreground">建议：{f.recommendation}</div>
+                      <div className="font-medium text-foreground">关联风险清单（{dossier.item.findings.length} 项）</div>
+                      <div className="divide-y divide-border">
+                        {dossier.item.findings.map((f) => (
+                          <div key={f.uid} className="space-y-1 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={SEVERITY_BADGE[f.severity]}>{SEVERITY_LABELS[f.severity]}</Badge>
+                              <span className="font-medium text-foreground">{f.title}</span>
                             </div>
-                          ))}
-                        </div>
-                      )}
+                            <div className="font-mono text-muted-foreground">{f.asset}</div>
+                            <div className="text-muted-foreground">建议：{f.recommendation}</div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </>
                 )}
@@ -755,8 +772,8 @@ export function SecurityAssetsView({
                 {dossier.lens === "defenses" && (
                   <>
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={ASSET_STATUS_BADGE[dossier.item.status].variant}>
-                        {ASSET_STATUS_BADGE[dossier.item.status].label}
+                      <Badge variant={RISK_STATUS_BADGE[dossier.item.status].variant}>
+                        {RISK_STATUS_BADGE[dossier.item.status].label}
                       </Badge>
                       <Badge variant="outline">生效定时计划 {dossier.item.activeScheduleCount}</Badge>
                       <Badge variant="outline">风险发现 {dossier.item.findingCount}</Badge>
@@ -782,7 +799,7 @@ export function SecurityAssetsView({
                 )}
               </SheetBody>
               <SheetFooter className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
-                {dossier.lens === "websites" && onLaunchAiWithContext && (
+                {dossier.lens === "web" && onLaunchAiWithContext && (
                   <>
                     <Button
                       type="button"
@@ -814,20 +831,39 @@ export function SecurityAssetsView({
                     )}
                   </>
                 )}
-                {dossier.lens === "machines" && onLaunchAiWithContext && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      const ctx = `主机 ${dossier.item.name} (${dossier.item.ip}, ${dossier.item.assetId})`
-                      setDossier(null)
-                      onLaunchAiWithContext("incident_diagnose", ctx)
-                    }}
-                  >
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    AI 深度入侵溯源
-                  </Button>
+                {dossier.lens === "hosts" && (
+                  <>
+                    {onLaunchAiWithContext && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          const ctx = `涉险主机 ${dossier.item.hostLabel} (${dossier.item.ip})`
+                          setDossier(null)
+                          onLaunchAiWithContext("incident_diagnose", ctx)
+                        }}
+                      >
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                        AI 入侵溯源
+                      </Button>
+                    )}
+                    {onOpenMachineLedger && dossier.item.machineAssetId && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        onClick={() => {
+                          const id = dossier.item.machineAssetId!
+                          setDossier(null)
+                          onOpenMachineLedger(id)
+                        }}
+                      >
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                        前往 DoOps 机器资产
+                      </Button>
+                    )}
+                  </>
                 )}
                 {dossier.lens === "systems" && onExportSystemReport && (
                   <Button
@@ -835,7 +871,7 @@ export function SecurityAssetsView({
                     size="sm"
                     variant="primary"
                     onClick={() => {
-                      const name = dossier.item.name
+                      const name = dossier.item.systemName
                       setDossier(null)
                       onExportSystemReport(name)
                     }}
