@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.285] — 2026-12-22
+
+### Fixed
+
+- **高频巡检节点身份审计防挤占与终端转义噪音清理**：
+  - `queryMongoTargetAuditSessionsForTarget` 在 MongoDB 查询层直接排除 `skill-inspect-*`、`run-ai-*`、`monitor-*`、`internal`/`system`/`proxy` 及终端/元数据轮询记录，确保在挂载多条高频巡检计划的中心 Agent（如 `admin`）上人工会话不会被巡检流水挤出回溯上限。
+  - `plugins/agent-activity-audit` 自动剥离交互终端粘贴转义符（`[200~`/`[201~`）并折叠控制台文件浏览器工作区列举探针（`mkdir -p '/root/ws/...'; ls -1Ap`）。
+
 ## [0.3.284] — 2026-12-22
 
 ### Changed

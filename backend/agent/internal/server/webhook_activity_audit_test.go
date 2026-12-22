@@ -296,7 +296,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 		t.Fatalf("quiet_idle scheduled inspection should NOT enqueue delivery; got %d deliveries", len(deliveries))
 	}
 
-	// 3. queryMongoTargetAuditSessionsForTarget resolves username and filters noise
+	// 3. queryMongoTargetAuditSessionsForTarget resolves username and excludes high-volume schedule noise at DB query time
 	if _, err := store.StartAudit(AuditEvent{
 		UserID:         user.ID,
 		Cluster:        "zheyin",
@@ -307,6 +307,20 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 		StartedAt:      time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("StartAudit real: %v", err)
+	}
+	// Flood 60 newer scheduled inspection rows so an unfiltered limit=10 would drop sess-real-1.
+	for i := 0; i < 60; i++ {
+		if _, err := store.StartAudit(AuditEvent{
+			UserID:         user.ID,
+			Cluster:        "zheyin",
+			Instance:       "ryjx",
+			Action:         ActionExec,
+			Session:        "skill-inspect-run_noise-host-security",
+			CommandSummary: "doops_skill_exec skill=host-security",
+			StartedAt:      time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("StartAudit schedule noise %d: %v", i, err)
+		}
 	}
 	if _, err := store.StartAudit(AuditEvent{
 		UserID:         user.ID,
@@ -319,7 +333,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}); err != nil {
 		t.Fatalf("StartAudit noise: %v", err)
 	}
-	rows, err := queryMongoTargetAuditSessionsForTarget(ctx, store.MongoGatewayStore, "zheyin", "ryjx", time.Hour, 50)
+	rows, err := queryMongoTargetAuditSessionsForTarget(ctx, store.MongoGatewayStore, "zheyin", "ryjx", time.Hour, 10)
 	if err != nil {
 		t.Fatalf("queryMongoTargetAuditSessionsForTarget: %v", err)
 	}

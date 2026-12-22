@@ -321,6 +321,9 @@ func queryMongoTargetAuditSessionsForTarget(
 		limit = 250
 	}
 	cutoffMs := time.Now().UTC().Add(-window).UnixMilli()
+	// Exclude high-volume automated schedule/polling audit rows at the MongoDB
+	// query level so busy hub Agents running frequent schedules never crowd out
+	// real human sessions within the row cap.
 	cursor, err := s.Collection("audit_events").Find(
 		ctx,
 		bson.D{
@@ -328,6 +331,9 @@ func queryMongoTargetAuditSessionsForTarget(
 			{Key: "audit.cluster", Value: cluster},
 			{Key: "audit.instance", Value: instance},
 			{Key: "audit.started_at_ms", Value: bson.D{{Key: "$gte", Value: cutoffMs}}},
+			{Key: "audit.user_id", Value: bson.D{{Key: "$nin", Value: bson.A{"", "internal", "system", "proxy"}}}},
+			{Key: "audit.session", Value: bson.D{{Key: "$not", Value: bson.Regex{Pattern: `^(?:skill-inspect-|run-ai-|monitor-)|-json-\d+-\d+$`}}}},
+			{Key: "audit.command_summary", Value: bson.D{{Key: "$not", Value: bson.Regex{Pattern: `^(?:doops_skill_sync|doops_mcp_sync|doops_skill_exec|doops_cos_sync|doops_node_info|doops_task_status|doops_workspace_begin|doops_workspace_chunk|doops_workspace_pull_chunk|doops_credential_materialize|doops_credential_cleanup)\b|\bdoops_terminal\b.*\bop=(?:read|resize|close)\b|\bdoops_agent_prompt\b.*\bmode=(?:metadata|history|sessions|status|attach)\b`}}}},
 		},
 		options.Find().
 			SetSort(bson.D{{Key: "audit.id", Value: -1}}).

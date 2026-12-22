@@ -74,6 +74,9 @@ def redact(text):
     if not text:
         return ""
     out = str(text)
+    # Strip ANSI CSI / bracketed paste markers (e.g. [200~ ... [201~)
+    out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z~]", "", out)
+    out = re.sub(r"\[20[01]~", "", out)
     for pat, repl in SECRET_PATTERNS:
         out = pat.sub(repl, out)
     out = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", out)
@@ -128,7 +131,8 @@ NOISE_GATEWAY_SUMMARY_PATTERNS = [
 ]
 
 BENIGN_READ_CMD_RE = re.compile(
-    r"^\s*(?:ls|ll|la|pwd|whoami|id|date|uptime|uname|hostname|df|du|free|ps|top|htop|w|who|last|"
+    r"^\s*(?:mkdir\s+-p\s+['\"]?/root/ws/[^;'\"\n]+['\"]?\s*;\s*ls\b|"
+    r"ls|ll|la|pwd|whoami|id|date|uptime|uname|hostname|df|du|free|ps|top|htop|w|who|last|"
     r"ss|netstat|ip\s+(?:a|addr|r|route)|ifconfig|ping|dig|nslookup|host|echo|printf|true|false|clear|"
     r"env|printenv|which|type|stat|file|wc|head|tail|less|more|grep|egrep|rg|find|locate|"
     r"git\s+(?:status|log|diff|branch|show|rev-parse)|"
@@ -571,6 +575,10 @@ if os.path.isdir(AUDIT_DIR):
                 channel = "SSH/SFTP"
             elif meta and meta.get("channel"):
                 channel = meta["channel"]
+
+            display_cmd = re.sub(r"\x1b\[[0-9;?]*[A-Za-z~]|\[20[01]~", "", display_cmd).strip()
+            if not display_cmd:
+                continue
 
             actor = meta["actor"] if meta else "未映射(本地/旁路)"
             shadow = bool(has_gw_context and not meta)
