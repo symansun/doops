@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -9,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -43,6 +41,7 @@ type webhookDispatcher struct {
 	client         *http.Client
 	retention      time.Duration
 	wake           chan struct{}
+	rateLimiter    *webhookRateLimiter
 	shouldSuppress func(*webhookDeliveryJob) (bool, string)
 
 	mu     sync.Mutex
@@ -52,9 +51,10 @@ type webhookDispatcher struct {
 
 func newWebhookDispatcher(store webhookPersistence, retention time.Duration) *webhookDispatcher {
 	d := &webhookDispatcher{
-		store:     store,
-		retention: retention,
-		wake:      make(chan struct{}, 1),
+		store:       store,
+		retention:   retention,
+		wake:        make(chan struct{}, 1),
+		rateLimiter: newWebhookRateLimiter(time.Minute, dingtalkRateLimitPerMinute),
 	}
 	transport := &http.Transport{
 		Proxy:                 nil,
@@ -164,9 +164,13 @@ func (d *webhookDispatcher) run(ctx context.Context, done chan<- struct{}) {
 			continue
 		}
 		if job != nil {
+			limit := webhookPerEndpointConcurrency
+			if job.Provider == WebhookProviderDingTalk {
+				limit = 1
+			}
 			slot := perEndpoint[job.EndpointID]
 			if slot == nil {
-				slot = make(chan struct{}, webhookPerEndpointConcurrency)
+				slot = make(chan struct{}, limit)
 				perEndpoint[job.EndpointID] = slot
 			}
 			select {
@@ -238,15 +242,34 @@ func (d *webhookDispatcher) deliver(parent context.Context, job *webhookDelivery
 			return
 		}
 	}
+	if job.Provider == WebhookProviderDingTalk && d.rateLimiter != nil {
+		now := time.Now()
+		if allowed, retryAt := d.rateLimiter.Reserve(job.EndpointID, now); !allowed {
+			wait := time.Until(retryAt)
+			if wait > 0 && wait <= 5*time.Second {
+				if !waitWebhook(ctx, wait) {
+					return
+				}
+				_, _ = d.rateLimiter.Reserve(job.EndpointID, time.Now())
+			} else {
+				if err := d.store.FailWebhookDelivery(ctx, job, 0, "dingtalk_rate_limited", retryAt, false); err != nil {
+					log.Printf("[gateway] webhook rate-limited delivery %s state update failed: %v", job.DeliveryID, err)
+				}
+				return
+			}
+		}
+	}
 	status, category, retryable, retryAfter := d.post(ctx, job)
-	if retryable {
-		terminal := job.Attempt > len(webhookRetryBackoff)
+	if category != "" {
+		terminal := !retryable || job.Attempt > len(webhookRetryBackoff)
 		delay := time.Duration(0)
 		if !terminal {
-			delay = webhookRetryBackoff[job.Attempt-1]
-		}
-		if retryAfter > 0 {
-			delay = retryAfter
+			if job.Attempt >= 1 && job.Attempt <= len(webhookRetryBackoff) {
+				delay = webhookRetryBackoff[job.Attempt-1]
+			}
+			if retryAfter > 0 {
+				delay = retryAfter
+			}
 		}
 		if err := d.store.FailWebhookDelivery(ctx, job, status, category, time.Now().Add(delay), terminal); err != nil {
 			log.Printf("[gateway] webhook delivery %s state update failed: %v", job.DeliveryID, err)
@@ -262,24 +285,11 @@ func (d *webhookDispatcher) deliver(parent context.Context, job *webhookDelivery
 }
 
 func (d *webhookDispatcher) post(ctx context.Context, job *webhookDeliveryJob) (int, string, bool, time.Duration) {
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, job.URL, bytes.NewReader(job.Body))
+	adapter := webhookAdapterFor(job.Provider)
+	req, err := adapter.BuildRequest(ctx, job, time.Now().UTC())
 	if err != nil {
 		return 0, "invalid_url", false, 0
 	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	req.Header.Set("User-Agent", "DoOps-Webhook/1")
-	req.Header.Set("X-DoOps-Event", job.EventType)
-	req.Header.Set("X-DoOps-Event-Id", job.EventID)
-	req.Header.Set("X-DoOps-Delivery-Id", job.DeliveryID)
-	req.Header.Set("X-DoOps-Endpoint-Id", job.EndpointID)
-	req.Header.Set("X-DoOps-Attempt", strconv.Itoa(job.Attempt))
-	req.Header.Set("X-DoOps-Timestamp", timestamp)
-	signatures := []string{webhookSign(job.Secret, timestamp, job.Body)}
-	if job.PreviousSecret != "" && job.PreviousSecretExpires > time.Now().UnixMilli() {
-		signatures = append(signatures, webhookSign(job.PreviousSecret, timestamp, job.Body))
-	}
-	req.Header.Set("X-DoOps-Signature", "v1="+strings.Join(signatures, ",v1="))
 	resp, err := d.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -303,15 +313,9 @@ func (d *webhookDispatcher) post(ctx context.Context, job *webhookDeliveryJob) (
 		return 0, "network", true, 0
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return resp.StatusCode, "", false, 0
-	}
-	retryAfter := webhookRetryAfter(resp.Header.Get("Retry-After"))
-	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooEarly || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return resp.StatusCode, fmt.Sprintf("http_%d", resp.StatusCode), true, retryAfter
-	}
-	return resp.StatusCode, fmt.Sprintf("http_%d", resp.StatusCode), false, 0
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	category, retryable, retryAfter := adapter.ClassifyResponse(resp.StatusCode, resp.Header, respBody)
+	return resp.StatusCode, category, retryable, retryAfter
 }
 
 func webhookRetryAfter(value string) time.Duration {

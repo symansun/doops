@@ -7,6 +7,7 @@ import (
 	"github.com/gorilla/websocket"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -240,6 +241,9 @@ func (s *ClientService) finishExecutionAudit(id int64, finish AuditFinish) error
 
 func (s *ClientService) persistOperationFinish(op *gatewayActiveOperation) error {
 	if finish, ok := s.operationFinish(op); ok {
+		if op.SuppressWebhook && !webhookStatusIsAbnormal(finish.Status) {
+			return s.store.FinishAudit(op.AuditID, finish)
+		}
 		ev, err := s.executionFinishedEvent(op, finish)
 		if err != nil {
 			log.Printf("[gateway] webhook event execution.finished for audit %d could not be built: %v", op.AuditID, err)
@@ -428,10 +432,19 @@ type GatewayActiveOperation struct {
 	EffectiveLock     string        `json:"effective_lock,omitempty"`
 	BlockedBy         []string      `json:"blocked_by,omitempty"`
 	UserID            string        `json:"user_id"`
+	Username          string        `json:"username,omitempty"`
 	TokenID           string        `json:"token_id,omitempty"`
 	Cluster           string        `json:"cluster"`
 	Instance          string        `json:"instance"`
 	Action            GatewayAction `json:"action"`
+	ToolName          string        `json:"tool_name,omitempty"`
+	ClientChannel     string        `json:"client_channel,omitempty"`
+	ActivityScenario  string        `json:"activity_scenario,omitempty"`
+	ActivityOperation string        `json:"activity_operation,omitempty"`
+	ActivityLabel     string        `json:"activity_label,omitempty"`
+	ActivityRiskLevel string        `json:"activity_risk_level,omitempty"`
+	ActivityTarget    string        `json:"activity_target,omitempty"`
+	SuppressWebhook   bool          `json:"-"`
 	Session           string        `json:"session,omitempty"`
 	CommandSummary    string        `json:"command_summary,omitempty"`
 	Kind              string        `json:"kind"`
@@ -500,18 +513,43 @@ func (s *ClientService) executionFinishedEvent(op *gatewayActiveOperation, finis
 	if duration < 0 {
 		duration = 0
 	}
-	return newPlatformEvent("execution.finished", ended, op.UserID, op.Cluster, op.Instance, "", map[string]any{
-		"execution_id":   op.ID,
-		"action":         string(op.Action),
-		"status":         finish.Status,
-		"cluster":        op.Cluster,
-		"instance":       op.Instance,
-		"actor_user_id":  op.UserID,
-		"started_at":     op.StartedAt.UTC().Format(time.RFC3339Nano),
-		"ended_at":       ended.UTC().Format(time.RFC3339Nano),
-		"duration_ms":    duration,
-		"error_category": category,
-	}, fmt.Sprintf("execution:%d:finished", op.AuditID))
+	scenario := nonEmptyOr(op.ActivityScenario, defaultScenarioForEventType("execution.finished"))
+	operation := nonEmptyOr(op.ActivityOperation, string(op.Action))
+	opLabel := nonEmptyOr(op.ActivityLabel, webhookActionDisplayLabel(string(op.Action)))
+	riskLevel := op.ActivityRiskLevel
+	if riskLevel == "" {
+		if op.Action == ActionRead || op.Action == ActionInfo || op.Action == ActionAsk || op.Action == ActionCheck || op.Action == ActionPull {
+			riskLevel = "read"
+		} else {
+			riskLevel = "mutate"
+		}
+	}
+	actorUsername := nonEmptyOr(op.Username, op.UserID)
+	data := map[string]any{
+		"execution_id":    op.ID,
+		"audit_id":        strconv.FormatInt(op.AuditID, 10),
+		"action":          string(op.Action),
+		"tool_name":       op.ToolName,
+		"scenario":        scenario,
+		"operation":       operation,
+		"operation_label": opLabel,
+		"risk_level":      riskLevel,
+		"status":          finish.Status,
+		"cluster":         op.Cluster,
+		"instance":        op.Instance,
+		"actor_user_id":   op.UserID,
+		"actor_username":  actorUsername,
+		"actor_kind":      inferWebhookActorKind(op.UserID, actorUsername),
+		"client_channel":  op.ClientChannel,
+		"started_at":      op.StartedAt.UTC().Format(time.RFC3339Nano),
+		"ended_at":        ended.UTC().Format(time.RFC3339Nano),
+		"duration_ms":     duration,
+		"error_category":  category,
+	}
+	if op.ActivityTarget != "" {
+		data["target_resource"] = op.ActivityTarget
+	}
+	return newPlatformEvent("execution.finished", ended, op.UserID, op.Cluster, op.Instance, "", data, fmt.Sprintf("execution:%d:finished", op.AuditID))
 }
 
 func (s *ClientService) emitExecutionOutcomeUnknown(op *gatewayActiveOperation, reason string) {
@@ -519,19 +557,36 @@ func (s *ClientService) emitExecutionOutcomeUnknown(op *gatewayActiveOperation, 
 		return
 	}
 	now := time.Now().UTC()
-	s.emitExecutionEvent("execution.outcome_unknown", op, now, map[string]any{
-		"execution_id":   op.ID,
-		"action":         string(op.Action),
-		"status":         "outcome_unknown",
-		"cluster":        op.Cluster,
-		"instance":       op.Instance,
-		"actor_user_id":  op.UserID,
-		"started_at":     op.StartedAt.UTC().Format(time.RFC3339Nano),
-		"ended_at":       now.Format(time.RFC3339Nano),
-		"duration_ms":    now.Sub(op.StartedAt).Milliseconds(),
-		"error_category": "outcome_unknown",
-		"reason":         reason,
-	}, fmt.Sprintf("execution:%d:outcome_unknown", op.AuditID))
+	scenario := nonEmptyOr(op.ActivityScenario, defaultScenarioForEventType("execution.outcome_unknown"))
+	operation := nonEmptyOr(op.ActivityOperation, string(op.Action))
+	opLabel := nonEmptyOr(op.ActivityLabel, webhookActionDisplayLabel(string(op.Action)))
+	actorUsername := nonEmptyOr(op.Username, op.UserID)
+	data := map[string]any{
+		"execution_id":    op.ID,
+		"audit_id":        strconv.FormatInt(op.AuditID, 10),
+		"action":          string(op.Action),
+		"tool_name":       op.ToolName,
+		"scenario":        scenario,
+		"operation":       operation,
+		"operation_label": opLabel,
+		"risk_level":      nonEmptyOr(op.ActivityRiskLevel, "high_risk"),
+		"status":          "outcome_unknown",
+		"cluster":         op.Cluster,
+		"instance":        op.Instance,
+		"actor_user_id":   op.UserID,
+		"actor_username":  actorUsername,
+		"actor_kind":      inferWebhookActorKind(op.UserID, actorUsername),
+		"client_channel":  op.ClientChannel,
+		"started_at":      op.StartedAt.UTC().Format(time.RFC3339Nano),
+		"ended_at":        now.Format(time.RFC3339Nano),
+		"duration_ms":     now.Sub(op.StartedAt).Milliseconds(),
+		"error_category":  "outcome_unknown",
+		"reason":          reason,
+	}
+	if op.ActivityTarget != "" {
+		data["target_resource"] = op.ActivityTarget
+	}
+	s.emitExecutionEvent("execution.outcome_unknown", op, now, data, fmt.Sprintf("execution:%d:outcome_unknown", op.AuditID))
 }
 
 func (s *ClientService) emitExecutionEvent(eventType string, op *gatewayActiveOperation, at time.Time, data map[string]any, dedupe string) {

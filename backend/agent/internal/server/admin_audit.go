@@ -157,6 +157,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			value := enabled == "true"
 			metadata.Enabled = &value
 		}
+		startedAt := time.Now().UTC()
 		cluster, instance := input.Cluster, input.Instance
 		session := "admin-" + strings.ReplaceAll(strings.TrimPrefix(route, "/v1/admin/"), "/", "-")
 		if route == "/v1/admin/tokens" && r.Method == http.MethodPost {
@@ -233,6 +234,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			http.Error(w, "audit_completion_failed; mutation outcome requires verification", http.StatusServiceUnavailable)
 			return
 		}
+		emitAdminMutationWebhookEvent(h, auth, r, route, id, metadata, adminAuditLabel(cluster), adminAuditLabel(instance), status, category, startedAt)
 		for key, values := range response.header {
 			w.Header()[key] = values
 		}

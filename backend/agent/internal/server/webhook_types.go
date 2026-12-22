@@ -21,10 +21,19 @@ const (
 	webhookMaxURLLength      = 2048
 	webhookMaxEndpoints      = 32
 	webhookMaxSubscriptions  = 32
+	webhookMaxScenarios      = 16
+	webhookMaxActors         = 32
+	webhookMaxAtMobiles      = 20
+	webhookMaxKeywordLength  = 64
+	webhookMaxSignSecretLen  = 512
+	webhookMaxConsoleURLLen  = 512
 	webhookMaxNameLength     = 128
 	webhookMaxDescription    = 512
 	webhookSecretBytes       = 32
 	webhookPreviousSecretTTL = 24 * time.Hour
+
+	WebhookProviderGeneric  = "generic"
+	WebhookProviderDingTalk = "dingtalk"
 )
 
 var (
@@ -38,6 +47,9 @@ var (
 	ErrWebhookLimitExceeded        = errors.New("webhook_limit_exceeded")
 	ErrWebhookEndpointDisabled     = errors.New("webhook_endpoint_disabled")
 	ErrWebhookDeliveryNotRetryable = errors.New("webhook_delivery_not_retryable")
+	ErrWebhookProviderInvalid      = errors.New("webhook_provider_invalid")
+	ErrWebhookScenarioUnknown      = errors.New("webhook_scenario_unknown")
+	ErrWebhookOptionsInvalid       = errors.New("webhook_options_invalid")
 )
 
 // webhookEventCatalog is the closed v1 subscription catalog. webhook.test is
@@ -50,6 +62,33 @@ var webhookEventCatalog = map[string]struct{}{
 	"monitor.alert.opened":      {},
 	"monitor.alert.resolved":    {},
 	"inspection.run.finished":   {},
+	"admin.mutation":            {},
+	"credential.changed":        {},
+	"auth.event":                {},
+	"background_task.finished":  {},
+}
+
+// webhookScenarioCatalog is the closed catalog of DoOps operational scenarios
+// used for notification filtering and human-readable presentation.
+var webhookScenarioCatalog = map[string]struct{}{
+	"k8s":            {},
+	"ai_ops":         {},
+	"database":       {},
+	"website":        {},
+	"host_shell":     {},
+	"terminal":       {},
+	"workspace":      {},
+	"credential":     {},
+	"platform_admin": {},
+	"auth_security":  {},
+	"observability":  {},
+}
+
+type WebhookProviderOptions struct {
+	Keyword     string   `bson:"keyword,omitempty" json:"keyword,omitempty"`
+	AtMobiles   []string `bson:"at_mobiles,omitempty" json:"at_mobiles,omitempty"`
+	AtAllOnRisk bool     `bson:"at_all_on_risk,omitempty" json:"at_all_on_risk,omitempty"`
+	ConsoleURL  string   `bson:"console_url,omitempty" json:"console_url,omitempty"`
 }
 
 type PlatformEvent struct {
@@ -57,6 +96,11 @@ type PlatformEvent struct {
 	Type          string
 	OccurredAt    time.Time
 	ActorUserID   string
+	ActorUsername string
+	ActorKind     string
+	Scenario      string
+	RiskLevel     string
+	Status        string
 	Cluster       string
 	Instance      string
 	CorrelationID string
@@ -68,12 +112,19 @@ type WebhookEndpoint struct {
 	ID                string
 	Name              string
 	Description       string
+	Provider          string
+	HasSignSecret     bool
 	URLHost           string
 	URLSHA256         string
 	Enabled           bool
 	ScopeCluster      string
 	ScopeInstance     string
 	EventTypes        []string
+	Scenarios         []string
+	MutationOnly      bool
+	ExcludeInternal   bool
+	ActorUsernames    []string
+	ProviderOptions   *WebhookProviderOptions
 	CreatedBy         string
 	CreatedAt         string
 	UpdatedAt         string
@@ -83,25 +134,43 @@ type WebhookEndpoint struct {
 }
 
 type WebhookCreateInput struct {
-	Name          string
-	Description   string
-	URL           string
-	EventTypes    []string
-	ScopeCluster  string
-	ScopeInstance string
-	Enabled       *bool
-	CreatedBy     string
+	Name            string
+	Description     string
+	Provider        string
+	URL             string
+	SignSecret      string
+	EventTypes      []string
+	Scenarios       []string
+	MutationOnly    bool
+	ExcludeInternal bool
+	ActorUsernames  []string
+	ProviderOptions *WebhookProviderOptions
+	ScopeCluster    string
+	ScopeInstance   string
+	Enabled         *bool
+	CreatedBy       string
 }
 
 type WebhookUpdateInput struct {
-	Name          *string
-	Description   *string
-	URL           *string
-	EventTypes    []string
-	EventTypesSet bool
-	ScopeCluster  *string
-	ScopeInstance *string
-	Enabled       *bool
+	Name               *string
+	Description        *string
+	Provider           *string
+	URL                *string
+	SignSecret         *string
+	ClearSignSecret    bool
+	EventTypes         []string
+	EventTypesSet      bool
+	Scenarios          []string
+	ScenariosSet       bool
+	MutationOnly       *bool
+	ExcludeInternal    *bool
+	ActorUsernames     []string
+	ActorUsernamesSet  bool
+	ProviderOptions    *WebhookProviderOptions
+	ProviderOptionsSet bool
+	ScopeCluster       *string
+	ScopeInstance      *string
+	Enabled            *bool
 }
 
 type WebhookDelivery struct {
@@ -121,13 +190,23 @@ type WebhookDelivery struct {
 type webhookDeliveryJob struct {
 	DeliveryID            string
 	EndpointID            string
+	EndpointName          string
+	Provider              string
 	EventID               string
 	EventType             string
+	OccurredAt            string
+	ActorUserID           string
+	ActorUsername         string
+	Cluster               string
+	Instance              string
+	CorrelationID         string
 	Body                  []byte
 	URL                   string
 	Secret                string
 	PreviousSecret        string
 	PreviousSecretExpires int64
+	SignSecret            string
+	ProviderOptions       *WebhookProviderOptions
 	Attempt               int
 	LeaseToken            string
 }
@@ -164,11 +243,262 @@ func newPlatformEvent(eventType string, at time.Time, actor, cluster, instance, 
 	if len(body) > webhookMaxBodyBytes {
 		return PlatformEvent{}, fmt.Errorf("platform event body exceeds %d bytes", webhookMaxBodyBytes)
 	}
-	return PlatformEvent{
+	ev := PlatformEvent{
 		ID: id, Type: eventType, OccurredAt: at.UTC(), ActorUserID: actor,
 		Cluster: cluster, Instance: instance, CorrelationID: correlation,
 		Body: body, DedupeKey: strings.TrimSpace(dedupe),
+	}
+	if m, ok := data.(map[string]any); ok {
+		ev.ActorUsername, _ = m["actor_username"].(string)
+		ev.ActorKind, _ = m["actor_kind"].(string)
+		ev.Scenario, _ = m["scenario"].(string)
+		ev.RiskLevel, _ = m["risk_level"].(string)
+		ev.Status, _ = m["status"].(string)
+		if ev.Status == "" {
+			ev.Status, _ = m["state"].(string)
+		}
+	}
+	if strings.TrimSpace(ev.Scenario) == "" {
+		ev.Scenario = defaultScenarioForEventType(eventType)
+	}
+	if strings.TrimSpace(ev.ActorKind) == "" {
+		ev.ActorKind = inferWebhookActorKind(ev.ActorUserID, ev.ActorUsername)
+	}
+	if strings.TrimSpace(ev.RiskLevel) == "" {
+		switch eventType {
+		case "monitor.alert.opened", "monitor.alert.resolved", "agent.disconnected", "agent.connected", "inspection.run.finished":
+			ev.RiskLevel = "alert"
+		case "credential.changed", "admin.mutation":
+			ev.RiskLevel = "high_risk"
+		case "auth.event":
+			ev.RiskLevel = "security"
+		}
+	}
+	return ev, nil
+}
+
+func normalizeWebhookProvider(raw string) (string, error) {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	if p == "" || p == WebhookProviderGeneric {
+		return WebhookProviderGeneric, nil
+	}
+	if p == WebhookProviderDingTalk {
+		return WebhookProviderDingTalk, nil
+	}
+	return "", fmt.Errorf("%w: %s", ErrWebhookProviderInvalid, p)
+}
+
+func normalizeWebhookScenarios(scenarios []string) ([]string, error) {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(scenarios))
+	for _, raw := range scenarios {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" {
+			continue
+		}
+		if _, ok := webhookScenarioCatalog[s]; !ok {
+			return nil, fmt.Errorf("%w: %s", ErrWebhookScenarioUnknown, s)
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	if len(out) > webhookMaxScenarios {
+		return nil, ErrWebhookLimitExceeded
+	}
+	return out, nil
+}
+
+func normalizeWebhookActorUsernames(actors []string) ([]string, error) {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(actors))
+	for _, raw := range actors {
+		a := strings.TrimSpace(raw)
+		if a == "" {
+			continue
+		}
+		if len(a) > 64 || strings.ContainsAny(a, "\r\n\t") {
+			return nil, ErrWebhookOptionsInvalid
+		}
+		key := strings.ToLower(a)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	if len(out) > webhookMaxActors {
+		return nil, ErrWebhookLimitExceeded
+	}
+	return out, nil
+}
+
+func validateWebhookSignSecret(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > webhookMaxSignSecretLen || strings.ContainsAny(s, "\r\n") {
+		return "", ErrWebhookOptionsInvalid
+	}
+	return s, nil
+}
+
+func normalizeWebhookProviderOptions(in *WebhookProviderOptions) (*WebhookProviderOptions, error) {
+	if in == nil {
+		return nil, nil
+	}
+	kw := strings.TrimSpace(in.Keyword)
+	if len([]rune(kw)) > webhookMaxKeywordLength || strings.ContainsAny(kw, "\r\n") {
+		return nil, ErrWebhookOptionsInvalid
+	}
+	seenMobiles := map[string]struct{}{}
+	mobiles := make([]string, 0, len(in.AtMobiles))
+	for _, raw := range in.AtMobiles {
+		m := strings.TrimSpace(raw)
+		if m == "" {
+			continue
+		}
+		if len(m) < 5 || len(m) > 24 {
+			return nil, ErrWebhookOptionsInvalid
+		}
+		for _, r := range m {
+			if (r < '0' || r > '9') && r != '+' && r != '-' {
+				return nil, ErrWebhookOptionsInvalid
+			}
+		}
+		if _, dup := seenMobiles[m]; dup {
+			continue
+		}
+		seenMobiles[m] = struct{}{}
+		mobiles = append(mobiles, m)
+	}
+	if len(mobiles) > webhookMaxAtMobiles {
+		return nil, ErrWebhookOptionsInvalid
+	}
+	sort.Strings(mobiles)
+
+	consoleURL := strings.TrimSpace(in.ConsoleURL)
+	if consoleURL != "" {
+		if len(consoleURL) > webhookMaxConsoleURLLen {
+			return nil, ErrWebhookOptionsInvalid
+		}
+		u, err := url.Parse(consoleURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, ErrWebhookOptionsInvalid
+		}
+		consoleURL = strings.TrimRight(u.String(), "/")
+	}
+	if kw == "" && len(mobiles) == 0 && !in.AtAllOnRisk && consoleURL == "" {
+		return nil, nil
+	}
+	return &WebhookProviderOptions{
+		Keyword:     kw,
+		AtMobiles:   mobiles,
+		AtAllOnRisk: in.AtAllOnRisk,
+		ConsoleURL:  consoleURL,
 	}, nil
+}
+
+func validateWebhookURLForProvider(ctx context.Context, provider, raw string) (normalized, host, digest string, err error) {
+	normalized, host, digest, err = validateWebhookURL(ctx, raw)
+	if err != nil {
+		return "", "", "", err
+	}
+	if provider == WebhookProviderDingTalk {
+		u, parseErr := url.Parse(normalized)
+		if parseErr != nil {
+			return "", "", "", ErrWebhookInvalidURL
+		}
+		if strings.EqualFold(u.Hostname(), "oapi.dingtalk.com") {
+			if u.Scheme != "https" || strings.TrimSpace(u.Query().Get("access_token")) == "" {
+				return "", "", "", ErrWebhookInvalidURL
+			}
+		}
+	}
+	return normalized, host, digest, nil
+}
+
+func webhookEventIsSystemObservability(eventType string) bool {
+	switch eventType {
+	case "monitor.alert.opened", "monitor.alert.resolved", "inspection.run.finished", "agent.connected", "agent.disconnected":
+		return true
+	default:
+		return false
+	}
+}
+
+func webhookEndpointMatchesEvent(ep mongoWebhookEndpointRecord, ev PlatformEvent) bool {
+	if ep.Enabled == 0 || ep.DeletedAt != "" {
+		return false
+	}
+	eventMatched := false
+	for _, t := range ep.EventTypes {
+		if t == ev.Type {
+			eventMatched = true
+			break
+		}
+	}
+	if !eventMatched {
+		return false
+	}
+	if ep.ScopeCluster != "" {
+		if ev.Cluster != ep.ScopeCluster {
+			return false
+		}
+		if ep.ScopeInstance != "" && ev.Instance != ep.ScopeInstance {
+			return false
+		}
+	}
+	if ep.ExcludeInternal && !webhookEventIsSystemObservability(ev.Type) {
+		actorKind := ev.ActorKind
+		if actorKind == "" {
+			actorKind = inferWebhookActorKind(ev.ActorUserID, ev.ActorUsername)
+		}
+		if actorKind == "system" {
+			return false
+		}
+	}
+	if len(ep.Scenarios) > 0 {
+		scenario := ev.Scenario
+		if scenario == "" {
+			scenario = defaultScenarioForEventType(ev.Type)
+		}
+		matchedScenario := false
+		for _, s := range ep.Scenarios {
+			if s == scenario {
+				matchedScenario = true
+				break
+			}
+		}
+		if !matchedScenario {
+			return false
+		}
+	}
+	if ep.MutationOnly && !webhookEventIsSystemObservability(ev.Type) {
+		isHighOrMutate := ev.RiskLevel == "mutate" || ev.RiskLevel == "high_risk" || ev.RiskLevel == "security" || ev.RiskLevel == "alert"
+		if !isHighOrMutate && !webhookStatusIsAbnormal(ev.Status) {
+			return false
+		}
+	}
+	if len(ep.ActorUsernames) > 0 && !webhookEventIsSystemObservability(ev.Type) {
+		matchedActor := false
+		for _, allowed := range ep.ActorUsernames {
+			if strings.EqualFold(allowed, strings.TrimSpace(ev.ActorUsername)) ||
+				strings.EqualFold(allowed, strings.TrimSpace(ev.ActorUserID)) {
+				matchedActor = true
+				break
+			}
+		}
+		if !matchedActor {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeWebhookEventTypes(types []string) ([]string, error) {
@@ -296,6 +626,7 @@ func webhookDeliveryID(endpointID, eventID string) string {
 	return "dlv_" + hex.EncodeToString(sum[:])[:24]
 }
 
-func webhookAADURL(id string) []byte      { return []byte("webhook:" + id + ":url") }
-func webhookAADSecret(id string) []byte   { return []byte("webhook:" + id + ":secret") }
-func webhookAADPrevious(id string) []byte { return []byte("webhook:" + id + ":secret:previous") }
+func webhookAADURL(id string) []byte        { return []byte("webhook:" + id + ":url") }
+func webhookAADSecret(id string) []byte     { return []byte("webhook:" + id + ":secret") }
+func webhookAADPrevious(id string) []byte   { return []byte("webhook:" + id + ":secret:previous") }
+func webhookAADSignSecret(id string) []byte { return []byte("webhook:" + id + ":sign_secret") }

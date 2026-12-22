@@ -1,0 +1,854 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type webhookActivityMeta struct {
+	Scenario             string
+	Operation            string
+	OperationLabel       string
+	RiskLevel            string
+	TargetResource       string
+	SuppressNotification bool
+}
+
+var (
+	webhookSafeTokenPattern = regexp.MustCompile(`^[a-zA-Z0-9._:@/-]{1,128}$`)
+	webhookSafePathPattern  = regexp.MustCompile(`^[a-zA-Z0-9._/@~ -]{1,160}$`)
+)
+
+func sanitizeWebhookMetaToken(raw string, maxLen int) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	v = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, v)
+	if !webhookSafeTokenPattern.MatchString(v) {
+		return ""
+	}
+	if maxLen > 0 && len(v) > maxLen {
+		v = v[:maxLen]
+	}
+	return v
+}
+
+func sanitizeWebhookMetaPath(raw string, maxLen int) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	// Strip query or fragment in case a URL-like string was passed.
+	if idx := strings.IndexAny(v, "?#"); idx >= 0 {
+		v = v[:idx]
+	}
+	if !webhookSafePathPattern.MatchString(v) {
+		return ""
+	}
+	if maxLen > 0 && len(v) > maxLen {
+		v = v[:maxLen]
+	}
+	return v
+}
+
+func inferWebhookClientChannel(userAgent, tokenName string) string {
+	ua := strings.ToLower(strings.TrimSpace(userAgent))
+	tn := strings.ToLower(strings.TrimSpace(tokenName))
+	switch {
+	case strings.Contains(ua, "doops-cli") || strings.Contains(ua, "doops/") || strings.HasPrefix(tn, "cli"):
+		return "cli"
+	case strings.Contains(ua, "mozilla/") || strings.Contains(ua, "chrome/") || strings.Contains(ua, "safari/") ||
+		strings.Contains(ua, "doops-web") || strings.Contains(ua, "doops-console") || strings.Contains(tn, "console") ||
+		strings.Contains(tn, "password login"):
+		return "web"
+	case strings.Contains(ua, "scheduler") || strings.Contains(tn, "internal") || strings.Contains(tn, "scheduler"):
+		return "scheduler"
+	default:
+		return "api"
+	}
+}
+
+func inferWebhookActorKind(userID, username string) string {
+	u := strings.ToLower(strings.TrimSpace(username))
+	id := strings.ToLower(strings.TrimSpace(userID))
+	if u == "" && id == "" {
+		return "system"
+	}
+	if u == "system" || u == "internal" || u == "scheduler" || id == "system" || id == "internal" || id == "scheduler" {
+		return "system"
+	}
+	return "user"
+}
+
+func defaultScenarioForEventType(eventType string) string {
+	switch eventType {
+	case "monitor.alert.opened", "monitor.alert.resolved", "inspection.run.finished", "agent.connected", "agent.disconnected":
+		return "observability"
+	case "credential.changed":
+		return "credential"
+	case "admin.mutation":
+		return "platform_admin"
+	case "auth.event":
+		return "auth_security"
+	default:
+		return "host_shell"
+	}
+}
+
+func webhookScenarioDisplayLabel(scenario string) string {
+	switch strings.TrimSpace(scenario) {
+	case "k8s":
+		return "Kubernetes 治理"
+	case "ai_ops":
+		return "AI 助手运维"
+	case "database":
+		return "数据库治理 (DoSql)"
+	case "website":
+		return "网站与边缘路由"
+	case "host_shell":
+		return "主机与 SSH 运维"
+	case "terminal":
+		return "交互式终端"
+	case "workspace":
+		return "文件与知识库"
+	case "credential":
+		return "凭据治理"
+	case "platform_admin":
+		return "平台管理"
+	case "auth_security":
+		return "认证与安全"
+	case "observability":
+		return "监控与巡检"
+	default:
+		if strings.TrimSpace(scenario) == "" {
+			return "平台操作"
+		}
+		return scenario
+	}
+}
+
+func webhookClientChannelLabel(channel string) string {
+	switch strings.ToLower(strings.TrimSpace(channel)) {
+	case "web":
+		return "Web 控制台"
+	case "cli":
+		return "CLI"
+	case "scheduler":
+		return "定时调度"
+	case "api":
+		return "API"
+	default:
+		return ""
+	}
+}
+
+func webhookStatusIsAbnormal(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "", "ok", "success", "succeeded", "completed", "resolved", "connected", "online", "passed", "healthy":
+		return false
+	default:
+		return true
+	}
+}
+
+// classifyToolExecutionActivity maps a Gateway tool call into a strictly
+// allowlisted (scenario, operation, risk_level, target_resource) summary.
+// Raw command strings, AI prompts, file contents, and credentials must never
+// appear in its return value.
+func classifyToolExecutionActivity(toolName string, action GatewayAction, args json.RawMessage) webhookActivityMeta {
+	var m map[string]any
+	if len(args) > 0 {
+		_ = json.Unmarshal(args, &m)
+	}
+	getStr := func(key string) string {
+		if m == nil {
+			return ""
+		}
+		v, _ := m[key].(string)
+		return strings.TrimSpace(v)
+	}
+	getBool := func(key string) bool {
+		if m == nil {
+			return false
+		}
+		v, _ := m[key].(bool)
+		return v
+	}
+
+	switch toolName {
+	case "doops_k8s":
+		op := strings.ToLower(getStr("operation"))
+		ns := sanitizeWebhookMetaToken(getStr("namespace"), 64)
+		res := sanitizeWebhookMetaToken(getStr("resource"), 96)
+		if res == "" {
+			kind := sanitizeWebhookMetaToken(getStr("kind"), 40)
+			name := sanitizeWebhookMetaToken(getStr("name"), 64)
+			res = strings.Trim(kind+"/"+name, "/")
+		}
+		target := strings.Trim(ns+"/"+res, "/")
+		if replicas, ok := m["replicas"]; ok {
+			if target != "" {
+				target = fmt.Sprintf("%s (replicas=%v)", target, replicas)
+			} else {
+				target = fmt.Sprintf("replicas=%v", replicas)
+			}
+		}
+		risk, label := classifyK8sOperation(op)
+		return webhookActivityMeta{
+			Scenario:       "k8s",
+			Operation:      "k8s:" + nonEmptyOr(op, "exec"),
+			OperationLabel: label,
+			RiskLevel:      risk,
+			TargetResource: target,
+		}
+
+	case "doops_agent_prompt":
+		mode := strings.ToLower(getStr("mode"))
+		switch mode {
+		case "history", "sessions", "status", "attach", "cancel":
+			return webhookActivityMeta{
+				Scenario:             "ai_ops",
+				Operation:            "ai:" + mode,
+				OperationLabel:       "AI 会话查询",
+				RiskLevel:            "read",
+				SuppressNotification: true,
+			}
+		}
+		skill := strings.ToLower(sanitizeWebhookMetaToken(getStr("skill"), 48))
+		op := strings.ToLower(getStr("operation"))
+		scenario := "ai_ops"
+		switch skill {
+		case "dosql":
+			scenario = "database"
+		case "doweb":
+			scenario = "website"
+		}
+		var targetParts []string
+		if skill != "" {
+			targetParts = append(targetParts, "skill="+skill)
+		}
+		if sqlCred := sanitizeWebhookMetaToken(getStr("sql_credential"), 64); sqlCred != "" {
+			targetParts = append(targetParts, "db="+sqlCred)
+		}
+		if rawRefs, ok := m["credential_refs"].([]any); ok && len(rawRefs) > 0 {
+			refs := make([]string, 0, len(rawRefs))
+			for _, item := range rawRefs {
+				if s, ok := item.(string); ok {
+					if tok := sanitizeWebhookMetaToken(s, 64); tok != "" {
+						refs = append(refs, tok)
+					}
+				}
+			}
+			if len(refs) > 0 {
+				targetParts = append(targetParts, "credentials="+strings.Join(refs, ","))
+			}
+		}
+		target := strings.Join(targetParts, " ")
+		if op == "apply" || action == ActionExec {
+			label := "AI 变更执行 (--apply)"
+			if scenario == "database" {
+				label = "数据库 AI 变更 (DoSql)"
+			} else if scenario == "website" {
+				label = "网站 AI 运维变更 (DoWeb)"
+			}
+			return webhookActivityMeta{
+				Scenario:       scenario,
+				Operation:      "ai:apply",
+				OperationLabel: label,
+				RiskLevel:      "high_risk",
+				TargetResource: target,
+			}
+		}
+		label := "AI 诊断问答"
+		if scenario == "database" {
+			label = "数据库查询分析 (DoSql)"
+		} else if scenario == "website" {
+			label = "网站状态诊断 (DoWeb)"
+		}
+		return webhookActivityMeta{
+			Scenario:       scenario,
+			Operation:      "ai:ask",
+			OperationLabel: label,
+			RiskLevel:      "read",
+			TargetResource: target,
+		}
+
+	case "doops_shell", "doops_bg":
+		sudoFlag := getBool("sudo")
+		var parts []string
+		if sudoFlag {
+			parts = append(parts, "sudo=true")
+			if su := sanitizeWebhookMetaToken(getStr("sudo_user"), 48); su != "" {
+				parts = append(parts, "sudo_user="+su)
+			}
+		}
+		risk := "mutate"
+		label := "Shell 命令执行"
+		if toolName == "doops_bg" {
+			label = "后台 Shell 命令执行"
+		}
+		if sudoFlag {
+			risk = "high_risk"
+			label = "提权 Shell 命令执行 (sudo)"
+		}
+		return webhookActivityMeta{
+			Scenario:       "host_shell",
+			Operation:      strings.TrimPrefix(toolName, "doops_"),
+			OperationLabel: label,
+			RiskLevel:      risk,
+			TargetResource: strings.Join(parts, " "),
+		}
+
+	case "doops_ssh":
+		sudoFlag := getBool("sudo")
+		var parts []string
+		if mid := sanitizeWebhookMetaToken(getStr("machine_id"), 64); mid != "" {
+			parts = append(parts, "machine="+mid)
+		}
+		if host := sanitizeWebhookMetaToken(getStr("host"), 80); host != "" {
+			parts = append(parts, "host="+host)
+		}
+		if cred := sanitizeWebhookMetaToken(getStr("credential_ref"), 64); cred != "" {
+			parts = append(parts, "cred="+cred)
+		}
+		if sudoFlag {
+			parts = append(parts, "sudo=true")
+		}
+		risk := "mutate"
+		label := "SSH 远程命令执行"
+		if sudoFlag {
+			risk = "high_risk"
+			label = "SSH 远程提权执行 (sudo)"
+		}
+		return webhookActivityMeta{
+			Scenario:       "host_shell",
+			Operation:      "ssh:exec",
+			OperationLabel: label,
+			RiskLevel:      risk,
+			TargetResource: strings.Join(parts, " "),
+		}
+
+	case "doops_ssh_sftp":
+		op := strings.ToLower(getStr("op"))
+		var parts []string
+		if mid := sanitizeWebhookMetaToken(getStr("machine_id"), 64); mid != "" {
+			parts = append(parts, "machine="+mid)
+		} else if host := sanitizeWebhookMetaToken(getStr("host"), 80); host != "" {
+			parts = append(parts, "host="+host)
+		}
+		if p := sanitizeWebhookMetaPath(getStr("path"), 120); p != "" {
+			parts = append(parts, "path="+p)
+		}
+		risk := "mutate"
+		label := "SFTP 文件操作"
+		switch op {
+		case "list", "stat", "read", "download":
+			risk = "read"
+			label = "SFTP 文件查看/下载"
+		case "upload", "write":
+			label = "SFTP 文件上传"
+		case "delete", "remove", "rm":
+			risk = "high_risk"
+			label = "SFTP 文件删除"
+		}
+		return webhookActivityMeta{
+			Scenario:       "host_shell",
+			Operation:      "sftp:" + nonEmptyOr(op, "op"),
+			OperationLabel: label,
+			RiskLevel:      risk,
+			TargetResource: strings.Join(parts, " "),
+		}
+
+	case "doops_terminal":
+		op := strings.ToLower(getStr("op"))
+		if op != "open" {
+			return webhookActivityMeta{
+				Scenario:             "terminal",
+				Operation:            "terminal:" + nonEmptyOr(op, "io"),
+				OperationLabel:       "交互式终端交互",
+				RiskLevel:            "read",
+				SuppressNotification: true,
+			}
+		}
+		var parts []string
+		label := "打开目标交互式终端"
+		if mid := sanitizeWebhookMetaToken(getStr("machine_id"), 64); mid != "" {
+			parts = append(parts, "machine="+mid)
+			label = "打开 SSH 远程终端"
+		}
+		if host := sanitizeWebhookMetaToken(getStr("ssh_host"), 80); host != "" {
+			parts = append(parts, "host="+host)
+			label = "打开 SSH 远程终端"
+		}
+		return webhookActivityMeta{
+			Scenario:       "terminal",
+			Operation:      "terminal:open",
+			OperationLabel: label,
+			RiskLevel:      "mutate",
+			TargetResource: strings.Join(parts, " "),
+		}
+
+	case "doops_file_write":
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "file:write",
+			OperationLabel: "写入目标文件",
+			RiskLevel:      "mutate",
+			TargetResource: sanitizeWebhookMetaPath(getStr("path"), 128),
+		}
+
+	case "doops_file_read", "doops_workspace_read":
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "file:read",
+			OperationLabel: "读取目标文件",
+			RiskLevel:      "read",
+			TargetResource: sanitizeWebhookMetaPath(getStr("path"), 128),
+		}
+
+	case "doops_workspace_begin", "doops_workspace_chunk", "doops_workspace_pull_chunk", "doops_task_status", "doops_node_info":
+		return webhookActivityMeta{
+			Scenario:             "observability",
+			Operation:            strings.TrimPrefix(toolName, "doops_"),
+			OperationLabel:       "系统状态查询/分片传输",
+			RiskLevel:            "read",
+			SuppressNotification: true,
+		}
+
+	case "doops_workspace_commit":
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "workspace:push",
+			OperationLabel: "上传并提交工作区文件",
+			RiskLevel:      "mutate",
+		}
+
+	case "doops_workspace_pull_begin":
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "workspace:pull",
+			OperationLabel: "拉取工作区文件",
+			RiskLevel:      "read",
+		}
+
+	case "doops_clean_workspace":
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "workspace:clean",
+			OperationLabel: "清理目标工作区",
+			RiskLevel:      "mutate",
+		}
+
+	case "doops_kb":
+		op := strings.ToLower(getStr("operation"))
+		docName := sanitizeWebhookMetaPath(getStr("name"), 120)
+		risk := "read"
+		label := "读取知识库文档"
+		if op == "write" {
+			risk = "mutate"
+			label = "更新知识库文档"
+		} else if op == "delete" {
+			risk = "high_risk"
+			label = "删除知识库文档"
+		}
+		return webhookActivityMeta{
+			Scenario:       "workspace",
+			Operation:      "kb:" + nonEmptyOr(op, "read"),
+			OperationLabel: label,
+			RiskLevel:      risk,
+			TargetResource: docName,
+		}
+
+	case "doops_agent_upgrade":
+		return webhookActivityMeta{
+			Scenario:       "platform_admin",
+			Operation:      "agent:upgrade",
+			OperationLabel: "Agent 版本升级",
+			RiskLevel:      "high_risk",
+		}
+
+	case "doops_database_inventory":
+		return webhookActivityMeta{
+			Scenario:       "database",
+			Operation:      "database:inventory",
+			OperationLabel: "查询数据库实例清单",
+			RiskLevel:      "read",
+		}
+
+	case "doops_check_deployment":
+		return webhookActivityMeta{
+			Scenario:       "k8s",
+			Operation:      "deployment:check",
+			OperationLabel: "检查部署状态",
+			RiskLevel:      "read",
+		}
+	}
+
+	risk := "mutate"
+	if action == ActionRead || action == ActionInfo || action == ActionCheck || action == ActionPull || action == ActionAsk || action == ActionTargetsList {
+		risk = "read"
+	}
+	return webhookActivityMeta{
+		Scenario:       "host_shell",
+		Operation:      nonEmptyOr(string(action), nonEmptyOr(toolName, "exec")),
+		OperationLabel: webhookActionDisplayLabel(string(action)),
+		RiskLevel:      risk,
+	}
+}
+
+func classifyK8sOperation(op string) (risk string, label string) {
+	switch op {
+	case "get", "list", "describe", "logs", "events", "top", "pods", "namespaces", "deployments", "services", "nodes", "status", "diff", "inspect":
+		return "read", "Kubernetes 资源查询"
+	case "scale":
+		return "mutate", "Kubernetes 工作负载扩缩容"
+	case "restart", "rollout":
+		return "mutate", "Kubernetes 工作负载重启/滚动发布"
+	case "apply", "patch", "update", "set_image", "edit":
+		return "mutate", "Kubernetes 资源变更"
+	case "delete", "drain", "cordon", "evict":
+		return "high_risk", "Kubernetes 高危删除/驱逐"
+	default:
+		return "mutate", "Kubernetes 操作"
+	}
+}
+
+func classifyAdminMutationActivity(route, method string, meta adminAuditMetadata) webhookActivityMeta {
+	r := strings.ToLower(strings.TrimSpace(route))
+	m := strings.ToUpper(strings.TrimSpace(method))
+	var targetParts []string
+	if meta.ResourceID != "" {
+		targetParts = append(targetParts, meta.ResourceID)
+	}
+	if meta.UserID != "" && meta.UserID != meta.ResourceID {
+		targetParts = append(targetParts, "user="+meta.UserID)
+	}
+	if meta.PluginID != "" {
+		targetParts = append(targetParts, "plugin="+meta.PluginID)
+	}
+	if meta.ScenarioID != "" {
+		targetParts = append(targetParts, "scenario="+meta.ScenarioID)
+	}
+	target := strings.Join(targetParts, " ")
+
+	scenario := "platform_admin"
+	risk := "high_risk"
+	op := "admin:mutation"
+	label := "平台管理变更"
+
+	switch {
+	case strings.HasPrefix(r, "/v1/admin/users"):
+		op = "admin:users:" + strings.ToLower(m)
+		switch m {
+		case "POST":
+			label = "创建或更新用户账号"
+		case "DELETE":
+			label = "删除用户账号"
+		default:
+			label = "修改用户账号状态/权限"
+		}
+	case strings.HasPrefix(r, "/v1/admin/grants"):
+		op = "admin:grants:" + strings.ToLower(m)
+		if m == "DELETE" {
+			label = "撤销用户目标授权"
+		} else {
+			label = "授予用户目标访问权限"
+		}
+	case strings.HasPrefix(r, "/v1/admin/tokens"):
+		op = "admin:tokens:" + strings.ToLower(m)
+		if m == "DELETE" {
+			label = "吊销访问令牌"
+		} else {
+			label = "签发访问令牌"
+		}
+	case strings.HasPrefix(r, "/v1/admin/webhooks"):
+		op = "admin:webhooks:" + strings.ToLower(m)
+		switch m {
+		case "POST":
+			label = "创建或轮换 Webhook 通知端点"
+		case "DELETE":
+			label = "删除 Webhook 通知端点"
+		default:
+			label = "更新 Webhook 通知端点"
+		}
+	case strings.HasPrefix(r, "/v1/admin/plugins"):
+		op = "admin:plugins:" + nonEmptyOr(meta.Action, strings.ToLower(m))
+		label = "变更平台插件与场景配置"
+		risk = "mutate"
+	case strings.HasPrefix(r, "/v1/admin/model-policy"):
+		op = "admin:model_policy:" + strings.ToLower(m)
+		label = "更新平台 AI 模型策略"
+	case strings.HasPrefix(r, "/v1/admin/instances") || strings.HasPrefix(r, "/v1/admin/agents"):
+		op = "admin:instances:" + strings.ToLower(m)
+		label = "管理 Agent 实例与节点归属"
+	case strings.HasPrefix(r, "/v1/admin/proxy") || strings.HasPrefix(r, "/v1/admin/edge"):
+		scenario = "website"
+		op = "admin:route:" + strings.ToLower(m)
+		label = "变更代理/边缘隧道路由"
+	case strings.HasPrefix(r, "/v1/admin/skills") || strings.HasPrefix(r, "/v1/admin/mcp"):
+		op = "admin:skills:" + strings.ToLower(m)
+		label = "变更平台 Skill / MCP 配置"
+		risk = "mutate"
+	case strings.HasPrefix(r, "/v1/admin/audit"):
+		op = "admin:audit:" + strings.ToLower(m)
+		label = "执行审计日志治理/清理"
+	}
+
+	return webhookActivityMeta{
+		Scenario:       scenario,
+		Operation:      op,
+		OperationLabel: label,
+		RiskLevel:      risk,
+		TargetResource: target,
+	}
+}
+
+func webhookActionDisplayLabel(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "exec":
+		return "命令执行"
+	case "ask":
+		return "AI 助手问答"
+	case "read":
+		return "读取文件"
+	case "write":
+		return "写入文件"
+	case "push":
+		return "上传工作区"
+	case "pull":
+		return "下载工作区"
+	case "clean":
+		return "清理工作区"
+	case "check":
+		return "部署检查"
+	case "agent:upgrade":
+		return "Agent 版本升级"
+	case "credential:create":
+		return "新建凭据"
+	case "credential:grant":
+		return "凭据目标授权"
+	case "credential:rotate":
+		return "凭据轮换发布"
+	case "credential:revoke":
+		return "吊销凭据"
+	case "auth:login":
+		return "账号密码登录"
+	case "auth:login_failed":
+		return "登录鉴权失败"
+	case "auth:login_rate_limited":
+		return "登录触发限流保护"
+	case "auth:forbidden":
+		return "越权访问拦截"
+	case "admin":
+		return "平台管理变更"
+	default:
+		return nonEmptyOr(action, "平台操作")
+	}
+}
+
+func nonEmptyOr(v, fallback string) string {
+	if strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return fallback
+}
+
+func emitHubPlatformEventBestEffort(h *GatewayHub, ev PlatformEvent) {
+	if h == nil || h.lifecycleStore == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, _, err := h.EnqueueWebhookEvent(ctx, ev); err != nil {
+		log.Printf("[gateway] webhook event %s enqueue failed: %v", ev.Type, err)
+	}
+}
+
+func emitAdminMutationWebhookEvent(
+	h *GatewayHub,
+	auth TokenAuth,
+	r *http.Request,
+	route string,
+	auditID int64,
+	metadata adminAuditMetadata,
+	cluster string,
+	instance string,
+	status string,
+	category string,
+	startedAt time.Time,
+) {
+	if h == nil || h.lifecycleStore == nil {
+		return
+	}
+	// Do not emit an extra admin.mutation event when triggering a webhook self-test.
+	if r != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.URL.Path)), "/v1/admin/webhooks/") &&
+		strings.HasSuffix(strings.ToLower(strings.TrimSuffix(r.URL.Path, "/")), "/test") {
+		return
+	}
+	method := metadata.Method
+	if method == "" && r != nil {
+		method = r.Method
+	}
+	activity := classifyAdminMutationActivity(route, method, metadata)
+	now := time.Now().UTC()
+	durationMs := int64(0)
+	if !startedAt.IsZero() {
+		durationMs = now.Sub(startedAt).Milliseconds()
+		if durationMs < 0 {
+			durationMs = 0
+		}
+	}
+	ua := auth.UserAgent
+	if ua == "" && r != nil {
+		ua = r.UserAgent()
+	}
+	channel := inferWebhookClientChannel(ua, auth.TokenName)
+	data := map[string]any{
+		"audit_id":        strconv.FormatInt(auditID, 10),
+		"route":           metadata.Route,
+		"method":          method,
+		"scenario":        activity.Scenario,
+		"operation":       activity.Operation,
+		"operation_label": activity.OperationLabel,
+		"risk_level":      activity.RiskLevel,
+		"target_resource": activity.TargetResource,
+		"actor_user_id":   auth.UserID,
+		"actor_username":  nonEmptyOr(auth.UserName, auth.UserID),
+		"actor_kind":      inferWebhookActorKind(auth.UserID, auth.UserName),
+		"client_channel":  channel,
+		"cluster":         cluster,
+		"instance":        instance,
+		"status":          status,
+		"http_status":     metadata.HTTPStatus,
+		"duration_ms":     durationMs,
+	}
+	if category != "" {
+		data["error_category"] = category
+	}
+	dedupe := ""
+	if auditID > 0 {
+		dedupe = fmt.Sprintf("admin:%d:mutation", auditID)
+	}
+	ev, err := newPlatformEvent("admin.mutation", now, auth.UserID, cluster, instance, "", data, dedupe)
+	if err != nil {
+		log.Printf("[gateway] admin.mutation event build failed: %v", err)
+		return
+	}
+	emitHubPlatformEventBestEffort(h, ev)
+}
+
+func emitCredentialChangedWebhookEvent(
+	h *GatewayHub,
+	auth TokenAuth,
+	r *http.Request,
+	auditID int64,
+	operation string,
+	opLabel string,
+	resource CredentialResource,
+	cluster string,
+	instance string,
+	grantID string,
+) {
+	if h == nil || h.lifecycleStore == nil {
+		return
+	}
+	ua := auth.UserAgent
+	if ua == "" && r != nil {
+		ua = r.UserAgent()
+	}
+	channel := inferWebhookClientChannel(ua, auth.TokenName)
+	targetParts := []string{}
+	if resource.Name != "" {
+		targetParts = append(targetParts, resource.Name)
+	}
+	if resource.ID != "" {
+		targetParts = append(targetParts, resource.ID)
+	}
+	data := map[string]any{
+		"audit_id":         strconv.FormatInt(auditID, 10),
+		"credential_id":    resource.ID,
+		"credential_name":  resource.Name,
+		"credential_type":  string(resource.Type),
+		"credential_scope": string(resource.Scope),
+		"grant_id":         grantID,
+		"cluster":          cluster,
+		"instance":         instance,
+		"scenario":         "credential",
+		"operation":        operation,
+		"operation_label":  opLabel,
+		"risk_level":       "high_risk",
+		"target_resource":  strings.Join(targetParts, " / "),
+		"actor_user_id":    auth.UserID,
+		"actor_username":   nonEmptyOr(auth.UserName, auth.UserID),
+		"actor_kind":       inferWebhookActorKind(auth.UserID, auth.UserName),
+		"client_channel":   channel,
+		"status":           "success",
+	}
+	dedupe := ""
+	if auditID > 0 {
+		dedupe = fmt.Sprintf("credential:%d:%s", auditID, operation)
+	}
+	ev, err := newPlatformEvent("credential.changed", time.Now().UTC(), auth.UserID, cluster, instance, "", data, dedupe)
+	if err != nil {
+		log.Printf("[gateway] credential.changed event build failed: %v", err)
+		return
+	}
+	emitHubPlatformEventBestEffort(h, ev)
+}
+
+func emitAuthWebhookEvent(
+	h *GatewayHub,
+	r *http.Request,
+	action GatewayAction,
+	userID string,
+	username string,
+	clientIP string,
+	status string,
+	category string,
+	route string,
+) {
+	if h == nil || h.lifecycleStore == nil {
+		return
+	}
+	ua := ""
+	if r != nil {
+		ua = r.UserAgent()
+	}
+	channel := inferWebhookClientChannel(ua, "")
+	data := map[string]any{
+		"action":          string(action),
+		"scenario":        "auth_security",
+		"operation":       string(action),
+		"operation_label": webhookActionDisplayLabel(string(action)),
+		"risk_level":      "security",
+		"actor_user_id":   userID,
+		"actor_username":  nonEmptyOr(username, userID),
+		"actor_kind":      "user",
+		"client_channel":  channel,
+		"client_ip":       clientIP,
+		"route":           route,
+		"status":          status,
+	}
+	if category != "" {
+		data["error_category"] = category
+	}
+	ev, err := newPlatformEvent("auth.event", time.Now().UTC(), userID, "", "", "", data, "")
+	if err != nil {
+		log.Printf("[gateway] auth.event build failed: %v", err)
+		return
+	}
+	emitHubPlatformEventBestEffort(h, ev)
+}

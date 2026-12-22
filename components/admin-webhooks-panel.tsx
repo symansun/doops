@@ -12,6 +12,8 @@ import {
   type AdminWebhookCreateInput,
   type AdminWebhookDelivery,
   type AdminWebhookEndpoint,
+  type AdminWebhookProvider,
+  type AdminWebhookProviderOptions,
   type AdminWebhookUpdateInput,
 } from "@/lib/admin"
 import type { Session } from "@/lib/client"
@@ -49,21 +51,59 @@ import {
   type DataTableRowAction,
 } from "./ui"
 
-const P0_EVENTS = [
-  { value: "execution.finished", label: "执行完成" },
+const WEBHOOK_EVENTS = [
+  { value: "execution.finished", label: "操作执行完成" },
   { value: "execution.outcome_unknown", label: "执行结果未知" },
-  { value: "agent.connected", label: "Agent 已连接" },
-  { value: "agent.disconnected", label: "Agent 已断开" },
+  { value: "background_task.finished", label: "后台任务完成" },
+  { value: "admin.mutation", label: "平台管理变更" },
+  { value: "credential.changed", label: "凭据生命周期变更" },
+  { value: "auth.event", label: "登录与安全事件" },
   { value: "monitor.alert.opened", label: "监控告警打开" },
   { value: "monitor.alert.resolved", label: "监控告警恢复" },
   { value: "inspection.run.finished", label: "巡检运行完成" },
+  { value: "agent.connected", label: "Agent 已连接" },
+  { value: "agent.disconnected", label: "Agent 已断开" },
 ] as const
+
+const WEBHOOK_SCENARIOS = [
+  { value: "k8s", label: "Kubernetes 治理" },
+  { value: "ai_ops", label: "AI 助手运维" },
+  { value: "database", label: "数据库治理 (DoSql)" },
+  { value: "website", label: "网站与边缘路由" },
+  { value: "host_shell", label: "主机与 SSH 运维" },
+  { value: "terminal", label: "交互式终端" },
+  { value: "workspace", label: "文件与知识库" },
+  { value: "credential", label: "凭据治理" },
+  { value: "platform_admin", label: "平台管理" },
+  { value: "auth_security", label: "认证与安全" },
+  { value: "observability", label: "监控与巡检" },
+] as const
+
+const DINGTALK_ERROR_HINTS: Record<string, string> = {
+  dingtalk_security_rejected: "钉钉安全校验拒绝（请核对加签密钥/关键词/IP白名单）",
+  dingtalk_rate_limited: "触发钉钉限流（20条/分钟），系统将自动退避重试",
+  dingtalk_invalid_token: "钉钉 access_token 无效或机器人已删除",
+  dingtalk_api_error: "钉钉接口拒绝请求",
+  dingtalk_server_error: "钉钉服务端异常，系统将自动重试",
+  dingtalk_invalid_response: "钉钉返回了无法解析的响应",
+}
 
 type WebhookFormState = {
   name: string
+  provider: AdminWebhookProvider
   url: string
+  signSecret: string
+  clearSignSecret: boolean
   description: string
   eventTypes: string[]
+  scenarios: string[]
+  mutationOnly: boolean
+  excludeInternal: boolean
+  actorUsernamesText: string
+  keyword: string
+  atMobilesText: string
+  atAllOnRisk: boolean
+  consoleUrl: string
   scopeCluster: string
   scopeInstance: string
   enabled: boolean
@@ -85,12 +125,30 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
+function splitCommaList(raw: string): string[] {
+  return raw
+    .split(/[,，\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
 function emptyForm(): WebhookFormState {
   return {
     name: "",
+    provider: "generic",
     url: "",
+    signSecret: "",
+    clearSignSecret: false,
     description: "",
     eventTypes: [],
+    scenarios: [],
+    mutationOnly: false,
+    excludeInternal: false,
+    actorUsernamesText: "",
+    keyword: "",
+    atMobilesText: "",
+    atAllOnRisk: false,
+    consoleUrl: "",
     scopeCluster: "",
     scopeInstance: "",
     enabled: true,
@@ -98,13 +156,26 @@ function emptyForm(): WebhookFormState {
 }
 
 function formFromEndpoint(endpoint: AdminWebhookEndpoint): WebhookFormState {
+  const provider: AdminWebhookProvider = endpoint.provider === "dingtalk" ? "dingtalk" : "generic"
+  const opts = endpoint.provider_options
   return {
     name: endpoint.name || "",
-    // The API intentionally never returns the URL. A blank URL on edit means
-    // preserve the current URL instead of asking the browser to reveal it.
+    provider,
+    // The API intentionally never returns the URL or sign_secret. A blank value
+    // on edit means preserve the stored secret instead of revealing it.
     url: "",
+    signSecret: "",
+    clearSignSecret: false,
     description: endpoint.description || "",
     eventTypes: Array.isArray(endpoint.event_types) ? endpoint.event_types : [],
+    scenarios: Array.isArray(endpoint.scenarios) ? endpoint.scenarios : [],
+    mutationOnly: endpoint.mutation_only === true,
+    excludeInternal: endpoint.exclude_internal === true,
+    actorUsernamesText: Array.isArray(endpoint.actor_usernames) ? endpoint.actor_usernames.join(", ") : "",
+    keyword: opts?.keyword || "",
+    atMobilesText: Array.isArray(opts?.at_mobiles) ? opts.at_mobiles.join(", ") : "",
+    atAllOnRisk: opts?.at_all_on_risk === true,
+    consoleUrl: opts?.console_url || "",
     scopeCluster: endpoint.scope_cluster || "",
     scopeInstance: endpoint.scope_instance || "",
     enabled: endpoint.enabled !== false,
@@ -115,8 +186,22 @@ function endpointStatus(endpoint: AdminWebhookEndpoint): { label: string; varian
   return endpoint.enabled ? { label: "已启用", variant: "success" } : { label: "已停用", variant: "warning" }
 }
 
+function providerLabel(provider?: string): string {
+  return provider === "dingtalk" ? "钉钉群机器人" : "标准 Webhook"
+}
+
 function eventLabel(value: string): string {
-  return P0_EVENTS.find((event) => event.value === value)?.label || value
+  return WEBHOOK_EVENTS.find((event) => event.value === value)?.label || value
+}
+
+function scenarioLabel(value: string): string {
+  return WEBHOOK_SCENARIOS.find((scenario) => scenario.value === value)?.label || value
+}
+
+function deliveryErrorLabel(category?: string): string {
+  if (!category) return "—"
+  const hint = DINGTALK_ERROR_HINTS[category]
+  return hint ? `${category} · ${hint}` : category
 }
 
 function scopeLabel(endpoint: AdminWebhookEndpoint): string {
@@ -241,12 +326,82 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     }))
   }, [])
 
+  const toggleScenario = useCallback((value: string) => {
+    setForm((current) => ({
+      ...current,
+      scenarios: current.scenarios.includes(value)
+        ? current.scenarios.filter((item) => item !== value)
+        : [...current.scenarios, value],
+    }))
+  }, [])
+
+  const handleProviderChange = useCallback((nextProvider: AdminWebhookProvider) => {
+    setForm((current) => {
+      if (nextProvider === "dingtalk" && !editingEndpoint && current.provider !== "dingtalk") {
+        return {
+          ...current,
+          provider: nextProvider,
+          mutationOnly: true,
+          excludeInternal: true,
+        }
+      }
+      return { ...current, provider: nextProvider }
+    })
+  }, [editingEndpoint])
+
+  const applyPreset = useCallback((preset: "ops_audit" | "alerts_only") => {
+    if (preset === "ops_audit") {
+      setForm((current) => ({
+        ...current,
+        eventTypes: [
+          "execution.finished",
+          "execution.outcome_unknown",
+          "background_task.finished",
+          "admin.mutation",
+          "credential.changed",
+          "auth.event",
+          "monitor.alert.opened",
+          "monitor.alert.resolved",
+        ],
+        scenarios: [
+          "k8s",
+          "ai_ops",
+          "database",
+          "website",
+          "host_shell",
+          "credential",
+          "platform_admin",
+          "auth_security",
+          "observability",
+        ],
+        mutationOnly: true,
+        excludeInternal: true,
+      }))
+      return
+    }
+    setForm((current) => ({
+      ...current,
+      eventTypes: [
+        "monitor.alert.opened",
+        "monitor.alert.resolved",
+        "inspection.run.finished",
+        "agent.connected",
+        "agent.disconnected",
+      ],
+      scenarios: ["observability"],
+      mutationOnly: false,
+      excludeInternal: true,
+    }))
+  }, [])
+
   const submitForm = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (readonly || busyAction) return
 
     const name = form.name.trim()
     const url = form.url.trim()
+    const signSecret = form.signSecret.trim()
+    const consoleUrl = form.consoleUrl.trim()
     if (!name) {
       setFormError("请填写端点名称")
       return
@@ -259,6 +414,10 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       setFormError("URL 必须是有效的 HTTP 或 HTTPS 地址")
       return
     }
+    if (consoleUrl && !isValidUrl(consoleUrl)) {
+      setFormError("控制台地址必须是有效的 HTTP 或 HTTPS URL")
+      return
+    }
     if (form.eventTypes.length === 0) {
       setFormError("至少选择一个事件")
       return
@@ -267,11 +426,24 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     const confirmed = await confirm({
       title: editingEndpoint ? "保存 Webhook 修改？" : "创建 Webhook？",
       message: editingEndpoint
-        ? "将更新此端点的名称、描述、事件和作用域；URL 留空时保持现有 URL 不变。"
-        : "创建后 URL 只会以主机和 hash 的形式展示。",
+        ? "将更新此端点的渠道配置、订阅事件和过滤规则；URL 与加签密钥留空时保持不变。"
+        : "创建后 URL 与加签密钥将密文存储，列表仅展示主机与指纹。",
       confirmLabel: editingEndpoint ? "保存" : "创建",
     })
     if (!confirmed) return
+
+    const actorUsernames = splitCommaList(form.actorUsernamesText)
+    const atMobiles = splitCommaList(form.atMobilesText)
+    const keyword = form.keyword.trim()
+    const hasProviderOpts = Boolean(keyword || atMobiles.length > 0 || form.atAllOnRisk || consoleUrl)
+    const providerOptions: AdminWebhookProviderOptions | undefined = hasProviderOpts
+      ? {
+          ...(keyword ? { keyword } : {}),
+          ...(atMobiles.length > 0 ? { at_mobiles: atMobiles } : {}),
+          ...(form.atAllOnRisk ? { at_all_on_risk: true } : {}),
+          ...(consoleUrl ? { console_url: consoleUrl } : {}),
+        }
+      : undefined
 
     setBusyAction("save")
     setFormError("")
@@ -279,24 +451,39 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       if (editingEndpoint) {
         const input: AdminWebhookUpdateInput = {
           name,
+          provider: form.provider,
           description: form.description.trim(),
           event_types: form.eventTypes,
+          scenarios: form.scenarios,
+          mutation_only: form.mutationOnly,
+          exclude_internal: form.excludeInternal,
+          actor_usernames: actorUsernames,
+          provider_options: providerOptions ?? null,
           scope_cluster: form.scopeCluster.trim(),
           scope_instance: form.scopeInstance.trim(),
           enabled: form.enabled,
         }
         if (url) input.url = url
+        if (form.clearSignSecret) input.clear_sign_secret = true
+        else if (signSecret) input.sign_secret = signSecret
         await updateWebhook(session, editingEndpoint.id, input)
       } else {
         const input: AdminWebhookCreateInput = {
           name,
+          provider: form.provider,
           description: form.description.trim(),
           url,
           event_types: form.eventTypes,
+          scenarios: form.scenarios,
+          mutation_only: form.mutationOnly,
+          exclude_internal: form.excludeInternal,
+          actor_usernames: actorUsernames,
+          provider_options: providerOptions,
           scope_cluster: form.scopeCluster.trim() || undefined,
           scope_instance: form.scopeInstance.trim() || undefined,
           enabled: form.enabled,
         }
+        if (signSecret) input.sign_secret = signSecret
         const created = await createWebhook(session, input)
         const secret = created.endpoint?.secret
         if (secret) setSecretState({ endpointName: name, secret })
@@ -561,7 +748,13 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                       const endpoint = row.original
                       return (
                         <div className="min-w-52 space-y-1">
-                          <div className="font-medium text-foreground">{endpoint.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground">{endpoint.name}</span>
+                            <Badge variant={endpoint.provider === "dingtalk" ? "primary" : "outline"}>
+                              {providerLabel(endpoint.provider)}
+                            </Badge>
+                            {endpoint.has_sign_secret ? <Badge variant="outline">已加签</Badge> : null}
+                          </div>
                           <div className="font-mono text-xs text-muted-foreground" title={endpoint.url_host || undefined}>
                             {endpoint.url_host || "未知主机"}
                           </div>
@@ -575,14 +768,34 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                   },
                   {
                     id: "events",
-                    header: "事件",
-                    cell: ({ row }) => (
-                      <div className="flex max-w-72 flex-wrap gap-1">
-                        {(row.original.event_types || []).map((event) => (
-                          <Badge key={event} variant="outline" title={event}>{eventLabel(event)}</Badge>
-                        ))}
-                      </div>
-                    ),
+                    header: "事件与过滤",
+                    cell: ({ row }) => {
+                      const ep = row.original
+                      return (
+                        <div className="max-w-72 space-y-1.5">
+                          <div className="flex flex-wrap gap-1">
+                            {(ep.event_types || []).map((event) => (
+                              <Badge key={event} variant="outline" title={event}>{eventLabel(event)}</Badge>
+                            ))}
+                          </div>
+                          {ep.mutation_only || ep.exclude_internal || (ep.scenarios && ep.scenarios.length > 0) || (ep.actor_usernames && ep.actor_usernames.length > 0) ? (
+                            <div className="flex flex-wrap gap-1 text-2xs text-muted-foreground">
+                              {ep.mutation_only ? <Badge variant="outline">仅变更/异常</Badge> : null}
+                              {ep.exclude_internal ? <Badge variant="outline">排除系统任务</Badge> : null}
+                              {ep.scenarios && ep.scenarios.length > 0 ? (
+                                <span title={ep.scenarios.map(scenarioLabel).join("、")}>
+                                  场景：{ep.scenarios.slice(0, 3).map(scenarioLabel).join("、")}
+                                  {ep.scenarios.length > 3 ? ` 等 ${ep.scenarios.length} 项` : ""}
+                                </span>
+                              ) : null}
+                              {ep.actor_usernames && ep.actor_usernames.length > 0 ? (
+                                <span>用户：{ep.actor_usernames.join(", ")}</span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      )
+                    },
                   },
                   {
                     id: "scope",
@@ -657,14 +870,16 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                             icon: endpoint.enabled ? <BanIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />,
                             onClick: () => void toggleEndpoint(endpoint),
                           },
-                          {
-                            key: "rotate",
-                            label: "轮换",
-                            disabled: isBusy,
-                            title: "轮换 Secret",
-                            icon: <KeyIcon aria-hidden="true" />,
-                            onClick: () => void rotateSecret(endpoint),
-                          },
+                          ...(endpoint.provider !== "dingtalk"
+                            ? [{
+                                key: "rotate",
+                                label: "轮换",
+                                disabled: isBusy,
+                                title: "轮换 Secret",
+                                icon: <KeyIcon aria-hidden="true" />,
+                                onClick: () => void rotateSecret(endpoint),
+                              }]
+                            : []),
                           {
                             key: "test",
                             label: "测试",
@@ -709,7 +924,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       {formOpen ? (
         <Modal
           title={editingEndpoint ? "编辑 Webhook 端点" : "新建 Webhook 端点"}
-          description="Secret 仅在创建或轮换成功后展示一次。"
+          description="支持标准 Webhook（JSON + HMAC）与钉钉群机器人（Markdown 卡片 + SEC 加签），URL 与密钥均密文保存、写后不可读。"
           size="lg"
           onClose={closeForm}
           dismissOnOutsideClick={!busyAction}
@@ -719,22 +934,93 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5 text-sm">
                 <span className="font-medium">名称</span>
-                <Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：生产告警通知" required disabled={busyAction === "save"} />
+                <Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：生产操作审计钉钉群" required disabled={busyAction === "save"} />
               </label>
               <label className="space-y-1.5 text-sm">
-                <span className="font-medium">URL</span>
-                <Input type="url" value={form.url} onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))} placeholder={editingEndpoint ? "留空以保留现有 URL" : "https://example.com/hooks/doops"} required={!editingEndpoint} disabled={busyAction === "save"} autoComplete="off" />
-                <span className="block text-xs text-muted-foreground">支持 HTTP / HTTPS URL（含内网与集群服务地址）；列表不会回显完整 URL。{editingEndpoint ? "编辑时留空会保留现有 URL。" : ""}</span>
+                <span className="font-medium">通知渠道</span>
+                <Select
+                  aria-label="通知渠道"
+                  value={form.provider}
+                  onChange={(event) => handleProviderChange(event.target.value as AdminWebhookProvider)}
+                  disabled={busyAction === "save"}
+                >
+                  <option value="generic">标准 Webhook (JSON + X-DoOps-Signature)</option>
+                  <option value="dingtalk">钉钉群机器人 (Markdown 卡片 + 加签)</option>
+                </Select>
               </label>
             </div>
-            <label className="block space-y-1.5 text-sm">
-              <span className="font-medium">描述（可选）</span>
-              <Textarea value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} rows={3} placeholder="说明用途或接收方" disabled={busyAction === "save"} />
-            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm">
+                <span className="font-medium">{form.provider === "dingtalk" ? "钉钉机器人 Webhook URL" : "回调 URL"}</span>
+                <Input
+                  type="url"
+                  value={form.url}
+                  onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))}
+                  placeholder={editingEndpoint ? "留空以保留现有 URL" : form.provider === "dingtalk" ? "https://oapi.dingtalk.com/robot/send?access_token=..." : "https://example.com/hooks/doops"}
+                  required={!editingEndpoint}
+                  disabled={busyAction === "save"}
+                  autoComplete="off"
+                />
+                <span className="block text-xs text-muted-foreground">
+                  {form.provider === "dingtalk"
+                    ? "含 access_token 的地址将密文保存，列表仅显示主机名。"
+                    : "支持 HTTP / HTTPS URL（含内网与集群服务地址）；列表不会回显完整 URL。"}
+                  {editingEndpoint ? "编辑时留空会保留现有 URL。" : ""}
+                </span>
+              </label>
+              {form.provider === "dingtalk" ? (
+                <div className="space-y-1.5 text-sm">
+                  <label className="block space-y-1.5">
+                    <span className="font-medium">加签密钥 Secret（推荐）</span>
+                    <Input
+                      type="password"
+                      value={form.signSecret}
+                      onChange={(event) => setForm((current) => ({ ...current, signSecret: event.target.value, clearSignSecret: false }))}
+                      placeholder={editingEndpoint?.has_sign_secret ? "已配置加签密钥，留空保持不变" : "SEC..."}
+                      disabled={busyAction === "save"}
+                      autoComplete="new-password"
+                    />
+                  </label>
+                  {editingEndpoint?.has_sign_secret ? (
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <Checkbox
+                        checked={form.clearSignSecret}
+                        onChange={(event) => setForm((current) => ({ ...current, clearSignSecret: event.target.checked, signSecret: event.target.checked ? "" : current.signSecret }))}
+                        disabled={busyAction === "save"}
+                      />
+                      清除当前已保存的加签密钥
+                    </label>
+                  ) : (
+                    <span className="block text-xs text-muted-foreground">对应钉钉机器人「加签」安全设置中的 SEC 密钥，写后不可读。</span>
+                  )}
+                </div>
+              ) : (
+                <label className="space-y-1.5 text-sm">
+                  <span className="font-medium">描述（可选）</span>
+                  <Input value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="说明用途或接收方" disabled={busyAction === "save"} />
+                </label>
+              )}
+            </div>
+            {form.provider === "dingtalk" ? (
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">描述（可选）</span>
+                <Textarea value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} rows={2} placeholder="例如：核心生产值班群，接收变更操作、凭据与告警通知" disabled={busyAction === "save"} />
+              </label>
+            ) : null}
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">订阅事件</legend>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="text-sm font-medium">订阅事件</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="sm" variant="outline" onClick={() => applyPreset("ops_audit")} disabled={busyAction === "save"}>
+                    一键预设：变更与安全审计
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => applyPreset("alerts_only")} disabled={busyAction === "save"}>
+                    一键预设：监控告警与巡检
+                  </Button>
+                </div>
+              </div>
               <div className="grid gap-2 sm:grid-cols-2">
-                {P0_EVENTS.map((eventOption) => (
+                {WEBHOOK_EVENTS.map((eventOption) => (
                   <label key={eventOption.value} className="flex items-center gap-2 rounded-md bg-muted/25 px-3 py-2 text-sm hover:bg-muted/45">
                     <Checkbox checked={form.eventTypes.includes(eventOption.value)} onChange={() => toggleEvent(eventOption.value)} disabled={busyAction === "save"} />
                     <span>{eventOption.label}</span>
@@ -743,7 +1029,32 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                 ))}
               </div>
             </fieldset>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">业务场景过滤（可选，留空表示全部场景）</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {WEBHOOK_SCENARIOS.map((sc) => (
+                  <label key={sc.value} className="flex items-center gap-2 rounded-md bg-muted/20 px-2.5 py-1.5 text-xs hover:bg-muted/40">
+                    <Checkbox checked={form.scenarios.includes(sc.value)} onChange={() => toggleScenario(sc.value)} disabled={busyAction === "save"} />
+                    <span>{sc.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="grid gap-3 rounded-md bg-muted/20 p-3 sm:grid-cols-2">
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={form.mutationOnly} onChange={(event) => setForm((current) => ({ ...current, mutationOnly: event.target.checked }))} disabled={busyAction === "save"} />
+                <span>仅通知变更 / 高危 / 异常操作（防刷屏）</span>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={form.excludeInternal} onChange={(event) => setForm((current) => ({ ...current, excludeInternal: event.target.checked }))} disabled={busyAction === "save"} />
+                <span>排除系统自动内部任务</span>
+              </label>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="space-y-1.5 text-sm">
+                <span className="font-medium">指定用户过滤（可选）</span>
+                <Input value={form.actorUsernamesText} onChange={(event) => setForm((current) => ({ ...current, actorUsernamesText: event.target.value }))} placeholder="留空=全部用户，如 zhangsan, admin" disabled={busyAction === "save"} />
+              </label>
               <label className="space-y-1.5 text-sm">
                 <span className="font-medium">集群作用域（可选）</span>
                 <Input value={form.scopeCluster} onChange={(event) => setForm((current) => ({ ...current, scopeCluster: event.target.value }))} placeholder="留空表示全部集群" disabled={busyAction === "save"} />
@@ -753,6 +1064,29 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                 <Input value={form.scopeInstance} onChange={(event) => setForm((current) => ({ ...current, scopeInstance: event.target.value }))} placeholder="留空表示全部实例" disabled={busyAction === "save"} />
               </label>
             </div>
+            {form.provider === "dingtalk" ? (
+              <div className="space-y-3 rounded-md bg-muted/20 p-3">
+                <div className="text-sm font-medium">钉钉通知增强选项（可选）</div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">自定义关键词</span>
+                    <Input value={form.keyword} onChange={(event) => setForm((current) => ({ ...current, keyword: event.target.value }))} placeholder="如 DoOps" disabled={busyAction === "save"} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">高危/异常时 @手机号</span>
+                    <Input value={form.atMobilesText} onChange={(event) => setForm((current) => ({ ...current, atMobilesText: event.target.value }))} placeholder="逗号分隔，如 13800138000" disabled={busyAction === "save"} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">控制台地址（审计跳转）</span>
+                    <Input type="url" value={form.consoleUrl} onChange={(event) => setForm((current) => ({ ...current, consoleUrl: event.target.value }))} placeholder="https://doops.example.com" disabled={busyAction === "save"} />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-xs">
+                  <Checkbox checked={form.atAllOnRisk} onChange={(event) => setForm((current) => ({ ...current, atAllOnRisk: event.target.checked }))} disabled={busyAction === "save"} />
+                  高危变更、执行失败或告警触发时 @所有人
+                </label>
+              </div>
+            ) : null}
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={form.enabled} onChange={(event) => setForm((current) => ({ ...current, enabled: event.target.checked }))} disabled={busyAction === "save"} />
               {editingEndpoint ? "启用此端点" : "创建后立即启用"}
@@ -885,15 +1219,18 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                 {
                   id: "error_category",
                   header: "错误类别",
-                  cell: ({ row }) => (
-                    <DataTableEllipsis
-                      maxWidth="sm"
-                      title={row.original.error_category || undefined}
-                      className="text-xs text-muted-foreground"
-                    >
-                      {row.original.error_category || "—"}
-                    </DataTableEllipsis>
-                  ),
+                  cell: ({ row }) => {
+                    const label = deliveryErrorLabel(row.original.error_category)
+                    return (
+                      <DataTableEllipsis
+                        maxWidth="sm"
+                        title={label !== "—" ? label : undefined}
+                        className="text-xs text-muted-foreground"
+                      >
+                        {label}
+                      </DataTableEllipsis>
+                    )
+                  },
                 },
               ]}
             />

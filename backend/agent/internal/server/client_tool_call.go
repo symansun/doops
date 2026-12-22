@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/user/doops/agent/api"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -207,6 +208,8 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	if action == ActionAgentUpgrade {
 		params.Arguments, _ = prepareUpgradeAuditArguments(params.Arguments, auth, auditID)
 	}
+	activity := classifyToolExecutionActivity(params.Name, action, params.Arguments)
+	clientChannel := inferWebhookClientChannel(auth.UserAgent, auth.TokenName)
 	var opID string
 	var pendingFinish *AuditFinish
 	defer func() {
@@ -215,8 +218,12 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		// Rejected admission has no execution lease, but still owns its audit.
 		id := h.registerActiveOperation(GatewayActiveOperation{
-			AuditID: auditID, UserID: auth.UserID, TokenID: auth.TokenID,
+			AuditID: auditID, UserID: auth.UserID, Username: auth.UserName, TokenID: auth.TokenID,
 			Cluster: cluster, Instance: instance, Action: action,
+			ToolName: params.Name, ClientChannel: clientChannel,
+			ActivityScenario: activity.Scenario, ActivityOperation: activity.Operation,
+			ActivityLabel: activity.OperationLabel, ActivityRiskLevel: activity.RiskLevel,
+			ActivityTarget: activity.TargetResource, SuppressWebhook: activity.SuppressNotification,
 			Session: extractSession(params.Arguments), Kind: "rpc",
 			CommandSummary: summarizeToolCall(params.Name, params.Arguments),
 		}, func() {})
@@ -413,16 +420,25 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	defer cancelOp()
 	resourceKey := resourceKeyForTool(action, params.Name, params.Arguments, cluster, instance)
 	operation := GatewayActiveOperation{
-		AuditID:        auditID,
-		Resource:       resourceKey,
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
-		Cluster:        cluster,
-		Instance:       instance,
-		Action:         action,
-		Session:        extractSession(params.Arguments),
-		CommandSummary: summarizeToolCall(params.Name, params.Arguments),
-		Kind:           "rpc",
+		AuditID:           auditID,
+		Resource:          resourceKey,
+		UserID:            auth.UserID,
+		Username:          auth.UserName,
+		TokenID:           auth.TokenID,
+		Cluster:           cluster,
+		Instance:          instance,
+		Action:            action,
+		ToolName:          params.Name,
+		ClientChannel:     clientChannel,
+		ActivityScenario:  activity.Scenario,
+		ActivityOperation: activity.Operation,
+		ActivityLabel:     activity.OperationLabel,
+		ActivityRiskLevel: activity.RiskLevel,
+		ActivityTarget:    activity.TargetResource,
+		SuppressWebhook:   activity.SuppressNotification,
+		Session:           extractSession(params.Arguments),
+		CommandSummary:    summarizeToolCall(params.Name, params.Arguments),
+		Kind:              "rpc",
 	}
 	if h.hasCancellationBarrier(operation) {
 		finishAudit("busy", "target has a cancellation pending; wait for terminal evidence", "", 0)
@@ -716,7 +732,38 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		if !terminalDetermined {
 			status = "error"
 		}
-		h.detached.finish(auditID, status)
+		taskID, startedAt, finishedAt, ok := h.detached.finish(auditID, status)
+		if ok && h.hub != nil {
+			durationMs := finishedAt.Sub(startedAt).Milliseconds()
+			if durationMs < 0 {
+				durationMs = 0
+			}
+			actorUsername := nonEmptyOr(auth.UserName, auth.UserID)
+			data := map[string]any{
+				"audit_id":        strconv.FormatInt(auditID, 10),
+				"task_id":         taskID,
+				"execution_id":    opID,
+				"status":          status,
+				"cluster":         cluster,
+				"instance":        instance,
+				"actor_user_id":   auth.UserID,
+				"actor_username":  actorUsername,
+				"actor_kind":      inferWebhookActorKind(auth.UserID, actorUsername),
+				"client_channel":  clientChannel,
+				"tool_name":       params.Name,
+				"scenario":        nonEmptyOr(activity.Scenario, "host_shell"),
+				"operation":       nonEmptyOr(activity.Operation, "background_task"),
+				"operation_label": nonEmptyOr(activity.OperationLabel, "后台任务执行"),
+				"risk_level":      nonEmptyOr(activity.RiskLevel, "mutate"),
+				"duration_ms":     durationMs,
+			}
+			if activity.TargetResource != "" {
+				data["target_resource"] = activity.TargetResource
+			}
+			if ev, err := newPlatformEvent("background_task.finished", finishedAt, auth.UserID, cluster, instance, opID, data, fmt.Sprintf("background_task:%d:finished", auditID)); err == nil {
+				emitHubPlatformEventBestEffort(h.hub, ev)
+			}
+		}
 	}
 	if detached {
 		relayTimeout = h.opts.DetachedTaskTimeout

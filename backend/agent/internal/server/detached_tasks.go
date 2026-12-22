@@ -200,13 +200,16 @@ func (r *detachedTaskRegistry) appendOutput(auditID int64, chunk string) {
 	}
 }
 
-func (r *detachedTaskRegistry) finish(auditID int64, status string) {
-	var finished time.Time
+func (r *detachedTaskRegistry) finish(auditID int64, status string) (string, time.Time, time.Time, bool) {
+	var taskID string
+	var started, finished time.Time
 	updated := false
 	r.mu.Lock()
 	if task := r.tasks[auditID]; task != nil && task.Status == "running" {
 		task.Status = status
 		task.FinishedAt = time.Now().UTC()
+		taskID = task.TaskID
+		started = task.StartedAt
 		finished = task.FinishedAt
 		updated = true
 	}
@@ -214,6 +217,7 @@ func (r *detachedTaskRegistry) finish(auditID int64, status string) {
 	if updated && r.store != nil {
 		_ = r.store.finishDetachedTask(auditID, status, finished)
 	}
+	return taskID, started, finished, updated
 }
 
 func (r *detachedTaskRegistry) evictLocked(now time.Time) {

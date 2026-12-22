@@ -613,16 +613,39 @@ func (s *MongoGatewayStore) RequestDeleteAgentInstance(ctx context.Context, inst
 func webhookEndpointFromMongo(rec mongoWebhookEndpointRecord) *WebhookEndpoint {
 	events := append([]string(nil), rec.EventTypes...)
 	sort.Strings(events)
+	scenarios := append([]string(nil), rec.Scenarios...)
+	sort.Strings(scenarios)
+	actors := append([]string(nil), rec.ActorUsernames...)
+	sort.Strings(actors)
+	provider := rec.Provider
+	if provider == "" {
+		provider = WebhookProviderGeneric
+	}
+	var opts *WebhookProviderOptions
+	if rec.ProviderOptions != nil {
+		cp := *rec.ProviderOptions
+		if len(rec.ProviderOptions.AtMobiles) > 0 {
+			cp.AtMobiles = append([]string(nil), rec.ProviderOptions.AtMobiles...)
+		}
+		opts = &cp
+	}
 	return &WebhookEndpoint{
 		ID:                rec.ID,
 		Name:              rec.Name,
 		Description:       rec.Description,
+		Provider:          provider,
+		HasSignSecret:     strings.TrimSpace(rec.SignSecretCiphertext) != "",
 		URLHost:           rec.URLHost,
 		URLSHA256:         rec.URLSHA256,
 		Enabled:           rec.Enabled != 0,
 		ScopeCluster:      rec.ScopeCluster,
 		ScopeInstance:     rec.ScopeInstance,
 		EventTypes:        events,
+		Scenarios:         scenarios,
+		MutationOnly:      rec.MutationOnly,
+		ExcludeInternal:   rec.ExcludeInternal,
+		ActorUsernames:    actors,
+		ProviderOptions:   opts,
 		CreatedBy:         rec.CreatedBy,
 		CreatedAt:         rec.CreatedAt,
 		UpdatedAt:         rec.UpdatedAt,
@@ -642,6 +665,10 @@ func (s *MongoGatewayStore) CreateWebhookEndpoint(ctx context.Context, in Webhoo
 	if len(strings.TrimSpace(in.Description)) > webhookMaxDescription {
 		return nil, "", ErrWebhookNameInvalid
 	}
+	provider, err := normalizeWebhookProvider(in.Provider)
+	if err != nil {
+		return nil, "", err
+	}
 	if err := validateWebhookScope(in.ScopeCluster, in.ScopeInstance); err != nil {
 		return nil, "", err
 	}
@@ -649,7 +676,23 @@ func (s *MongoGatewayStore) CreateWebhookEndpoint(ctx context.Context, in Webhoo
 	if err != nil {
 		return nil, "", err
 	}
-	normalized, host, digest, err := validateWebhookURL(ctx, in.URL)
+	scenarios, err := normalizeWebhookScenarios(in.Scenarios)
+	if err != nil {
+		return nil, "", err
+	}
+	actors, err := normalizeWebhookActorUsernames(in.ActorUsernames)
+	if err != nil {
+		return nil, "", err
+	}
+	signSecret, err := validateWebhookSignSecret(in.SignSecret)
+	if err != nil {
+		return nil, "", err
+	}
+	providerOpts, err := normalizeWebhookProviderOptions(in.ProviderOptions)
+	if err != nil {
+		return nil, "", err
+	}
+	normalized, host, digest, err := validateWebhookURLForProvider(ctx, provider, in.URL)
 	if err != nil {
 		return nil, "", err
 	}
@@ -673,6 +716,13 @@ func (s *MongoGatewayStore) CreateWebhookEndpoint(ctx context.Context, in Webhoo
 	if err != nil {
 		return nil, "", err
 	}
+	signSecretCipher := ""
+	if signSecret != "" {
+		signSecretCipher, err = s.encryptSecretWithAAD(signSecret, webhookAADSignSecret(id))
+		if err != nil {
+			return nil, "", err
+		}
+	}
 	now := time.Now().UTC()
 	nowText := webhookTS(now)
 	enabled := true
@@ -681,20 +731,27 @@ func (s *MongoGatewayStore) CreateWebhookEndpoint(ctx context.Context, in Webhoo
 	}
 	sort.Strings(events)
 	rec := mongoWebhookEndpointRecord{
-		ID:               id,
-		Name:             strings.TrimSpace(in.Name),
-		Description:      strings.TrimSpace(in.Description),
-		URLHost:          host,
-		URLSHA256:        digest,
-		ScopeCluster:     strings.TrimSpace(in.ScopeCluster),
-		ScopeInstance:    strings.TrimSpace(in.ScopeInstance),
-		EventTypes:       events,
-		CreatedBy:        in.CreatedBy,
-		CreatedAt:        nowText,
-		UpdatedAt:        nowText,
-		Enabled:          boolInt(enabled),
-		URLCiphertext:    urlCipher,
-		SecretCiphertext: secretCipher,
+		ID:                   id,
+		Name:                 strings.TrimSpace(in.Name),
+		Description:          strings.TrimSpace(in.Description),
+		Provider:             provider,
+		URLHost:              host,
+		URLSHA256:            digest,
+		ScopeCluster:         strings.TrimSpace(in.ScopeCluster),
+		ScopeInstance:        strings.TrimSpace(in.ScopeInstance),
+		EventTypes:           events,
+		Scenarios:            scenarios,
+		MutationOnly:         in.MutationOnly,
+		ExcludeInternal:      in.ExcludeInternal,
+		ActorUsernames:       actors,
+		ProviderOptions:      providerOpts,
+		CreatedBy:            in.CreatedBy,
+		CreatedAt:            nowText,
+		UpdatedAt:            nowText,
+		Enabled:              boolInt(enabled),
+		URLCiphertext:        urlCipher,
+		SecretCiphertext:     secretCipher,
+		SignSecretCiphertext: signSecretCipher,
 	}
 	if _, err := s.Collection("outbox").InsertOne(ctx, buildMongoOutboxEndpointDoc(rec, now)); err != nil {
 		return nil, "", err
@@ -777,6 +834,13 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 		}
 		ep.Description = strings.TrimSpace(*in.Description)
 	}
+	if in.Provider != nil {
+		provider, err := normalizeWebhookProvider(*in.Provider)
+		if err != nil {
+			return nil, err
+		}
+		ep.Provider = provider
+	}
 	cluster, instance := ep.ScopeCluster, ep.ScopeInstance
 	if in.ScopeCluster != nil {
 		cluster = strings.TrimSpace(*in.ScopeCluster)
@@ -791,6 +855,12 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 	if in.Enabled != nil {
 		ep.Enabled = *in.Enabled
 	}
+	if in.MutationOnly != nil {
+		ep.MutationOnly = *in.MutationOnly
+	}
+	if in.ExcludeInternal != nil {
+		ep.ExcludeInternal = *in.ExcludeInternal
+	}
 	var events []string
 	if in.EventTypesSet {
 		events, err = normalizeWebhookEventTypes(in.EventTypes)
@@ -799,9 +869,30 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 		}
 		sort.Strings(events)
 	}
+	var scenarios []string
+	if in.ScenariosSet {
+		scenarios, err = normalizeWebhookScenarios(in.Scenarios)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var actors []string
+	if in.ActorUsernamesSet {
+		actors, err = normalizeWebhookActorUsernames(in.ActorUsernames)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var providerOpts *WebhookProviderOptions
+	if in.ProviderOptionsSet {
+		providerOpts, err = normalizeWebhookProviderOptions(in.ProviderOptions)
+		if err != nil {
+			return nil, err
+		}
+	}
 	urlCipher, host, digest := "", "", ""
 	if in.URL != nil {
-		normalized, h, d, err := validateWebhookURL(ctx, *in.URL)
+		normalized, h, d, err := validateWebhookURLForProvider(ctx, ep.Provider, *in.URL)
 		if err != nil {
 			return nil, err
 		}
@@ -810,6 +901,22 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 			return nil, err
 		}
 		host, digest = h, d
+	}
+	signSecretCipher := ""
+	updateSignSecret := false
+	if in.ClearSignSecret {
+		updateSignSecret = true
+		signSecretCipher = ""
+	} else if in.SignSecret != nil && strings.TrimSpace(*in.SignSecret) != "" {
+		validatedSecret, err := validateWebhookSignSecret(*in.SignSecret)
+		if err != nil {
+			return nil, err
+		}
+		signSecretCipher, err = s.encryptSecretWithAAD(validatedSecret, webhookAADSignSecret(id))
+		if err != nil {
+			return nil, err
+		}
+		updateSignSecret = true
 	}
 
 	now := time.Now().UTC()
@@ -823,9 +930,12 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 		{Key: "updated_at", Value: nowText},
 		{Key: "endpoint.name", Value: ep.Name},
 		{Key: "endpoint.description", Value: ep.Description},
+		{Key: "endpoint.provider", Value: ep.Provider},
 		{Key: "endpoint.scope_cluster", Value: ep.ScopeCluster},
 		{Key: "endpoint.scope_instance", Value: ep.ScopeInstance},
 		{Key: "endpoint.enabled", Value: boolInt(ep.Enabled)},
+		{Key: "endpoint.mutation_only", Value: ep.MutationOnly},
+		{Key: "endpoint.exclude_internal", Value: ep.ExcludeInternal},
 		{Key: "endpoint.updated_at", Value: nowText},
 	}
 	if urlCipher != "" {
@@ -835,8 +945,20 @@ func (s *MongoGatewayStore) UpdateWebhookEndpoint(ctx context.Context, id string
 			bson.E{Key: "endpoint.url_sha256", Value: digest},
 		)
 	}
+	if updateSignSecret {
+		setFields = append(setFields, bson.E{Key: "endpoint.sign_secret_ciphertext", Value: signSecretCipher})
+	}
 	if in.EventTypesSet {
 		setFields = append(setFields, bson.E{Key: "endpoint.event_types", Value: events})
+	}
+	if in.ScenariosSet {
+		setFields = append(setFields, bson.E{Key: "endpoint.scenarios", Value: scenarios})
+	}
+	if in.ActorUsernamesSet {
+		setFields = append(setFields, bson.E{Key: "endpoint.actor_usernames", Value: actors})
+	}
+	if in.ProviderOptionsSet {
+		setFields = append(setFields, bson.E{Key: "endpoint.provider_options", Value: providerOpts})
 	}
 
 	if err := s.WithTransaction(ctx, func(txCtx context.Context) error {
@@ -1007,6 +1129,11 @@ func (s *MongoGatewayStore) enqueuePlatformEventInContext(ctx context.Context, e
 		OccurredAtMs:   ev.OccurredAt.UnixMilli(),
 		OccurredAt:     ev.OccurredAt.UTC().Format(time.RFC3339Nano),
 		ActorUserID:    ev.ActorUserID,
+		ActorUsername:  ev.ActorUsername,
+		ActorKind:      ev.ActorKind,
+		Scenario:       ev.Scenario,
+		RiskLevel:      ev.RiskLevel,
+		Status:         ev.Status,
 		Cluster:        ev.Cluster,
 		Instance:       ev.Instance,
 		CorrelationID:  ev.CorrelationID,
@@ -1048,7 +1175,7 @@ func (s *MongoGatewayStore) enqueuePlatformEventInContext(ctx context.Context, e
 			_ = cursor.Close(ctx)
 			return "", false, err
 		}
-		if doc.Endpoint.ID != "" {
+		if doc.Endpoint.ID != "" && webhookEndpointMatchesEvent(doc.Endpoint, ev) {
 			endpointIDs = append(endpointIDs, doc.Endpoint.ID)
 		}
 	}
@@ -1113,9 +1240,20 @@ func (s *MongoGatewayStore) EnqueueWebhookTestEvent(ctx context.Context, endpoin
 	if !ep.Enabled {
 		return "", ErrWebhookEndpointDisabled
 	}
+	actorName := actor
+	if u, err := s.FindUserByID(actor); err == nil && strings.TrimSpace(u.Name) != "" {
+		actorName = u.Name
+	}
 	ev, err := newPlatformEvent("webhook.test", time.Now().UTC(), actor, ep.ScopeCluster, ep.ScopeInstance, "", map[string]any{
-		"endpoint_id":  ep.ID,
-		"requested_by": actor,
+		"endpoint_id":    ep.ID,
+		"endpoint_name":  ep.Name,
+		"requested_by":   actor,
+		"actor_user_id":  actor,
+		"actor_username": actorName,
+		"actor_kind":     "user",
+		"scenario":       "platform_admin",
+		"risk_level":     "read",
+		"status":         "success",
 	}, "")
 	if err != nil {
 		return "", err
@@ -1132,6 +1270,11 @@ func (s *MongoGatewayStore) EnqueueWebhookTestEvent(ctx context.Context, endpoin
 			OccurredAtMs:   ev.OccurredAt.UnixMilli(),
 			OccurredAt:     ev.OccurredAt.UTC().Format(time.RFC3339Nano),
 			ActorUserID:    ev.ActorUserID,
+			ActorUsername:  ev.ActorUsername,
+			ActorKind:      ev.ActorKind,
+			Scenario:       ev.Scenario,
+			RiskLevel:      ev.RiskLevel,
+			Status:         ev.Status,
 			Cluster:        ev.Cluster,
 			Instance:       ev.Instance,
 			CorrelationID:  ev.CorrelationID,

@@ -446,7 +446,7 @@ grant 覆盖整个 target，没有 action 维度；`actions` 可省略，只接�
 
 > 设计、数据模型和完整的事件字段见 [design/DOOPS_WEBHOOKS.md](design/DOOPS_WEBHOOKS.md)。本段只描述已经实现的 HTTP 契约。
 
-Webhook 是 Gateway 主动向外部 HTTPS 地址投递平台事件的通道。只有平台管理员可以创建、修改、删除、轮换 secret 和发起测试；普通用户返回 `403`。端点 URL 和 secret 使用 Gateway 主密钥加密落库，列表和详情只返回 `url_host` 与 `url_sha256`，不返回 path、query 或密文。
+Webhook 是 Gateway 主动向外部地址投递平台事件的通道，支持两种渠道类型（`provider`）：`generic`（标准 JSON + `X-DoOps-Signature` HMAC）与 `dingtalk`（钉钉自定义群机器人，Markdown 卡片 + `SEC...` URL Query 动态加签 + 响应 `errcode` 校验 + 单机器人 18 条/分钟防限流）。只有平台管理员可以创建、修改、删除、轮换 secret 和发起测试；普通用户返回 `403`。端点 URL、标准 secret 与钉钉加签密钥 `sign_secret` 均使用 Gateway 主密钥加密落库（AES-GCM + AAD），列表和详情只返回 `url_host`、`url_sha256` 与 `has_sign_secret`，绝不返回 path、query 或明文。
 
 创建端点：
 
@@ -456,16 +456,37 @@ Authorization: Bearer <ADMIN_USER_TOKEN>
 Content-Type: application/json
 
 {
-  "name": "cmdb-execution",
-  "description": "执行终态同步",
-  "url": "https://cmdb.example.com/hooks/doops",
-  "event_types": ["execution.finished", "execution.outcome_unknown"],
+  "name": "prod-ops-dingtalk",
+  "description": "核心生产变更与安全审计通知群",
+  "provider": "dingtalk",
+  "url": "https://oapi.dingtalk.com/robot/send?access_token=<DINGTALK_ACCESS_TOKEN>",
+  "sign_secret": "<DINGTALK_SIGN_SECRET>",
+  "event_types": [
+    "execution.finished",
+    "execution.outcome_unknown",
+    "background_task.finished",
+    "admin.mutation",
+    "credential.changed",
+    "auth.event",
+    "monitor.alert.opened",
+    "monitor.alert.resolved"
+  ],
+  "scenarios": ["k8s", "ai_ops", "database", "website", "host_shell", "credential", "platform_admin", "auth_security", "observability"],
+  "mutation_only": true,
+  "exclude_internal": true,
+  "actor_usernames": [],
+  "provider_options": {
+    "keyword": "DoOps",
+    "at_mobiles": ["13800138000"],
+    "at_all_on_risk": false,
+    "console_url": "https://doops.example.com"
+  },
   "scope_cluster": "prod",
-  "scope_instance": "prod-node-1"
+  "scope_instance": ""
 }
 ```
 
-`scope_cluster` 为空表示所有 target；给了 `scope_cluster` 但 `scope_instance` 为空表示该集群下所有实例。响应 `201`，`endpoint.secret` 只在这里出现一次：
+`scope_cluster` 为空表示所有 target；给了 `scope_cluster` 但 `scope_instance` 为空表示该集群下所有实例。`provider` 省略时默认为 `generic`。响应 `201`，对于 `generic` 端点，`endpoint.secret` 只在这里出现一次；对于 `dingtalk` 端点，不返回随机 `secret`，仅返回 `has_sign_secret: true/false`。
 
 ```json
 {
@@ -518,7 +539,12 @@ Content-Type: application/json
 
 其中尚无 HTTP 响应时 `response_status` 为 `0`，尚未送达或已失败时 `delivered_at_ms` 为 `0`，失败时 `error_category` 仅记录稳定错误分类（如 `endpoint_disabled`、`http_5xx`、`timeout` 等）。
 
-P0 可订阅的事件：`execution.finished`、`execution.outcome_unknown`、`agent.connected`、`agent.disconnected`、`monitor.alert.opened`、`monitor.alert.resolved`、`inspection.run.finished`。事件 body 是 JSON envelope：
+可订阅的事件目录（共 11 项）：
+- 执行与任务：`execution.finished`、`execution.outcome_unknown`、`background_task.finished`
+- 管理与安全：`admin.mutation`、`credential.changed`、`auth.event`
+- 监控与节点：`monitor.alert.opened`、`monitor.alert.resolved`、`inspection.run.finished`、`agent.connected`、`agent.disconnected`
+
+可按业务场景（`scenarios`）精准过滤：`k8s`、`ai_ops`、`database`、`website`、`host_shell`、`terminal`、`workspace`、`credential`、`platform_admin`、`auth_security`、`observability`。操作类事件均携带结构化三元组（`actor_user_id`/`actor_username`/`client_channel`、`scenario`/`cluster`/`instance`/`target_resource`、`operation`/`operation_label`/`risk_level`/`audit_id`），绝不外发凭据值、Shell 命令原文、AI Prompt 正文或命令输出 `tail`。事件 body 是不可变 JSON envelope：
 
 ```json
 {
@@ -543,17 +569,22 @@ signature      = hex(secret_keyed_hash(secret, signed_payload))
 
 投递规则：2xx 成功；3xx 永久失败；408、425、429、5xx 重试。重试间隔为 30s、2m、5m、15m、1h、3h、6h、12h，共 8 次。HTTPS-only，禁止重定向、代理和自动解压；DNS 解析后逐个 IP 校验并直接拨号，拒绝 loopback、RFC1918、CGNAT、link-local、ULA 和云 metadata 地址。
 
-CLI：URL 可能含令牌，只从 `--url-file <path>` 或 `--url-file -`（stdin）读入，不接受直接把 URL 放在命令行参数里。
+CLI：URL 与钉钉加签密钥均可能含敏感凭据，只从 `--url-file <path|->` 和 `--sign-secret-file <path|->` 读入（两者不可同时为 `-`），不接受直接把明文放在命令行参数里。
 
 ```bash
 doops admin webhook create --target demo --name cmdb --url-file /secure/doops-hook-url \
   --event execution.finished,execution.outcome_unknown --cluster prod
+doops admin webhook create --target demo --name ops-dingtalk --provider dingtalk \
+  --url-file /secure/dingtalk-url --sign-secret-file /secure/dingtalk-sec \
+  --event execution.finished,admin.mutation,credential.changed,auth.event,monitor.alert.opened \
+  --scenario k8s,ai_ops,database,host_shell,credential,platform_admin,auth_security,observability \
+  --mutation-only --exclude-internal --keyword DoOps
 doops admin webhook list --target demo
 doops admin webhook test --target demo --id wh_0123456789abcdef01234567
 doops admin webhook deliveries --target demo --id wh_0123456789abcdef01234567 --limit 20
 ```
 
-主密钥缺失时返回 `503 webhook_secret_unavailable`；URL 非法返回 `400 webhook_invalid_url`，私网或 metadata 地址返回 `400 webhook_blocked_destination`，端点停用时测试返回 `409 webhook_endpoint_disabled`。
+主密钥缺失时返回 `503 webhook_secret_unavailable`；URL 非法返回 `400 webhook_invalid_url`，渠道类型非法或对钉钉调用 `rotate-secret` 返回 `400 webhook_provider_invalid`，未知场景返回 `400 webhook_scenario_unknown`，附加选项非法返回 `400 webhook_options_invalid`，端点停用时测试返回 `409 webhook_endpoint_disabled`。钉钉投递错误分类包括 `dingtalk_security_rejected`、`dingtalk_invalid_token`、`dingtalk_rate_limited`、`dingtalk_api_error`、`dingtalk_server_error`、`dingtalk_invalid_response`。
 
 ## 管理员查看实例
 

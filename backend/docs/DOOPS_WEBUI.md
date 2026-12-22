@@ -69,15 +69,15 @@
 
 页签对应的已实现管理操作如下：
 
-- **查看端点**：读取 `GET /v1/admin/webhooks`（列表）或 `GET /v1/admin/webhooks/<id>`（详情）。返回字段包括端点 ID、名称、描述、启用状态、集群/实例作用域、订阅事件、创建/更新时间，以及最近成功/失败时间和错误类别；URL 只返回 `url_host` 与 `url_sha256`，不会返回路径、查询参数或密文。
-- **创建端点**：提交 `POST /v1/admin/webhooks`，字段为 `name`、`description`、HTTPS `url`、`event_types`、可选 `scope_cluster`/`scope_instance` 与 `enabled`。成功返回 HTTP 201；生成的 secret 只在创建响应中返回一次，控制台和日志不得持久化或回显它。
-- **编辑、启停和删除**：通过 `PATCH /v1/admin/webhooks/<id>` 更新名称、描述、URL、事件、作用域或启用状态；通过 `DELETE /v1/admin/webhooks/<id>` 删除端点。更新时省略字段表示保留原值。
-- **轮换 secret**：通过 `POST /v1/admin/webhooks/<id>/rotate-secret` 取得新 secret；新 secret 只返回一次，旧 secret 仍有效 24 小时。响应带 `Cache-Control: no-store`，必须由管理员安全保存。
-- **发送测试事件与查看投递**：通过 `POST /v1/admin/webhooks/<id>/test` 排队一个 `webhook.test` 事件并返回 `event_id`；通过 `GET /v1/admin/webhooks/<id>/deliveries?limit=N` 查看投递元数据（状态、尝试次数、响应状态、错误类别及时间戳，不含事件正文）。投递状态展示为等待中、发送中、已送达或失败；尚未收到 HTTP 响应时响应列显示 `—`，不显示虚构的 `0`。
+- **查看端点**：读取 `GET /v1/admin/webhooks`（列表）或 `GET /v1/admin/webhooks/<id>`（详情）。返回字段包括端点 ID、名称、渠道类型（`generic` / `dingtalk`）、是否已配置加签密钥（`has_sign_secret`）、描述、启用状态、集群/实例作用域、订阅事件、业务场景与降噪过滤策略（`scenarios`、`mutation_only`、`exclude_internal`、`actor_usernames`）、创建/更新时间，以及最近成功/失败时间和错误类别；URL 与加签密钥均写后不可读，列表仅展示 `url_host` 与 `url_sha256`。
+- **创建端点**：提交 `POST /v1/admin/webhooks`，支持切换「标准 Webhook」与「钉钉群机器人」渠道，提供「变更与安全审计」及「监控告警与巡检」一键预设、场景多选、防刷屏过滤（仅变更/高危/异常、排除系统内部任务）、按用户过滤及钉钉增强选项（`SEC...` 加签密钥、自定义关键词、高危/异常 `@手机号` / `@所有人`、控制台审计跳转地址）。成功返回 HTTP 201；标准 Webhook 的随机 secret 仅在创建响应中展示一次，钉钉端点不展示随机 secret 弹窗。
+- **编辑、启停和删除**：通过 `PATCH /v1/admin/webhooks/<id>` 更新名称、渠道、URL、加签密钥（留空保留原密钥，支持勾选清除）、事件、场景与过滤策略、作用域或启用状态；通过 `DELETE /v1/admin/webhooks/<id>` 删除端点。
+- **轮换 secret（仅标准 Webhook）**：通过 `POST /v1/admin/webhooks/<id>/rotate-secret` 取得新 secret；钉钉端点隐藏轮换按钮，改由编辑表单更新钉钉加签密钥。
+- **发送测试事件与查看投递**：通过 `POST /v1/admin/webhooks/<id>/test` 排队一个 `webhook.test` 事件并返回 `event_id`（钉钉端点直接发送测试 Markdown 卡片）；通过 `GET /v1/admin/webhooks/<id>/deliveries?limit=N` 查看投递元数据并对钉钉错误分类（如 `dingtalk_security_rejected`、`dingtalk_rate_limited`、`dingtalk_invalid_token`）提供中文排障提示。
 
-订阅事件是后端闭合目录中的 `execution.finished`、`execution.outcome_unknown`、`agent.connected`、`agent.disconnected`、`monitor.alert.opened`、`monitor.alert.resolved` 和 `inspection.run.finished`；`webhook.test` 只用于测试接口，不能作为订阅事件。Gateway 校验 HTTPS URL、URL 长度（最多 2048 字符）、名称/描述长度、作用域关系（填写实例时必须填写集群），并拒绝 loopback、私网、链路本地、ULA、CGNAT 和云 metadata 等地址。端点数上限为 32，每个端点订阅数上限为 32。
+订阅事件涵盖后端闭合目录中的 11 类事件：`execution.finished`、`execution.outcome_unknown`、`background_task.finished`、`admin.mutation`、`credential.changed`、`auth.event`、`monitor.alert.opened`、`monitor.alert.resolved`、`inspection.run.finished`、`agent.connected` 和 `agent.disconnected`；`webhook.test` 只用于测试接口。端点数上限为 32，每个端点订阅数上限为 32。
 
-创建或更新失败时，界面按 Gateway 返回的稳定错误类别映射为中文提示并保留 HTTP 状态；不会把上游原始响应正文、完整 URL 或 Secret 写入错误消息或日志。常见类别包括 `webhook_invalid_url`、`webhook_blocked_destination`、`webhook_event_unknown`、`webhook_scope_invalid`、`webhook_endpoint_disabled`、`webhook_secret_unavailable` 和 `webhook_limit_exceeded`。完整请求/响应与 CLI 对照见 [API 对接指南](DOOPS_API_GUIDE.md#出站-webhook)。
+创建或更新失败时，界面按 Gateway 返回的稳定错误类别映射为中文提示并保留 HTTP 状态；不会把上游原始响应正文、完整 URL 或密钥写入错误消息或日志。常见类别包括 `webhook_invalid_url`、`webhook_provider_invalid`、`webhook_scenario_unknown`、`webhook_options_invalid`、`webhook_blocked_destination`、`webhook_event_unknown`、`webhook_scope_invalid`、`webhook_endpoint_disabled`、`webhook_secret_unavailable` 和 `webhook_limit_exceeded`。完整请求/响应与 CLI 对照见 [API 对接指南](DOOPS_API_GUIDE.md#出站-webhook-通知)。
 
 在「机器资产 → 编辑机器」维护标签（支持平面标签及 `key=value` 键值标签，如 `院系=计算机`）与「录入时间」（可选填写日期，新建留空默认当前时间，编辑不改则保留原值），机器资产清单与详情页均展示「录入时间」，列表支持按机器类型、Agent 状态（在线 / 离线）与标签键分组筛选（多选求交集），未配置采集目标的机器显示为「待采样」，并内置分页控件（默认每页 50 条，支持切换 20 / 50 / 100 / 200 条、页码跳转与按当前可见页按需拉取主机诊断样本，避免大台账全量渲染卡顿）；全局拓扑位于「业务态势 → 业务→集群→机器拓扑」，即时与定时巡检统一位于「自动化」。标签是可见元数据，不要输入密码、密钥或连接串。
 

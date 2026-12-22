@@ -65,6 +65,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			Error:   "gateway_login_rate_limited",
 			EndedAt: time.Now().UTC(),
 		})
+		emitAuthWebhookEvent(h, r, ActionAuthLoginRateLimited, "", attemptedUser, clientIP, "blocked", "gateway_login_rate_limited", "/v1/auth/login")
 		w.Header().Set("Retry-After", "60")
 		writeDoopsError(w, http.StatusTooManyRequests, "", doopsErrorResponse{
 			Error:      "rate_limited",
@@ -121,6 +122,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		h.recordBestEffortAuthAudit(failedEvent, failedFinish)
+		emitAuthWebhookEvent(h, r, ActionAuthLoginFailed, failedEvent.UserID, failedEvent.Username, clientIP, failedFinish.Status, failedFinish.Error, "/v1/auth/login")
 		writeDoopsError(w, http.StatusUnauthorized, "", doopsErrorResponse{
 			Error:      "unauthorized",
 			Code:       "gateway_login_invalid_credentials",
@@ -168,6 +170,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	store.TouchTokenUsage(token.ID, clientIP, time.Now().UTC())
+	emitAuthWebhookEvent(h, r, ActionAuthLogin, user.ID, user.Name, clientIP, "success", "", "/v1/auth/login")
 	if revoked, err := store.RevokeExcessPasswordLoginTokens(user.ID, token.ID, passwordLoginTokenCap, time.Now().UTC()); err != nil {
 		log.Printf("[gateway] failed to cap password-login tokens for user %s: %v", user.ID, err)
 	} else if revoked > 0 {

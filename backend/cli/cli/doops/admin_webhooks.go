@@ -9,23 +9,37 @@ import (
 	"strings"
 )
 
+type adminWebhookProviderOptions struct {
+	Keyword     string   `json:"keyword,omitempty"`
+	AtMobiles   []string `json:"at_mobiles,omitempty"`
+	AtAllOnRisk bool     `json:"at_all_on_risk,omitempty"`
+	ConsoleURL  string   `json:"console_url,omitempty"`
+}
+
 type adminWebhookEndpoint struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Description       string   `json:"description"`
-	URLHost           string   `json:"url_host"`
-	URLSHA256         string   `json:"url_sha256"`
-	Enabled           bool     `json:"enabled"`
-	ScopeCluster      string   `json:"scope_cluster"`
-	ScopeInstance     string   `json:"scope_instance"`
-	EventTypes        []string `json:"event_types"`
-	CreatedBy         string   `json:"created_by"`
-	CreatedAt         string   `json:"created_at"`
-	UpdatedAt         string   `json:"updated_at"`
-	LastSuccessAtMs   int64    `json:"last_success_at_ms"`
-	LastFailureAtMs   int64    `json:"last_failure_at_ms"`
-	LastErrorCategory string   `json:"last_error_category"`
-	Secret            string   `json:"secret"`
+	ID                string                       `json:"id"`
+	Name              string                       `json:"name"`
+	Description       string                       `json:"description"`
+	Provider          string                       `json:"provider"`
+	HasSignSecret     bool                         `json:"has_sign_secret"`
+	URLHost           string                       `json:"url_host"`
+	URLSHA256         string                       `json:"url_sha256"`
+	Enabled           bool                         `json:"enabled"`
+	ScopeCluster      string                       `json:"scope_cluster"`
+	ScopeInstance     string                       `json:"scope_instance"`
+	EventTypes        []string                     `json:"event_types"`
+	Scenarios         []string                     `json:"scenarios"`
+	MutationOnly      bool                         `json:"mutation_only"`
+	ExcludeInternal   bool                         `json:"exclude_internal"`
+	ActorUsernames    []string                     `json:"actor_usernames"`
+	ProviderOptions   *adminWebhookProviderOptions `json:"provider_options"`
+	CreatedBy         string                       `json:"created_by"`
+	CreatedAt         string                       `json:"created_at"`
+	UpdatedAt         string                       `json:"updated_at"`
+	LastSuccessAtMs   int64                        `json:"last_success_at_ms"`
+	LastFailureAtMs   int64                        `json:"last_failure_at_ms"`
+	LastErrorCategory string                       `json:"last_error_category"`
+	Secret            string                       `json:"secret"`
 }
 
 func runAdminWebhooks(args []string, servers []Server, configErr error) {
@@ -59,9 +73,9 @@ func runAdminWebhooks(args []string, servers []Server, configErr error) {
 func adminWebhookUsage() {
 	fmt.Println("Usage: doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
 	fmt.Println("       doops admin webhook list --target <gateway-target>")
-	fmt.Println("       doops admin webhook create --target <gateway-target> --name <name> --url-file - --event <type>[,<type>...] [--description <text>] [--cluster <cluster>] [--instance <instance>] [--disabled]")
+	fmt.Println("       doops admin webhook create --target <gateway-target> --name <name> --url-file <path|-> --event <type>[,<type>...] [--provider generic|dingtalk] [--sign-secret-file <path|->] [--scenario <s1,s2>] [--mutation-only] [--exclude-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--description <text>] [--cluster <cluster>] [--instance <instance>] [--disabled]")
 	fmt.Println("       doops admin webhook show --target <gateway-target> --id <webhook-id>")
-	fmt.Println("       doops admin webhook update --target <gateway-target> --id <webhook-id> [--name <name>] [--url-file -] [--event <type>[,<type>...]] [--cluster <cluster>] [--instance <instance>] [--enable|--disable]")
+	fmt.Println("       doops admin webhook update --target <gateway-target> --id <webhook-id> [--name <name>] [--provider generic|dingtalk] [--url-file <path|->] [--sign-secret-file <path|->] [--clear-sign-secret] [--event <type>[,<type>...]] [--scenario <s1,s2>] [--mutation-only|--all-operations] [--exclude-internal|--include-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--cluster <cluster>] [--instance <instance>] [--enable|--disable]")
 	fmt.Println("       doops admin webhook delete --target <gateway-target> --id <webhook-id>")
 	fmt.Println("       doops admin webhook rotate-secret --target <gateway-target> --id <webhook-id>")
 	fmt.Println("       doops admin webhook test --target <gateway-target> --id <webhook-id>")
@@ -89,19 +103,34 @@ func runAdminWebhookList(args []string, servers []Server, configErr error) {
 	}
 	exitOnErr(json.Unmarshal(body, &out))
 	for _, ep := range out.Endpoints {
-		fmt.Printf("id=%s name=%s enabled=%t url_host=%s events=%s scope=%s/%s created_at=%s\n",
-			ep.ID, ep.Name, ep.Enabled, ep.URLHost, strings.Join(ep.EventTypes, ","), ep.ScopeCluster, ep.ScopeInstance, ep.CreatedAt)
+		provider := ep.Provider
+		if provider == "" {
+			provider = "generic"
+		}
+		fmt.Printf("id=%s name=%s provider=%s enabled=%t url_host=%s events=%s scope=%s/%s created_at=%s\n",
+			ep.ID, ep.Name, provider, ep.Enabled, ep.URLHost, strings.Join(ep.EventTypes, ","), ep.ScopeCluster, ep.ScopeInstance, ep.CreatedAt)
 	}
 }
 
 func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
-	var target, name, urlFile, events, description, cluster, instance string
-	var disabled bool
+	var target, name, provider, urlFile, signSecretFile, events, scenarios, actors, description, cluster, instance string
+	var keyword, atMobiles, consoleURL string
+	var disabled, mutationOnly, excludeInternal, atAllOnRisk bool
 	fs := flag.NewFlagSet("admin webhook create", flag.ExitOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&name, "name", "", "Webhook endpoint name")
-	fs.StringVar(&urlFile, "url-file", "", "File containing the HTTPS URL, or - for stdin")
+	fs.StringVar(&provider, "provider", "generic", "Webhook channel provider (generic|dingtalk)")
+	fs.StringVar(&urlFile, "url-file", "", "File containing the webhook URL, or - for stdin")
+	fs.StringVar(&signSecretFile, "sign-secret-file", "", "File containing the DingTalk sign secret (SEC...), or - for stdin")
 	fs.StringVar(&events, "event", "", "Comma-separated event types")
+	fs.StringVar(&scenarios, "scenario", "", "Optional comma-separated scenario filter (k8s,ai_ops,database,website,host_shell,terminal,workspace,credential,platform_admin,auth_security,observability)")
+	fs.BoolVar(&mutationOnly, "mutation-only", false, "Only deliver mutating/high-risk/security/abnormal events")
+	fs.BoolVar(&excludeInternal, "exclude-internal", false, "Exclude system-triggered internal executions")
+	fs.StringVar(&actors, "actor", "", "Optional comma-separated actor usernames filter")
+	fs.StringVar(&keyword, "keyword", "", "Optional DingTalk custom keyword prefix")
+	fs.StringVar(&atMobiles, "at-mobile", "", "Optional comma-separated mobile numbers to @mention on risk/failure")
+	fs.BoolVar(&atAllOnRisk, "at-all-on-risk", false, "Mention @all on high-risk or failed events (DingTalk)")
+	fs.StringVar(&consoleURL, "console-url", "", "Optional DoOps Web console base URL for audit deep links")
 	fs.StringVar(&description, "description", "", "Optional description")
 	fs.StringVar(&cluster, "cluster", "", "Optional cluster scope")
 	fs.StringVar(&instance, "instance", "", "Optional instance scope")
@@ -110,6 +139,10 @@ func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(urlFile) == "" || strings.TrimSpace(events) == "" {
 		fmt.Println("Error: --target, --name, --url-file and --event are required")
 		adminWebhookUsage()
+		os.Exit(1)
+	}
+	if strings.TrimSpace(urlFile) == "-" && strings.TrimSpace(signSecretFile) == "-" {
+		fmt.Println("Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
 		os.Exit(1)
 	}
 	if cluster == "" && instance != "" {
@@ -122,21 +155,49 @@ func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
 		fmt.Println(targetNotFound(servers, target))
 		os.Exit(1)
 	}
-	rawURL := readAdminWebhookURL(urlFile)
-	body, err := GatewayAdminWebhookCreate(server.Gateway, mustResolveToken(*server), map[string]any{
-		"name": name, "description": description, "url": rawURL,
-		"event_types": splitWebhookEvents(events), "scope_cluster": cluster, "scope_instance": instance,
-		"enabled": !disabled,
-	})
+	rawURL := readAdminWebhookSecretFile("--url-file", urlFile)
+	payload := map[string]any{
+		"name":             name,
+		"description":      description,
+		"provider":         strings.ToLower(strings.TrimSpace(provider)),
+		"url":              rawURL,
+		"event_types":      splitWebhookEvents(events),
+		"scope_cluster":    cluster,
+		"scope_instance":   instance,
+		"enabled":          !disabled,
+		"mutation_only":    mutationOnly,
+		"exclude_internal": excludeInternal,
+	}
+	if strings.TrimSpace(signSecretFile) != "" {
+		payload["sign_secret"] = readAdminWebhookSecretFile("--sign-secret-file", signSecretFile)
+	}
+	if list := splitWebhookEvents(scenarios); len(list) > 0 {
+		payload["scenarios"] = list
+	}
+	if list := splitWebhookEvents(actors); len(list) > 0 {
+		payload["actor_usernames"] = list
+	}
+	if opts := buildCLIWebhookProviderOptions(keyword, atMobiles, atAllOnRisk, consoleURL); opts != nil {
+		payload["provider_options"] = opts
+	}
+	body, err := GatewayAdminWebhookCreate(server.Gateway, mustResolveToken(*server), payload)
 	exitOnErr(err)
 	var out struct {
 		Endpoint adminWebhookEndpoint `json:"endpoint"`
 	}
 	exitOnErr(json.Unmarshal(body, &out))
 	ep := out.Endpoint
-	fmt.Printf("id=%s name=%s enabled=%t url_host=%s events=%s\n", ep.ID, ep.Name, ep.Enabled, ep.URLHost, strings.Join(ep.EventTypes, ","))
-	fmt.Printf("secret=%s\n", ep.Secret)
-	fmt.Println("Store the secret now: it is returned only once and is required to verify X-DoOps-Signature.")
+	epProvider := ep.Provider
+	if epProvider == "" {
+		epProvider = "generic"
+	}
+	fmt.Printf("id=%s name=%s provider=%s enabled=%t url_host=%s events=%s\n", ep.ID, ep.Name, epProvider, ep.Enabled, ep.URLHost, strings.Join(ep.EventTypes, ","))
+	if ep.Secret != "" {
+		fmt.Printf("secret=%s\n", ep.Secret)
+		fmt.Println("Store the secret now: it is returned only once and is required to verify X-DoOps-Signature.")
+	} else if epProvider == "dingtalk" {
+		fmt.Printf("has_sign_secret=%t\n", ep.HasSignSecret)
+	}
 }
 
 func runAdminWebhookShow(args []string, servers []Server, configErr error) {
@@ -157,14 +218,28 @@ func runAdminWebhookShow(args []string, servers []Server, configErr error) {
 }
 
 func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
-	var target, id, name, urlFile, events, description, cluster, instance string
-	var enable, disable bool
+	var target, id, name, provider, urlFile, signSecretFile, events, scenarios, actors, description, cluster, instance string
+	var keyword, atMobiles, consoleURL string
+	var enable, disable, clearSignSecret, mutationOnly, allOperations, excludeInternal, includeInternal, atAllOnRisk bool
 	fs := flag.NewFlagSet("admin webhook update", flag.ExitOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&id, "id", "", "Webhook endpoint id")
 	fs.StringVar(&name, "name", "", "New name")
-	fs.StringVar(&urlFile, "url-file", "", "File containing a new HTTPS URL, or - for stdin")
+	fs.StringVar(&provider, "provider", "", "New channel provider (generic|dingtalk)")
+	fs.StringVar(&urlFile, "url-file", "", "File containing a new webhook URL, or - for stdin")
+	fs.StringVar(&signSecretFile, "sign-secret-file", "", "File containing a new DingTalk sign secret, or - for stdin")
+	fs.BoolVar(&clearSignSecret, "clear-sign-secret", false, "Clear the stored DingTalk sign secret")
 	fs.StringVar(&events, "event", "", "New comma-separated event types")
+	fs.StringVar(&scenarios, "scenario", "", "New comma-separated scenario filter")
+	fs.BoolVar(&mutationOnly, "mutation-only", false, "Enable mutation/abnormal-only filtering")
+	fs.BoolVar(&allOperations, "all-operations", false, "Disable mutation-only filtering")
+	fs.BoolVar(&excludeInternal, "exclude-internal", false, "Exclude system internal executions")
+	fs.BoolVar(&includeInternal, "include-internal", false, "Include system internal executions")
+	fs.StringVar(&actors, "actor", "", "New comma-separated actor usernames filter")
+	fs.StringVar(&keyword, "keyword", "", "New DingTalk custom keyword prefix")
+	fs.StringVar(&atMobiles, "at-mobile", "", "New comma-separated mobile numbers to @mention")
+	fs.BoolVar(&atAllOnRisk, "at-all-on-risk", false, "Mention @all on high-risk or failed events")
+	fs.StringVar(&consoleURL, "console-url", "", "New DoOps Web console base URL")
 	fs.StringVar(&description, "description", "", "New description")
 	fs.StringVar(&cluster, "cluster", "", "New cluster scope")
 	fs.StringVar(&instance, "instance", "", "New instance scope")
@@ -175,8 +250,20 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 		fmt.Println("Error: --target and --id are required")
 		os.Exit(1)
 	}
+	if strings.TrimSpace(urlFile) == "-" && strings.TrimSpace(signSecretFile) == "-" {
+		fmt.Println("Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
+		os.Exit(1)
+	}
 	if enable && disable {
 		fmt.Println("Error: --enable and --disable are mutually exclusive")
+		os.Exit(1)
+	}
+	if mutationOnly && allOperations {
+		fmt.Println("Error: --mutation-only and --all-operations are mutually exclusive")
+		os.Exit(1)
+	}
+	if excludeInternal && includeInternal {
+		fmt.Println("Error: --exclude-internal and --include-internal are mutually exclusive")
 		os.Exit(1)
 	}
 	requireConfig(configErr)
@@ -189,11 +276,40 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 	if name != "" {
 		payload["name"] = name
 	}
+	if provider != "" {
+		payload["provider"] = strings.ToLower(strings.TrimSpace(provider))
+	}
 	if urlFile != "" {
-		payload["url"] = readAdminWebhookURL(urlFile)
+		payload["url"] = readAdminWebhookSecretFile("--url-file", urlFile)
+	}
+	if clearSignSecret {
+		payload["clear_sign_secret"] = true
+	} else if signSecretFile != "" {
+		payload["sign_secret"] = readAdminWebhookSecretFile("--sign-secret-file", signSecretFile)
 	}
 	if events != "" {
 		payload["event_types"] = splitWebhookEvents(events)
+	}
+	if scenarios != "" {
+		payload["scenarios"] = splitWebhookEvents(scenarios)
+	}
+	if actors != "" {
+		payload["actor_usernames"] = splitWebhookEvents(actors)
+	}
+	if mutationOnly {
+		payload["mutation_only"] = true
+	}
+	if allOperations {
+		payload["mutation_only"] = false
+	}
+	if excludeInternal {
+		payload["exclude_internal"] = true
+	}
+	if includeInternal {
+		payload["exclude_internal"] = false
+	}
+	if opts := buildCLIWebhookProviderOptions(keyword, atMobiles, atAllOnRisk, consoleURL); opts != nil {
+		payload["provider_options"] = opts
 	}
 	if description != "" {
 		payload["description"] = description
@@ -312,7 +428,7 @@ func adminWebhookTargetID(name string, args []string) (string, string, *flag.Fla
 	return target, id, fs
 }
 
-func readAdminWebhookURL(path string) string {
+func readAdminWebhookSecretFile(flagName, path string) string {
 	var data []byte
 	var err error
 	if path == "-" {
@@ -321,15 +437,30 @@ func readAdminWebhookURL(path string) string {
 		data, err = os.ReadFile(path)
 	}
 	if err != nil {
-		fmt.Printf("Error: read --url-file: %v\n", err)
+		fmt.Printf("Error: read %s: %v\n", flagName, err)
 		os.Exit(1)
 	}
 	value := strings.TrimSpace(string(data))
 	if value == "" {
-		fmt.Println("Error: --url-file is empty")
+		fmt.Printf("Error: %s is empty\n", flagName)
 		os.Exit(1)
 	}
 	return value
+}
+
+func buildCLIWebhookProviderOptions(keyword, atMobiles string, atAllOnRisk bool, consoleURL string) *adminWebhookProviderOptions {
+	kw := strings.TrimSpace(keyword)
+	mobiles := splitWebhookEvents(atMobiles)
+	cu := strings.TrimSpace(consoleURL)
+	if kw == "" && len(mobiles) == 0 && !atAllOnRisk && cu == "" {
+		return nil
+	}
+	return &adminWebhookProviderOptions{
+		Keyword:     kw,
+		AtMobiles:   mobiles,
+		AtAllOnRisk: atAllOnRisk,
+		ConsoleURL:  cu,
+	}
 }
 
 func splitWebhookEvents(raw string) []string {
@@ -344,8 +475,16 @@ func splitWebhookEvents(raw string) []string {
 }
 
 func printAdminWebhook(ep adminWebhookEndpoint) {
-	fmt.Printf("id=%s name=%s enabled=%t url_host=%s url_sha256=%s events=%s scope=%s/%s\n",
-		ep.ID, ep.Name, ep.Enabled, ep.URLHost, ep.URLSHA256, strings.Join(ep.EventTypes, ","), ep.ScopeCluster, ep.ScopeInstance)
+	provider := ep.Provider
+	if provider == "" {
+		provider = "generic"
+	}
+	fmt.Printf("id=%s name=%s provider=%s enabled=%t url_host=%s url_sha256=%s events=%s scope=%s/%s\n",
+		ep.ID, ep.Name, provider, ep.Enabled, ep.URLHost, ep.URLSHA256, strings.Join(ep.EventTypes, ","), ep.ScopeCluster, ep.ScopeInstance)
+	if ep.HasSignSecret || ep.MutationOnly || ep.ExcludeInternal || len(ep.Scenarios) > 0 || len(ep.ActorUsernames) > 0 {
+		fmt.Printf("has_sign_secret=%t mutation_only=%t exclude_internal=%t scenarios=%s actors=%s\n",
+			ep.HasSignSecret, ep.MutationOnly, ep.ExcludeInternal, strings.Join(ep.Scenarios, ","), strings.Join(ep.ActorUsernames, ","))
+	}
 	if ep.Description != "" {
 		fmt.Printf("description=%s\n", ep.Description)
 	}

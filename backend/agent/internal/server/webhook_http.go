@@ -9,49 +9,80 @@ import (
 )
 
 type webhookEndpointJSON struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Description       string   `json:"description,omitempty"`
-	URLHost           string   `json:"url_host"`
-	URLSHA256         string   `json:"url_sha256"`
-	Enabled           bool     `json:"enabled"`
-	ScopeCluster      string   `json:"scope_cluster,omitempty"`
-	ScopeInstance     string   `json:"scope_instance,omitempty"`
-	EventTypes        []string `json:"event_types"`
-	CreatedBy         string   `json:"created_by,omitempty"`
-	CreatedAt         string   `json:"created_at"`
-	UpdatedAt         string   `json:"updated_at"`
-	LastSuccessAtMs   int64    `json:"last_success_at_ms,omitempty"`
-	LastFailureAtMs   int64    `json:"last_failure_at_ms,omitempty"`
-	LastErrorCategory string   `json:"last_error_category,omitempty"`
-	Secret            string   `json:"secret,omitempty"`
+	ID                string                  `json:"id"`
+	Name              string                  `json:"name"`
+	Description       string                  `json:"description,omitempty"`
+	Provider          string                  `json:"provider"`
+	HasSignSecret     bool                    `json:"has_sign_secret,omitempty"`
+	URLHost           string                  `json:"url_host"`
+	URLSHA256         string                  `json:"url_sha256"`
+	Enabled           bool                    `json:"enabled"`
+	ScopeCluster      string                  `json:"scope_cluster,omitempty"`
+	ScopeInstance     string                  `json:"scope_instance,omitempty"`
+	EventTypes        []string                `json:"event_types"`
+	Scenarios         []string                `json:"scenarios,omitempty"`
+	MutationOnly      bool                    `json:"mutation_only,omitempty"`
+	ExcludeInternal   bool                    `json:"exclude_internal,omitempty"`
+	ActorUsernames    []string                `json:"actor_usernames,omitempty"`
+	ProviderOptions   *WebhookProviderOptions `json:"provider_options,omitempty"`
+	CreatedBy         string                  `json:"created_by,omitempty"`
+	CreatedAt         string                  `json:"created_at"`
+	UpdatedAt         string                  `json:"updated_at"`
+	LastSuccessAtMs   int64                   `json:"last_success_at_ms,omitempty"`
+	LastFailureAtMs   int64                   `json:"last_failure_at_ms,omitempty"`
+	LastErrorCategory string                  `json:"last_error_category,omitempty"`
+	Secret            string                  `json:"secret,omitempty"`
 }
 
 func webhookEndpointToJSON(ep *WebhookEndpoint) webhookEndpointJSON {
-	return webhookEndpointJSON{ID: ep.ID, Name: ep.Name, Description: ep.Description, URLHost: ep.URLHost, URLSHA256: ep.URLSHA256,
-		Enabled: ep.Enabled, ScopeCluster: ep.ScopeCluster, ScopeInstance: ep.ScopeInstance, EventTypes: ep.EventTypes,
-		CreatedBy: ep.CreatedBy, CreatedAt: ep.CreatedAt, UpdatedAt: ep.UpdatedAt, LastSuccessAtMs: ep.LastSuccessAtMs,
-		LastFailureAtMs: ep.LastFailureAtMs, LastErrorCategory: ep.LastErrorCategory}
+	provider := ep.Provider
+	if provider == "" {
+		provider = WebhookProviderGeneric
+	}
+	return webhookEndpointJSON{
+		ID: ep.ID, Name: ep.Name, Description: ep.Description, Provider: provider, HasSignSecret: ep.HasSignSecret,
+		URLHost: ep.URLHost, URLSHA256: ep.URLSHA256, Enabled: ep.Enabled,
+		ScopeCluster: ep.ScopeCluster, ScopeInstance: ep.ScopeInstance, EventTypes: ep.EventTypes,
+		Scenarios: ep.Scenarios, MutationOnly: ep.MutationOnly, ExcludeInternal: ep.ExcludeInternal,
+		ActorUsernames: ep.ActorUsernames, ProviderOptions: ep.ProviderOptions,
+		CreatedBy: ep.CreatedBy, CreatedAt: ep.CreatedAt, UpdatedAt: ep.UpdatedAt,
+		LastSuccessAtMs: ep.LastSuccessAtMs, LastFailureAtMs: ep.LastFailureAtMs, LastErrorCategory: ep.LastErrorCategory,
+	}
 }
 
 type webhookCreateRequest struct {
-	Name          string   `json:"name"`
-	Description   string   `json:"description"`
-	URL           string   `json:"url"`
-	EventTypes    []string `json:"event_types"`
-	ScopeCluster  string   `json:"scope_cluster"`
-	ScopeInstance string   `json:"scope_instance"`
-	Enabled       *bool    `json:"enabled"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description"`
+	Provider        string                  `json:"provider"`
+	URL             string                  `json:"url"`
+	SignSecret      string                  `json:"sign_secret"`
+	EventTypes      []string                `json:"event_types"`
+	Scenarios       []string                `json:"scenarios"`
+	MutationOnly    bool                    `json:"mutation_only"`
+	ExcludeInternal bool                    `json:"exclude_internal"`
+	ActorUsernames  []string                `json:"actor_usernames"`
+	ProviderOptions *WebhookProviderOptions `json:"provider_options"`
+	ScopeCluster    string                  `json:"scope_cluster"`
+	ScopeInstance   string                  `json:"scope_instance"`
+	Enabled         *bool                   `json:"enabled"`
 }
 
 type webhookUpdateRequest struct {
-	Name          *string  `json:"name"`
-	Description   *string  `json:"description"`
-	URL           *string  `json:"url"`
-	EventTypes    []string `json:"event_types"`
-	ScopeCluster  *string  `json:"scope_cluster"`
-	ScopeInstance *string  `json:"scope_instance"`
-	Enabled       *bool    `json:"enabled"`
+	Name            *string         `json:"name"`
+	Description     *string         `json:"description"`
+	Provider        *string         `json:"provider"`
+	URL             *string         `json:"url"`
+	SignSecret      *string         `json:"sign_secret"`
+	ClearSignSecret bool            `json:"clear_sign_secret"`
+	EventTypes      []string        `json:"event_types"`
+	Scenarios       []string        `json:"scenarios"`
+	MutationOnly    *bool           `json:"mutation_only"`
+	ExcludeInternal *bool           `json:"exclude_internal"`
+	ActorUsernames  []string        `json:"actor_usernames"`
+	ProviderOptions json.RawMessage `json:"provider_options"`
+	ScopeCluster    *string         `json:"scope_cluster"`
+	ScopeInstance   *string         `json:"scope_instance"`
+	Enabled         *bool           `json:"enabled"`
 }
 
 func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +145,13 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if existing, getErr := h.adminStore.GetWebhookEndpoint(r.Context(), id); getErr != nil {
+			writeWebhookError(w, getErr)
+			return
+		} else if existing.Provider == WebhookProviderDingTalk {
+			writeWebhookError(w, ErrWebhookProviderInvalid)
+			return
+		}
 		secret, err := h.adminStore.RotateWebhookSecret(r.Context(), id)
 		if err != nil {
 			writeWebhookError(w, err)
@@ -169,7 +207,9 @@ func (h *GatewayHub) createAdminWebhook(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ep, secret, err := h.adminStore.CreateWebhookEndpoint(r.Context(), WebhookCreateInput{
-		Name: req.Name, Description: req.Description, URL: req.URL, EventTypes: req.EventTypes,
+		Name: req.Name, Description: req.Description, Provider: req.Provider, URL: req.URL, SignSecret: req.SignSecret,
+		EventTypes: req.EventTypes, Scenarios: req.Scenarios, MutationOnly: req.MutationOnly, ExcludeInternal: req.ExcludeInternal,
+		ActorUsernames: req.ActorUsernames, ProviderOptions: req.ProviderOptions,
 		ScopeCluster: req.ScopeCluster, ScopeInstance: req.ScopeInstance, Enabled: req.Enabled, CreatedBy: auth.UserID,
 	})
 	if err != nil {
@@ -177,7 +217,9 @@ func (h *GatewayHub) createAdminWebhook(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	resp := webhookEndpointToJSON(ep)
-	resp.Secret = secret
+	if ep.Provider != WebhookProviderDingTalk {
+		resp.Secret = secret
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
 	writeJSONHTTP(w, map[string]any{"id": ep.ID, "endpoint": resp})
@@ -189,9 +231,25 @@ func (h *GatewayHub) updateAdminWebhook(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	var providerOpts *WebhookProviderOptions
+	providerOptsSet := len(req.ProviderOptions) > 0
+	if providerOptsSet && strings.TrimSpace(string(req.ProviderOptions)) != "null" {
+		var parsed WebhookProviderOptions
+		if err := json.Unmarshal(req.ProviderOptions, &parsed); err != nil {
+			writeWebhookError(w, ErrWebhookOptionsInvalid)
+			return
+		}
+		providerOpts = &parsed
+	}
 	ep, err := h.adminStore.UpdateWebhookEndpoint(r.Context(), id, WebhookUpdateInput{
-		Name: req.Name, Description: req.Description, URL: req.URL, EventTypes: req.EventTypes,
-		EventTypesSet: req.EventTypes != nil, ScopeCluster: req.ScopeCluster, ScopeInstance: req.ScopeInstance, Enabled: req.Enabled,
+		Name: req.Name, Description: req.Description, Provider: req.Provider, URL: req.URL,
+		SignSecret: req.SignSecret, ClearSignSecret: req.ClearSignSecret,
+		EventTypes: req.EventTypes, EventTypesSet: req.EventTypes != nil,
+		Scenarios: req.Scenarios, ScenariosSet: req.Scenarios != nil,
+		MutationOnly: req.MutationOnly, ExcludeInternal: req.ExcludeInternal,
+		ActorUsernames: req.ActorUsernames, ActorUsernamesSet: req.ActorUsernames != nil,
+		ProviderOptions: providerOpts, ProviderOptionsSet: providerOptsSet,
+		ScopeCluster: req.ScopeCluster, ScopeInstance: req.ScopeInstance, Enabled: req.Enabled,
 	})
 	if err != nil {
 		writeWebhookError(w, err)
@@ -227,6 +285,12 @@ func writeWebhookError(w http.ResponseWriter, err error) {
 		http.Error(w, "webhook_blocked_destination", http.StatusBadRequest)
 	case errors.Is(err, ErrWebhookInvalidURL):
 		http.Error(w, "webhook_invalid_url", http.StatusBadRequest)
+	case errors.Is(err, ErrWebhookProviderInvalid):
+		http.Error(w, "webhook_provider_invalid", http.StatusBadRequest)
+	case errors.Is(err, ErrWebhookScenarioUnknown):
+		http.Error(w, "webhook_scenario_unknown", http.StatusBadRequest)
+	case errors.Is(err, ErrWebhookOptionsInvalid):
+		http.Error(w, "webhook_options_invalid", http.StatusBadRequest)
 	default:
 		http.Error(w, "webhook_internal_error", http.StatusInternalServerError)
 	}

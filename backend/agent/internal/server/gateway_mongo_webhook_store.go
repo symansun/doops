@@ -13,26 +13,33 @@ import (
 )
 
 type mongoWebhookEndpointRecord struct {
-	ID                       string   `bson:"id"`
-	Name                     string   `bson:"name"`
-	Description              string   `bson:"description"`
-	URLHost                  string   `bson:"url_host"`
-	URLSHA256                string   `bson:"url_sha256"`
-	ScopeCluster             string   `bson:"scope_cluster"`
-	ScopeInstance            string   `bson:"scope_instance"`
-	EventTypes               []string `bson:"event_types"`
-	CreatedBy                string   `bson:"created_by"`
-	CreatedAt                string   `bson:"created_at"`
-	UpdatedAt                string   `bson:"updated_at"`
-	Enabled                  int      `bson:"enabled"`
-	DeletedAt                string   `bson:"deleted_at"`
-	URLCiphertext            string   `bson:"url_ciphertext"`
-	SecretCiphertext         string   `bson:"secret_ciphertext"`
-	PreviousSecretCiphertext string   `bson:"previous_secret_ciphertext"`
-	PreviousSecretExpiresMs  int64    `bson:"previous_secret_expires_at_ms"`
-	LastSuccessAtMs          int64    `bson:"last_success_at_ms"`
-	LastFailureAtMs          int64    `bson:"last_failure_at_ms"`
-	LastErrorCategory        string   `bson:"last_error_category"`
+	ID                       string                  `bson:"id"`
+	Name                     string                  `bson:"name"`
+	Description              string                  `bson:"description"`
+	Provider                 string                  `bson:"provider,omitempty"`
+	URLHost                  string                  `bson:"url_host"`
+	URLSHA256                string                  `bson:"url_sha256"`
+	ScopeCluster             string                  `bson:"scope_cluster"`
+	ScopeInstance            string                  `bson:"scope_instance"`
+	EventTypes               []string                `bson:"event_types"`
+	Scenarios                []string                `bson:"scenarios,omitempty"`
+	MutationOnly             bool                    `bson:"mutation_only,omitempty"`
+	ExcludeInternal          bool                    `bson:"exclude_internal,omitempty"`
+	ActorUsernames           []string                `bson:"actor_usernames,omitempty"`
+	ProviderOptions          *WebhookProviderOptions `bson:"provider_options,omitempty"`
+	CreatedBy                string                  `bson:"created_by"`
+	CreatedAt                string                  `bson:"created_at"`
+	UpdatedAt                string                  `bson:"updated_at"`
+	Enabled                  int                     `bson:"enabled"`
+	DeletedAt                string                  `bson:"deleted_at"`
+	URLCiphertext            string                  `bson:"url_ciphertext"`
+	SecretCiphertext         string                  `bson:"secret_ciphertext"`
+	PreviousSecretCiphertext string                  `bson:"previous_secret_ciphertext"`
+	PreviousSecretExpiresMs  int64                   `bson:"previous_secret_expires_at_ms"`
+	SignSecretCiphertext     string                  `bson:"sign_secret_ciphertext,omitempty"`
+	LastSuccessAtMs          int64                   `bson:"last_success_at_ms"`
+	LastFailureAtMs          int64                   `bson:"last_failure_at_ms"`
+	LastErrorCategory        string                  `bson:"last_error_category"`
 }
 
 type mongoPlatformEventRecord struct {
@@ -43,6 +50,11 @@ type mongoPlatformEventRecord struct {
 	OccurredAtMs   int64  `bson:"occurred_at_ms"`
 	OccurredAt     string `bson:"occurred_at"`
 	ActorUserID    string `bson:"actor_user_id"`
+	ActorUsername  string `bson:"actor_username,omitempty"`
+	ActorKind      string `bson:"actor_kind,omitempty"`
+	Scenario       string `bson:"scenario,omitempty"`
+	RiskLevel      string `bson:"risk_level,omitempty"`
+	Status         string `bson:"status,omitempty"`
 	Cluster        string `bson:"cluster"`
 	Instance       string `bson:"instance"`
 	CorrelationID  string `bson:"correlation_id"`
@@ -107,9 +119,20 @@ func buildMongoOutboxDeliveryDoc(d mongoWebhookDeliveryRecord, now time.Time) bs
 	}
 }
 
-func (s *MongoGatewayStore) webhookEndpointDestination(ctx context.Context, id string) (string, string, string, int64, error) {
+type webhookEndpointDeliveryConfig struct {
+	URL                   string
+	Secret                string
+	PreviousSecret        string
+	PreviousSecretExpires int64
+	Provider              string
+	EndpointName          string
+	SignSecret            string
+	ProviderOptions       *WebhookProviderOptions
+}
+
+func (s *MongoGatewayStore) webhookEndpointDestination(ctx context.Context, id string) (webhookEndpointDeliveryConfig, error) {
 	if s == nil || s.database == nil {
-		return "", "", "", 0, errors.New("gateway_mongodb_store_uninitialized")
+		return webhookEndpointDeliveryConfig{}, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	var doc mongoOutboxAggregateDoc
 	err := s.Collection("outbox").FindOne(ctx, bson.D{
@@ -118,25 +141,53 @@ func (s *MongoGatewayStore) webhookEndpointDestination(ctx context.Context, id s
 		{Key: "endpoint.deleted_at", Value: ""},
 	}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return "", "", "", 0, ErrWebhookNotFound
+		return webhookEndpointDeliveryConfig{}, ErrWebhookNotFound
 	}
 	if err != nil {
-		return "", "", "", 0, err
+		return webhookEndpointDeliveryConfig{}, err
 	}
 	ep := doc.Endpoint
 	u, err := s.decryptSecretWithAAD(ep.URLCiphertext, webhookAADURL(id))
 	if err != nil {
-		return "", "", "", 0, fmt.Errorf("webhook endpoint %s URL cannot be decrypted: %w", id, err)
+		return webhookEndpointDeliveryConfig{}, fmt.Errorf("webhook endpoint %s URL cannot be decrypted: %w", id, err)
 	}
 	secret, err := s.decryptSecretWithAAD(ep.SecretCiphertext, webhookAADSecret(id))
 	if err != nil {
-		return "", "", "", 0, err
+		return webhookEndpointDeliveryConfig{}, err
 	}
 	previous := ""
 	if ep.PreviousSecretCiphertext != "" && ep.PreviousSecretExpiresMs > time.Now().UnixMilli() {
 		previous, _ = s.decryptSecretWithAAD(ep.PreviousSecretCiphertext, webhookAADPrevious(id))
 	}
-	return u, secret, previous, ep.PreviousSecretExpiresMs, nil
+	signSecret := ""
+	if ep.SignSecretCiphertext != "" {
+		signSecret, err = s.decryptSecretWithAAD(ep.SignSecretCiphertext, webhookAADSignSecret(id))
+		if err != nil {
+			return webhookEndpointDeliveryConfig{}, fmt.Errorf("webhook endpoint %s sign_secret cannot be decrypted: %w", id, err)
+		}
+	}
+	provider := ep.Provider
+	if provider == "" {
+		provider = WebhookProviderGeneric
+	}
+	var opts *WebhookProviderOptions
+	if ep.ProviderOptions != nil {
+		cp := *ep.ProviderOptions
+		if len(ep.ProviderOptions.AtMobiles) > 0 {
+			cp.AtMobiles = append([]string(nil), ep.ProviderOptions.AtMobiles...)
+		}
+		opts = &cp
+	}
+	return webhookEndpointDeliveryConfig{
+		URL:                   u,
+		Secret:                secret,
+		PreviousSecret:        previous,
+		PreviousSecretExpires: ep.PreviousSecretExpiresMs,
+		Provider:              provider,
+		EndpointName:          ep.Name,
+		SignSecret:            signSecret,
+		ProviderOptions:       opts,
+	}, nil
 }
 
 func (s *MongoGatewayStore) activeOutboxEndpointIDs(ctx context.Context) (map[string]struct{}, error) {
@@ -263,15 +314,21 @@ func (s *MongoGatewayStore) ClaimDueWebhookDelivery(ctx context.Context, now tim
 	}
 
 	job := webhookDeliveryJob{
-		DeliveryID: candidateDoc.Delivery.ID,
-		EndpointID: candidateDoc.Delivery.EndpointID,
-		EventID:    candidateDoc.Delivery.EventID,
-		Attempt:    candidateDoc.Delivery.Attempt + 1,
-		LeaseToken: lease,
-		EventType:  eventDoc.Event.Type,
-		Body:       []byte(eventDoc.Event.BodyJSON),
+		DeliveryID:    candidateDoc.Delivery.ID,
+		EndpointID:    candidateDoc.Delivery.EndpointID,
+		EventID:       candidateDoc.Delivery.EventID,
+		Attempt:       candidateDoc.Delivery.Attempt + 1,
+		LeaseToken:    lease,
+		EventType:     eventDoc.Event.Type,
+		OccurredAt:    eventDoc.Event.OccurredAt,
+		ActorUserID:   eventDoc.Event.ActorUserID,
+		ActorUsername: eventDoc.Event.ActorUsername,
+		Cluster:       eventDoc.Event.Cluster,
+		Instance:      eventDoc.Event.Instance,
+		CorrelationID: eventDoc.Event.CorrelationID,
+		Body:          []byte(eventDoc.Event.BodyJSON),
 	}
-	job.URL, job.Secret, job.PreviousSecret, job.PreviousSecretExpires, err = s.webhookEndpointDestination(ctx, job.EndpointID)
+	dest, err := s.webhookEndpointDestination(ctx, job.EndpointID)
 	if err != nil {
 		_, _ = s.Collection("outbox").UpdateOne(
 			ctx,
@@ -292,6 +349,14 @@ func (s *MongoGatewayStore) ClaimDueWebhookDelivery(ctx context.Context, now tim
 		)
 		return nil, err
 	}
+	job.URL = dest.URL
+	job.Secret = dest.Secret
+	job.PreviousSecret = dest.PreviousSecret
+	job.PreviousSecretExpires = dest.PreviousSecretExpires
+	job.Provider = dest.Provider
+	job.EndpointName = dest.EndpointName
+	job.SignSecret = dest.SignSecret
+	job.ProviderOptions = dest.ProviderOptions
 	return &job, nil
 }
 

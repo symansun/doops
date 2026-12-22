@@ -75,17 +75,33 @@ export interface AdminInstance {
   archived_by?: string
 }
 
+export type AdminWebhookProvider = "generic" | "dingtalk"
+
+export interface AdminWebhookProviderOptions {
+  keyword?: string
+  at_mobiles?: string[]
+  at_all_on_risk?: boolean
+  console_url?: string
+}
+
 /** A redacted Gateway Admin Webhook endpoint. The URL and secret are never included. */
 export interface AdminWebhookEndpoint {
   id: string
   name: string
   description: string
+  provider?: AdminWebhookProvider
+  has_sign_secret?: boolean
   url_host: string
   url_sha256: string
   enabled: boolean
   scope_cluster: string
   scope_instance: string
   event_types: string[]
+  scenarios?: string[]
+  mutation_only?: boolean
+  exclude_internal?: boolean
+  actor_usernames?: string[]
+  provider_options?: AdminWebhookProviderOptions
   created_by: string
   created_at: string
   updated_at: string
@@ -157,8 +173,15 @@ function normalizeWebhookDelivery(raw: AdminWebhookDeliveryWire): AdminWebhookDe
 export interface AdminWebhookCreateInput {
   name: string
   description?: string
+  provider?: AdminWebhookProvider
   url: string
+  sign_secret?: string
   event_types: string[]
+  scenarios?: string[]
+  mutation_only?: boolean
+  exclude_internal?: boolean
+  actor_usernames?: string[]
+  provider_options?: AdminWebhookProviderOptions
   scope_cluster?: string
   scope_instance?: string
   enabled?: boolean
@@ -167,19 +190,27 @@ export interface AdminWebhookCreateInput {
 export interface AdminWebhookUpdateInput {
   name?: string
   description?: string
+  provider?: AdminWebhookProvider
   url?: string
+  sign_secret?: string
+  clear_sign_secret?: boolean
   event_types?: string[]
+  scenarios?: string[]
+  mutation_only?: boolean
+  exclude_internal?: boolean
+  actor_usernames?: string[]
+  provider_options?: AdminWebhookProviderOptions | null
   scope_cluster?: string
   scope_instance?: string
   enabled?: boolean
 }
 
-/** The create response contains the secret exactly once; callers must not persist or log it. */
+/** The create response contains the secret exactly once for generic webhooks; callers must not persist or log it. */
 export interface AdminWebhookCreateResult {
   id: string
   endpoint: AdminWebhookEndpoint & {
     /** One-time secret; never log or persist this value. */
-    secret: string
+    secret?: string
   }
 }
 
@@ -248,6 +279,9 @@ const WEBHOOK_ERROR_MESSAGES: Record<string, string> = {
   webhook_url_too_long: "Webhook URL 过长",
   webhook_blocked_destination: "目标地址被安全策略拒绝",
   webhook_invalid_url: "Webhook URL 必须是合法的 HTTP 或 HTTPS 地址",
+  webhook_provider_invalid: "通知渠道类型不合法或不支持该操作",
+  webhook_scenario_unknown: "包含不支持的业务场景",
+  webhook_options_invalid: "渠道附加配置（加签密钥、关键词、手机号或控制台地址）不合法",
   webhook_internal_error: "Gateway 内部错误，请稍后重试",
   gateway_auth_expired: "登录状态已过期，请重新登录",
   gateway_auth_invalid: "登录状态无效，请重新登录",

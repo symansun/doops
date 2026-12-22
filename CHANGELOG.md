@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.282] — 2026-12-22
+
+### Added
+
+- **出站通知支持钉钉群机器人渠道与「用户 × 场景 × 操作」结构化通知**：
+  - 在既有 `outbox` 聚合集合与 `webhookDispatcher` 底座上新增渠道适配层（`webhook_provider.go`、`webhook_dingtalk.go`、`webhook_activity.go`），支持 `provider=dingtalk` 自定义机器人：自动计算 `timestamp + sign`（HMAC-SHA256 + Base64 + URL 编码）动态加签，将平台事件渲染为可读中文 Markdown 卡片（含操作用户与来源渠道、业务场景与目标作用域、安全白名单操作摘要、执行结果/耗时与控制台审计链接），精确解析 HTTP 200 下的钉钉 `errcode`（区分安全拒签 `310000`、无效 Token `300001` 与限流 `130101`），并内置单端点 18 条/分钟防限流保护。
+  - 扩展事件目录与活动语义：为 `execution.finished` / `execution.outcome_unknown` 补齐用户名、来源渠道、11 类业务场景与脱敏操作摘要（屏蔽终端轮询与分片上传噪音，严禁外发命令原文、AI Prompt 与凭据值）；补齐 MongoDB 路径下 `agent.connected`/`agent.disconnected` 触发；新增 `admin.mutation`、`credential.changed`、`auth.event` 与 `background_task.finished` 四类平台事件。
+  - 端点新增场景白名单（`scenarios`）、仅变更/高危/异常过滤（`mutation_only`）、排除系统内部任务（`exclude_internal`）、指定用户过滤（`actor_usernames`）及钉钉加签密钥加密存储（`sign_secret_ciphertext`，写后不可读）与 `@手机号`/`@所有人`/关键词选项，并同步更新 Web 控制台「出站 Webhook」表单（含一键场景预设）与 `doops admin webhook` CLI 参数。
+
+### Fixed
+
+- **修复 Webhook 永久失败状态误判为已送达**：修正 `webhookDispatcher.deliver` 对不可重试错误（如 HTTP 4xx、TLS 校验失败、钉钉 `310000`/`300001` 拒绝）的终态写回逻辑，确保正确标记为 `failed` 并记录 `error_category`。
+
 ## [0.3.281] — 2026-12-22
 
 ### Fixed

@@ -234,6 +234,34 @@ func (s *MongoGatewayStore) recordAgentConnectionEvent(ctx context.Context, clus
 	if _, err := s.Collection("targets").InsertOne(ctx, doc); err != nil {
 		log.Printf("[gateway] mongodb connection event %s for %s/%s failed: %v", event, cluster, instance, err)
 	}
+	var eventType, status string
+	switch event {
+	case "online":
+		eventType = "agent.connected"
+		status = "connected"
+	case "offline":
+		eventType = "agent.disconnected"
+		status = "offline"
+	default:
+		return
+	}
+	ev, err := newPlatformEvent(eventType, at, "", cluster, instance, "", map[string]any{
+		"cluster":        cluster,
+		"instance":       instance,
+		"generation":     generation,
+		"release_commit": releaseCommit,
+		"enrolled":       enrolled,
+		"scenario":       "observability",
+		"risk_level":     "alert",
+		"status":         status,
+	}, fmt.Sprintf("agent:%s:%s:%d:%s", cluster, instance, generation, eventType))
+	if err != nil {
+		log.Printf("[gateway] webhook event %s for %s/%s build failed: %v", eventType, cluster, instance, err)
+		return
+	}
+	if _, _, err := s.EnqueuePlatformEvent(ctx, ev); err != nil {
+		log.Printf("[gateway] webhook event %s for %s/%s enqueue failed: %v", eventType, cluster, instance, err)
+	}
 }
 
 // MarkAgentOnline marks an agent target online in targets, resets transient

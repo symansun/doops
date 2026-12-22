@@ -97,6 +97,7 @@ func (h *GatewayHub) HandleCredentials(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 			return
 		}
+		emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:create", "新建托管凭据", resource, "", "", "")
 		writeJSONHTTP(w, resource)
 	default:
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -318,6 +319,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 				http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 				return
 			}
+			emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:grant_revoke", "强制离线撤销凭据目标授权", resource, grant.Scope.Cluster, grant.Scope.Instance, grant.ID)
 			writeJSONHTTP(w, grant)
 			return
 		}
@@ -348,6 +350,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 				Instance: grant.Scope.Instance,
 			})
 		}
+		emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:grant_revoke", "撤销凭据目标授权", resource, grant.Scope.Cluster, grant.Scope.Instance, grant.ID)
 		writeJSONHTTP(w, grant)
 		return
 	}
@@ -392,6 +395,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
 	}
+	emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:grant", "授予凭据目标访问权限", resource, grant.Scope.Cluster, grant.Scope.Instance, grant.ID)
 	writeJSONHTTP(w, grant)
 }
 
@@ -510,6 +514,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 	if resource.Type == CredentialTypeOpaque {
 		h.evictSSHPoolForCredentialBestEffort(auth, resource.ID)
 	}
+	emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:rotate", "凭据新版本发布生效 (promote)", resource, "", "", "")
 	writeJSONHTTP(w, map[string]any{"credential_id": resource.ID, "version_id": body.VersionID, "promoted": true})
 }
 
@@ -611,6 +616,7 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		if abandonedTargets == nil {
 			abandonedTargets = []string{}
 		}
+		emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:revoke", "强制离线吊销托管凭据", resource, "", "", "")
 		writeJSONHTTP(w, map[string]any{
 			"credential_id":     resource.ID,
 			"revoked":           true,
@@ -648,6 +654,7 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 	if resource.Type == CredentialTypeOpaque {
 		h.evictSSHPoolForCredentialBestEffort(auth, resource.ID)
 	}
+	emitCredentialChangedWebhookEvent(h, auth, r, auditID, "credential:revoke", "吊销托管凭据", resource, "", "", "")
 	writeJSONHTTP(w, map[string]any{"credential_id": resource.ID, "revoked": true})
 }
 
