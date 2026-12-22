@@ -150,6 +150,14 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 	if c2 != "zheyin" || i2 != "ryjx" {
 		t.Fatalf("active cluster/instance = (%q,%q), want (zheyin, ryjx)", c2, i2)
 	}
+	if activeData["scenario"] != "auth_security" {
+		t.Fatalf("activity audit scenario = %v, want auth_security (isolated from infra observability schedules)", activeData["scenario"])
+	}
+	// Regular infra inspection without has_meaningful_activity stays observability
+	_, _, infraData := buildInspectionRunWebhookPayload(monitorRunRecord{ID: "run_infra", Status: "success"}, []monitorRunItemRecord{{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"status":"pass"}`)}}, now.UnixMilli())
+	if infraData["scenario"] != "observability" {
+		t.Fatalf("infra inspection scenario = %v, want observability", infraData["scenario"])
+	}
 	activeEv, err := newPlatformEvent("inspection.run.finished", now, "system", c2, i2, activeRun.ID, activeData, "inspection:active")
 	if err != nil {
 		t.Fatalf("newPlatformEvent active: %v", err)

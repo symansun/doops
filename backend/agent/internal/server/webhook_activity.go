@@ -1053,6 +1053,11 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		hasActivity = false
 	}
 
+	scenario := "observability"
+	if explicitActivityItems > 0 {
+		scenario = "auth_security"
+	}
+
 	actorName := strings.TrimSpace(run.TriggeredBy)
 	if actorName == "" || strings.EqualFold(actorName, "system") {
 		actorName = "system"
@@ -1065,7 +1070,7 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		"targets":                 targets,
 		"status":                  run.Status,
 		"risk_level":              riskLevel,
-		"scenario":                "observability",
+		"scenario":                scenario,
 		"trigger_kind":            run.TriggerKind,
 		"actor_user_id":           actorName,
 		"actor_username":          actorName,

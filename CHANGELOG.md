@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.284] — 2026-12-22
+
+### Changed
+
+- **行为审计简报与基础设施巡检场景隔离**：带有 `has_meaningful_activity` 声明的行为审计类 `inspection.run.finished` 自动归类为 `auth_security` 场景，常规基础设施巡检保持 `observability` 场景；钉钉端点仅订阅 `auth_security` 等业务安全场景即可精准接收行为简报，不被集群/主机/防火墙等高频基础巡检刷屏。
+
 ## [0.3.283] — 2026-12-22
 
 ### Added
