@@ -117,7 +117,7 @@ def parse_local_log_ts(raw):
 
 # ── Noise & Normal System Behavior Filters ────────────────────────────────────
 
-INTERNAL_SESSION_RE = re.compile(r"^(?:skill-inspect-|run-ai-|monitor-)|-json-\d+-\d+$")
+INTERNAL_SESSION_RE = re.compile(r"^(?:skill-inspect-|run-ai-|monitor-|ssh-mon-|ssh-cmd-|tcp-mon-|inspect-cmd-|prompt-inspect-)|-json-\d+-\d+$")
 SYSTEM_ACTORS = {"", "internal", "system", "proxy", "scheduler"}
 
 NOISE_GATEWAY_SUMMARY_PATTERNS = [
@@ -136,7 +136,7 @@ BENIGN_READ_CMD_RE = re.compile(
     r"cd\b|"
     r"ls|ll|la|pwd|whoami|id|date|uptime|uname|hostname|df|du|free|ps|top|htop|w|who|last|"
     r"lscpu|lsblk|blkid|dmidecode|mount|findmnt|getent|lsb_release|nproc|arch|locale|"
-    r"ss|netstat|ip\s+(?:(?:-br\s+)?a|addr|r|route|link)|ifconfig|ping|dig|nslookup|host|traceroute|"
+    r"ss|netstat|ip\s+(?:-[a-zA-Z0-9]+\s+)*(?:a|addr|r|route|link)|ifconfig|ping|dig|nslookup|host|traceroute|"
     r"echo|printf|true|false|clear|history$|env|printenv|which|type|command\s+-v|stat|file|wc|tr\b|"
     r"head|tail|less|more|grep|egrep|rg|find|locate|readlink|realpath|basename|dirname|test|\[|"
     r"(?:java|javac|python3?|node|npm|pnpm|go|rustc|cargo|gcc|php|ruby|perl|git|docker|kubectl|helm)\s+(?:-v|-V|--version|version)\b|"
@@ -259,7 +259,7 @@ ILLEGAL_RULES = [
 # Only genuinely sensitive system/production changes trigger warning — routine file edits
 # in /tmp or /root/ws, package installs, and read-only checks stay "normal".
 RISK_RULES = [
-    ("docker_sock_escape", "security_probe", "访问 docker.sock 或使用 nsenter 切入宿主机命名空间", re.compile(r"/var/run/docker\.sock\b|\bnsenter\b", re.I)),
+    ("docker_sock_escape", "security_probe", "通过 docker.sock 或 nsenter 操作宿主机命名空间", re.compile(r"(?:--unix-socket\s+/var/run/docker\.sock|-H\s+unix:///var/run/docker\.sock|\bsocat\b[^\n]*docker\.sock|\bnsenter\b)", re.I)),
     ("sudo_exec", "privilege", "使用 sudo 提权执行命令", re.compile(r"(?:^|[;&|]\s*)sudo\b", re.I)),
     ("service_mutate", "ops_change", "停用或重启系统服务/主机", re.compile(r"\b(?:systemctl|service)\s+(?:stop|restart|reload|disable|mask)\b|\b(?:reboot|shutdown|poweroff|halt)\b", re.I)),
     ("k8s_mutate", "ops_change", "变更或删除 Kubernetes 工作负载", re.compile(r"\bkubectl\s+(?:apply|patch|edit|replace|scale|rollout\s+(?:restart|undo|pause|resume)|delete|drain|cordon)\b|\bhelm\s+(?:install|upgrade|uninstall|rollback)\b", re.I)),
@@ -824,9 +824,12 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
             # Pick the most informative non-secret user prompt as factual intent
             clean_intent = ""
             for p in reversed(recent_prompts):
-                if "[REDACTED" not in p and "REDACTED]" not in p:
-                    clean_intent = p
-                    break
+                if "[REDACTED" in p or "REDACTED]" in p:
+                    continue
+                if p.startswith("The configured wall-clock deadline") or p.startswith("[system"):
+                    continue
+                clean_intent = p
+                break
             tool_names = []
             tool_cmd_texts = []
             resource = "AI 工作区"
