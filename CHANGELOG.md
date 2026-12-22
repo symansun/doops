@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.278] — 2026-12-22
+
+### Fixed
+
+- **清理 `lib/k8s-rbac.test.mjs` 中的示例域名为合成占位域（`doops.example.com`）**：确保公开仓库零私有部署域名泄漏契约测试（`test_public_repo_does_not_leak_private_deploy_endpoints`）全线通过。
+
 ## [0.3.277] — 2026-12-22
 
 ### Fixed
