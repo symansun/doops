@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestK8sRBACSpecValidationAndManifestRendering(t *testing.T) {
@@ -319,5 +321,143 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 	}
 	if applied.RefreshedInspect == nil || applied.RefreshedInspect.ScopeSummary.CanReadSecrets {
 		t.Fatalf("expected refreshed inspect showing can_read_secrets=false, got %+v", applied.RefreshedInspect)
+	}
+}
+
+func TestK8sRBACControllerBusyRetryAndNoFalseSelfLockout(t *testing.T) {
+	f := monitorEngineFixture(t)
+	k8sTrue := true
+	f.hub.registry.mu.Lock()
+	f.hub.registry.sessions["zheyin/admin"] = &GatewayAgent{Cluster: "zheyin", Instance: "admin", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.sessions["zheyin/xct"] = &GatewayAgent{Cluster: "zheyin", Instance: "xct", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.mu.Unlock()
+
+	targetProbeJSON, _ := json.Marshal(targetProbeResult{
+		ServiceAccount:    "doops-agent",
+		Namespace:         "xct",
+		IsClusterAdmin:    false,
+		CanReadSecrets:    true,
+		CanWriteWorkloads: true,
+		Namespaces:        []string{"xct"},
+	})
+	ctrlProbeJSON, _ := json.Marshal(controllerProbeResult{
+		CanManageRBAC:       true,
+		AvailableNamespaces: []string{"default", "xct"},
+		RoleBindings: []k8sRBACBindingRef{
+			{Kind: "RoleBinding", Namespace: "xct", Name: "xct-doops-agent-edit", RoleKind: "ClusterRole", RoleName: "edit"},
+		},
+	})
+
+	// Case 1: Transient "target busy" on both controller probe and dry-run recovers cleanly via retry.
+	ctrlCalls := 0
+	dryRunCalls := 0
+	handler := newK8sRBACHandler(f.hub)
+	handler.busyBackoffs = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	handler.runShell = func(_ context.Context, _, instance, sessionID, _ string) (string, error) {
+		switch sessionID {
+		case "k8s-rbac-inspect":
+			return k8sRBACJSONStartMark + string(targetProbeJSON) + k8sRBACJSONEndMark, nil
+		case "k8s-rbac-ctrl":
+			ctrlCalls++
+			if ctrlCalls <= 2 {
+				return "", errors.New("target busy: active operation op_short_1")
+			}
+			return k8sRBACJSONStartMark + string(ctrlProbeJSON) + k8sRBACJSONEndMark, nil
+		case "k8s-rbac-apply":
+			dryRunCalls++
+			if dryRunCalls == 1 {
+				return "", errors.New("target busy: active operation op_short_2")
+			}
+			return "role.rbac.authorization.k8s.io/doops-rbac-xct-doops-agent configured (server dry run)\n", nil
+		}
+		return "", nil
+	}
+
+	doPlan := func(h *k8sRBACHandler, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/admin/k8s-rbac/plan", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+f.admin.Plaintext)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.Handle(rec, req)
+		return rec
+	}
+
+	planBody := `{"mode":"natural_language","cluster":"zheyin","instance":"xct","message":"把 xct 收窄为应用运维权限，禁止查看 Secret"}`
+	rec := doPlan(handler, planBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("transient busy should recover with 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var plan k8sRBACPlanResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatalf("decode plan: %v", err)
+	}
+	if !plan.DryRunOK || plan.Controller.Self || plan.Controller.Instance != "admin" {
+		t.Fatalf("expected dry_run_ok=true with non-self controller admin, got %+v", plan)
+	}
+	if ctrlCalls != 3 || dryRunCalls != 2 {
+		t.Fatalf("expected retry counts ctrl=3 dryRun=2, got ctrl=%d dryRun=%d", ctrlCalls, dryRunCalls)
+	}
+
+	// Case 2: Persistent "target busy" on non-self controller MUST return 503 controller_target_busy,
+	// NEVER flip controller to Self=true or return misleading 400 rbac_self_mutation_blocked.
+	busyHandler := newK8sRBACHandler(f.hub)
+	busyHandler.busyBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	busyHandler.runShell = func(_ context.Context, _, _, sessionID, _ string) (string, error) {
+		if sessionID == "k8s-rbac-inspect" {
+			return k8sRBACJSONStartMark + string(targetProbeJSON) + k8sRBACJSONEndMark, nil
+		}
+		return "", errors.New("target busy: active operation op_long")
+	}
+	busyRec := doPlan(busyHandler, planBody)
+	if busyRec.Code != http.StatusServiceUnavailable || !strings.Contains(busyRec.Body.String(), "controller_target_busy") {
+		t.Fatalf("persistent controller busy want 503 controller_target_busy, got %d: %s", busyRec.Code, busyRec.Body.String())
+	}
+	if strings.Contains(busyRec.Body.String(), "rbac_self_mutation_blocked") {
+		t.Fatalf("must never misreport self-lockout when non-self controller is busy: %s", busyRec.Body.String())
+	}
+
+	// Inspect should still preserve non-self controller identity and report probe_error + warning.
+	inspReq := httptest.NewRequest(http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=zheyin&instance=xct", nil)
+	inspReq.Header.Set("Authorization", "Bearer "+f.admin.Plaintext)
+	inspRec := httptest.NewRecorder()
+	busyHandler.Handle(inspRec, inspReq)
+	if inspRec.Code != http.StatusOK {
+		t.Fatalf("inspect with busy controller want 200 with warning, got %d: %s", inspRec.Code, inspRec.Body.String())
+	}
+	var insp k8sRBACInspectResponse
+	if err := json.Unmarshal(inspRec.Body.Bytes(), &insp); err != nil {
+		t.Fatalf("decode inspect: %v", err)
+	}
+	if insp.Controller == nil || insp.Controller.Self || insp.Controller.Instance != "admin" || insp.Controller.ProbeError == "" {
+		t.Fatalf("expected non-self controller admin with probe_error, got %+v", insp.Controller)
+	}
+
+	// Case 3: Invalid LLM output falls back cleanly to deterministic planner instead of returning 400.
+	fallbackHandler := newK8sRBACHandler(f.hub)
+	fallbackHandler.busyBackoffs = []time.Duration{time.Millisecond}
+	fallbackHandler.runShell = func(_ context.Context, _, _, sessionID, _ string) (string, error) {
+		switch sessionID {
+		case "k8s-rbac-inspect":
+			return k8sRBACJSONStartMark + string(targetProbeJSON) + k8sRBACJSONEndMark, nil
+		case "k8s-rbac-ctrl":
+			return k8sRBACJSONStartMark + string(ctrlProbeJSON) + k8sRBACJSONEndMark, nil
+		case "k8s-rbac-apply":
+			return "role.rbac.authorization.k8s.io/doops-rbac-xct-doops-agent configured (server dry run)\n", nil
+		}
+		return "", nil
+	}
+	fallbackHandler.planNLModelFn = func(_ context.Context, _ TokenAuth, _ string, _ k8sRBACInspectResponse) (string, k8sRBACSpec, string, string, error) {
+		return "mutate", k8sRBACSpec{Preset: "invalid_llm_preset", Namespaces: []string{"INVALID_NS"}}, "bad llm output", "test-model", nil
+	}
+	fbRec := doPlan(fallbackHandler, planBody)
+	if fbRec.Code != http.StatusOK {
+		t.Fatalf("invalid LLM output should fall back to deterministic 200, got %d: %s", fbRec.Code, fbRec.Body.String())
+	}
+	var fbPlan k8sRBACPlanResponse
+	if err := json.Unmarshal(fbRec.Body.Bytes(), &fbPlan); err != nil {
+		t.Fatalf("decode fallback plan: %v", err)
+	}
+	if fbPlan.Planner != "deterministic" || !fbPlan.DryRunOK || fbPlan.Spec == nil || fbPlan.Spec.Preset != "app_ops" {
+		t.Fatalf("expected deterministic fallback app_ops dry_run_ok=true, got %+v", fbPlan)
 	}
 }

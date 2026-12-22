@@ -21,7 +21,15 @@ const (
 	k8sRBACJSONEndMark    = "__DOOPS_K8S_RBAC_JSON_END__"
 	k8sRBACNodeStatsRole  = "doops-agent-node-stats-readonly"
 	k8sRBACExecTimeout    = 35 * time.Second
+	k8sRBACProbeTimeout   = 50 * time.Second
 )
+
+var k8sRBACDefaultBusyBackoffs = []time.Duration{
+	800 * time.Millisecond,
+	1500 * time.Millisecond,
+	2500 * time.Millisecond,
+	3500 * time.Millisecond,
+}
 
 var (
 	k8sRBACDNSLabelRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
@@ -177,6 +185,7 @@ type k8sRBACControllerInfo struct {
 	Instance      string `json:"instance"`
 	Self          bool   `json:"self"`
 	CanManageRBAC bool   `json:"can_manage_rbac"`
+	ProbeError    string `json:"probe_error,omitempty"`
 }
 
 type k8sRBACIdentity struct {
@@ -299,13 +308,16 @@ type k8sRBACApplyResponse struct {
 // k8sRBACHandler serves /v1/admin/k8s-rbac/{inspect,plan,apply} as a standalone
 // controller so GatewayHub and MongoGatewayStore stay within their frozen method ceilings.
 type k8sRBACHandler struct {
-	hub      *GatewayHub
-	runShell func(ctx context.Context, cluster, instance, sessionID, command string) (string, error)
+	hub           *GatewayHub
+	runShell      func(ctx context.Context, cluster, instance, sessionID, command string) (string, error)
+	busyBackoffs  []time.Duration
+	planNLModelFn func(ctx context.Context, auth TokenAuth, message string, inspected k8sRBACInspectResponse) (string, k8sRBACSpec, string, string, error)
 }
 
 func newK8sRBACHandler(h *GatewayHub) *k8sRBACHandler {
 	return &k8sRBACHandler{
-		hub: h,
+		hub:          h,
+		busyBackoffs: k8sRBACDefaultBusyBackoffs,
 		runShell: func(ctx context.Context, cluster, instance, sessionID, command string) (string, error) {
 			return h.RunInternalToolCall(ctx, cluster, instance, "doops_shell", map[string]interface{}{
 				"session_id": sessionID,
@@ -313,6 +325,43 @@ func newK8sRBACHandler(h *GatewayHub) *k8sRBACHandler {
 			})
 		},
 	}
+}
+
+func isK8sRBACTargetBusyMessage(msg string) bool {
+	return strings.Contains(strings.ToLower(msg), "target busy")
+}
+
+func isK8sRBACTargetBusyErr(err error) bool {
+	return err != nil && isK8sRBACTargetBusyMessage(err.Error())
+}
+
+func (h *k8sRBACHandler) runShellWithBusyRetry(ctx context.Context, cluster, instance, sessionID, command string) (string, error) {
+	backoffs := h.busyBackoffs
+	if len(backoffs) == 0 {
+		backoffs = k8sRBACDefaultBusyBackoffs
+	}
+	var lastOut string
+	var lastErr error
+	for attempt := 0; attempt <= len(backoffs); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				if lastErr != nil {
+					return lastOut, lastErr
+				}
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+		}
+		out, err := h.runShell(ctx, cluster, instance, sessionID, command)
+		if err == nil || !isK8sRBACTargetBusyErr(err) {
+			return out, err
+		}
+		lastOut, lastErr = out, err
+	}
+	return lastOut, lastErr
 }
 
 func (h *k8sRBACHandler) Handle(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +390,7 @@ func (h *k8sRBACHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *k8sRBACHandler) handleInspect(w http.ResponseWriter, r *http.Request, _ TokenAuth) {
+func (h *k8sRBACHandler) handleInspect(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -360,7 +409,8 @@ func (h *k8sRBACHandler) handleInspect(w http.ResponseWriter, r *http.Request, _
 		})
 		return
 	}
-	resp, status, code, msg := h.inspectTarget(r.Context(), cluster, instance, ctrlCluster, ctrlInstance)
+	ctx := contextWithInternalAuditAuth(r.Context(), auth)
+	resp, status, code, msg := h.inspectTarget(ctx, cluster, instance, ctrlCluster, ctrlInstance)
 	if status != http.StatusOK {
 		writeDoopsError(w, status, "", doopsErrorResponse{Error: code, Code: code, Message: msg})
 		return
@@ -415,7 +465,8 @@ func (h *k8sRBACHandler) handlePlan(w http.ResponseWriter, r *http.Request, auth
 		return
 	}
 
-	inspected, status, code, msg := h.inspectTarget(r.Context(), req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance)
+	ctx := contextWithInternalAuditAuth(r.Context(), auth)
+	inspected, status, code, msg := h.inspectTarget(ctx, req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance)
 	if status != http.StatusOK {
 		writeDoopsError(w, status, "", doopsErrorResponse{Error: code, Code: code, Message: msg})
 		return
@@ -497,6 +548,23 @@ func (h *k8sRBACHandler) handlePlan(w http.ResponseWriter, r *http.Request, auth
 		return
 	}
 
+	if ctrl.ProbeError != "" {
+		if isK8sRBACTargetBusyMessage(ctrl.ProbeError) {
+			writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
+				Error:   "controller_target_busy",
+				Code:    "controller_target_busy",
+				Message: fmt.Sprintf("控制节点 %s/%s 当前正忙（存在并发任务执行中），请稍后重试", ctrl.Cluster, ctrl.Instance),
+			})
+			return
+		}
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{
+			Error:   "controller_probe_failed",
+			Code:    "controller_probe_failed",
+			Message: fmt.Sprintf("控制节点 %s/%s 探测失败：%s", ctrl.Cluster, ctrl.Instance, ctrl.ProbeError),
+		})
+		return
+	}
+
 	if err := checkK8sRBACSelfMutationGuard(inspected.Target, ctrl, inspected.Identity, normalizedSpec); err != nil {
 		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{
 			Error:   "rbac_self_mutation_blocked",
@@ -528,7 +596,15 @@ func (h *k8sRBACHandler) handlePlan(w http.ResponseWriter, r *http.Request, auth
 	diff, bindingsToDelete, warnings := buildK8sRBACDiff(inspected, normalizedSpec, rules, managedObjects)
 	planDigest := computeK8sRBACPlanDigest(inspected.Target, ctrl, inspected.Identity, normalizedSpec, manifestYAML, bindingsToDelete)
 
-	dryOut, dryErr := h.runKubectlApplyYAML(r.Context(), ctrl.Cluster, ctrl.Instance, manifestYAML, true)
+	dryOut, dryErr := h.runKubectlApplyYAML(ctx, ctrl.Cluster, ctrl.Instance, manifestYAML, true)
+	if dryErr != nil && isK8sRBACTargetBusyErr(dryErr) {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
+			Error:   "controller_target_busy",
+			Code:    "controller_target_busy",
+			Message: fmt.Sprintf("控制节点 %s/%s 当前正忙，K8s Server-Side Dry-Run 暂未完成，请稍后重试", ctrl.Cluster, ctrl.Instance),
+		})
+		return
+	}
 	dryOK := dryErr == nil
 	if dryErr != nil {
 		warnings = append(warnings, fmt.Sprintf("K8s Server-Side Dry-Run 校验未通过：%v", dryErr))
@@ -557,7 +633,7 @@ func (h *k8sRBACHandler) handlePlan(w http.ResponseWriter, r *http.Request, auth
 	})
 }
 
-func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ TokenAuth) {
+func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -596,9 +672,26 @@ func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ T
 		return
 	}
 
-	inspected, status, code, msg := h.inspectTarget(r.Context(), req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance)
+	ctx := contextWithInternalAuditAuth(r.Context(), auth)
+	inspected, status, code, msg := h.inspectTarget(ctx, req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance)
 	if status != http.StatusOK {
 		writeDoopsError(w, status, "", doopsErrorResponse{Error: code, Code: code, Message: msg})
+		return
+	}
+	if inspected.Controller != nil && inspected.Controller.ProbeError != "" {
+		if isK8sRBACTargetBusyMessage(inspected.Controller.ProbeError) {
+			writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
+				Error:   "controller_target_busy",
+				Code:    "controller_target_busy",
+				Message: fmt.Sprintf("控制节点 %s/%s 当前正忙（存在并发任务执行中），请稍后重试", inspected.Controller.Cluster, inspected.Controller.Instance),
+			})
+			return
+		}
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{
+			Error:   "controller_probe_failed",
+			Code:    "controller_probe_failed",
+			Message: fmt.Sprintf("控制节点 %s/%s 探测失败：%s", inspected.Controller.Cluster, inspected.Controller.Instance, inspected.Controller.ProbeError),
+		})
 		return
 	}
 	if inspected.Controller == nil || !inspected.Controller.CanManageRBAC {
@@ -648,8 +741,16 @@ func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ T
 		return
 	}
 
-	applyOut, err := h.runKubectlApplyYAML(r.Context(), inspected.Controller.Cluster, inspected.Controller.Instance, manifestYAML, false)
+	applyOut, err := h.runKubectlApplyYAML(ctx, inspected.Controller.Cluster, inspected.Controller.Instance, manifestYAML, false)
 	if err != nil {
+		if isK8sRBACTargetBusyErr(err) {
+			writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
+				Error:   "controller_target_busy",
+				Code:    "controller_target_busy",
+				Message: fmt.Sprintf("控制节点 %s/%s 当前正忙，执行 kubectl apply 失败，请稍后重试", inspected.Controller.Cluster, inspected.Controller.Instance),
+			})
+			return
+		}
 		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{
 			Error:   "k8s_rbac_apply_failed",
 			Code:    "k8s_rbac_apply_failed",
@@ -660,7 +761,7 @@ func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ T
 
 	deletedLabels := make([]string, 0, len(bindingsToDelete))
 	for _, b := range bindingsToDelete {
-		if delErr := h.deleteK8sBinding(r.Context(), inspected.Controller.Cluster, inspected.Controller.Instance, b); delErr != nil {
+		if delErr := h.deleteK8sBinding(ctx, inspected.Controller.Cluster, inspected.Controller.Instance, b); delErr != nil {
 			writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{
 				Error:   "k8s_rbac_prune_failed",
 				Code:    "k8s_rbac_prune_failed",
@@ -675,7 +776,7 @@ func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ T
 		}
 	}
 
-	checks := h.verifyTargetK8sRBAC(r.Context(), inspected.Target.Cluster, inspected.Target.Instance, normalizedSpec, rules)
+	checks := h.verifyTargetK8sRBAC(ctx, inspected.Target.Cluster, inspected.Target.Instance, normalizedSpec, rules)
 	allPassed := len(checks) > 0
 	for _, c := range checks {
 		if !c.Passed {
@@ -685,7 +786,7 @@ func (h *k8sRBACHandler) handleApply(w http.ResponseWriter, r *http.Request, _ T
 	}
 
 	var refreshed *k8sRBACInspectResponse
-	if after, st, _, _ := h.inspectTarget(r.Context(), req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance); st == http.StatusOK {
+	if after, st, _, _ := h.inspectTarget(ctx, req.Cluster, req.Instance, req.ControllerCluster, req.ControllerInstance); st == http.StatusOK {
 		refreshed = &after
 	}
 
@@ -744,11 +845,14 @@ func (h *k8sRBACHandler) inspectTarget(ctx context.Context, cluster, instance, c
 		return k8sRBACInspectResponse{}, http.StatusConflict, "target_offline", fmt.Sprintf("目标 Agent %s/%s 当前离线，无法实时探测 K8s RBAC 权限", cluster, instance)
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, k8sRBACExecTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, k8sRBACProbeTimeout)
 	defer cancel()
 
-	rawTarget, err := h.runShell(probeCtx, cluster, instance, "k8s-rbac-inspect", k8sRBACTargetProbeScript())
+	rawTarget, err := h.runShellWithBusyRetry(probeCtx, cluster, instance, "k8s-rbac-inspect", k8sRBACTargetProbeScript())
 	if err != nil {
+		if isK8sRBACTargetBusyErr(err) {
+			return k8sRBACInspectResponse{}, http.StatusServiceUnavailable, "target_busy", fmt.Sprintf("目标 Agent %s/%s 当前正忙（存在并发任务执行中），请稍后重试", cluster, instance)
+		}
 		return k8sRBACInspectResponse{}, http.StatusBadGateway, "k8s_rbac_probe_failed", fmt.Sprintf("探测目标 Agent K8s 权限失败：%v", err)
 	}
 	tProbe, err := parseMarkedJSON[targetProbeResult](rawTarget)
@@ -766,23 +870,49 @@ func (h *k8sRBACHandler) inspectTarget(ctx context.Context, cluster, instance, c
 	var warnings []string
 
 	if selectedCtrl != nil {
-		cRaw, cErr := h.runShell(probeCtx, selectedCtrl.Cluster, selectedCtrl.Instance, "k8s-rbac-ctrl", k8sRBACControllerProbeScript(tProbe.Namespace, tProbe.ServiceAccount))
+		isSelf := selectedCtrl.Cluster == cluster && selectedCtrl.Instance == instance
+		cRaw, cErr := h.runShellWithBusyRetry(probeCtx, selectedCtrl.Cluster, selectedCtrl.Instance, "k8s-rbac-ctrl", k8sRBACControllerProbeScript(tProbe.Namespace, tProbe.ServiceAccount))
 		if cErr == nil {
 			if parsed, pErr := parseMarkedJSON[controllerProbeResult](cRaw); pErr == nil && parsed.Error == "" {
 				cProbe = parsed
 				ctrlInfo = &k8sRBACControllerInfo{
 					Cluster:       selectedCtrl.Cluster,
 					Instance:      selectedCtrl.Instance,
-					Self:          selectedCtrl.Cluster == cluster && selectedCtrl.Instance == instance,
+					Self:          isSelf,
 					CanManageRBAC: parsed.CanManageRBAC,
 				}
 			} else if pErr != nil {
 				warnings = append(warnings, fmt.Sprintf("控制节点 %s/%s 权限矩阵读取异常：%v", selectedCtrl.Cluster, selectedCtrl.Instance, pErr))
+				ctrlInfo = &k8sRBACControllerInfo{
+					Cluster:       selectedCtrl.Cluster,
+					Instance:      selectedCtrl.Instance,
+					Self:          isSelf,
+					CanManageRBAC: false,
+					ProbeError:    pErr.Error(),
+				}
 			} else {
 				warnings = append(warnings, fmt.Sprintf("控制节点 %s/%s 未能列出集群 RBAC 绑定：%s", selectedCtrl.Cluster, selectedCtrl.Instance, parsed.Error))
+				ctrlInfo = &k8sRBACControllerInfo{
+					Cluster:       selectedCtrl.Cluster,
+					Instance:      selectedCtrl.Instance,
+					Self:          isSelf,
+					CanManageRBAC: false,
+					ProbeError:    parsed.Error,
+				}
 			}
 		} else {
-			warnings = append(warnings, fmt.Sprintf("控制节点 %s/%s 调用失败：%v", selectedCtrl.Cluster, selectedCtrl.Instance, cErr))
+			if isK8sRBACTargetBusyErr(cErr) {
+				warnings = append(warnings, fmt.Sprintf("控制节点 %s/%s 当前正忙（存在并发任务执行中），未能读取集群级 RBAC 绑定列表，请稍后重试", selectedCtrl.Cluster, selectedCtrl.Instance))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("控制节点 %s/%s 调用失败：%v", selectedCtrl.Cluster, selectedCtrl.Instance, cErr))
+			}
+			ctrlInfo = &k8sRBACControllerInfo{
+				Cluster:       selectedCtrl.Cluster,
+				Instance:      selectedCtrl.Instance,
+				Self:          isSelf,
+				CanManageRBAC: false,
+				ProbeError:    cErr.Error(),
+			}
 		}
 	}
 	if ctrlInfo == nil {
@@ -1445,15 +1575,36 @@ func (h *k8sRBACHandler) planFromNaturalLanguage(
 	message string,
 	inspected k8sRBACInspectResponse,
 ) (intent string, spec k8sRBACSpec, explanation string, planner string, model string, err error) {
-	// Try configured LLM first when available.
-	if h.hub != nil && h.hub.runtimeStore != nil {
+	tryAcceptLLM := func(llmIntent string, llmSpec k8sRBACSpec, llmExp, llmModel string, llmErr error) (bool, string, k8sRBACSpec, string, string) {
+		if llmErr != nil {
+			return false, "", k8sRBACSpec{}, "", ""
+		}
+		if llmIntent == "audit_only" {
+			return true, llmIntent, llmSpec, llmExp, llmModel
+		}
+		if llmIntent == "mutate" {
+			if _, _, valErr := normalizeAndValidateK8sRBACSpec(llmSpec); valErr == nil {
+				return true, llmIntent, llmSpec, llmExp, llmModel
+			}
+		}
+		return false, "", k8sRBACSpec{}, "", ""
+	}
+
+	// Try configured LLM first when available; fall back to deterministic parser if unavailable or malformed.
+	if h.planNLModelFn != nil {
+		llmIntent, llmSpec, llmExp, llmModel, llmErr := h.planNLModelFn(ctx, auth, message, inspected)
+		if ok, i, s, e, m := tryAcceptLLM(llmIntent, llmSpec, llmExp, llmModel, llmErr); ok {
+			return i, s, e, "llm", m, nil
+		}
+	} else if h.hub != nil && h.hub.runtimeStore != nil {
 		resolved, _ := h.hub.runtimeStore.ResolveEffectiveModelProvider(auth.UserID, inspected.Target.Cluster, inspected.Target.Instance)
 		if resolved == nil {
 			resolved, _ = h.hub.runtimeStore.ResolveEffectiveModelProvider(auth.UserID, "", "")
 		}
 		if resolved != nil {
-			if llmIntent, llmSpec, llmExp, llmModel, llmErr := h.planNLWithModel(ctx, auth, message, inspected, resolved); llmErr == nil {
-				return llmIntent, llmSpec, llmExp, "llm", llmModel, nil
+			llmIntent, llmSpec, llmExp, llmModel, llmErr := h.planNLWithModel(ctx, auth, message, inspected, resolved)
+			if ok, i, s, e, m := tryAcceptLLM(llmIntent, llmSpec, llmExp, llmModel, llmErr); ok {
+				return i, s, e, "llm", m, nil
 			}
 		}
 	}
@@ -1728,9 +1879,9 @@ func (h *k8sRBACHandler) runKubectlApplyYAML(ctx context.Context, cluster, insta
 		dryFlag = "--dry-run=server "
 	}
 	cmd := fmt.Sprintf("printf '%%s' '%s' | base64 -d | kubectl apply %s-f -", b64, dryFlag)
-	callCtx, cancel := context.WithTimeout(ctx, k8sRBACExecTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, k8sRBACProbeTimeout)
 	defer cancel()
-	raw, err := h.runShell(callCtx, cluster, instance, "k8s-rbac-apply", cmd)
+	raw, err := h.runShellWithBusyRetry(callCtx, cluster, instance, "k8s-rbac-apply", cmd)
 	cleaned := strings.TrimSpace(stripShellCompletionSuffix(raw))
 	if err != nil {
 		return cleaned, err
@@ -1748,9 +1899,9 @@ func (h *k8sRBACHandler) deleteK8sBinding(ctx context.Context, cluster, instance
 	default:
 		return fmt.Errorf("unsupported binding kind %q", b.Kind)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, k8sRBACExecTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, k8sRBACProbeTimeout)
 	defer cancel()
-	_, err := h.runShell(callCtx, cluster, instance, "k8s-rbac-prune", cmd)
+	_, err := h.runShellWithBusyRetry(callCtx, cluster, instance, "k8s-rbac-prune", cmd)
 	return err
 }
 
@@ -1801,9 +1952,9 @@ func (h *k8sRBACHandler) verifyTargetK8sRBAC(ctx context.Context, cluster, insta
 	lines = append(lines, fmt.Sprintf("print(%q + json.dumps(out) + %q)", k8sRBACJSONStartMark, k8sRBACJSONEndMark))
 	lines = append(lines, "PY")
 
-	callCtx, cancel := context.WithTimeout(ctx, k8sRBACExecTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, k8sRBACProbeTimeout)
 	defer cancel()
-	raw, err := h.runShell(callCtx, cluster, instance, "k8s-rbac-verify", strings.Join(lines, "\n"))
+	raw, err := h.runShellWithBusyRetry(callCtx, cluster, instance, "k8s-rbac-verify", strings.Join(lines, "\n"))
 	if err != nil {
 		return nil
 	}

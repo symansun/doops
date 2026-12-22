@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.280] — 2026-12-22
+
+### Fixed
+
+- **加固 K8s RBAC 治理控制节点并发重试与自然语言规划降级**：
+  - 为 `k8s_rbac_governance` 的探测、预演（`--dry-run=server`）、应用、旧绑定清理与 `auth can-i` 核验补齐面向控制节点并发 `target busy` 的退避重试，并将内部执行审计归属至真实管理员身份；
+  - 修复同集群控制节点临时繁忙或探测异常时被误回退为 `self=true` 进而误报 `rbac_self_mutation_blocked` 的缺陷，持久繁忙时清晰返回 `503 controller_target_busy`；
+  - 在自然语言规划层对模型输出做规范化预校验，遇到非规范 JSON 字段时自动无缝降级至确定性规则解析器。
+
 ## [0.3.279] — 2026-12-22
 
 ### Fixed
