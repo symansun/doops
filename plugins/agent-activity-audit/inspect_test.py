@@ -101,23 +101,42 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
 
     def test_correlates_username_agent_resource_and_redacts_secrets(self):
         canary = "SEC_synthetic_canary_9988776655443322"
+        # Normal user operations + admin operations (admin must be excluded when EXCLUDE_ADMINS=true)
         gw_events = [
             {
+                "id": 9, "session": "admin-sess-1", "username": "admin", "user_id": "usr_admin_01",
+                "is_admin": "true", "token_name": "console-login", "user_agent": "Mozilla/5.0",
+                "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(9),
+            },
+            {
                 "id": 10, "session": "ops-sess-1", "username": "zhangsan", "user_id": "usr_8a978131163894f9455e68b7",
-                "token_name": "console-login", "user_agent": "Mozilla/5.0",
+                "is_admin": "false", "token_name": "console-login", "user_agent": "Mozilla/5.0",
                 "action": "exec", "command_summary": "doops_shell",
                 "status": "success", "started_at": self.iso_ts_str(10),
             },
             {
                 "id": 11, "session": "ops-sess-1", "username": "zhangsan", "user_id": "usr_8a978131163894f9455e68b7",
-                "token_name": "console-login", "user_agent": "Mozilla/5.0",
+                "is_admin": "false", "token_name": "console-login", "user_agent": "Mozilla/5.0",
                 "action": "write", "command_summary": "doops_file_write path=/etc/nginx/conf.d/app.conf",
                 "status": "success", "started_at": self.iso_ts_str(8),
             },
+            {
+                "id": 12, "session": "ops-sess-1", "username": "zhangsan", "user_id": "usr_8a978131163894f9455e68b7",
+                "is_admin": "false", "token_name": "console-login", "user_agent": "Mozilla/5.0",
+                "action": "exec", "command_summary": "doops_terminal op=open term=t1",
+                "status": "success", "started_at": self.iso_ts_str(8),
+            },
         ]
+        admin_log = os.path.join(self.audit_dir, "admin-sess-1.log")
+        with open(admin_log, "w", encoding="utf-8") as fh:
+            fh.write(f"# [{self.local_ts_str(9)}] exit=0\nsystemctl restart doops-gateway\n")
+        os.utime(admin_log, (self.now_epoch - 540, self.now_epoch - 540))
         log_path = os.path.join(self.audit_dir, "ops-sess-1.log")
         with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(f"# [{self.local_ts_str(10)}] exit=0\nsystemctl restart nginx && curl -H 'Authorization: Bearer {canary}' https://internal/health\n")
+            fh.write(f"# [{self.local_ts_str(9)}] exit=0\nkubectl rollout history deploy -n doops doops-web\n")
+            fh.write(f"# [{self.local_ts_str(8)}] exit=0\ncurl -sSI https://oapi.dingtalk.com/robot/send | head -n 5\n")
         os.utime(log_path, (self.now_epoch - 600, self.now_epoch - 600))
 
         # AI session under /root/ws/ops-sess-1/.agent/sessions/s1/messages.json
@@ -143,9 +162,13 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         resources = {a["resource"] for a in data["activities"]}
         self.assertEqual(actors, {"zhangsan"})
         self.assertEqual(agents, {"zheyin/ryjx"})
-        self.assertIn("service:nginx", resources)
-        self.assertIn("file:/etc/nginx/conf.d/app.conf", resources)
-        self.assertIn("k8s:doops/deployment/doops-web", resources)
+        self.assertIn("系统服务 nginx", resources)
+        self.assertIn("文件 /etc/nginx/conf.d/app.conf", resources)
+        self.assertIn("K8s 服务 doops/deployment/doops-web", resources)
+        # Ensure normal terminal open, rollout history, and admin operations were filtered out
+        self.assertNotIn("admin", actors)
+        self.assertNotIn("op=open", stdout)
+        self.assertNotIn("rollout history", stdout)
 
     def test_detects_illegal_operations_and_shadow_bypass(self):
         gw_events = [

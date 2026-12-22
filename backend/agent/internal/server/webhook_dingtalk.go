@@ -326,93 +326,153 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 	case "inspection.run.finished":
 		schedName := strField("schedule_name")
 		runID := strField("run_id")
-		triggerKind := strField("trigger_kind")
-		planLabel := nonEmptyOr(schedName, "平台自动化巡检")
+		isActivityAudit := scenario == "auth_security"
+		planLabel := nonEmptyOr(schedName, "Agent 行为监控")
 		switch strings.ToLower(strings.TrimSpace(status)) {
 		case "critical", "failed":
 			icon = "🚨"
 			shouldMention = true
-			heading = fmt.Sprintf("### %s DoOps 异常行为告警 · %s", icon, dingtalkEscapeInline(planLabel))
+			if isActivityAudit {
+				heading = fmt.Sprintf("### %s 发现疑似非法操作 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 发现疑似非法操作 · %s", icon, planLabel)
+			} else {
+				heading = fmt.Sprintf("### %s DoOps 巡检异常 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s %s · 严重异常", icon, planLabel)
+			}
 		case "warning", "partial":
 			icon = "⚠️"
 			shouldMention = true
-			heading = fmt.Sprintf("### %s DoOps 行为监控提醒 · %s", icon, dingtalkEscapeInline(planLabel))
+			if isActivityAudit {
+				heading = fmt.Sprintf("### %s 发现需关注的用户操作 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 发现需关注操作 · %s", icon, planLabel)
+			} else {
+				heading = fmt.Sprintf("### %s DoOps 巡检提醒 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s %s · 告警提醒", icon, planLabel)
+			}
 		default:
 			icon = "📋"
-			heading = fmt.Sprintf("### %s DoOps 行为监控简报 · %s", icon, dingtalkEscapeInline(planLabel))
+			if isActivityAudit {
+				heading = fmt.Sprintf("### %s 非管理员操作简报 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 非管理员操作简报 · %s", icon, planLabel)
+			} else {
+				heading = fmt.Sprintf("### %s DoOps 巡检完成 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s %s · %s", icon, planLabel, formatDingTalkStatusLabel(status))
+			}
 		}
-		title = fmt.Sprintf("[DoOps] %s %s · %s", icon, planLabel, formatDingTalkStatusLabel(status))
-		triggerLabel := "手动触发"
-		if strings.EqualFold(triggerKind, "scheduled") {
-			triggerLabel = "定时自动触发"
-		}
-		operationText = fmt.Sprintf("%s（%s）", dingtalkEscapeInline(planLabel), triggerLabel)
-		if rawTargets, ok := data["targets"].([]any); ok && len(rawTargets) > 0 {
-			targetLabels := make([]string, 0, len(rawTargets))
+
+		// Build concise monitored Agent scope line.
+		var totalTargetCount int
+		var allTargetLabels []string
+		if rawTargets, ok := data["targets"].([]any); ok {
+			totalTargetCount = len(rawTargets)
 			for _, t := range rawTargets {
 				if s, ok := t.(string); ok && strings.TrimSpace(s) != "" {
-					targetLabels = append(targetLabels, "`"+dingtalkEscapeInline(strings.TrimSpace(s))+"`")
-				}
-			}
-			if len(targetLabels) > 0 {
-				extraLines = append(extraLines, fmt.Sprintf("- **监控 Agent**：%s", strings.Join(targetLabels, "、")))
-			}
-		}
-		if summaryText := strField("summary"); summaryText != "" {
-			extraLines = append(extraLines, fmt.Sprintf("- **执行结论**：%s", dingtalkTruncateRunes(summaryText, 240)))
-		}
-		if counts, ok := data["counts"].(map[string]any); ok {
-			extraLines = append(extraLines, fmt.Sprintf("- **核查统计**：严重 %v / 告警 %v / 通过 %v / 离线 %v",
-				counts["failed"], counts["warning"], counts["passed"], counts["offline"]))
-		}
-		if rawHighlights, ok := data["highlights"].([]any); ok && len(rawHighlights) > 0 {
-			extraLines = append(extraLines, "- **操作行为明细**：")
-			for i, item := range rawHighlights {
-				if i >= 6 {
-					break
-				}
-				hm, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				hActor, _ := hm["actor"].(string)
-				hAgent, _ := hm["agent"].(string)
-				hRes, _ := hm["resource"].(string)
-				hOp, _ := hm["operation"].(string)
-				hRisk, _ := hm["risk"].(string)
-				badge := "·"
-				if hRisk == "critical" {
-					badge = "🚨"
-				} else if hRisk == "warning" {
-					badge = "⚠️"
-				}
-				parts := make([]string, 0, 4)
-				if hActor != "" {
-					parts = append(parts, "**`"+dingtalkEscapeInline(hActor)+"`**")
-				}
-				if hAgent != "" {
-					parts = append(parts, "Agent `"+dingtalkEscapeInline(hAgent)+"`")
-				}
-				if hRes != "" {
-					parts = append(parts, "资源 `"+dingtalkEscapeInline(dingtalkTruncateRunes(hRes, 64))+"`")
-				}
-				if hOp != "" {
-					parts = append(parts, dingtalkTruncateRunes(hOp, 90))
-				}
-				if len(parts) > 0 {
-					extraLines = append(extraLines, fmt.Sprintf("  - %s %s", badge, strings.Join(parts, " · ")))
+					allTargetLabels = append(allTargetLabels, "`"+dingtalkEscapeInline(strings.TrimSpace(s))+"`")
 				}
 			}
 		}
-		if aiSummary := strField("ai_summary"); aiSummary != "" {
-			extraLines = append(extraLines, fmt.Sprintf("\n**AI 行为研判**：\n\n%s", dingtalkTruncateRunes(aiSummary, 900)))
-		} else if aiVerdict := strField("ai_verdict"); aiVerdict != "" {
-			extraLines = append(extraLines, fmt.Sprintf("- **AI 研判结论**：%s", dingtalkTruncateRunes(aiVerdict, 240)))
+		var activeTargetLabels []string
+		if rawActive, ok := data["active_targets"].([]any); ok {
+			for _, t := range rawActive {
+				if s, ok := t.(string); ok && strings.TrimSpace(s) != "" {
+					activeTargetLabels = append(activeTargetLabels, "`"+dingtalkEscapeInline(strings.TrimSpace(s))+"`")
+				}
+			}
 		}
-		if runID != "" {
-			extraLines = append(extraLines, fmt.Sprintf("- **巡检批次**：`%s`", dingtalkEscapeInline(runID)))
+
+		if isActivityAudit {
+			// Executive-friendly card: hero AI plain-Chinese briefing (or concise Chinese fallback),
+			// zero raw shell dumps and zero technical pass/check counters.
+			if len(activeTargetLabels) > 0 {
+				if totalTargetCount > len(activeTargetLabels) {
+					extraLines = append(extraLines, fmt.Sprintf("- **涉及 Agent**：%s（共监控 %d 个，其余无有效操作）", strings.Join(activeTargetLabels, "、"), totalTargetCount))
+				} else {
+					extraLines = append(extraLines, fmt.Sprintf("- **涉及 Agent**：%s", strings.Join(activeTargetLabels, "、")))
+				}
+			} else if len(allTargetLabels) > 0 {
+				extraLines = append(extraLines, fmt.Sprintf("- **监控范围**：%s（本周期未发现非管理员实质操作）", strings.Join(allTargetLabels, "、")))
+			}
+
+			if aiSummary := strField("ai_summary"); aiSummary != "" {
+				extraLines = append(extraLines, "", dingtalkTruncateRunes(aiSummary, 1100))
+			} else if rawUsers, ok := data["user_summaries"].([]any); ok && len(rawUsers) > 0 {
+				extraLines = append(extraLines, "")
+				for i, item := range rawUsers {
+					if i >= 6 {
+						break
+					}
+					um, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					uActor, _ := um["actor"].(string)
+					uAgent, _ := um["agent"].(string)
+					uRes, _ := um["resources"].(string)
+					uSum, _ := um["summary"].(string)
+					uRisk, _ := um["risk"].(string)
+					badge := "✅"
+					if uRisk == "critical" {
+						badge = "🚨"
+					} else if uRisk == "warning" {
+						badge = "⚠️"
+					}
+					extraLines = append(extraLines, fmt.Sprintf("- %s **`%s`**（Agent：`%s`）", badge, dingtalkEscapeInline(uActor), dingtalkEscapeInline(uAgent)))
+					if uRes != "" {
+						extraLines = append(extraLines, fmt.Sprintf("  - 操作资源：%s", dingtalkTruncateRunes(uRes, 80)))
+					}
+					if uSum != "" {
+						extraLines = append(extraLines, fmt.Sprintf("  - 行为摘要：%s", dingtalkTruncateRunes(uSum, 120)))
+					}
+				}
+			} else if rawHighlights, ok := data["highlights"].([]any); ok && len(rawHighlights) > 0 {
+				extraLines = append(extraLines, "")
+				for i, item := range rawHighlights {
+					if i >= 6 {
+						break
+					}
+					hm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					hActor, _ := hm["actor"].(string)
+					hAgent, _ := hm["agent"].(string)
+					hRes, _ := hm["resource"].(string)
+					hOp, _ := hm["operation"].(string)
+					hRisk, _ := hm["risk"].(string)
+					badge := "✅"
+					if hRisk == "critical" {
+						badge = "🚨"
+					} else if hRisk == "warning" {
+						badge = "⚠️"
+					}
+					extraLines = append(extraLines, fmt.Sprintf("- %s **`%s`**（Agent：`%s`）· %s · %s",
+						badge, dingtalkEscapeInline(hActor), dingtalkEscapeInline(hAgent),
+						dingtalkTruncateRunes(hRes, 60), dingtalkTruncateRunes(hOp, 90)))
+				}
+			} else if summaryText := strField("summary"); summaryText != "" {
+				extraLines = append(extraLines, fmt.Sprintf("- **核查结果**：%s", dingtalkTruncateRunes(summaryText, 240)))
+			}
+			_ = runID
+		} else {
+			operationText = planLabel
+			if len(allTargetLabels) > 0 {
+				extraLines = append(extraLines, fmt.Sprintf("- **监控 Agent**：%s", strings.Join(allTargetLabels, "、")))
+			}
+			if summaryText := strField("summary"); summaryText != "" {
+				extraLines = append(extraLines, fmt.Sprintf("- **执行结论**：%s", dingtalkTruncateRunes(summaryText, 240)))
+			}
+			if counts, ok := data["counts"].(map[string]any); ok {
+				extraLines = append(extraLines, fmt.Sprintf("- **核查统计**：严重 %v / 告警 %v / 通过 %v / 离线 %v",
+					counts["failed"], counts["warning"], counts["passed"], counts["offline"]))
+			}
+			if aiSummary := strField("ai_summary"); aiSummary != "" {
+				extraLines = append(extraLines, fmt.Sprintf("\n**AI 研判**：\n\n%s", dingtalkTruncateRunes(aiSummary, 900)))
+			}
+			if runID != "" {
+				extraLines = append(extraLines, fmt.Sprintf("- **巡检批次**：`%s`", dingtalkEscapeInline(runID)))
+			}
+			resultText = formatDingTalkResult(status, durationMs, errorCategory)
 		}
-		resultText = formatDingTalkResult(status, durationMs, errorCategory)
 
 	case "agent.connected", "agent.disconnected":
 		opLabel := "Agent 节点上线"
@@ -461,41 +521,55 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 	if targetResource != "" && eventType != "admin.mutation" && eventType != "credential.changed" {
 		lines = append(lines, fmt.Sprintf("- **操作资源**：`%s`", dingtalkEscapeInline(targetResource)))
 	}
-	lines = append(lines, fmt.Sprintf("- **执行操作**：%s", operationText))
+	if operationText != "" {
+		lines = append(lines, fmt.Sprintf("- **执行操作**：%s", operationText))
+	}
 	lines = append(lines, extraLines...)
 	if resultText != "" {
 		lines = append(lines, fmt.Sprintf("- **执行结果**：%s", resultText))
 	}
-	lines = append(lines, fmt.Sprintf("- **发生时间**：%s", formatDingTalkTime(occurredAt)))
-
-	traceParts := make([]string, 0, 3)
-	if auditID != "" {
-		traceParts = append(traceParts, fmt.Sprintf("`audit-%s`", dingtalkEscapeInline(auditID)))
-	}
-	if executionID != "" {
-		traceParts = append(traceParts, fmt.Sprintf("`%s`", dingtalkEscapeInline(executionID)))
-	}
-	if len(traceParts) == 0 && env.ID != "" {
-		traceParts = append(traceParts, fmt.Sprintf("`%s`", dingtalkEscapeInline(env.ID)))
-	}
-	if opts != nil && strings.TrimSpace(opts.ConsoleURL) != "" {
-		base := strings.TrimRight(strings.TrimSpace(opts.ConsoleURL), "/")
-		if eventType == "inspection.run.finished" {
+	if eventType == "inspection.run.finished" && scenario == "auth_security" {
+		footer := fmt.Sprintf("> 时间：%s", formatDingTalkTime(occurredAt))
+		if opts != nil && strings.TrimSpace(opts.ConsoleURL) != "" {
+			base := strings.TrimRight(strings.TrimSpace(opts.ConsoleURL), "/")
 			link := base + "/console?view=console&tab=tasks&sub=runs"
 			if runID := strField("run_id"); runID != "" {
 				link += "&run=" + url.QueryEscape(runID)
 			}
-			traceParts = append(traceParts, fmt.Sprintf("[查看行为审计报告](%s)", link))
-		} else {
-			link := base + "/console?view=audit"
-			if auditID != "" {
-				link += "&audit_id=" + url.QueryEscape(auditID)
-			}
-			traceParts = append(traceParts, fmt.Sprintf("[查看控制台审计](%s)", link))
+			footer += fmt.Sprintf(" · [查看完整审计报告](%s)", link)
 		}
-	}
-	if len(traceParts) > 0 {
-		lines = append(lines, fmt.Sprintf("- **审计追踪**：%s", strings.Join(traceParts, " · ")))
+		lines = append(lines, "", footer)
+	} else {
+		lines = append(lines, fmt.Sprintf("- **发生时间**：%s", formatDingTalkTime(occurredAt)))
+		traceParts := make([]string, 0, 3)
+		if auditID != "" {
+			traceParts = append(traceParts, fmt.Sprintf("`audit-%s`", dingtalkEscapeInline(auditID)))
+		}
+		if executionID != "" {
+			traceParts = append(traceParts, fmt.Sprintf("`%s`", dingtalkEscapeInline(executionID)))
+		}
+		if len(traceParts) == 0 && env.ID != "" {
+			traceParts = append(traceParts, fmt.Sprintf("`%s`", dingtalkEscapeInline(env.ID)))
+		}
+		if opts != nil && strings.TrimSpace(opts.ConsoleURL) != "" {
+			base := strings.TrimRight(strings.TrimSpace(opts.ConsoleURL), "/")
+			if eventType == "inspection.run.finished" {
+				link := base + "/console?view=console&tab=tasks&sub=runs"
+				if runID := strField("run_id"); runID != "" {
+					link += "&run=" + url.QueryEscape(runID)
+				}
+				traceParts = append(traceParts, fmt.Sprintf("[查看行为审计报告](%s)", link))
+			} else {
+				link := base + "/console?view=audit"
+				if auditID != "" {
+					link += "&audit_id=" + url.QueryEscape(auditID)
+				}
+				traceParts = append(traceParts, fmt.Sprintf("[查看控制台审计](%s)", link))
+			}
+		}
+		if len(traceParts) > 0 {
+			lines = append(lines, fmt.Sprintf("- **审计追踪**：%s", strings.Join(traceParts, " · ")))
+		}
 	}
 
 	var atCfg *dingtalkAtConfig

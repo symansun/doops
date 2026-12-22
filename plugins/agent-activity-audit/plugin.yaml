@@ -114,6 +114,11 @@ ui:
         description: 结合本地 Shell/终端审计与 AI 会话轨迹，梳理最近 30 分钟谁操作了什么资源及是否存在违规行为
         prompt: 请使用 agent-activity-audit Skill 对当前目标近 30 分钟的操作行为做只读审计，按用户、Agent 与操作资源梳理所有有效操作，并核实是否存在破坏性、越权、外传或旁路操作，严禁输出任何凭据原文。
   inputs:
+    - key: EXCLUDE_ADMINS
+      label: 仅监控非管理员账号
+      description: 默认排除平台管理员账号的日常运维操作，专注监控普通成员与业务账号行为
+      type: boolean
+      default: true
     - key: WINDOW_MINUTES
       label: 审计回溯窗口
       description: 分析最近多少分钟内的 Agent 执行与 Shell/AI 操作日志（默认 30 分钟，与定时计划对齐）
@@ -154,6 +159,7 @@ ui:
       description: 核查近 30 分钟人工 Shell/终端/AI 操作，过滤噪音并检出高危及疑似非法行为
       mode: script
       inputs:
+        EXCLUDE_ADMINS: true
         WINDOW_MINUTES: 30
         SENSITIVITY: standard
         CHECK_HOST_SHADOW: true
@@ -164,6 +170,7 @@ ui:
       description: 启用严格模式，强化敏感文件读取与宿主机旁路 SSH/sudo 检测
       mode: script
       inputs:
+        EXCLUDE_ADMINS: true
         WINDOW_MINUTES: 60
         SENSITIVITY: strict
         CHECK_HOST_SHADOW: true
@@ -174,6 +181,7 @@ ui:
       description: 回溯过去 24 小时全部人工变更、AI 工具操作与风险事件，适合每日安全复盘
       mode: script
       inputs:
+        EXCLUDE_ADMINS: true
         WINDOW_MINUTES: 1440
         SENSITIVITY: standard
         CHECK_HOST_SHADOW: true
@@ -280,11 +288,12 @@ ui:
     - type: artifact_viewer
       title: 完整行为审计报告
 schedule_template:
-  name: Agent 操作行为定时审计（30分钟）
-  description: 每 30 分钟分析选定 Agent 的执行日志、Shell/终端命令与 AI 会话轨迹，推送用户行为摘要并预警非法操作（无操作自动静默）
+  name: 非管理员操作行为监控（30分钟）
+  description: 每 30 分钟分析选定 Agent 上的非管理员账号操作，自动过滤系统与只读正常行为，以通俗中文简报反馈谁做了什么并预警非法操作（无操作静默）
   interval_seconds: 1800
   scope_mode: targets
   inputs:
+    EXCLUDE_ADMINS: true
     WINDOW_MINUTES: 30
     SENSITIVITY: standard
     CHECK_HOST_SHADOW: true

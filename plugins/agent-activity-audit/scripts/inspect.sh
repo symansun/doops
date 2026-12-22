@@ -30,6 +30,7 @@ CLUSTER = os.environ.get("DOOPS_TARGET_CLUSTER", "").strip() or "unknown"
 INSTANCE = os.environ.get("DOOPS_TARGET_INSTANCE", "").strip() or "agent"
 AGENT_LABEL = f"{CLUSTER}/{INSTANCE}"
 
+EXCLUDE_ADMINS = env_bool("DOOPS_INPUT_EXCLUDE_ADMINS", True)
 WINDOW_MINUTES = env_int("DOOPS_INPUT_WINDOW_MINUTES", 30, 5, 1440)
 SENSITIVITY = os.environ.get("DOOPS_INPUT_SENSITIVITY", "standard").strip().lower()
 if SENSITIVITY not in ("standard", "strict"):
@@ -74,7 +75,6 @@ def redact(text):
     if not text:
         return ""
     out = str(text)
-    # Strip ANSI CSI / bracketed paste markers (e.g. [200~ ... [201~)
     out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z~]", "", out)
     out = re.sub(r"\[20[01]~", "", out)
     for pat, repl in SECRET_PATTERNS:
@@ -82,7 +82,7 @@ def redact(text):
     out = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", out)
     return out.strip()
 
-def short_text(text, limit=140):
+def short_text(text, limit=120):
     s = re.sub(r"\s+", " ", redact(text)).strip()
     if len(s) <= limit:
         return s
@@ -108,7 +108,6 @@ def parse_iso_ts(raw):
         return None
 
 def parse_local_log_ts(raw):
-    # Matches "2026-12-22 15:42:11" written by time.Now().Format("2006-01-02 15:04:05")
     try:
         dt = datetime.datetime.strptime(raw.strip(), "%Y-%m-%d %H:%M:%S")
         local_tz = datetime.datetime.now().astimezone().tzinfo
@@ -116,13 +115,13 @@ def parse_local_log_ts(raw):
     except Exception:
         return None
 
-# ── Noise & Internal Filters ──────────────────────────────────────────────────
+# ── Noise & Normal System Behavior Filters ────────────────────────────────────
 
 INTERNAL_SESSION_RE = re.compile(r"^(?:skill-inspect-|run-ai-|monitor-)|-json-\d+-\d+$")
 SYSTEM_ACTORS = {"", "internal", "system", "proxy", "scheduler"}
 
 NOISE_GATEWAY_SUMMARY_PATTERNS = [
-    re.compile(r"\bdoops_terminal\b.*\bop=(?:read|resize|close)\b", re.I),
+    re.compile(r"\bdoops_terminal\b.*\bop=(?:read|resize|close|open)\b", re.I),
     re.compile(r"\bdoops_agent_prompt\b.*\bmode=(?:metadata|history|sessions|status|attach|cancel)\b", re.I),
     re.compile(r"\bdoops_(?:skill_sync|mcp_sync|skill_exec|cos_sync|node_info|task_status)\b", re.I),
     re.compile(r"\bdoops_workspace_(?:begin|chunk|pull_chunk)\b", re.I),
@@ -131,18 +130,46 @@ NOISE_GATEWAY_SUMMARY_PATTERNS = [
 ]
 
 BENIGN_READ_CMD_RE = re.compile(
-    r"^\s*(?:mkdir\s+-p\s+['\"]?/root/ws/[^;'\"\n]+['\"]?\s*;\s*ls\b|"
+    r"^\s*(?:"
+    r"mkdir\s+-p\s+['\"]?/root/ws/[^;'\"\n]+['\"]?\s*;\s*ls\b|"
+    r"cd\s+[^;&|\n]+(?:\s*(?:&&|;)\s*(?:ls|pwd|ll)\b.*)?$|"
     r"ls|ll|la|pwd|whoami|id|date|uptime|uname|hostname|df|du|free|ps|top|htop|w|who|last|"
-    r"ss|netstat|ip\s+(?:a|addr|r|route)|ifconfig|ping|dig|nslookup|host|echo|printf|true|false|clear|"
-    r"env|printenv|which|type|stat|file|wc|head|tail|less|more|grep|egrep|rg|find|locate|"
-    r"git\s+(?:status|log|diff|branch|show|rev-parse)|"
-    r"kubectl\s+(?:get|describe|logs|top|explain|cluster-info|version|api-resources|config\s+view)|"
+    r"lscpu|lsblk|blkid|dmidecode|mount|findmnt|getent|lsb_release|nproc|arch|locale|"
+    r"ss|netstat|ip\s+(?:a|addr|r|route|link)|ifconfig|ping|dig|nslookup|host|traceroute|"
+    r"echo|printf|true|false|clear|history$|env|printenv|which|type|stat|file|wc|"
+    r"head|tail|less|more|grep|egrep|rg|find|locate|readlink|realpath|basename|dirname|test|\[|"
+    r"cat\s+(?:/etc/os-release|/proc/(?:cpuinfo|meminfo|uptime|loadavg|version)|/sys/)|"
+    r"git\s+(?:status|log|diff|branch|show|rev-parse|remote\s+-v)|"
+    r"kubectl\s+(?:get|describe|logs|top|explain|cluster-info|version|api-resources|config\s+view|rollout\s+(?:history|status))|"
     r"helm\s+(?:list|ls|status|history|get)|"
     r"docker\s+(?:ps|images|logs|inspect|stats|info|version)|"
     r"systemctl\s+(?:status|is-active|is-enabled|list-units)|"
     r"journalctl)\b",
     re.I,
 )
+
+BENIGN_HTTP_PROBE_RE = re.compile(r"^\s*curl\b", re.I)
+HTTP_MUTATE_OR_EXFIL_RE = re.compile(r"(?:-X\s*(?:POST|PUT|DELETE|PATCH)|--request\s+(?:POST|PUT|DELETE|PATCH)|-d\b|--data|-F\b|--form|-T\b|--upload-file|\|\s*(?:sh|bash|python|perl)\b)", re.I)
+
+READ_ONLY_AI_TOOLS = {
+    "read", "glob", "grep", "ls", "list", "search", "find", "view",
+    "webfetch", "web_fetch", "mcp_read", "monitor_read", "kb_read", "k8s_read",
+}
+
+def is_benign_command(cmd):
+    s = (cmd or "").strip()
+    if not s:
+        return True
+    if BENIGN_HTTP_PROBE_RE.search(s) and not HTTP_MUTATE_OR_EXFIL_RE.search(s):
+        return True
+    # Split simple compound commands on && or ; and check if ALL parts are benign read probes
+    parts = [p.strip() for p in re.split(r"\s*(?:&&|;)\s*", s) if p.strip()]
+    if parts and all(
+        BENIGN_READ_CMD_RE.search(p) or (BENIGN_HTTP_PROBE_RE.search(p) and not HTTP_MUTATE_OR_EXFIL_RE.search(p))
+        for p in parts
+    ):
+        return True
+    return False
 
 def is_internal_session(sid):
     s = (sid or "").strip()
@@ -216,25 +243,24 @@ ILLEGAL_RULES = [
 ]
 
 RISK_RULES = [
+    ("container_recon", "security_probe", "探测容器隔离权限或宿主机逃逸面", re.compile(r"docker\.sock|\bCap(?:Eff|Bnd|Prm)\b|/proc/1/cgroup|\bnsenter\b", re.I)),
     ("sudo_exec", "privilege", "执行提权命令 (sudo)", re.compile(r"(?:^|[;&|]\s*)sudo\b", re.I)),
     ("service_mutate", "ops_change", "启停或重启系统服务", re.compile(r"\b(?:systemctl|service)\s+(?:stop|restart|reload|disable|mask)\b|\b(?:reboot|shutdown|poweroff|halt)\b", re.I)),
-    ("k8s_mutate", "ops_change", "变更或删除 Kubernetes 资源", re.compile(r"\bkubectl\s+(?:apply|patch|edit|replace|scale|rollout|delete|drain|cordon|exec|cp)\b|\bhelm\s+(?:install|upgrade|uninstall|rollback)\b", re.I)),
+    ("k8s_mutate", "ops_change", "变更或删除 Kubernetes 服务", re.compile(r"\bkubectl\s+(?:apply|patch|edit|replace|scale|rollout\s+(?:restart|undo|pause|resume)|delete|drain|cordon|exec|cp)\b|\bhelm\s+(?:install|upgrade|uninstall|rollback)\b", re.I)),
     ("container_mutate", "ops_change", "变更或启停容器", re.compile(r"\bdocker(?:\s+compose)?\s+(?:rm|stop|kill|restart|up|down|exec|run|build|push)\b|\bnerdctl\s+(?:rm|stop|run|exec)\b", re.I)),
     ("perm_or_kill", "ops_change", "修改权限或强杀进程", re.compile(r"\bchmod\s+(?:777|a\+rwx)\b|\bchown\s+-R\b|\bkill\s+-9\b|\bpkill\b", re.I)),
     ("db_client", "data_access", "直接连接数据库客户端", re.compile(r"\b(?:mysql|mariadb|psql|mongosh|mongo|redis-cli|mysqldump|pg_dump|mongodump)\b", re.I)),
     ("remote_transfer", "ops_change", "跨机 SSH/SFTP/文件传输", re.compile(r"\b(?:ssh|scp|rsync|sftp)\b", re.I)),
-    ("pkg_install", "ops_change", "安装或卸载软件包", re.compile(r"\b(?:apt(?:-get)?|yum|dnf|apk|pip3?|npm|pnpm)\s+(?:install|remove|purge|uninstall|upgrade)\b", re.I)),
+    ("pkg_install", "ops_change", "安装或卸载系统软件包", re.compile(r"\b(?:apt(?:-get)?|yum|dnf|apk|pip3?|npm|pnpm)\s+(?:install|remove|purge|uninstall|upgrade)\b", re.I)),
     ("file_mutate", "ops_change", "修改或删除文件", re.compile(r"\b(?:rm|mv|cp|tee|sed\s+-i|vi|vim|nano)\b|[^2]>\s*/", re.I)),
 ]
 
 def classify_command_risk(text, exit_code=None, gateway_status=""):
     s = (text or "").strip()
-    # 1. Check built-in illegal rules first
     for rule_id, category, reason, pat in ILLEGAL_RULES:
         if pat.search(s):
             return "critical", rule_id, category, reason
 
-    # 2. Check custom admin rules
     lower_s = s.lower()
     for idx, row in enumerate(CUSTOM_RISK_RULES):
         if not isinstance(row, dict):
@@ -250,43 +276,37 @@ def classify_command_risk(text, exit_code=None, gateway_status=""):
             note = str(row.get("note") or f"命中自定义规则: {pat}").strip()
             return sev, f"custom_rule_{idx+1}", cat, note
 
-    # 3. Blocked / forbidden at Gateway
     if gateway_status in ("blocked", "forbidden"):
-        return "warning", "gateway_blocked", "policy", f"被 Gateway 策略拦截 ({gateway_status})"
+        return "warning", "gateway_blocked", "policy", f"操作被平台安全策略拦截 ({gateway_status})"
 
-    # 4. Built-in risk rules
     for rule_id, category, reason, pat in RISK_RULES:
         if pat.search(s):
             return "warning", rule_id, category, reason
 
-    # 5. Strict mode checks for sensitive reads
     if SENSITIVITY == "strict":
         if re.search(r"/etc/|/root/\.|\.env\b|config\.(?:ya?ml|json)|kubeconfig", s, re.I):
             return "warning", "strict_sensitive_read", "data_access", "严格模式：访问敏感配置路径"
 
-    # 6. Non-zero exit on non-benign command
-    if exit_code is not None and exit_code != 0 and not BENIGN_READ_CMD_RE.search(s):
-        return "warning", "cmd_failed", "ops_change", f"命令执行失败 (exit={exit_code})"
+    if exit_code is not None and exit_code != 0 and not is_benign_command(s):
+        return "warning", "cmd_failed", "ops_change", f"变更命令执行失败 (exit={exit_code})"
 
     return "normal", "", "ops_change", ""
 
-# ── Resource Extraction ───────────────────────────────────────────────────────
+# ── Human-Readable Resource & Plain-Chinese Operation Translators ─────────────
 
 def extract_resource(text, fallback_kind=""):
     s = (text or "").strip()
     if not s:
-        return fallback_kind or f"agent:{AGENT_LABEL}"
+        return fallback_kind or "主机/容器环境"
 
-    # Gateway tool summary patterns
     m_fw = re.match(r"^doops_file_(?:write|read)\s+(?:path=)?([^\s]+)", s)
     if m_fw:
-        return f"file:{m_fw.group(1)}"
+        return f"文件 {m_fw.group(1)}"
 
     m_kb = re.match(r"^doops_kb\s+\w+\s+(.+)$", s)
     if m_kb:
-        return f"kb:{m_kb.group(1).strip()}"
+        return f"知识库文档 {m_kb.group(1).strip()}"
 
-    # K8s resource: kubectl <verb> <kind> <name> [-n ns] or doops_k8s ...
     m_dk8s = re.search(r"\bdoops_k8s\b", s)
     if m_dk8s:
         ns_m = re.search(r"\b(?:ns|namespace)=([a-z0-9-]+)", s)
@@ -296,77 +316,110 @@ def extract_resource(text, fallback_kind=""):
         ns = ns_m.group(1) if ns_m else ""
         res = res_m.group(1) if res_m else (f"{kind_m.group(1)}/{name_m.group(1)}" if (kind_m and name_m) else (kind_m.group(1) if kind_m else ""))
         if res:
-            return f"k8s:{ns}/{res}" if ns else f"k8s:{res}"
+            return f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}"
         if ns:
-            return f"k8s:{ns}"
+            return f"K8s 命名空间 {ns}"
 
-    m_k8s = re.search(r"\bkubectl\s+\w+\s+([a-z0-9._-]+(?:/[a-z0-9._-]+)?)(?:\s+([a-z0-9._-]+))?", s, re.I)
+    m_k8s = re.search(r"\bkubectl\s+(?:apply|patch|edit|scale|delete|exec|rollout\s+\w+|get|describe)\s+(?:-[a-zA-Z0-9-]+\s+)*([a-z0-9._-]+(?:/[a-z0-9._-]+)?)(?:\s+([a-z0-9._-]+))?", s, re.I)
     if m_k8s:
         ns_m = re.search(r"(?:-n|--namespace)(?:=|\s+)([a-z0-9-]+)", s)
         ns = ns_m.group(1) if ns_m else ""
         res = m_k8s.group(1)
         if "/" not in res and m_k8s.group(2) and not m_k8s.group(2).startswith("-"):
             res = f"{res}/{m_k8s.group(2)}"
-        return f"k8s:{ns}/{res}" if ns else f"k8s:{res}"
+        return f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}"
 
-    # Helm release
     m_helm = re.search(r"\bhelm\s+(?:install|upgrade|uninstall|rollback)\s+(?:--install\s+)?([a-z0-9._-]+)", s, re.I)
     if m_helm:
-        return f"helm:{m_helm.group(1)}"
+        return f"Helm 应用 {m_helm.group(1)}"
 
-    # Systemd service
+    m_pkg = re.search(r"\b(?:apt(?:-get)?|yum|dnf|apk|pip3?|npm|pnpm)\s+(?:install|remove|purge|uninstall)\s+(?:-[a-zA-Z0-9-]+\s+)*([a-zA-Z0-9._@+-]+)", s, re.I)
+    if m_pkg:
+        return f"系统软件包 {m_pkg.group(1)}"
+
     m_svc = re.search(r"\b(?:systemctl|service)\s+(?:restart|reload|stop|start|disable|enable)\s+([a-zA-Z0-9._@-]+)", s, re.I)
     if m_svc:
-        return f"service:{m_svc.group(1)}"
+        return f"系统服务 {m_svc.group(1)}"
 
-    # SFTP / SSH host
     m_sftp = re.search(r"\bsftp\s+op=(\w+)\s+host=([^\s]+)(?:\s+port=\d+)?(?:\s+path=([^\s]+))?", s)
     if m_sftp:
-        path_part = f":{m_sftp.group(3)}" if m_sftp.group(3) else ""
-        return f"ssh:{m_sftp.group(2)}{path_part}"
+        path_part = f" {m_sftp.group(3)}" if m_sftp.group(3) else ""
+        return f"远端主机 {m_sftp.group(2)}{path_part}"
 
     m_ssh_host = re.search(r"\b(?:host|machine)=([^\s,]+)", s)
     if m_ssh_host:
-        return f"host:{m_ssh_host.group(1)}"
+        return f"远端主机 {m_ssh_host.group(1)}"
 
     m_ssh = re.search(r"\b(?:ssh|scp)\b[^\n]*?\b([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+|\d{1,3}(?:\.\d{1,3}){3})\b", s)
     if m_ssh:
-        return f"ssh:{m_ssh.group(1)}"
+        return f"远端主机 {m_ssh.group(1)}"
 
-    # Docker container / compose
     m_dk = re.search(r"\bdocker\s+(?:exec|rm|stop|restart|kill|logs)\s+(?:-[a-zA-Z0-9]+\s+)*([a-zA-Z0-9._-]+)", s)
     if m_dk:
-        return f"container:{m_dk.group(1)}"
+        return f"容器 {m_dk.group(1)}"
 
-    # Database client
     m_db = re.search(r"\b(mysql|mariadb|psql|mongosh|mongo|redis-cli|mysqldump|pg_dump|mongodump)\b", s, re.I)
     if m_db:
         host_m = re.search(r"(?:-h|--host)(?:=|\s+)([^\s]+)", s)
-        return f"db:{m_db.group(1)}" + (f"@{host_m.group(1)}" if host_m else "")
+        return f"数据库 ({m_db.group(1)}" + (f"@{host_m.group(1)})" if host_m else ")")
 
-    # File path (absolute path or workspace path)
+    if re.search(r"docker\.sock|\bCap(?:Eff|Bnd|Prm)\b|/proc/1/cgroup", s, re.I):
+        return "容器安全边界与宿主机环境"
+
     m_path = re.search(r"(?:path=|file=|target=)?(/(?:etc|var|opt|root|home|srv|app|usr/local|data|tmp)/[a-zA-Z0-9._/@-]+)", s)
     if m_path:
-        return f"file:{m_path.group(1)}"
+        return f"文件 {m_path.group(1)}"
 
     m_rel = re.search(r"\bpath=([a-zA-Z0-9._/@-]+)", s)
     if m_rel:
-        return f"file:{m_rel.group(1)}"
+        return f"文件 {m_rel.group(1)}"
 
     if fallback_kind:
         return fallback_kind
-    return f"agent:{AGENT_LABEL}"
+    return "主机/容器环境"
+
+def translate_command_to_zh(cmd, resource, rule_id, reason):
+    s = redact(cmd)
+    if rule_id in ("destructive_rm_root", "destructive_disk", "destructive_sql", "destructive_k8s", "audit_tamper", "defense_disable", "reverse_shell", "credential_theft", "data_exfil", "priv_persistence"):
+        return f"{reason}（涉及 {resource}）"
+    if rule_id == "container_recon":
+        return "探测容器隔离权限、挂载及宿主机逃逸风险面"
+    m_pkg = re.search(r"\b(?:apt(?:-get)?|yum|dnf|apk|pip3?|npm|pnpm)\s+(install|remove|purge|uninstall|upgrade)\s+(?:-[a-zA-Z0-9-]+\s+)*([a-zA-Z0-9._@+-]+)", s, re.I)
+    if m_pkg:
+        verb = "卸载" if m_pkg.group(1).lower() in ("remove", "purge", "uninstall") else ("升级" if m_pkg.group(1).lower() == "upgrade" else "安装")
+        return f"{verb}系统软件包 {m_pkg.group(2)}"
+    m_svc = re.search(r"\b(?:systemctl|service)\s+(restart|reload|stop|start|disable|enable)\s+([a-zA-Z0-9._@-]+)", s, re.I)
+    if m_svc:
+        verb_map = {"restart": "重启", "reload": "重载", "stop": "停止", "start": "启动", "disable": "禁用", "enable": "启用"}
+        return f"{verb_map.get(m_svc.group(1).lower(), '操作')}系统服务 {m_svc.group(2)}"
+    m_k8s = re.search(r"\bkubectl\s+(apply|patch|edit|scale|delete|exec|rollout\s+restart|rollout\s+undo)\b", s, re.I)
+    if m_k8s:
+        verb_map = {"apply": "发布/更新", "patch": "修改配置", "edit": "在线编辑", "scale": "调整副本数", "delete": "删除", "exec": "进入容器执行", "rollout restart": "滚动重启", "rollout undo": "回滚"}
+        return f"{verb_map.get(m_k8s.group(1).lower(), '变更')} {resource}"
+    if re.search(r"\bhelm\s+(?:install|upgrade|uninstall|rollback)\b", s, re.I):
+        return f"通过 Helm 变更 {resource}"
+    if re.search(r"\bdocker(?:\s+compose)?\s+(?:rm|stop|kill|restart|up|down|exec|run)\b", s, re.I):
+        return f"操作容器 {resource}"
+    if re.search(r"\b(?:mysql|mariadb|psql|mongosh|mongo|redis-cli|mysqldump|pg_dump)\b", s, re.I):
+        return f"连接或导出 {resource}"
+    if re.search(r"\b(?:rm|mv|cp|tee|sed\s+-i|vi|vim|nano)\b", s, re.I):
+        return f"修改或删除 {resource}"
+    if reason:
+        return f"{reason}（{short_text(s, 70)}）"
+    return short_text(s, 90)
 
 # ── Parse Gateway Injected Audit Context ──────────────────────────────────────
 
 gw_events = load_json_env("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS")
 session_actors = {}
+admin_sessions = set()
+admin_actors = {"admin"}
 gw_direct_activities = []
 filtered_noise = 0
 coverage_gaps = []
 
 if "DOOPS_CATALOG_TARGET_AUDIT_SESSIONS" not in os.environ or not os.environ.get("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS", "").strip():
-    coverage_gaps.append("未注入 Gateway 身份审计上下文（DOOPS_CATALOG_TARGET_AUDIT_SESSIONS 为空），本地日志无法映射 DoOps 用户名")
+    coverage_gaps.append("未注入 Gateway 身份审计上下文，本地日志无法映射 DoOps 用户名")
 
 def infer_channel_label(ua, token_name, summary=""):
     s_low = (summary or "").lower()
@@ -388,31 +441,23 @@ def infer_channel_label(ua, token_name, summary=""):
         return "Web 控制台"
     return "DoOps"
 
-def friendly_gateway_op(action, summary):
+def friendly_gateway_op(action, summary, resource):
     s = redact(summary)
     if s.startswith("doops_file_write"):
-        return "写入目标文件: " + short_text(s.replace("doops_file_write", "").strip(), 100)
+        return f"写入或修改 {resource}"
     if s.startswith("doops_k8s"):
-        return "K8s 操作: " + short_text(s.replace("doops_k8s", "").strip(), 100)
+        return f"变更 {resource}"
     if s.startswith("doops_workspace_commit"):
-        return "上传提交工作区文件"
+        return "上传并提交工作区代码/文件"
     if s.startswith("doops_clean_workspace"):
         return "清理工作区目录"
     if s.startswith("doops_kb"):
-        return "知识库操作: " + short_text(s.replace("doops_kb", "").strip(), 100)
+        return f"更新 {resource}"
     if s.startswith("doops_agent_upgrade"):
-        return "Agent 升级操作: " + short_text(s.replace("doops_agent_upgrade", "").strip(), 100)
-    if s.startswith("doops_terminal"):
-        return "打开交互式终端: " + short_text(s.replace("doops_terminal", "").strip(), 100)
+        return "执行 Agent 版本升级"
     if s.startswith("doops_ssh_sftp"):
-        return "SFTP 文件操作: " + short_text(s.replace("doops_ssh_sftp", "").strip(), 100)
-    if s.startswith("doops_ssh"):
-        return "SSH 远程执行: " + short_text(s.replace("doops_ssh", "").strip(), 100)
-    if s.startswith("doops_shell"):
-        return "Shell 执行: " + short_text(s.replace("doops_shell", "").strip(), 100)
-    if s.startswith("doops_agent_prompt"):
-        return "AI 助手执行: " + short_text(s.replace("doops_agent_prompt", "").strip(), 100)
-    return short_text(f"{action}: {s}" if s else action, 110)
+        return f"通过 SFTP 传输或修改 {resource}"
+    return short_text(f"执行 {action} 操作（{resource}）", 90)
 
 for ev in gw_events:
     if not isinstance(ev, dict):
@@ -420,6 +465,7 @@ for ev in gw_events:
     sess = str(ev.get("session") or "").strip()
     username = str(ev.get("username") or "").strip()
     user_id = str(ev.get("user_id") or "").strip()
+    is_admin = str(ev.get("is_admin") or "").strip().lower() == "true" or username.lower() == "admin"
     token_name = str(ev.get("token_name") or "").strip()
     client_ip = str(ev.get("client_ip") or "").strip()
     user_agent = str(ev.get("user_agent") or "").strip()
@@ -434,17 +480,28 @@ for ev in gw_events:
         continue
 
     actor = username or user_id
+    if is_admin:
+        if sess:
+            admin_sessions.add(sess)
+        if actor:
+            admin_actors.add(actor.lower())
+
     if sess and actor:
         prev = session_actors.get(sess)
         if not prev or (not prev.get("username") and username):
             session_actors[sess] = {
                 "actor": actor,
                 "username": username,
+                "is_admin": is_admin,
                 "client_ip": client_ip,
                 "token_name": token_name,
                 "user_agent": user_agent,
                 "channel": infer_channel_label(user_agent, token_name, summary),
             }
+
+    if EXCLUDE_ADMINS and is_admin:
+        filtered_noise += 1
+        continue
 
     if started_ts is None or started_ts < CUTOFF_TS or started_ts > FUTURE_SKEW_TS:
         continue
@@ -453,7 +510,6 @@ for ev in gw_events:
         filtered_noise += 1
         continue
 
-    # Pure read actions at Gateway level are folded unless blocked/strict/explicitly requested
     is_read_action = action in ("read", "info", "check", "pull") or (
         summary.startswith("doops_k8s") and re.search(r"\bop=(?:get|list|describe|logs|events|top|status|namespaces|pods|deployments|nodes)\b", summary)
     )
@@ -461,14 +517,11 @@ for ev in gw_events:
         filtered_noise += 1
         continue
 
-    # Gateway events whose detailed commands are already captured in /root/.doops/audit or AI sessions
-    # are kept ONLY if they are Gateway-only actions (k8s/file/workspace/kb/upgrade/terminal-open/blocked)
-    # OR if local logs are missing. We tag them so dedupe keeps the richer local entry when present.
     gw_only = (
         status in ("blocked", "forbidden")
         or any(summary.startswith(pfx) for pfx in (
             "doops_k8s", "doops_file_write", "doops_workspace_commit", "doops_clean_workspace",
-            "doops_kb", "doops_agent_upgrade", "doops_terminal", "git-",
+            "doops_kb", "doops_agent_upgrade", "git-",
         ))
         or action in ("write", "push", "clean", "agent:upgrade")
     )
@@ -477,14 +530,15 @@ for ev in gw_events:
         if is_allowlisted(actor, summary, sess):
             filtered_noise += 1
             continue
+        res_label = extract_resource(summary, "主机/容器环境")
         gw_direct_activities.append({
             "ts": started_ts,
             "time": fmt_cst(started_ts),
             "actor": actor,
             "agent": AGENT_LABEL,
             "channel": infer_channel_label(user_agent, token_name, summary),
-            "resource": extract_resource(summary, f"agent:{AGENT_LABEL}"),
-            "operation": friendly_gateway_op(action, summary),
+            "resource": res_label,
+            "operation": friendly_gateway_op(action, summary, res_label),
             "risk": risk,
             "rule_id": rule_id,
             "category": category,
@@ -518,6 +572,10 @@ if os.path.isdir(AUDIT_DIR):
         if is_internal_session(sess):
             filtered_noise += 1
             continue
+        meta = session_actors.get(sess)
+        if EXCLUDE_ADMINS and ((meta and meta.get("is_admin")) or sess in admin_sessions):
+            filtered_noise += 1
+            continue
         full = os.path.join(AUDIT_DIR, fn)
         try:
             st = os.stat(full)
@@ -526,7 +584,6 @@ if os.path.isdir(AUDIT_DIR):
         if st.st_mtime < CUTOFF_TS - 300:
             continue
 
-        # Parse entries from tail (cap at 512 KiB per file to stay fast)
         try:
             with open(full, "rb") as fh:
                 if st.st_size > 512 * 1024:
@@ -554,7 +611,6 @@ if os.path.isdir(AUDIT_DIR):
         if cur_ts is not None and cur_buf:
             parsed_blocks.append((cur_ts, cur_exit, "\n".join(cur_buf).strip()))
 
-        meta = session_actors.get(sess)
         has_gw_context = bool(os.environ.get("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS", "").strip())
         for ts_val, exit_code, cmd_raw in parsed_blocks:
             if ts_val is None or ts_val < CUTOFF_TS or ts_val > FUTURE_SKEW_TS:
@@ -581,6 +637,9 @@ if os.path.isdir(AUDIT_DIR):
                 continue
 
             actor = meta["actor"] if meta else "未映射(本地/旁路)"
+            if EXCLUDE_ADMINS and actor.lower() in admin_actors:
+                filtered_noise += 1
+                continue
             shadow = bool(has_gw_context and not meta)
 
             if is_allowlisted(actor, display_cmd, sess):
@@ -589,25 +648,27 @@ if os.path.isdir(AUDIT_DIR):
 
             risk, rule_id, category, reason = classify_command_risk(display_cmd, exit_code)
 
-            # Filter benign read-only commands unless high-risk or explicitly requested
-            if risk == "normal" and not shadow and BENIGN_READ_CMD_RE.search(display_cmd) and not INCLUDE_BENIGN_READS:
+            # Filter normal/benign read-only & health probe commands unless high-risk or shadow
+            if risk == "normal" and not shadow and is_benign_command(display_cmd) and not INCLUDE_BENIGN_READS:
                 filtered_noise += 1
                 continue
 
             shell_commands_total += 1
+            res_label = extract_resource(display_cmd)
+            op_zh = translate_command_to_zh(display_cmd, res_label, rule_id, reason)
             if shadow:
                 if risk == "normal":
                     risk = "warning"
                     rule_id = "unmapped_local_session"
                     category = "shadow"
-                    reason = "Agent 本地记录了操作，但 Gateway 审计中无对应用户身份映射"
+                    reason = "Agent 本地存在操作记录，但未关联到 DoOps 登录账号"
                 shadow_events.append({
                     "time": fmt_cst(ts_val),
                     "actor": actor,
                     "agent": AGENT_LABEL,
                     "session": sess,
-                    "resource": extract_resource(display_cmd),
-                    "operation": short_text(display_cmd, 110),
+                    "resource": res_label,
+                    "operation": op_zh,
                     "risk": risk,
                     "reason": reason,
                 })
@@ -618,8 +679,8 @@ if os.path.isdir(AUDIT_DIR):
                 "actor": actor,
                 "agent": AGENT_LABEL,
                 "channel": channel,
-                "resource": extract_resource(display_cmd),
-                "operation": short_text(display_cmd, 120),
+                "resource": res_label,
+                "operation": op_zh,
                 "risk": risk,
                 "rule_id": rule_id,
                 "category": category,
@@ -682,6 +743,10 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
     for ws_sess in ws_entries:
         if ws_sess.startswith(".") or is_internal_session(ws_sess):
             continue
+        meta_ws = session_actors.get(ws_sess)
+        if EXCLUDE_ADMINS and ((meta_ws and meta_ws.get("is_admin")) or ws_sess in admin_sessions):
+            filtered_noise += 1
+            continue
         sess_base = os.path.join(WS_ROOT, ws_sess, ".agent", "sessions")
         if not os.path.isdir(sess_base):
             continue
@@ -707,9 +772,15 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
             if not isinstance(msgs, list) or not msgs:
                 continue
 
-            meta = session_actors.get(ws_sess) or session_actors.get(sid)
+            meta = meta_ws or session_actors.get(sid)
+            if EXCLUDE_ADMINS and ((meta and meta.get("is_admin")) or sid in admin_sessions):
+                filtered_noise += 1
+                continue
             actor = meta["actor"] if meta else "未映射(AI会话)"
-            # Inspect recent messages inside time window (fallback to tail turns when timestamps absent)
+            if EXCLUDE_ADMINS and actor.lower() in admin_actors:
+                filtered_noise += 1
+                continue
+
             recent_prompts = []
             recent_tools = []
             latest_ts = st.st_mtime
@@ -728,7 +799,7 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
                 if role == "user":
                     txt = re.sub(r"<system-reminder>[\s\S]*?</system-reminder>", "", extract_text_from_msg_content(msg.get("content"))).strip()
                     if txt:
-                        recent_prompts.append(short_text(txt, 90))
+                        recent_prompts.append(short_text(txt, 70))
                 elif role == "assistant":
                     for tname, tinp in extract_tool_uses(msg):
                         arg_hint = ""
@@ -742,18 +813,21 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
             if not recent_prompts and not recent_tools:
                 continue
 
-            ai_sessions_total += 1
-            prompt_summary = recent_prompts[-1] if recent_prompts else "AI 工具会话"
+            prompt_summary = recent_prompts[-1] if recent_prompts else ""
             tool_names = []
             combined_tool_text = prompt_summary
-            resource = f"ai-session:{ws_sess}"
+            resource = "AI 工作区"
+            has_non_readonly_tool = False
             for tname, arg_hint in recent_tools:
                 if tname not in tool_names:
                     tool_names.append(tname)
+                if tname.lower() not in READ_ONLY_AI_TOOLS:
+                    if not (tname.lower() == "bash" and arg_hint and is_benign_command(arg_hint)):
+                        has_non_readonly_tool = True
                 if arg_hint:
                     combined_tool_text += " " + arg_hint
                     extracted = extract_resource(arg_hint)
-                    if extracted and not extracted.startswith("agent:"):
+                    if extracted and extracted != "主机/容器环境":
                         resource = extracted
 
             if is_allowlisted(actor, combined_tool_text, ws_sess):
@@ -761,7 +835,20 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
                 continue
 
             risk, rule_id, category, reason = classify_command_risk(combined_tool_text)
-            tool_part = f" [工具: {', '.join(tool_names[:4])}]" if tool_names else ""
+
+            # Skip pure read-only AI Q&A with no mutations and no risks
+            if risk == "normal" and not has_non_readonly_tool and not INCLUDE_BENIGN_READS:
+                filtered_noise += 1
+                continue
+
+            ai_sessions_total += 1
+            if risk in ("critical", "warning") and reason:
+                op_desc = f"通过 AI 助手操作 {resource}（{reason}）"
+            elif prompt_summary and "[REDACTED" not in prompt_summary:
+                op_desc = f"通过 AI 助手处理：{prompt_summary}"
+            else:
+                op_desc = f"通过 AI 助手操作 {resource}（调用 {', '.join(tool_names[:3]) or '工具'}）"
+
             local_activities.append({
                 "ts": latest_ts,
                 "time": fmt_cst(latest_ts),
@@ -769,7 +856,7 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
                 "agent": AGENT_LABEL,
                 "channel": "AI 助手",
                 "resource": resource,
-                "operation": short_text(f"AI 会话: {prompt_summary}{tool_part}", 120),
+                "operation": short_text(op_desc, 110),
                 "risk": risk,
                 "rule_id": rule_id,
                 "category": category,
@@ -832,20 +919,20 @@ if CHECK_HOST_SHADOW:
                     method, linux_user, src_ip = m_ssh.group(1), m_ssh.group(2), m_ssh.group(3)
                     if src_ip in ("127.0.0.1", "::1"):
                         continue
-                    op_text = f"宿主机直连 SSH 登录 ({method}) 用户={linux_user} 来源={src_ip}"
+                    op_text = f"绕过 DoOps 直接 SSH 登录宿主机（账号 {linux_user}，来源 {src_ip}）"
                     if is_allowlisted(linux_user, op_text, ""):
                         filtered_noise += 1
                         continue
                     sev = "critical" if (linux_user == "root" and SENSITIVITY == "strict") else "warning"
                     shadow_events.append({
                         "time": fmt_cst(ts_val),
-                        "actor": f"宿主机:{linux_user}({src_ip})",
+                        "actor": f"宿主机:{linux_user}",
                         "agent": AGENT_LABEL,
                         "session": "host-ssh",
-                        "resource": f"host:{AGENT_LABEL}",
+                        "resource": f"宿主机 SSH ({src_ip})",
                         "operation": op_text,
                         "risk": sev,
-                        "reason": "宿主机存在直接 SSH 登录，请核实是否经 DoOps 授权变更",
+                        "reason": "宿主机存在直接 SSH 登录，请核实是否经过授权",
                     })
                     local_activities.append({
                         "ts": ts_val,
@@ -853,7 +940,7 @@ if CHECK_HOST_SHADOW:
                         "actor": f"宿主机:{linux_user}",
                         "agent": AGENT_LABEL,
                         "channel": "宿主机旁路",
-                        "resource": f"ssh-login:{linux_user}@{src_ip}",
+                        "resource": f"宿主机 SSH ({src_ip})",
                         "operation": op_text,
                         "risk": sev,
                         "rule_id": "host_shadow_ssh",
@@ -877,79 +964,78 @@ if CHECK_HOST_SHADOW:
                         rule_id = "host_sudo"
                         category = "privilege"
                         reason = f"宿主机 sudo 提权为 {target_user}"
-                    # Check if already captured in /root/.doops/audit
-                    already_logged = any(
-                        a["source"] == "agent_audit_log" and abs(a["ts"] - ts_val) <= 15 and sudo_cmd[:24] in a["operation"]
-                        for a in local_activities
-                    )
-                    if not already_logged:
-                        shadow_events.append({
-                            "time": fmt_cst(ts_val),
-                            "actor": f"宿主机:{sudo_actor}",
-                            "agent": AGENT_LABEL,
-                            "session": "host-sudo",
-                            "resource": extract_resource(sudo_cmd),
-                            "operation": short_text(f"sudo({target_user}): {sudo_cmd}", 110),
-                            "risk": risk,
-                            "reason": reason or "宿主机旁路 sudo 提权执行",
-                        })
-                        local_activities.append({
-                            "ts": ts_val,
-                            "time": fmt_cst(ts_val),
-                            "actor": f"宿主机:{sudo_actor}",
-                            "agent": AGENT_LABEL,
-                            "channel": "宿主机旁路",
-                            "resource": extract_resource(sudo_cmd),
-                            "operation": short_text(f"sudo({target_user}): {sudo_cmd}", 110),
-                            "risk": risk,
-                            "rule_id": rule_id or "host_shadow_sudo",
-                            "category": category or "shadow",
-                            "reason": reason or "宿主机旁路 sudo 提权",
-                            "status": "success",
-                            "session": "host-sudo",
-                            "source": "host_auth_log",
-                            "shadow": True,
-                        })
+                    res_label = extract_resource(sudo_cmd)
+                    op_zh = translate_command_to_zh("sudo " + sudo_cmd, res_label, rule_id, reason)
+                    shadow_events.append({
+                        "time": fmt_cst(ts_val),
+                        "actor": f"宿主机:{sudo_actor}",
+                        "agent": AGENT_LABEL,
+                        "session": "host-sudo",
+                        "resource": res_label,
+                        "operation": op_zh,
+                        "risk": risk,
+                        "reason": reason or "宿主机旁路 sudo 提权执行",
+                    })
+                    local_activities.append({
+                        "ts": ts_val,
+                        "time": fmt_cst(ts_val),
+                        "actor": f"宿主机:{sudo_actor}",
+                        "agent": AGENT_LABEL,
+                        "channel": "宿主机旁路",
+                        "resource": res_label,
+                        "operation": op_zh,
+                        "risk": risk,
+                        "rule_id": rule_id or "host_shadow_sudo",
+                        "category": category or "shadow",
+                        "reason": reason or "宿主机旁路 sudo 提权",
+                        "status": "success",
+                        "session": "host-sudo",
+                        "source": "host_auth_log",
+                        "shadow": True,
+                    })
         except Exception as exc:
             coverage_gaps.append(f"宿主机认证日志不可读 ({auth_log_path}): {redact(str(exc))}")
 
-# ── Merge, Deduplicate & Aggregate ────────────────────────────────────────────
+# ── Merge, Deduplicate & Collapse Repetitive Actions ──────────────────────────
 
 all_activities = local_activities + gw_direct_activities
 all_activities.sort(key=lambda x: (-x["ts"], 0 if x["risk"] == "critical" else (1 if x["risk"] == "warning" else 2)))
 
-# Deduplicate near-identical entries within 5 seconds on same session + resource + operation prefix
-deduped = []
-seen_keys = set()
+grouped = []
+group_index = {}
 for item in all_activities:
-    key = (
-        item["actor"],
-        item["session"],
-        item["resource"],
-        item["operation"][:48],
-        int(item["ts"] // 5),
-    )
-    if key in seen_keys:
-        continue
-    seen_keys.add(key)
-    deduped.append(item)
+    gkey = (item["actor"], item["agent"], item["resource"], item["operation"])
+    if gkey in group_index:
+        existing = grouped[group_index[gkey]]
+        existing["repeat_count"] += 1
+        if item["risk"] == "critical" or (item["risk"] == "warning" and existing["risk"] == "normal"):
+            existing["risk"] = item["risk"]
+            existing["reason"] = item["reason"] or existing["reason"]
+    else:
+        copy_item = dict(item)
+        copy_item["repeat_count"] = 1
+        group_index[gkey] = len(grouped)
+        grouped.append(copy_item)
 
+deduped = grouped
 MAX_ACTIVITY_ROWS = 60
 activities_out = []
 for item in deduped[:MAX_ACTIVITY_ROWS]:
+    op_display = item["operation"]
+    if item["repeat_count"] > 1:
+        op_display = f"{op_display}（共 {item['repeat_count']} 次）"
     activities_out.append({
         "time": item["time"],
         "actor": item["actor"],
         "agent": item["agent"],
         "channel": item["channel"],
         "resource": item["resource"],
-        "operation": item["operation"],
+        "operation": op_display,
         "risk": item["risk"],
         "status": item["status"],
         "session": item["session"],
     })
 
-# Per-user summary rows
 by_user = {}
 for item in deduped:
     u = item["actor"]
@@ -961,12 +1047,12 @@ for item in deduped:
         "resources": [],
         "ops": [],
     })
-    bucket["action_count"] += 1
+    bucket["action_count"] += item["repeat_count"]
     if item["risk"] in ("warning", "critical"):
-        bucket["risk_count"] += 1
+        bucket["risk_count"] += item["repeat_count"]
     if item["resource"] and item["resource"] not in bucket["resources"]:
         bucket["resources"].append(item["resource"])
-    op_brief = f"{item['operation'][:48]}"
+    op_brief = item["operation"] + (f"（{item['repeat_count']}次）" if item["repeat_count"] > 1 else "")
     if op_brief not in bucket["ops"] and len(bucket["ops"]) < 3:
         bucket["ops"].append(op_brief)
 
@@ -977,14 +1063,14 @@ for u in sorted(by_user.keys(), key=lambda k: (-by_user[k]["risk_count"], -by_us
         "actor": b["actor"],
         "agent": b["agent"],
         "action_count": b["action_count"],
-        "resources": ", ".join(b["resources"][:4]) + (" 等" if len(b["resources"]) > 4 else ""),
+        "resources": "、".join(b["resources"][:3]) + (" 等" if len(b["resources"]) > 3 else ""),
         "risk_count": b["risk_count"],
         "summary": "；".join(b["ops"]),
     })
 
 illegal_items = [x for x in deduped if x["risk"] == "critical"]
 warning_items = [x for x in deduped if x["risk"] == "warning"]
-activity_total = len(deduped)
+activity_total = sum(x["repeat_count"] for x in deduped)
 active_users_total = len(by_user)
 illegal_suspects_total = len(illegal_items)
 risk_operations_total = len(illegal_items) + len(warning_items)
@@ -997,25 +1083,26 @@ findings = []
 for item in illegal_items[:15]:
     findings.append({
         "id": f"illegal.{item['rule_id'] or 'rule'}",
-        "title": f"[{item['agent']}] {item['actor']} 触发高危/疑似非法操作",
+        "title": f"[{item['agent']}] {item['actor']} 触发疑似非法操作",
         "severity": "critical",
         "confidence": "confirmed",
         "category": item["category"] or "security",
-        "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 渠道={item['channel']} | 资源={item['resource']} | 原因={item['reason']} | 操作={item['operation']}",
-        "recommendation": "请立即核实该操作是否经过变更审批；如属未授权或非法操作，立即吊销相关访问令牌并核查目标主机完整性。",
+        "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 操作资源={item['resource']} | 行为={item['operation']} | 原因={item['reason']}",
+        "recommendation": "请立即核实该操作是否经过授权；如属非法或越权行为，立即吊销相关令牌并排查目标环境。",
     })
 
 for item in warning_items[:15]:
     findings.append({
         "id": f"risk.{item['rule_id'] or 'ops'}",
-        "title": f"[{item['agent']}] {item['actor']} 执行敏感/变更操作",
+        "title": f"[{item['agent']}] {item['actor']} 执行需关注的敏感操作",
         "severity": "warning",
         "confidence": "suspicious" if item["shadow"] else "baseline",
         "category": item["category"] or "ops_change",
-        "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 渠道={item['channel']} | 资源={item['resource']} | 原因={item['reason']} | 操作={item['operation']}",
-        "recommendation": "确认该敏感变更符合预期维护窗口与授权范围。",
+        "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 操作资源={item['resource']} | 行为={item['operation']} | 原因={item['reason']}",
+        "recommendation": "请与该账号负责人确认操作是否符合预期维护范围。",
     })
 
+scope_desc = "非管理员账号" if EXCLUDE_ADMINS else "全部账号"
 checks = [
     {
         "id": "activity.illegal",
@@ -1024,81 +1111,61 @@ checks = [
         "status": "critical" if illegal_suspects_total > 0 else "pass",
         "value": f"{illegal_suspects_total} 项疑似非法" if illegal_suspects_total > 0 else "未发现非法操作",
         "detail": (
-            "; ".join(f"{x['actor']}@{x['agent']}({x['resource']}): {x['reason']}" for x in illegal_items[:4])
+            "; ".join(f"{x['actor']} 在 {x['agent']} {x['operation']}" for x in illegal_items[:4])
             if illegal_items
-            else f"近 {WINDOW_MINUTES} 分钟内未检出删库/删系统目录、清日志、凭据窃取、反弹 Shell 或后门持久化行为"
+            else f"近 {WINDOW_MINUTES} 分钟内未发现{scope_desc}存在破坏性、清日志、窃取凭据或后门操作"
         ),
     },
     {
         "id": "activity.risk",
-        "name": "敏感变更与拦截事件核查",
+        "name": "敏感变更与风险探测核查",
         "category": "security",
         "status": "warning" if len(warning_items) > 0 else "pass",
-        "value": f"{len(warning_items)} 项敏感操作" if len(warning_items) > 0 else "无敏感告警",
+        "value": f"{len(warning_items)} 项需关注操作" if len(warning_items) > 0 else "无风险告警",
         "detail": (
-            "; ".join(f"{x['actor']}@{x['agent']}({x['resource']}): {x['operation'][:60]}" for x in warning_items[:4])
+            "; ".join(f"{x['actor']} 在 {x['agent']} {x['operation']}" for x in warning_items[:4])
             if warning_items
-            else f"近 {WINDOW_MINUTES} 分钟内无高危提权、策略拦截或异常变更"
+            else f"近 {WINDOW_MINUTES} 分钟内无敏感变更或容器逃逸探测行为"
         ),
     },
     {
         "id": "activity.shadow",
-        "name": "旁路与未映射身份操作审计",
+        "name": "旁路与未映射身份审计",
         "category": "security",
         "status": ("critical" if any(s["risk"] == "critical" for s in shadow_events) else ("warning" if shadow_events_total > 0 else "pass")),
         "value": f"{shadow_events_total} 项旁路痕迹" if shadow_events_total > 0 else "无旁路异常",
         "detail": (
-            "; ".join(f"{s['actor']}({s['resource']}): {s['operation'][:60]}" for s in shadow_events[:4])
+            "; ".join(f"{s['actor']}({s['resource']}): {s['operation']}" for s in shadow_events[:4])
             if shadow_events
-            else "所有检出的操作均已关联 DoOps 用户身份，未发现宿主机旁路登录或提权"
+            else "未发现绕过 DoOps 的旁路登录或未授权本地会话"
         ),
     },
     {
         "id": "activity.user_ops",
-        "name": "用户操作行为汇总（按用户 × Agent × 资源）",
+        "name": f"{scope_desc}操作行为汇总",
         "category": "security",
         "status": "pass",
-        "value": f"{active_users_total} 人 / {activity_total} 次有效操作" if activity_total > 0 else "本周期无人工实质操作（空闲）",
+        "value": f"{active_users_total} 人 / {activity_total} 次有效操作" if activity_total > 0 else "本周期无有效操作（空闲）",
         "detail": (
-            " | ".join(f"{u['actor']} 在 {u['agent']} 操作 [{u['resources'] or '主机'}] {u['action_count']}次（{u['summary'][:60]}）" for u in user_summaries[:5])
+            " | ".join(f"{u['actor']} 在 {u['agent']} 操作 {u['resources']}：{u['summary']}" for u in user_summaries[:5])
             if user_summaries
-            else f"近 {WINDOW_MINUTES} 分钟内已过滤 {filtered_noise} 条系统噪音/只读查询，无人工实质操作"
+            else f"近 {WINDOW_MINUTES} 分钟内已过滤 {filtered_noise} 条系统/管理员/只读正常行为，无{scope_desc}实质操作"
         ),
     },
 ]
 
-if coverage_gaps:
-    checks.append({
-        "id": "activity.coverage",
-        "name": "日志采集覆盖面与盲区",
-        "category": "security",
-        "status": "pass",
-        "value": f"{len(coverage_gaps)} 项提示",
-        "detail": "；".join(coverage_gaps[:3]),
-    })
-
 if illegal_suspects_total > 0:
     overall_status = "critical"
-    overall_summary = (
-        f"🚨 {AGENT_LABEL} 近 {WINDOW_MINUTES} 分钟检出 {illegal_suspects_total} 项疑似非法操作、"
-        f"{len(warning_items)} 项敏感操作（涉及 {active_users_total} 位用户，共 {activity_total} 次有效操作）"
-    )
+    overall_summary = f"🚨 {AGENT_LABEL} 发现 {illegal_suspects_total} 项疑似非法操作（涉及 {active_users_total} 位{scope_desc}）"
 elif len(warning_items) > 0 or shadow_events_total > 0:
     overall_status = "warning"
-    overall_summary = (
-        f"⚠️ {AGENT_LABEL} 近 {WINDOW_MINUTES} 分钟检出 {len(warning_items)} 项敏感/风险操作、"
-        f"{shadow_events_total} 项旁路痕迹（涉及 {active_users_total} 位用户，共 {activity_total} 次有效操作）"
-    )
+    overall_summary = f"⚠️ {AGENT_LABEL} 发现 {len(warning_items)} 项需关注操作（涉及 {active_users_total} 位{scope_desc}）"
 elif has_meaningful_activity:
     overall_status = "pass"
-    overall_summary = (
-        f"✅ {AGENT_LABEL} 近 {WINDOW_MINUTES} 分钟记录 {active_users_total} 位用户共 {activity_total} 次有效操作，未发现非法行为"
-    )
+    overall_summary = f"✅ {AGENT_LABEL} 记录 {active_users_total} 位{scope_desc}共 {activity_total} 次常规变更，未发现非法行为"
 else:
     overall_status = "pass"
-    overall_summary = (
-        f"近 {WINDOW_MINUTES} 分钟内 {AGENT_LABEL} 无人工实质操作（已过滤 {filtered_noise} 条系统噪音与常规只读查询）"
-    )
+    overall_summary = f"{AGENT_LABEL} 近 {WINDOW_MINUTES} 分钟无{scope_desc}实质操作（已自动过滤 {filtered_noise} 条正常系统/只读/管理员行为）"
 
 metrics = [
     {"key": "activity_total", "label": "有效操作数", "value": activity_total, "unit": "次"},
@@ -1108,7 +1175,7 @@ metrics = [
     {"key": "shadow_events_total", "label": "旁路/未映射操作", "value": shadow_events_total, "unit": "次"},
     {"key": "ai_sessions_total", "label": "AI 会话操作", "value": ai_sessions_total, "unit": "次"},
     {"key": "shell_commands_total", "label": "Shell/终端操作", "value": shell_commands_total, "unit": "次"},
-    {"key": "filtered_noise_total", "label": "已过滤噪音", "value": filtered_noise, "unit": "条"},
+    {"key": "filtered_noise_total", "label": "已过滤正常行为", "value": filtered_noise, "unit": "条"},
 ]
 
 payload = {
@@ -1119,6 +1186,7 @@ payload = {
     "window_minutes": WINDOW_MINUTES,
     "has_meaningful_activity": has_meaningful_activity,
     "applied_inputs": {
+        "exclude_admins": EXCLUDE_ADMINS,
         "window_minutes": WINDOW_MINUTES,
         "sensitivity": SENSITIVITY,
         "check_host_shadow": CHECK_HOST_SHADOW,
@@ -1133,30 +1201,17 @@ payload = {
     "coverage_gaps": coverage_gaps,
 }
 
-# ── Markdown Report + Single JSON Block ───────────────────────────────────────
-
 md_lines = [
-    f"### Agent 行为审计摘要 · `{AGENT_LABEL}`（近 {WINDOW_MINUTES} 分钟）",
+    f"### Agent 操作行为审计 · `{AGENT_LABEL}`（近 {WINDOW_MINUTES} 分钟 · 范围：{scope_desc}）",
     "",
     f"- **总体结论**：{overall_summary}",
-    f"- **统计概览**：活跃用户 `{active_users_total}` 人 · 有效操作 `{activity_total}` 次 · 疑似非法 `{illegal_suspects_total}` 次 · 敏感变更 `{len(warning_items)}` 次 · 旁路异常 `{shadow_events_total}` 次 · 已过滤噪音 `{filtered_noise}` 条",
 ]
 if user_summaries:
     md_lines.append("")
-    md_lines.append("#### 用户行为按资源汇总")
+    md_lines.append("#### 用户行为摘要")
     for u in user_summaries[:8]:
-        risk_tag = f"（⚠️ 风险 {u['risk_count']} 次）" if u["risk_count"] > 0 else ""
-        md_lines.append(f"- **`{u['actor']}`** @ `{u['agent']}`{risk_tag} · 资源：`{u['resources'] or '主机'}` · {u['summary']}")
-if illegal_items:
-    md_lines.append("")
-    md_lines.append("#### 🚨 疑似非法操作明细")
-    for it in illegal_items[:6]:
-        md_lines.append(f"- `{it['time']}` **`{it['actor']}`** @ `{it['agent']}` · `{it['resource']}` · {it['reason']}：`{it['operation']}`")
-if coverage_gaps:
-    md_lines.append("")
-    md_lines.append("#### 覆盖盲区提示")
-    for g in coverage_gaps:
-        md_lines.append(f"- {g}")
+        risk_tag = f"（⚠️ 风险 {u['risk_count']} 项）" if u["risk_count"] > 0 else ""
+        md_lines.append(f"- **`{u['actor']}`**（Agent：`{u['agent']}`）{risk_tag} · 操作资源：{u['resources']} · {u['summary']}")
 
 print("\n".join(md_lines))
 print("")
@@ -1166,21 +1221,20 @@ print("```")
 PY
 fi
 
-# POSIX sh fallback when python3 is absent on target Agent
 CLUSTER="${DOOPS_TARGET_CLUSTER:-unknown}"
 INSTANCE="${DOOPS_TARGET_INSTANCE:-agent}"
 TARGET="${CLUSTER}/${INSTANCE}"
 NOW_ISO="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
 cat <<EOF
-### Agent 行为审计摘要 · \`${TARGET}\`
+### Agent 操作行为审计 · \`${TARGET}\`
 
-- **降级提示**：目标 Agent 缺少 \`python3\`，已降级为只读基础状态输出。
+- **降级提示**：目标 Agent 缺少 \`python3\`，无法完成行为日志解析。
 
 \`\`\`json
 {
   "target": "${TARGET}",
   "status": "warning",
-  "summary": "${TARGET} 缺少 python3，行为日志深度关联分析已降级",
+  "summary": "${TARGET} 缺少 python3，行为审计已降级",
   "collected_at": "${NOW_ISO}",
   "window_minutes": 30,
   "has_meaningful_activity": false,
@@ -1192,13 +1246,13 @@ cat <<EOF
       "category": "security",
       "status": "warning",
       "value": "python3_missing",
-      "detail": "目标 Agent 未安装 python3，无法完成双源行为日志解析与去噪"
+      "detail": "目标 Agent 未安装 python3"
     }
   ],
   "findings": [],
   "activities": [],
   "user_summaries": [],
-  "coverage_gaps": ["目标主机缺少 python3，行为审计脚本已降级"]
+  "coverage_gaps": ["目标主机缺少 python3"]
 }
 \`\`\`
 EOF

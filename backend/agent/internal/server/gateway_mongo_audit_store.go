@@ -361,7 +361,11 @@ func queryMongoTargetAuditSessionsForTarget(
 		} `bson:"audit"`
 	}
 
-	userCache := make(map[string]string)
+	type auditUserMeta struct {
+		name    string
+		isAdmin bool
+	}
+	userCache := make(map[string]auditUserMeta)
 	rows := make([]map[string]string, 0, 64)
 	for cursor.Next(ctx) {
 		var doc auditEventRowDoc
@@ -381,23 +385,40 @@ func queryMongoTargetAuditSessionsForTarget(
 		if isNoisyAuditSummaryForTargetContext(a.CommandSummary) {
 			continue
 		}
-		if (uname == "" || uname == uid) && strings.HasPrefix(uid, "usr_") {
+		isAdmin := strings.EqualFold(uname, "admin")
+		if strings.HasPrefix(uid, "usr_") {
 			if cached, ok := userCache[uid]; ok {
-				uname = cached
-			} else {
-				if u, found, lookupErr := s.findUserByIDAny(ctx, uid); lookupErr == nil && found && strings.TrimSpace(u.Name) != "" {
-					uname = strings.TrimSpace(u.Name)
+				if uname == "" || uname == uid {
+					uname = cached.name
 				}
-				userCache[uid] = uname
+				isAdmin = cached.isAdmin
+			} else {
+				meta := auditUserMeta{name: uname, isAdmin: isAdmin}
+				if u, found, lookupErr := s.findUserByIDAny(ctx, uid); lookupErr == nil && found {
+					if strings.TrimSpace(u.Name) != "" {
+						meta.name = strings.TrimSpace(u.Name)
+					}
+					meta.isAdmin = u.IsAdmin != 0
+				}
+				userCache[uid] = meta
+				if uname == "" || uname == uid {
+					uname = meta.name
+				}
+				isAdmin = meta.isAdmin
 			}
 		}
 		if uname == "" && uid == "" {
 			continue
 		}
+		isAdminStr := "false"
+		if isAdmin {
+			isAdminStr = "true"
+		}
 		row := map[string]string{
 			"session":         sess,
 			"username":        uname,
 			"user_id":         uid,
+			"is_admin":        isAdminStr,
 			"token_name":      truncateUTF8Head(redactSecretText(strings.TrimSpace(a.TokenName)), 48),
 			"client_ip":       sanitizeAuditClientIP(a.ClientIP),
 			"user_agent":      truncateUTF8Head(sanitizeAuditUserAgent(a.UserAgent), 64),

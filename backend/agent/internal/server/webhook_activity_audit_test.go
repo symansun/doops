@@ -186,9 +186,14 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 	if payload.At == nil || !payload.At.IsAtAll {
 		t.Fatalf("critical illegal finding should trigger @all when AtAllOnRisk=true: %+v", payload.At)
 	}
-	for _, want := range []string{"zhangsan", "zheyin/ryjx", "file:/etc/shadow", "AI 行为研判", "检测到 1 起高危非法操作", "https://doops.example.test/console?view=console&tab=tasks&sub=runs&run=run_alert_002"} {
+	for _, want := range []string{"zhangsan", "zheyin/ryjx", "file:/etc/shadow", "检测到 1 起高危非法操作", "https://doops.example.test/console?view=console&tab=tasks&sub=runs&run=run_alert_002"} {
 		if !strings.Contains(payload.Markdown.Text, want) {
 			t.Fatalf("DingTalk inspection card missing %q:\n%s", want, payload.Markdown.Text)
+		}
+	}
+	for _, banned := range []string{"平台自动化巡检", "核查统计", "巡检批次"} {
+		if strings.Contains(payload.Markdown.Text, banned) {
+			t.Fatalf("executive activity-audit DingTalk card should not include technical jargon %q:\n%s", banned, payload.Markdown.Text)
 		}
 	}
 
@@ -200,8 +205,8 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 		}
 	}
 	instr := buildMonitorBatchAnalysisInstruction(activeRun, digest)
-	if !strings.Contains(instr, "用户名 × 目标 Agent × 操作资源") {
-		t.Fatalf("AI instruction missing activity briefing rule:\n%s", instr)
+	if !strings.Contains(instr, "必须说人话") {
+		t.Fatalf("AI instruction missing plain-Chinese manager briefing rule:\n%s", instr)
 	}
 }
 
@@ -337,7 +342,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	if err != nil {
 		t.Fatalf("queryMongoTargetAuditSessionsForTarget: %v", err)
 	}
-	if len(rows) != 1 || rows[0]["username"] != "ops-zhangsan" || rows[0]["session"] != "sess-real-1" {
+	if len(rows) != 1 || rows[0]["username"] != "ops-zhangsan" || rows[0]["session"] != "sess-real-1" || rows[0]["is_admin"] != "false" {
 		t.Fatalf("unexpected target audit rows: %+v", rows)
 	}
 }

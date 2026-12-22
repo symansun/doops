@@ -157,7 +157,7 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		if it.Status == "offline" {
 			blindSpots = append(blindSpots, fmt.Sprintf("offline:%s(%s)", label, it.Reason))
 		}
-		if executedDurations >= 5 && it.Status != "offline" && it.Status != "skipped" && it.DurationMs >= 0 && it.DurationMs <= 200 {
+		if executedDurations >= 5 && it.Status != "offline" && it.Status != "skipped" && it.DurationMs >= 0 && it.DurationMs <= 15 && len(bytes.TrimSpace(it.ArtifactJSON)) == 0 {
 			blindSpots = append(blindSpots, fmt.Sprintf("fast_item:%s(%dms,check_cache_or_truncate)", label, it.DurationMs))
 		}
 		if skewNote := detectHostClockSkewBlindSpot(label, it); skewNote != "" {
@@ -339,10 +339,16 @@ func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) s
 	var b strings.Builder
 	b.WriteString("你是 DoOps 巡检研判助手。请严格只读分析（不要执行写操作、不要修改任何主机配置、不要输出任何凭据或敏感载荷）。\n")
 	if hasActivityHighlights {
-		b.WriteString("本轮包含操作行为审计证据，请用精简中文输出 4～6 行管理员简报（控制在 600 字以内，所有时间使用 +08:00）：\n")
-		b.WriteString("1. 总体定性：明确说明是否存在疑似非法、越权、破坏或旁路操作；若无则说明“未发现非法操作”。\n")
-		b.WriteString("2. 用户行为汇总：按「用户名 × 目标 Agent × 操作资源」逐条列出谁做了什么实质操作（严禁编造，严禁使用原始 usr_xxx 替代用户名）。\n")
-		b.WriteString("3. 风险与核查建议：如有告警/严重项或盲区，给出简明人工复核建议。\n")
+		b.WriteString("你是面向管理者的安全与行为审计翻译官。请阅读下方的原始操作证据，用通俗易懂的中文向非技术管理者汇报（总字数严格控制在 450 字以内）：\n")
+		b.WriteString("核心要求：\n")
+		b.WriteString("1. 必须说人话：把同一用户在同一个 Agent 上的同类/连续命令合并为 1 条业务含义描述（例如“安装系统软件并探测容器硬件信息”“修改网站配置并重载服务”），严禁直接复制粘贴原始 shell 命令行、管道、参数、echo/grep 语句，严禁出现 run_id、耗时毫秒、通过/告警项数或“盲区/缓存截断”等系统内部术语。\n")
+		b.WriteString("2. 理解并忽略系统正常行为：常规只读排查、健康检查、打开终端等正常行为不要夸大渲染，聚焦实质变更与疑似违规/非法操作。\n")
+		b.WriteString("3. 严格按以下格式输出（不要使用 # 一级/二级标题，不要编造事实，严禁出现原始 usr_xxx ID 或凭据原文）：\n")
+		b.WriteString("**总体判断**：一句话说明本周期有没有疑似非法/违规操作，涉及几位用户、几个 Agent。\n")
+		b.WriteString("- **<真实用户名>**（使用 Agent：`<cluster/instance>`）\n")
+		b.WriteString("  - 操作资源：<人话描述具体资源，如容器系统软件、网站配置、K8s 服务、临时目录等>\n")
+		b.WriteString("  - 做了什么：<1~2 句通俗中文概括真实操作意图和结果>\n")
+		b.WriteString("  - 风险判断：<🚨 高风险/疑似非法 | ⚠️ 需确认 | ✅ 常规操作>：<一句话说明原因或核查建议>\n")
 	} else if allHealthy {
 		b.WriteString("本轮巡检全部通过。请用极简中文给出 3～5 行总结：总体定性、覆盖与盲区提示（如有 skipped/未覆盖）、无需处置或常规建议。所有时间使用 +08:00。\n")
 	} else {

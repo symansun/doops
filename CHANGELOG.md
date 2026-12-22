@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.286] — 2026-12-22
+
+### Changed
+
+- **行为监控通知全面“说人话”改造与默认仅监控非管理员账号**：
+  - `target_audit_sessions` 审计上下文新增 `is_admin` 角色标记；`plugins/agent-activity-audit` 新增 `EXCLUDE_ADMINS`（默认 `true`），默认排除平台管理员的日常运维操作，聚焦普通成员与业务账号行为。
+  - 深化系统正常行为理解与去噪：过滤裸 `doops_terminal op=open`、`kubectl rollout history/status`、只读 HTTP 健康探测、常规硬件/环境只读查询与纯只读 AI 咨询，合并同类重复命令并转换为通俗中文资源与动作描述。
+  - 重构 Stage-2 AI 简报指令与钉钉 `auth_security` 卡片排版：移除「平台自动化巡检」「核查统计」「巡检批次」与原始 Shell 命令流水，直接以清晰可读的中文简报展示 **谁（非管理员）× 使用哪个 Agent × 操作什么资源 × 做了什么事 × 风险判断** 及报告直达链接；修正高速脚本误报 `fast_item` 盲区问题。
+
 ## [0.3.285] — 2026-12-22
 
 ### Fixed

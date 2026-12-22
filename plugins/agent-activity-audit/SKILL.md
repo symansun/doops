@@ -20,6 +20,7 @@ entrypoint: scripts/inspect.sh
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
+| `DOOPS_INPUT_EXCLUDE_ADMINS` | 布尔 | `true` | 默认仅监控非管理员账号，排除平台管理员的日常运维操作 |
 | `DOOPS_INPUT_WINDOW_MINUTES` | 整数 | `30` | 回溯分析时间窗（分钟，范围 5–1440），与 30 分钟定时计划对齐 |
 | `DOOPS_INPUT_SENSITIVITY` | `standard` \| `strict` | `standard` | `strict` 模式提升敏感文件读取与非白名单变更的告警级别 |
 | `DOOPS_INPUT_CHECK_HOST_SHADOW` | 布尔 | `true` | 检查宿主机 `auth.log`/`secure` 中的旁路登录与 `sudo` 提权 |

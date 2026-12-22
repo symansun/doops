@@ -950,20 +950,24 @@ func inspectionSnippetStr(m map[string]any, key string, limit int) string {
 // meaningful user actions and zero warnings/failures.
 func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunItemRecord, finishedAt int64) (string, string, map[string]any) {
 	targetSet := make(map[string]struct{})
+	activeTargetSet := make(map[string]struct{})
 	clusterSet := make(map[string]struct{})
 	targets := make([]string, 0, len(items))
+	activeTargets := make([]string, 0, len(items))
 	highlights := make([]map[string]string, 0, 8)
+	userSummaries := make([]map[string]string, 0, 8)
 	explicitActivityItems := 0
 	anyMeaningfulActivity := false
 
 	for _, it := range items {
 		c := strings.TrimSpace(it.Cluster)
 		inst := strings.TrimSpace(it.Instance)
+		targetKey := ""
 		if c != "" && inst != "" {
-			key := c + "/" + inst
-			if _, seen := targetSet[key]; !seen {
-				targetSet[key] = struct{}{}
-				targets = append(targets, key)
+			targetKey = c + "/" + inst
+			if _, seen := targetSet[targetKey]; !seen {
+				targetSet[targetKey] = struct{}{}
+				targets = append(targets, targetKey)
 			}
 			clusterSet[c] = struct{}{}
 		}
@@ -974,10 +978,46 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		if err := json.Unmarshal(it.ArtifactJSON, &doc); err != nil {
 			continue
 		}
+		itemHasActivity := false
 		if doc.HasMeaningfulActivity != nil {
 			explicitActivityItems++
 			if *doc.HasMeaningfulActivity {
 				anyMeaningfulActivity = true
+				itemHasActivity = true
+			}
+		}
+		if (itemHasActivity || it.Status == "critical" || it.Status == "warning" || it.Status == "offline") && targetKey != "" {
+			if _, seen := activeTargetSet[targetKey]; !seen {
+				activeTargetSet[targetKey] = struct{}{}
+				activeTargets = append(activeTargets, targetKey)
+			}
+		}
+		for _, us := range doc.UserSummaries {
+			if len(userSummaries) >= 8 {
+				break
+			}
+			actor := inspectionSnippetStr(us, "actor", 48)
+			agent := inspectionSnippetStr(us, "agent", 64)
+			if agent == "" {
+				agent = targetKey
+			}
+			res := inspectionSnippetStr(us, "resources", 96)
+			sum := inspectionSnippetStr(us, "summary", 140)
+			riskLabel := "normal"
+			if rc, ok := us["risk_count"].(float64); ok && rc > 0 {
+				riskLabel = "warning"
+			}
+			if it.Status == "critical" && riskLabel == "warning" {
+				riskLabel = "critical"
+			}
+			if actor != "" && sum != "" {
+				userSummaries = append(userSummaries, map[string]string{
+					"actor":     actor,
+					"agent":     agent,
+					"resources": res,
+					"summary":   sum,
+					"risk":      riskLabel,
+				})
 			}
 		}
 		for _, act := range doc.Activities {
@@ -986,8 +1026,8 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 			}
 			actor := inspectionSnippetStr(act, "actor", 48)
 			agent := inspectionSnippetStr(act, "agent", 64)
-			if agent == "" && c != "" && inst != "" {
-				agent = c + "/" + inst
+			if agent == "" {
+				agent = targetKey
 			}
 			res := inspectionSnippetStr(act, "resource", 80)
 			op := inspectionSnippetStr(act, "operation", 120)
@@ -1015,7 +1055,7 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 					continue
 				}
 				highlights = append(highlights, map[string]string{
-					"agent":     c + "/" + inst,
+					"agent":     targetKey,
 					"operation": nonEmptyOr(title, detail),
 					"resource":  detail,
 					"risk":      sev,
@@ -1035,6 +1075,9 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	}
 	if len(targets) > 24 {
 		targets = targets[:24]
+	}
+	if len(activeTargets) > 24 {
+		activeTargets = activeTargets[:24]
 	}
 
 	riskLevel := "read"
@@ -1068,6 +1111,7 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		"schedule_name":           truncateUTF8Head(redactSecretText(strings.TrimSpace(run.ScheduleName)), 120),
 		"skills":                  run.Skills,
 		"targets":                 targets,
+		"active_targets":          activeTargets,
 		"status":                  run.Status,
 		"risk_level":              riskLevel,
 		"scenario":                scenario,
@@ -1090,6 +1134,9 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		"started_at":  time.UnixMilli(run.StartedAtMs).UTC().Format(time.RFC3339Nano),
 		"finished_at": time.UnixMilli(finishedAt).UTC().Format(time.RFC3339Nano),
 		"duration_ms": run.DurationMs,
+	}
+	if len(userSummaries) > 0 {
+		data["user_summaries"] = userSummaries
 	}
 	if len(highlights) > 0 {
 		data["highlights"] = highlights
