@@ -170,6 +170,32 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         self.assertNotIn("op=open", stdout)
         self.assertNotIn("rollout history", stdout)
 
+    def test_normal_workspace_rm_and_pkg_install_are_not_falsely_escalated(self):
+        gw_events = [
+            {
+                "id": 30, "session": "dev-sess", "username": "yingong", "user_id": "usr_yingong",
+                "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(5),
+            },
+        ]
+        log_path = os.path.join(self.audit_dir, "dev-sess.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            # Workspace/app temp cleanup & routine package install must NOT trigger critical/warning
+            fh.write(f"# [{self.local_ts_str(5)}] exit=0\nrm -rf /tmp/yingong_yeji && rm -rf /opt/myapp/dist && rm -rf /root/ws/dev-sess/cache\n")
+            fh.write(f"# [{self.local_ts_str(4)}] exit=0\napt-get install -y dmidecode\n")
+            # Benign multi-line env check + console workspace mkdir/ls must be filtered out completely
+            fh.write(f"# [{self.local_ts_str(3)}] exit=0\nmkdir -p '/root/ws/dev-sess'; ls -1Ap '/root/ws/dev-sess'\n")
+            fh.write(f"# [{self.local_ts_str(2)}] exit=0\nhostname\nuname -a\njava -version\ncommand -v docker\n")
+        os.utime(log_path, (self.now_epoch - 120, self.now_epoch - 120))
+
+        _, data = run_inspect(self.base_env(gw_events))
+        self.assertEqual(data["status"], "pass")
+        self.assertTrue(data["has_meaningful_activity"])
+        metrics = {m["key"]: m["value"] for m in data["metrics"]}
+        self.assertEqual(metrics["illegal_suspects_total"], 0)
+        self.assertEqual(metrics["risk_operations_total"], 0)
+        self.assertEqual(len(data["activities"]), 2)
+
     def test_detects_illegal_operations_and_shadow_bypass(self):
         gw_events = [
             {

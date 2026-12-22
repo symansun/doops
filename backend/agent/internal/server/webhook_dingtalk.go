@@ -340,20 +340,22 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 				title = fmt.Sprintf("[DoOps] %s %s · 严重异常", icon, planLabel)
 			}
 		case "warning", "partial":
-			icon = "⚠️"
-			shouldMention = true
+			icon = "📌"
 			if isActivityAudit {
-				heading = fmt.Sprintf("### %s 发现需关注的用户操作 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 发现需关注操作 · %s", icon, planLabel)
+				shouldMention = false
+				heading = fmt.Sprintf("### %s 用户操作动态 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 用户操作动态 · %s", icon, planLabel)
 			} else {
+				icon = "⚠️"
+				shouldMention = true
 				heading = fmt.Sprintf("### %s DoOps 巡检提醒 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s %s · 告警提醒", icon, planLabel)
 			}
 		default:
 			icon = "📋"
 			if isActivityAudit {
-				heading = fmt.Sprintf("### %s 非管理员操作简报 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 非管理员操作简报 · %s", icon, planLabel)
+				heading = fmt.Sprintf("### %s 用户操作简报 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 用户操作简报 · %s", icon, planLabel)
 			} else {
 				heading = fmt.Sprintf("### %s DoOps 巡检完成 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s %s · %s", icon, planLabel, formatDingTalkStatusLabel(status))
@@ -410,19 +412,19 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 					uRes, _ := um["resources"].(string)
 					uSum, _ := um["summary"].(string)
 					uRisk, _ := um["risk"].(string)
-					badge := "✅"
+					badge := "·"
 					if uRisk == "critical" {
 						badge = "🚨"
 					} else if uRisk == "warning" {
-						badge = "⚠️"
+						badge = "📌"
 					}
-					extraLines = append(extraLines, fmt.Sprintf("- %s **`%s`**（Agent：`%s`）", badge, dingtalkEscapeInline(uActor), dingtalkEscapeInline(uAgent)))
-					if uRes != "" {
-						extraLines = append(extraLines, fmt.Sprintf("  - 操作资源：%s", dingtalkTruncateRunes(uRes, 80)))
+					line := fmt.Sprintf("- %s **`%s`**（`%s`）", badge, dingtalkEscapeInline(uActor), dingtalkEscapeInline(uAgent))
+					if uRes != "" && uSum != "" {
+						line += fmt.Sprintf("：在 %s 上 %s", dingtalkTruncateRunes(uRes, 64), dingtalkTruncateRunes(uSum, 110))
+					} else if uSum != "" {
+						line += "：" + dingtalkTruncateRunes(uSum, 120)
 					}
-					if uSum != "" {
-						extraLines = append(extraLines, fmt.Sprintf("  - 行为摘要：%s", dingtalkTruncateRunes(uSum, 120)))
-					}
+					extraLines = append(extraLines, line)
 				}
 			} else if rawHighlights, ok := data["highlights"].([]any); ok && len(rawHighlights) > 0 {
 				extraLines = append(extraLines, "")

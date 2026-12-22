@@ -205,8 +205,8 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 		}
 	}
 	instr := buildMonitorBatchAnalysisInstruction(activeRun, digest)
-	if !strings.Contains(instr, "必须说人话") {
-		t.Fatalf("AI instruction missing plain-Chinese manager briefing rule:\n%s", instr)
+	if !strings.Contains(instr, "禁止僵化套模板") {
+		t.Fatalf("AI instruction missing natural non-template briefing rule:\n%s", instr)
 	}
 }
 
