@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.281] — 2026-12-22
+
+### Fixed
+
+- **改用只读 Unix Domain Socket（`guard.sock`）查询临时测试会话确认状态**：`do-agent` 启动 `/app/doops-shell` 子进程前会擦除 `DO_AGENT_MUTATION_AUTHORITY_SECRET`，因此将临时测试会话确认状态统一收敛到 `doops-agent` 进程内只读 Unix Socket（`0600`，无写接口、不依赖环境变量密钥），确保“未确认前确定性拦截、用户明确确认临时测试后仅放行当前会话、其他未确认会话持续拦截”全链路生效。
+
 ## [0.3.280] — 2026-12-22
 
 ### Fixed

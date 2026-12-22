@@ -8,6 +8,8 @@ import (
 )
 
 func TestAgentSelfInstallGuardDisabledByDefault(t *testing.T) {
+	resetSelfInstallGuardForTest()
+	t.Cleanup(resetSelfInstallGuardForTest)
 	t.Setenv(AgentSelfInstallGuardEnv, "")
 	if err := CheckAgentSelfInstallCommand("apt-get install -y redis-server", "/root/ws/s1"); err != nil {
 		t.Fatalf("guard must be inert when env is unset, got: %v", err)
@@ -15,10 +17,11 @@ func TestAgentSelfInstallGuardDisabledByDefault(t *testing.T) {
 }
 
 func TestAgentSelfInstallGuardBlocksDirectContainerInstalls(t *testing.T) {
+	resetSelfInstallGuardForTest()
+	t.Cleanup(resetSelfInstallGuardForTest)
 	t.Setenv(AgentSelfInstallGuardEnv, "1")
 	t.Setenv(AgentSelfInstallStateDirEnv, t.TempDir())
 	t.Setenv("DOOPS_WORKSPACE_ROOT", t.TempDir())
-	t.Setenv(agentMutationAuthoritySecretEnv, strings.Repeat("a", 64))
 
 	cwd := filepath.Join(os.Getenv("DOOPS_WORKSPACE_ROOT"), "console-s1")
 
@@ -83,53 +86,51 @@ func TestAgentSelfInstallGuardBlocksDirectContainerInstalls(t *testing.T) {
 	}
 }
 
-func TestAgentSelfInstallGuardRequiresVerifiedSessionHMACConfirmation(t *testing.T) {
+func TestAgentSelfInstallGuardSessionConfirmationOverUnixSocket(t *testing.T) {
+	resetSelfInstallGuardForTest()
+	t.Cleanup(resetSelfInstallGuardForTest)
+
+	// Keep socket path short (< 104 bytes on macOS).
+	stateDir, err := os.MkdirTemp("/tmp", "doops-sig-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 	wsRoot := t.TempDir()
-	stateDir := t.TempDir()
+
 	t.Setenv(AgentSelfInstallGuardEnv, "1")
 	t.Setenv(AgentSelfInstallStateDirEnv, stateDir)
 	t.Setenv("DOOPS_WORKSPACE_ROOT", wsRoot)
-	t.Setenv(agentMutationAuthoritySecretEnv, strings.Repeat("b", 64))
 
 	sessionA := "console-session-a"
 	sessionB := "console-session-b"
 	cwdA := filepath.Join(wsRoot, sessionA, "subdir")
 	cwdB := filepath.Join(wsRoot, sessionB)
 
-	// Forged marker file without valid HMAC must NOT bypass the guard.
-	if err := os.WriteFile(selfInstallMarkerPath(sessionA), []byte("forged-signature\n"), 0o600); err != nil {
-		t.Fatalf("write forged marker: %v", err)
-	}
+	// Before confirmation, both sessions are blocked.
 	if err := CheckAgentSelfInstallCommand("apt-get install -y redis-server", cwdA); err == nil {
-		t.Fatal("forged marker must not bypass self-install guard")
+		t.Fatal("unconfirmed sessionA must be blocked")
 	}
 
-	// Genuine HMAC confirmation unlocks ONLY sessionA (including subdirectories), not sessionB.
+	// Confirm sessionA in doops-agent: opens read-only Unix socket and records sessionA.
 	if err := ConfirmAgentSelfInstallForSession(sessionA); err != nil {
 		t.Fatalf("ConfirmAgentSelfInstallForSession: %v", err)
 	}
-	if err := CheckAgentSelfInstallCommand("apt-get install -y redis-server", cwdA); err != nil {
-		t.Fatalf("confirmed sessionA should allow temporary test install, got: %v", err)
+
+	// Verify direct Unix socket query (simulating /app/doops-shell subprocess
+	// without any env secret or shared memory).
+	if !querySelfInstallGuardSocket(sessionA) {
+		t.Fatal("expected Unix socket to report CONFIRMED for sessionA")
 	}
-	if err := CheckAgentSelfInstallCommand("apt-get install -y redis-server", cwdB); err == nil {
-		t.Fatal("unconfirmed sessionB must remain blocked")
+	if querySelfInstallGuardSocket(sessionB) {
+		t.Fatal("expected Unix socket to report DENIED for unconfirmed sessionB")
 	}
 
-	// Explicit in-memory secret (when doops-agent has scrubbed the env var) must
-	// still produce a marker that doops-shell verifies with its own env secret.
-	secret := strings.Repeat("c", 64)
-	sessionC := "console-session-c"
-	cwdC := filepath.Join(wsRoot, sessionC)
-	t.Setenv(agentMutationAuthoritySecretEnv, "")
-	if err := ConfirmAgentSelfInstallForSessionWithSecret(sessionC, secret); err != nil {
-		t.Fatalf("ConfirmAgentSelfInstallForSessionWithSecret: %v", err)
+	// sessionA (including subdirectories) is allowed; sessionB stays blocked.
+	if err := CheckAgentSelfInstallCommand("apt-get install -y cowsay", cwdA); err != nil {
+		t.Fatalf("confirmed sessionA should allow temporary test install, got: %v", err)
 	}
-	if !IsAgentSelfInstallConfirmedForSessionWithSecret(sessionC, secret) {
-		t.Fatal("expected IsAgentSelfInstallConfirmedForSessionWithSecret to verify marker")
-	}
-	// Simulate doops-shell inheriting DO_AGENT_MUTATION_AUTHORITY_SECRET from do-agent.
-	t.Setenv(agentMutationAuthoritySecretEnv, secret)
-	if err := CheckAgentSelfInstallCommand("apt-get install -y cowsay", cwdC); err != nil {
-		t.Fatalf("doops-shell should accept marker signed with in-memory secret, got: %v", err)
+	if err := CheckAgentSelfInstallCommand("apt-get install -y figlet", cwdB); err == nil {
+		t.Fatal("unconfirmed sessionB must remain blocked")
 	}
 }

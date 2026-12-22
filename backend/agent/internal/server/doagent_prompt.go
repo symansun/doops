@@ -544,20 +544,16 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 		targetFactsInjectedOnReuse = true
 	}
 	if responseFormat != "json" && !isAutomatedInspectSession(doopsSessionID) {
-		secret := processMutationAuthoritySecret
-		if secret == "" {
-			secret = strings.TrimSpace(os.Getenv("DO_AGENT_MUTATION_AUTHORITY_SECRET"))
-		}
 		if hasAgentSelfInstallTestConfirmation(instr) {
-			if err := dispatcher.ConfirmAgentSelfInstallForSessionWithSecret(doopsSessionID, secret); err != nil {
+			if err := dispatcher.ConfirmAgentSelfInstallForSession(doopsSessionID); err != nil {
 				log.Printf("⚠️ [doagent] failed to persist self-install temp-test confirmation for session %s: %v", doopsSessionID, err)
 			} else {
 				log.Printf("✅ [doagent] session %s confirmed temporary-test self-install", doopsSessionID)
 			}
 			if targetSessionID != "" && targetSessionID != doopsSessionID {
-				_ = dispatcher.ConfirmAgentSelfInstallForSessionWithSecret(targetSessionID, secret)
+				_ = dispatcher.ConfirmAgentSelfInstallForSession(targetSessionID)
 			}
-		} else if !dispatcher.IsAgentSelfInstallConfirmedForSessionWithSecret(doopsSessionID, secret) && looksLikeAgentSelfInstallRequest(instr) {
+		} else if !dispatcher.IsAgentSelfInstallConfirmedForSession(doopsSessionID) && looksLikeAgentSelfInstallRequest(instr) {
 			instr = doagentSelfInstallTurnReminder + "\n\n用户原始请求：\n" + instr
 		}
 	}

@@ -1,14 +1,15 @@
 package dispatcher
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"bufio"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -20,19 +21,22 @@ const (
 	// direct operator `doops exec` and non-container tests stay unaffected.
 	AgentSelfInstallGuardEnv = "DOOPS_AGENT_SELF_INSTALL_GUARD"
 
-	// AgentSelfInstallStateDirEnv overrides where HMAC-signed per-session
-	// temporary-test confirmation markers are stored.
+	// AgentSelfInstallStateDirEnv overrides where the read-only Unix domain
+	// socket (guard.sock) used to query doops-agent's in-memory temporary-test
+	// session confirmations is placed.
 	AgentSelfInstallStateDirEnv = "DOOPS_AGENT_SELF_INSTALL_STATE_DIR"
 
-	// agentMutationAuthoritySecretEnv is shared between doops-agent and
-	// doops-shell and unset by doops-shell before exec'ing Bash, so commands
-	// executed by the model cannot forge confirmation markers.
-	agentMutationAuthoritySecretEnv = "DO_AGENT_MUTATION_AUTHORITY_SECRET"
-
 	defaultSelfInstallStateDir = "/tmp/.doops-agent-self-install-confirm"
+	selfInstallSocketName      = "guard.sock"
 
 	ruleAgentSelfInstallConfirm = "agent_self_install_requires_confirmation"
 	hintAgentSelfInstallConfirm = "禁止未经用户确认直接在 DoOps Agent 自身容器内安装软件或部署服务。请立即停止安装并直接回复用户：（1）向用户确认用途是否仅为临时测试（正式/长期业务拒绝装在 Agent 内）；（2）明确告知 DoOps Agent 会定期升级重建并清理容器内本地部署与数据，无法持久化保留；（3）给出最佳实践部署方式（K8s 集群使用独立镜像 + Helm Chart 或 Deployment/StatefulSet + PVC 部署到独立业务命名空间；虚机/宿主使用独立业务服务器 + Docker Compose 或 systemd + 持久化目录；长期运维工具应固化到自定义镜像构建）。待用户明确回复确认仅作临时测试且知晓清理风险后再执行。"
+)
+
+var (
+	selfInstallGuardMu      sync.RWMutex
+	selfInstallConfirmedMap = map[string]struct{}{}
+	selfInstallListeners    = map[string]net.Listener{}
 )
 
 var selfInstallGuardReportedRules = []struct{ name, hint string }{
@@ -68,6 +72,10 @@ func selfInstallStateDir() string {
 	return defaultSelfInstallStateDir
 }
 
+func selfInstallSocketPath() string {
+	return filepath.Join(selfInstallStateDir(), selfInstallSocketName)
+}
+
 func selfInstallWorkspaceRoot() string {
 	if custom := strings.TrimSpace(os.Getenv("DOOPS_WORKSPACE_ROOT")); custom != "" {
 		return filepath.Clean(custom)
@@ -75,65 +83,140 @@ func selfInstallWorkspaceRoot() string {
 	return "/root/ws"
 }
 
-func selfInstallMarkerPath(sessionID string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
-	return filepath.Join(selfInstallStateDir(), hex.EncodeToString(sum[:]))
+// ensureSelfInstallGuardSocket starts a read-only Unix domain socket inside
+// doops-agent so /app/doops-shell subprocesses (which do-agent spawns without
+// DO_AGENT_MUTATION_AUTHORITY_SECRET) can query whether a session has been
+// explicitly confirmed for temporary testing. The socket exposes no write
+// endpoint; sessions can only be confirmed in-process by doops-agent.
+func ensureSelfInstallGuardSocket() error {
+	sockPath := selfInstallSocketPath()
+	selfInstallGuardMu.Lock()
+	if _, ok := selfInstallListeners[sockPath]; ok {
+		selfInstallGuardMu.Unlock()
+		return nil
+	}
+	dir := filepath.Dir(sockPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		selfInstallGuardMu.Unlock()
+		return err
+	}
+	_ = os.Remove(sockPath)
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		selfInstallGuardMu.Unlock()
+		return err
+	}
+	_ = os.Chmod(sockPath, 0o600)
+	selfInstallListeners[sockPath] = ln
+	selfInstallGuardMu.Unlock()
+
+	go func(listener net.Listener, path string) {
+		defer func() {
+			selfInstallGuardMu.Lock()
+			if cur, ok := selfInstallListeners[path]; ok && cur == listener {
+				delete(selfInstallListeners, path)
+			}
+			selfInstallGuardMu.Unlock()
+		}()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go handleSelfInstallGuardConn(conn)
+		}
+	}(ln, sockPath)
+	return nil
 }
 
-func selfInstallConfirmationMAC(secret, sessionID string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("self-install-temp-test:" + strings.TrimSpace(sessionID)))
-	return hex.EncodeToString(mac.Sum(nil))
+func handleSelfInstallGuardConn(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(1 * time.Second))
+	reader := bufio.NewReaderSize(conn, 256)
+	line, err := reader.ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return
+	}
+	sessionID := strings.TrimSpace(line)
+	confirmed := false
+	if sessionID != "" && len(sessionID) <= 256 {
+		selfInstallGuardMu.RLock()
+		_, confirmed = selfInstallConfirmedMap[sessionID]
+		selfInstallGuardMu.RUnlock()
+	}
+	if confirmed {
+		_, _ = conn.Write([]byte("CONFIRMED\n"))
+	} else {
+		_, _ = conn.Write([]byte("DENIED\n"))
+	}
 }
 
-// ConfirmAgentSelfInstallForSession records an HMAC-signed temporary-test
-// confirmation for a single DoOps session using the process env secret.
+func querySelfInstallGuardSocket(sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", selfInstallSocketPath(), 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := conn.Write([]byte(sessionID + "\n")); err != nil {
+		return false
+	}
+	line, err := bufio.NewReaderSize(conn, 64).ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return false
+	}
+	return strings.TrimSpace(line) == "CONFIRMED"
+}
+
+// ConfirmAgentSelfInstallForSession records temporary-test confirmation for a
+// single DoOps session in doops-agent's in-memory map and ensures the read-only
+// query socket is listening for /app/doops-shell subprocesses.
 func ConfirmAgentSelfInstallForSession(sessionID string) error {
-	return ConfirmAgentSelfInstallForSessionWithSecret(sessionID, os.Getenv(agentMutationAuthoritySecretEnv))
-}
-
-// ConfirmAgentSelfInstallForSessionWithSecret records an HMAC-signed
-// temporary-test confirmation using an explicit in-memory secret (required
-// inside doops-agent after InitializeMutationAuthority scrubs the env var).
-func ConfirmAgentSelfInstallForSessionWithSecret(sessionID, secret string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return errors.New("empty session id")
 	}
-	secret = strings.TrimSpace(secret)
-	if secret == "" {
-		return errors.New("missing mutation authority secret")
-	}
-	dir := selfInstallStateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensureSelfInstallGuardSocket(); err != nil {
 		return err
 	}
-	sig := selfInstallConfirmationMAC(secret, sessionID)
-	return os.WriteFile(selfInstallMarkerPath(sessionID), []byte(sig+"\n"), 0o600)
+	selfInstallGuardMu.Lock()
+	selfInstallConfirmedMap[sessionID] = struct{}{}
+	selfInstallGuardMu.Unlock()
+	return nil
 }
 
-// IsAgentSelfInstallConfirmedForSession reports whether sessionID has a valid
-// HMAC-signed temporary-test confirmation verified against the env secret.
+// IsAgentSelfInstallConfirmedForSession reports whether sessionID has been
+// confirmed for temporary testing in this process or via the read-only guard
+// Unix domain socket (used by /app/doops-shell).
 func IsAgentSelfInstallConfirmedForSession(sessionID string) bool {
-	return IsAgentSelfInstallConfirmedForSessionWithSecret(sessionID, os.Getenv(agentMutationAuthoritySecretEnv))
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	selfInstallGuardMu.RLock()
+	_, inMemory := selfInstallConfirmedMap[sessionID]
+	selfInstallGuardMu.RUnlock()
+	if inMemory {
+		return true
+	}
+	return querySelfInstallGuardSocket(sessionID)
 }
 
-// IsAgentSelfInstallConfirmedForSessionWithSecret reports whether sessionID
-// has a valid HMAC-signed temporary-test confirmation verified against an
-// explicit in-memory secret.
-func IsAgentSelfInstallConfirmedForSessionWithSecret(sessionID, secret string) bool {
-	sessionID = strings.TrimSpace(sessionID)
-	secret = strings.TrimSpace(secret)
-	if sessionID == "" || secret == "" {
-		return false
+// resetSelfInstallGuardForTest clears in-memory confirmations and closes active
+// test listeners (used only by unit tests).
+func resetSelfInstallGuardForTest() {
+	selfInstallGuardMu.Lock()
+	defer selfInstallGuardMu.Unlock()
+	selfInstallConfirmedMap = map[string]struct{}{}
+	for path, ln := range selfInstallListeners {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		delete(selfInstallListeners, path)
 	}
-	raw, err := os.ReadFile(selfInstallMarkerPath(sessionID))
-	if err != nil {
-		return false
-	}
-	got := strings.TrimSpace(string(raw))
-	want := selfInstallConfirmationMAC(secret, sessionID)
-	return hmac.Equal([]byte(got), []byte(want))
 }
 
 // SessionIDFromWorkspaceCWD extracts the DoOps session ID from a working
@@ -158,7 +241,7 @@ func SessionIDFromWorkspaceCWD(cwd string) string {
 }
 
 // IsAgentSelfInstallConfirmedForCWD reports whether the working directory
-// belongs to a session with a verified temporary-test confirmation.
+// belongs to a session with verified temporary-test confirmation.
 func IsAgentSelfInstallConfirmedForCWD(cwd string) bool {
 	sessionID := SessionIDFromWorkspaceCWD(cwd)
 	if sessionID == "" {
