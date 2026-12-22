@@ -114,4 +114,22 @@ func TestAgentSelfInstallGuardRequiresVerifiedSessionHMACConfirmation(t *testing
 	if err := CheckAgentSelfInstallCommand("apt-get install -y redis-server", cwdB); err == nil {
 		t.Fatal("unconfirmed sessionB must remain blocked")
 	}
+
+	// Explicit in-memory secret (when doops-agent has scrubbed the env var) must
+	// still produce a marker that doops-shell verifies with its own env secret.
+	secret := strings.Repeat("c", 64)
+	sessionC := "console-session-c"
+	cwdC := filepath.Join(wsRoot, sessionC)
+	t.Setenv(agentMutationAuthoritySecretEnv, "")
+	if err := ConfirmAgentSelfInstallForSessionWithSecret(sessionC, secret); err != nil {
+		t.Fatalf("ConfirmAgentSelfInstallForSessionWithSecret: %v", err)
+	}
+	if !IsAgentSelfInstallConfirmedForSessionWithSecret(sessionC, secret) {
+		t.Fatal("expected IsAgentSelfInstallConfirmedForSessionWithSecret to verify marker")
+	}
+	// Simulate doops-shell inheriting DO_AGENT_MUTATION_AUTHORITY_SECRET from do-agent.
+	t.Setenv(agentMutationAuthoritySecretEnv, secret)
+	if err := CheckAgentSelfInstallCommand("apt-get install -y cowsay", cwdC); err != nil {
+		t.Fatalf("doops-shell should accept marker signed with in-memory secret, got: %v", err)
+	}
 }

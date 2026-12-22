@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.279] — 2026-12-22
+
+### Fixed
+
+- **修复已确认临时测试会话的 HMAC 放行签名读取**：`doops-agent` 在启动时将 `DO_AGENT_MUTATION_AUTHORITY_SECRET` 读入内存变量后即从进程环境擦除，改为通过 `ConfirmAgentSelfInstallForSessionWithSecret` 显式传入进程内存密钥签发会话确认标记，并在按需重启 `do-agent` 时同步注入 `DOOPS_AGENT_SELF_INSTALL_GUARD=1`，实现“未确认硬拦截、用户明确确认临时测试后仅放行当前会话”的完整闭环。
+
 ## [0.3.278] — 2026-12-22
 
 ### Fixed

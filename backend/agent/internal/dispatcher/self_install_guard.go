@@ -87,14 +87,20 @@ func selfInstallConfirmationMAC(secret, sessionID string) string {
 }
 
 // ConfirmAgentSelfInstallForSession records an HMAC-signed temporary-test
-// confirmation for a single DoOps session so doops-shell allows temporary
-// package installation only inside that confirmed session.
+// confirmation for a single DoOps session using the process env secret.
 func ConfirmAgentSelfInstallForSession(sessionID string) error {
+	return ConfirmAgentSelfInstallForSessionWithSecret(sessionID, os.Getenv(agentMutationAuthoritySecretEnv))
+}
+
+// ConfirmAgentSelfInstallForSessionWithSecret records an HMAC-signed
+// temporary-test confirmation using an explicit in-memory secret (required
+// inside doops-agent after InitializeMutationAuthority scrubs the env var).
+func ConfirmAgentSelfInstallForSessionWithSecret(sessionID, secret string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return errors.New("empty session id")
 	}
-	secret := strings.TrimSpace(os.Getenv(agentMutationAuthoritySecretEnv))
+	secret = strings.TrimSpace(secret)
 	if secret == "" {
 		return errors.New("missing mutation authority secret")
 	}
@@ -107,10 +113,17 @@ func ConfirmAgentSelfInstallForSession(sessionID string) error {
 }
 
 // IsAgentSelfInstallConfirmedForSession reports whether sessionID has a valid
-// HMAC-signed temporary-test confirmation written by doops-agent.
+// HMAC-signed temporary-test confirmation verified against the env secret.
 func IsAgentSelfInstallConfirmedForSession(sessionID string) bool {
+	return IsAgentSelfInstallConfirmedForSessionWithSecret(sessionID, os.Getenv(agentMutationAuthoritySecretEnv))
+}
+
+// IsAgentSelfInstallConfirmedForSessionWithSecret reports whether sessionID
+// has a valid HMAC-signed temporary-test confirmation verified against an
+// explicit in-memory secret.
+func IsAgentSelfInstallConfirmedForSessionWithSecret(sessionID, secret string) bool {
 	sessionID = strings.TrimSpace(sessionID)
-	secret := strings.TrimSpace(os.Getenv(agentMutationAuthoritySecretEnv))
+	secret = strings.TrimSpace(secret)
 	if sessionID == "" || secret == "" {
 		return false
 	}
