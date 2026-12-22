@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.277] — 2026-12-22
+
+### Fixed
+
+- **补齐配置文档与前端单测入口契约**：在 `backend/docs/CONFIGURATION.md` 登记 `DOOPS_AGENT_SELF_INSTALL_GUARD` 与 `DOOPS_AGENT_SELF_INSTALL_STATE_DIR`，并在 `package.json` 的 `test:console` 登记 `lib/terminal-ws.test.mjs`，使发布 CI 契约全线通过。
+
 ## [0.3.276] — 2026-12-22
 
 ### Added

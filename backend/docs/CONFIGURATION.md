@@ -165,6 +165,8 @@
 | `DOOPS_PROXY_ALLOW_HOSTS` | 使用公网代理时必填 | 空（拒绝所有上游） | 逗号分隔的精确上游主机名，如 `127.0.0.1,internal.example.com` | Agent 侧公网网站代理出站主机名白名单（对应 Helm `proxy.allowedHosts`）；默认空值拒绝全部代理出站，且不跟随重定向。 |
 | `DOOPS_COMMAND_POLICY_FILE` | 否 | 空（仅内置结构化规则） | YAML 策略文件绝对路径（上限 256 KiB） | 加载额外的结构化 argv AST 拒绝策略，详见 [双层命令过滤](design/COMMAND_FILTER.md)。**Fail-closed**：文件不存在、超大、语法错误或规则名冲突时拒绝执行命令，绝不静默降级。 |
 | `DOOPS_K8S_READONLY` | 否 | 空（关闭） | `1` 启用 | 显式启用 `dispatcher` 层的 `kubectl`/`helm` 严格只读动词白名单（供只读自动化巡检任务按需启用；普通交互式运维默认关闭）。 |
+| `DOOPS_AGENT_SELF_INSTALL_GUARD` | 否（容器入口自动设为 `1`） | 空（关闭） | `1` 启用 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。由容器入口仅对 `do-agent` 的 `Bash` 环境设为 `1`，在 `/app/doops-shell` 执行前按 Shell AST 拦截未获临时测试确认的容器本地包安装（`apt`/`apk`/`yum`/`dnf`/`pip`/`npm`/`go install`/`cargo install` 与 `curl\|wget ... \| sh`），要求先向用户确认临时测试用途、告知定期升级与清理风险并给出最佳实践部署方案；放行 `kubectl`/`helm`/`ssh`/`docker`/`nsenter` 及只读/卸载命令，且不影响 `doops exec`。 |
+| `DOOPS_AGENT_SELF_INSTALL_STATE_DIR` | 否 | `/tmp/.doops-agent-self-install-confirm` | 目录路径 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。存放由 `doops-agent` 使用进程独享 `DO_AGENT_MUTATION_AUTHORITY_SECRET` 签发的会话级 HMAC 临时测试确认标记文件（`0600`），`/app/doops-shell` 在清零该密钥前验签放行已确认会话。 |
 | `DOOPS_K8S_MCP_BIN` | 否 | `/usr/local/bin/kubernetes-mcp-server` | 二进制绝对路径 | 覆盖内嵌开源 Red Hat `containers/kubernetes-mcp-server` 只读 MCP 二进制路径（与 `DOOPS_K8S_MCP_CONFIG` 同时存在时自动挂载至 `doagent`）。 |
 | `DOOPS_K8S_MCP_CONFIG` | 否 | `/app/config/kubernetes-mcp-server.toml` | TOML 配置文件路径 | 覆盖开源 `kubernetes-mcp-server` 只读配置文件路径（含 `read_only = true` 与 `denied_resources` 策略）。 |
 | `DOOPS_COMMAND_DENY_RULES` | 否 | 空（仅内置正则规则） | JSON 数组：`[{"name":"...","match":"...","hint":"..."}]` | 追加正则兜底命令拦截规则（对应 Helm `commandDenyRules`）；格式错误、正则非法或规则名冲突时 fail-closed 报错。 |
