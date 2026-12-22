@@ -140,6 +140,7 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 	var blindSpots []string
 	var loopbackAlerts []string
 	var abnormalRows []string
+	var activityHighlights []string
 	executedDurations := 0
 	for _, it := range items {
 		if it.Status != "offline" && it.Status != "skipped" {
@@ -207,6 +208,36 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		}
 		if len(itemAbn) > 0 || it.Status == "critical" || it.Status == "error" || it.Status == "warning" {
 			abnormalRows = append(abnormalRows, fmt.Sprintf("- [%s] %s (%s): %s", it.Status, label, it.AssetID, strings.Join(itemAbn, "; ")))
+		}
+		if len(it.ArtifactJSON) > 0 && len(activityHighlights) < 40 {
+			var doc inspectionArtifactActivitySnippet
+			if json.Unmarshal(it.ArtifactJSON, &doc) == nil {
+				agentLabel := strings.Trim(it.Cluster+"/"+it.Instance, "/")
+				for _, u := range doc.UserSummaries {
+					if len(activityHighlights) >= 40 {
+						break
+					}
+					actor := inspectionSnippetStr(u, "actor", 48)
+					res := inspectionSnippetStr(u, "resources", 96)
+					sum := inspectionSnippetStr(u, "summary", 120)
+					if actor != "" {
+						activityHighlights = append(activityHighlights, fmt.Sprintf("- [user_summary] actor=%s agent=%s resources=%s summary=%s", actor, agentLabel, res, sum))
+					}
+				}
+				for _, act := range doc.Activities {
+					if len(activityHighlights) >= 40 {
+						break
+					}
+					actor := inspectionSnippetStr(act, "actor", 48)
+					ch := inspectionSnippetStr(act, "channel", 24)
+					res := inspectionSnippetStr(act, "resource", 96)
+					op := inspectionSnippetStr(act, "operation", 120)
+					risk := inspectionSnippetStr(act, "risk", 24)
+					if actor != "" || op != "" {
+						activityHighlights = append(activityHighlights, fmt.Sprintf("- [%s] actor=%s agent=%s channel=%s resource=%s op=%s", nonEmptyOr(risk, "normal"), actor, agentLabel, ch, res, op))
+					}
+				}
+			}
 		}
 	}
 
@@ -292,14 +323,27 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		}
 	}
 
+	if len(activityHighlights) > 0 {
+		b.WriteString("\n[item_activity_highlights]\n")
+		for _, row := range activityHighlights {
+			fmt.Fprintf(&b, "%s\n", row)
+		}
+	}
+
 	return truncateUTF8Head(b.String(), monitorAIAnalysisMaxDigestBytes)
 }
 
 func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) string {
 	allHealthy := run.FailedChecks == 0 && run.WarningChecks == 0 && run.OfflineTargets == 0 && run.Status == "success"
+	hasActivityHighlights := strings.Contains(digest, "[item_activity_highlights]")
 	var b strings.Builder
 	b.WriteString("你是 DoOps 巡检研判助手。请严格只读分析（不要执行写操作、不要修改任何主机配置、不要输出任何凭据或敏感载荷）。\n")
-	if allHealthy {
+	if hasActivityHighlights {
+		b.WriteString("本轮包含操作行为审计证据，请用精简中文输出 4～6 行管理员简报（控制在 600 字以内，所有时间使用 +08:00）：\n")
+		b.WriteString("1. 总体定性：明确说明是否存在疑似非法、越权、破坏或旁路操作；若无则说明“未发现非法操作”。\n")
+		b.WriteString("2. 用户行为汇总：按「用户名 × 目标 Agent × 操作资源」逐条列出谁做了什么实质操作（严禁编造，严禁使用原始 usr_xxx 替代用户名）。\n")
+		b.WriteString("3. 风险与核查建议：如有告警/严重项或盲区，给出简明人工复核建议。\n")
+	} else if allHealthy {
 		b.WriteString("本轮巡检全部通过。请用极简中文给出 3～5 行总结：总体定性、覆盖与盲区提示（如有 skipped/未覆盖）、无需处置或常规建议。所有时间使用 +08:00。\n")
 	} else {
 		b.WriteString("请基于下方本轮巡检聚合证据（必要时可用只读工具核对，如已足够则直接输出，避免冗长），输出精简结构化中文研判：\n")

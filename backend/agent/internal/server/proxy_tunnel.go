@@ -101,14 +101,17 @@ func (h *GatewayHub) HandlePublicProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opID, holderID := h.client.registerActiveOperationForAgent(GatewayActiveOperation{
-		AuditID:        auditID,
-		Resource:       resourceKey,
-		UserID:         "proxy",
-		Cluster:        route.Cluster,
-		Instance:       route.Instance,
-		Action:         ActionProxy,
-		CommandSummary: "proxy " + route.ID,
-		Kind:           "proxy",
+		AuditID:          auditID,
+		Resource:         resourceKey,
+		UserID:           "proxy",
+		Username:         "proxy",
+		Cluster:          route.Cluster,
+		Instance:         route.Instance,
+		Action:           ActionProxy,
+		ActivityScenario: "website",
+		SuppressWebhook:  true,
+		CommandSummary:   "proxy " + route.ID,
+		Kind:             "proxy",
 	}, cancel, agent)
 	defer h.client.finishActiveOperation(opID)
 	if holderID != "" {

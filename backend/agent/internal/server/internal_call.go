@@ -114,11 +114,28 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	}
 	opCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	activity := classifyToolExecutionActivity(tool, action, rawArgs)
+	suppressWebhook := activity.SuppressNotification || operationUserID == "internal"
 	opID, holderID := h.registerActiveOperationForAgent(GatewayActiveOperation{
-		AuditID: auditID, UserID: operationUserID, TokenID: auth.TokenID,
-		Cluster: cluster, Instance: instance, Action: action,
-		Session: extractSession(rawArgs), Resource: resourceKey, Kind: "internal",
-		CommandSummary: commandSummary,
+		AuditID:           auditID,
+		UserID:            operationUserID,
+		Username:          auth.UserName,
+		TokenID:           auth.TokenID,
+		Cluster:           cluster,
+		Instance:          instance,
+		Action:            action,
+		ToolName:          tool,
+		ClientChannel:     inferWebhookClientChannel(auth.UserAgent, auth.TokenName),
+		ActivityScenario:  activity.Scenario,
+		ActivityOperation: activity.Operation,
+		ActivityLabel:     activity.OperationLabel,
+		ActivityRiskLevel: activity.RiskLevel,
+		ActivityTarget:    activity.TargetResource,
+		SuppressWebhook:   suppressWebhook,
+		Session:           extractSession(rawArgs),
+		Resource:          resourceKey,
+		Kind:              "internal",
+		CommandSummary:    commandSummary,
 	}, cancel, agent)
 	defer h.finishActiveOperation(opID)
 	// Check the exact selected Agent that will receive this call. A registry

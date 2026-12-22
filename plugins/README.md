@@ -11,6 +11,7 @@
 | `plugins/docodesec/` | `skill.docodesec` | [独占目标的只读脱敏报告](docodesec/references/review-policy.md)，无新增目录 | `mcp/server.py`（仅详情和核销预览） | 按需启用 |
 | `plugins/dodns/` | `skill.dodns` | `plugin:dodns:zone`（`DOOPS_PLUGIN_DNS_ZONES`） | `python3 ${SKILL_DIR}/mcp/server.py`（自动备份/校验/回滚） | 按需安装 |
 | `plugins/doemail/` | `skill.doemail` | `plugin:doemail:domain`（`DOOPS_PLUGIN_MAIL_DOMAINS`） | `node ${SKILL_DIR}/mcp/server.mjs`（零明文密码/Secret URI） | 按需安装 |
+| `plugins/agent-activity-audit/` | `skill.agent-activity-audit` | `plugin:agent-activity-audit:risk_rules` / `allowlist` + `target_audit_sessions` | 无（双源日志关联与非法操作定时审计脚本） | 按需安装 |
 
 ## 打包与安装方式
 

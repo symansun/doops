@@ -6,6 +6,24 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.283] — 2026-12-22
+
+### Added
+
+- **新增独立插件 `plugins/agent-activity-audit/`（Agent 操作行为监控与异常审计）**：
+  - 遵循 DoOps 外部解耦插件规范，支持按需打包安装并在「应用看板 / 自动化定时计划」中自选监控的 Agent 与执行周期（默认每 30 分钟一次），支持管理员在线维护自定义违规规则与白名单（零 DDL）。
+  - 新增通用系统目录输入 `target_audit_sessions`（`DOOPS_CATALOG_TARGET_AUDIT_SESSIONS`），由 Gateway 按目标下发脱敏且去噪的用户会话身份映射，与 Agent 本地 `/root/.doops/audit/*.log`、AI 会话轨迹及可选宿主机 `auth.log`/`secure` 关联分析，明确呈现「谁（真实用户名）在哪个 Agent 操作了什么资源」，检出破坏性删库/删系统目录、审计篡改、凭据窃取/外传、反弹 Shell、持久化后门与旁路登录等非法行为。
+- **定时巡检行为简报与空闲静默**：
+  - `inspection.run.finished` 事件透传受检 Agent 列表、脱敏操作行为明细与 Stage-2 AI 行为研判摘要，并在钉钉卡片中结构化排版展示（高危/疑似非法行为支持触发 `@所有人`）。
+  - 定时巡检在周期内无人工实质操作且无告警/离线时自动进入空闲静默（`quiet_idle`），记录事件台账但不再向钉钉推送空报垃圾消息。
+
+### Fixed
+
+- **修复钉钉通知展示原始 `usr_xxx` 用户 ID 与内部通道刷屏问题**：
+  - 补齐 `internal_call`、`git_tunnel`、`proxy_tunnel`、`upgrade_audit` 的用户名与业务活动语义；在控制面事件入队处统一回填缺失的 `actor_username`，杜绝向钉钉输出原始 `usr_xxx` ID。
+  - 彻底抑制 `doops_skill_sync`、`doops_mcp_sync`、`doops_skill_exec`、`doops_cos_sync`、`doops_credential_*`、`doops_agent_prompt mode=metadata`、`doops_agent_upgrade phase=observe/verify` 及代理流量等内部噪音。
+  - 钉钉操作通知卡片显式拆行展示 **目标 Agent（`cluster / instance`）** 与 **操作资源**，便于管理员一目了然掌握操作影响面。
+
 ## [0.3.282] — 2026-12-22
 
 ### Added

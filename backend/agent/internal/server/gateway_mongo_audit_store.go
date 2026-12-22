@@ -272,3 +272,141 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 }
 
 var _ auditPersistence = (*MongoGatewayStore)(nil)
+
+func isNoisyAuditSummaryForTargetContext(summary string) bool {
+	s := strings.ToLower(strings.TrimSpace(summary))
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "doops_terminal") && (strings.Contains(s, "op=read") || strings.Contains(s, "op=resize") || strings.Contains(s, "op=close")) {
+		return true
+	}
+	if strings.Contains(s, "doops_agent_prompt") && (strings.Contains(s, "mode=metadata") || strings.Contains(s, "mode=history") || strings.Contains(s, "mode=sessions") || strings.Contains(s, "mode=status") || strings.Contains(s, "mode=attach")) {
+		return true
+	}
+	for _, pfx := range []string{
+		"doops_skill_sync", "doops_mcp_sync", "doops_skill_exec", "doops_cos_sync",
+		"doops_node_info", "doops_task_status", "doops_workspace_begin", "doops_workspace_chunk",
+		"doops_workspace_pull_chunk", "doops_credential_materialize", "doops_credential_cleanup",
+	} {
+		if strings.HasPrefix(s, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// queryMongoTargetAuditSessionsForTarget returns recent, redacted, non-internal
+// Gateway audit rows for one (cluster, instance) target so audit/observability
+// plugins can correlate Agent-local logs with authoritative DoOps usernames.
+func queryMongoTargetAuditSessionsForTarget(
+	ctx context.Context,
+	s *MongoGatewayStore,
+	cluster, instance string,
+	window time.Duration,
+	limit int,
+) ([]map[string]string, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cluster = strings.TrimSpace(cluster)
+	instance = strings.TrimSpace(instance)
+	if cluster == "" || instance == "" {
+		return nil, nil
+	}
+	if window <= 0 {
+		window = 24 * time.Hour
+	}
+	if limit <= 0 || limit > 400 {
+		limit = 250
+	}
+	cutoffMs := time.Now().UTC().Add(-window).UnixMilli()
+	cursor, err := s.Collection("audit_events").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.cluster", Value: cluster},
+			{Key: "audit.instance", Value: instance},
+			{Key: "audit.started_at_ms", Value: bson.D{{Key: "$gte", Value: cutoffMs}}},
+		},
+		options.Find().
+			SetSort(bson.D{{Key: "audit.id", Value: -1}}).
+			SetLimit(int64(limit)),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	type auditEventRowDoc struct {
+		Audit struct {
+			ID             int64  `bson:"id"`
+			UserID         string `bson:"user_id"`
+			Username       string `bson:"username"`
+			TokenName      string `bson:"token_name"`
+			ClientIP       string `bson:"client_ip"`
+			UserAgent      string `bson:"user_agent"`
+			Action         string `bson:"action"`
+			Session        string `bson:"session"`
+			CommandSummary string `bson:"command_summary"`
+			Status         string `bson:"status"`
+			Error          string `bson:"error"`
+			StartedAt      string `bson:"started_at"`
+		} `bson:"audit"`
+	}
+
+	userCache := make(map[string]string)
+	rows := make([]map[string]string, 0, 64)
+	for cursor.Next(ctx) {
+		var doc auditEventRowDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		a := doc.Audit
+		uid := strings.TrimSpace(a.UserID)
+		uname := strings.TrimSpace(a.Username)
+		sess := strings.TrimSpace(a.Session)
+		if uid == "internal" || uid == "system" || uid == "proxy" || uname == "internal" || uname == "system" || uname == "proxy" {
+			continue
+		}
+		if strings.HasPrefix(sess, "skill-inspect-") || strings.HasPrefix(sess, "run-ai-") || strings.HasPrefix(sess, "monitor-") {
+			continue
+		}
+		if isNoisyAuditSummaryForTargetContext(a.CommandSummary) {
+			continue
+		}
+		if (uname == "" || uname == uid) && strings.HasPrefix(uid, "usr_") {
+			if cached, ok := userCache[uid]; ok {
+				uname = cached
+			} else {
+				if u, found, lookupErr := s.findUserByIDAny(ctx, uid); lookupErr == nil && found && strings.TrimSpace(u.Name) != "" {
+					uname = strings.TrimSpace(u.Name)
+				}
+				userCache[uid] = uname
+			}
+		}
+		if uname == "" && uid == "" {
+			continue
+		}
+		row := map[string]string{
+			"session":         sess,
+			"username":        uname,
+			"user_id":         uid,
+			"token_name":      truncateUTF8Head(redactSecretText(strings.TrimSpace(a.TokenName)), 48),
+			"client_ip":       sanitizeAuditClientIP(a.ClientIP),
+			"user_agent":      truncateUTF8Head(sanitizeAuditUserAgent(a.UserAgent), 64),
+			"action":          strings.TrimSpace(a.Action),
+			"command_summary": truncateUTF8Head(redactSecretText(strings.TrimSpace(a.CommandSummary)), 160),
+			"status":          strings.TrimSpace(a.Status),
+			"started_at":      strings.TrimSpace(a.StartedAt),
+		}
+		if cleanErr := truncateUTF8Head(redactSecretText(strings.TrimSpace(a.Error)), 96); cleanErr != "" {
+			row["error"] = cleanErr
+		}
+		rows = append(rows, row)
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}

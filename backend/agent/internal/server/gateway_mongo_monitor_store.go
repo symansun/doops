@@ -775,24 +775,8 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 		if finishedAt == 0 {
 			finishedAt = time.Now().UnixMilli()
 		}
-		inspectionEvent, err := newPlatformEvent("inspection.run.finished", time.UnixMilli(finishedAt), run.TriggeredBy, "", "", run.ID, map[string]any{
-			"run_id":       run.ID,
-			"schedule_id":  run.ScheduleID,
-			"status":       run.Status,
-			"trigger_kind": run.TriggerKind,
-			"counts": map[string]int{
-				"targets": run.TotalTargets,
-				"assets":  run.TotalAssets,
-				"passed":  run.PassedChecks,
-				"warning": run.WarningChecks,
-				"failed":  run.FailedChecks,
-				"skipped": run.SkippedChecks,
-				"offline": run.OfflineTargets,
-			},
-			"started_at":  time.UnixMilli(run.StartedAtMs).UTC().Format(time.RFC3339Nano),
-			"finished_at": time.UnixMilli(finishedAt).UTC().Format(time.RFC3339Nano),
-			"duration_ms": run.DurationMs,
-		}, fmt.Sprintf("inspection:%s:finished", run.ID))
+		evCluster, evInstance, inspectionPayload := buildInspectionRunWebhookPayload(run, items, finishedAt)
+		inspectionEvent, err := newPlatformEvent("inspection.run.finished", time.UnixMilli(finishedAt), run.TriggeredBy, evCluster, evInstance, run.ID, inspectionPayload, fmt.Sprintf("inspection:%s:finished", run.ID))
 		if err != nil {
 			return err
 		}

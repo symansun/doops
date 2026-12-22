@@ -77,17 +77,30 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "audit_unavailable", http.StatusInternalServerError)
 		return
 	}
+	gitRisk := "read"
+	gitLabel := "Git 仓库拉取"
+	if action == ActionPush {
+		gitRisk = "mutate"
+		gitLabel = "Git 仓库推送"
+	}
 	opID, holderID := h.registerActiveOperationForAgent(GatewayActiveOperation{
-		AuditID:        auditID,
-		Resource:       resourceKey,
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
-		Cluster:        cluster,
-		Instance:       instance,
-		Action:         action,
-		Session:        session,
-		CommandSummary: string(action),
-		Kind:           "git",
+		AuditID:           auditID,
+		Resource:          resourceKey,
+		UserID:            auth.UserID,
+		Username:          auth.UserName,
+		TokenID:           auth.TokenID,
+		Cluster:           cluster,
+		Instance:          instance,
+		Action:            action,
+		ClientChannel:     inferWebhookClientChannel(auth.UserAgent, auth.TokenName),
+		ActivityScenario:  "workspace",
+		ActivityOperation: "git:" + string(action),
+		ActivityLabel:     gitLabel,
+		ActivityRiskLevel: gitRisk,
+		ActivityTarget:    "git/" + sanitizeWebhookMetaToken(session, 96),
+		Session:           session,
+		CommandSummary:    string(action),
+		Kind:              "git",
 	}, cancelOp, agent)
 	defer h.finishActiveOperation(opID)
 	if holderID != "" {

@@ -1,0 +1,292 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.agent-activity-audit
+  name: Agent 操作行为监控
+  description: 独立安全审计插件：定时关联 Gateway 用户身份与 Agent 本地 Shell/终端/AI 执行日志，精准反馈谁在哪个 Agent 操作了什么资源，过滤轮询噪音并检出非法高危操作
+  category: security
+  access: platform_admin
+  pillar: defense
+  icon: eye
+  opt_in: true
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - agent-activity-audit
+  catalog_inputs:
+    - target_audit_sessions
+  companion_agent_skill: shell
+catalog_schemas:
+  - key: risk_rules
+    label: 自定义违规行为关键词
+    description: 管理员自助维护的敏感命令/工具/资产关键词（命中后按设定级别触发告警，不含任何凭据）
+    env_var: DOOPS_PLUGIN_ACTIVITY_RISK_RULES
+    primary_field: pattern
+    max_items: 48
+    fields:
+      - key: pattern
+        label: 匹配关键词
+        placeholder: mysqldump
+        type: label
+      - key: severity
+        label: 风险级别
+        type: enum
+        default: critical
+        options:
+          - critical
+          - warning
+      - key: category
+        label: 违规分类
+        type: enum
+        default: policy
+        options:
+          - destructive
+          - exfiltration
+          - privilege
+          - tamper
+          - policy
+      - key: note
+        label: 规则标识
+        placeholder: prod-db-export
+        type: label
+        default: custom-policy
+  - key: allowlist
+    label: 行为降噪白名单
+    description: 放行已知合规的例行维护账号、会话前缀或命令关键词，避免重复打扰
+    env_var: DOOPS_PLUGIN_ACTIVITY_ALLOWLIST
+    primary_field: pattern
+    max_items: 48
+    fields:
+      - key: pattern
+        label: 白名单标识
+        placeholder: ops-backup
+        type: label
+      - key: scope
+        label: 生效维度
+        type: enum
+        default: command
+        options:
+          - user
+          - command
+          - session
+      - key: note
+        label: 说明标识
+        placeholder: scheduled-maintenance
+        type: label
+        default: allowed
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: Agent 行为监控
+      group: extensions
+      order: 25
+    target_tab:
+      enabled: true
+      label: 操作行为审计
+      order: 25
+    home_widget:
+      enabled: true
+      title: Agent 行为监控
+      span: 1
+      metrics:
+        - key: activity_total
+          label: 有效操作数
+          unit: "次"
+          aggregate: max
+        - key: active_users_total
+          label: 活跃用户数
+          unit: "人"
+          aggregate: max
+        - key: risk_operations_total
+          label: 高危/敏感操作
+          unit: "次"
+          aggregate: max
+        - key: illegal_suspects_total
+          label: 疑似非法操作
+          unit: "次"
+          aggregate: max
+    ask_presets:
+      - title: 复盘本节点近期用户操作与风险
+        description: 结合本地 Shell/终端审计与 AI 会话轨迹，梳理最近 30 分钟谁操作了什么资源及是否存在违规行为
+        prompt: 请使用 agent-activity-audit Skill 对当前目标近 30 分钟的操作行为做只读审计，按用户、Agent 与操作资源梳理所有有效操作，并核实是否存在破坏性、越权、外传或旁路操作，严禁输出任何凭据原文。
+  inputs:
+    - key: WINDOW_MINUTES
+      label: 审计回溯窗口
+      description: 分析最近多少分钟内的 Agent 执行与 Shell/AI 操作日志（默认 30 分钟，与定时计划对齐）
+      type: number
+      default: 30
+      min: 5
+      max: 1440
+      step: 5
+      unit: "分钟"
+    - key: SENSITIVITY
+      label: 审计灵敏度
+      description: 严格模式会将敏感配置路径读取与 root 旁路登录升级为高优先级告警
+      type: select
+      default: standard
+      options:
+        - value: standard
+          label: 标准审计（变更与高危）
+        - value: strict
+          label: 严格审计（含敏感读取）
+    - key: CHECK_HOST_SHADOW
+      label: 核查宿主机旁路登录
+      description: 只读检查宿主机 auth.log/secure 中绕过 DoOps 控制台的直接 SSH 登录与 sudo 提权
+      type: boolean
+      default: true
+    - key: INCLUDE_AI_SESSIONS
+      label: 分析 AI 会话执行轨迹
+      description: 关联 /root/ws 下的 AI 会话意图与工具调用记录，过滤系统自动化巡检会话
+      type: boolean
+      default: true
+    - key: INCLUDE_BENIGN_READS
+      label: 展开常规只读查询
+      description: 关闭时自动折叠 ls/ps/kubectl get 等无害只读命令，只保留实质变更与风险操作
+      type: boolean
+      default: false
+  presets:
+    - id: audit-30m-standard
+      title: 30 分钟标准行为审计
+      description: 核查近 30 分钟人工 Shell/终端/AI 操作，过滤噪音并检出高危及疑似非法行为
+      mode: script
+      inputs:
+        WINDOW_MINUTES: 30
+        SENSITIVITY: standard
+        CHECK_HOST_SHADOW: true
+        INCLUDE_AI_SESSIONS: true
+        INCLUDE_BENIGN_READS: false
+    - id: audit-60m-strict
+      title: 1 小时严格合规审计
+      description: 启用严格模式，强化敏感文件读取与宿主机旁路 SSH/sudo 检测
+      mode: script
+      inputs:
+        WINDOW_MINUTES: 60
+        SENSITIVITY: strict
+        CHECK_HOST_SHADOW: true
+        INCLUDE_AI_SESSIONS: true
+        INCLUDE_BENIGN_READS: false
+    - id: audit-24h-review
+      title: 24 小时全天操作复盘
+      description: 回溯过去 24 小时全部人工变更、AI 工具操作与风险事件，适合每日安全复盘
+      mode: script
+      inputs:
+        WINDOW_MINUTES: 1440
+        SENSITIVITY: standard
+        CHECK_HOST_SHADOW: true
+        INCLUDE_AI_SESSIONS: true
+        INCLUDE_BENIGN_READS: false
+  actions:
+    - id: audit-forensics-check
+      label: 只读溯源高危操作
+      description: 针对本轮命中的疑似非法或旁路操作开展只读取证，严禁修改主机
+      mode: check
+      skill: shell
+      prompt_template: 请只读复核当前目标在 agent-activity-audit 中命中的疑似非法操作、敏感变更与旁路登录线索，梳理操作时间线、受影响资源与核查建议，严禁执行变更或输出任何凭据明文。
+  views:
+    - type: kpi_grid
+      title: Agent 操作行为概览
+      items:
+        - key: activity_total
+          label: 有效操作数
+          unit: "次"
+        - key: active_users_total
+          label: 活跃用户数
+          unit: "人"
+        - key: risk_operations_total
+          label: 高危与敏感操作
+          unit: "次"
+          warn_threshold: 1
+        - key: illegal_suspects_total
+          label: 疑似非法操作
+          unit: "次"
+          crit_threshold: 1
+        - key: shadow_events_total
+          label: 旁路/未映射操作
+          unit: "次"
+          warn_threshold: 1
+        - key: ai_sessions_total
+          label: AI 会话操作
+          unit: "次"
+        - key: shell_commands_total
+          label: Shell/终端操作
+          unit: "次"
+        - key: filtered_noise_total
+          label: 已过滤噪音
+          unit: "条"
+    - type: findings_list
+      title: 高危与疑似非法行为告警
+    - type: resource_table
+      title: 用户与资源行为汇总
+      source_key: user_summaries
+      columns:
+        - key: actor
+          label: 操作用户
+          kind: badge
+        - key: agent
+          label: 目标 Agent
+          kind: code
+        - key: action_count
+          label: 有效次数
+          kind: number
+        - key: resources
+          label: 操作资源
+          kind: text
+        - key: risk_count
+          label: 风险次数
+          kind: number
+        - key: summary
+          label: 行为摘要
+          kind: text
+    - type: resource_table
+      title: 操作行为明细流水
+      source_key: activities
+      row_action_id: audit-forensics-check
+      columns:
+        - key: time
+          label: 时间
+          kind: code
+        - key: actor
+          label: 操作用户
+          kind: badge
+        - key: agent
+          label: 目标 Agent
+          kind: code
+        - key: channel
+          label: 来源渠道
+          kind: badge
+        - key: resource
+          label: 操作资源
+          kind: code
+        - key: operation
+          label: 操作内容
+          kind: text
+        - key: risk
+          label: 风险级别
+          kind: badge
+    - type: checks_table
+      title: 行为审计核查维度
+    - type: trend_series
+      title: 操作活跃度与风险趋势
+      metric_keys:
+        - activity_total
+        - risk_operations_total
+        - illegal_suspects_total
+        - shadow_events_total
+      range: 7d
+    - type: artifact_viewer
+      title: 完整行为审计报告
+schedule_template:
+  name: Agent 操作行为定时审计（30分钟）
+  description: 每 30 分钟分析选定 Agent 的执行日志、Shell/终端命令与 AI 会话轨迹，推送用户行为摘要并预警非法操作（无操作自动静默）
+  interval_seconds: 1800
+  scope_mode: targets
+  inputs:
+    WINDOW_MINUTES: 30
+    SENSITIVITY: standard
+    CHECK_HOST_SHADOW: true
+    INCLUDE_AI_SESSIONS: true
+    INCLUDE_BENIGN_READS: false

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 )
 
 const maxPluginCatalogJSONBytes = 16 * 1024
@@ -82,6 +83,35 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 			return out
 		},
 	},
+	"target_audit_sessions": {
+		Key:         "target_audit_sessions",
+		EnvVar:      "DOOPS_CATALOG_TARGET_AUDIT_SESSIONS",
+		EvidenceKey: "catalog_audit_sessions_count",
+		CustomResolve: func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {
+			return resolveTargetAuditSessionsEnv(ctx, h, cluster, instance)
+		},
+	},
+}
+
+func resolveTargetAuditSessionsEnv(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {
+	out := map[string]string{
+		"DOOPS_CATALOG_TARGET_AUDIT_SESSIONS": "[]",
+	}
+	if h == nil {
+		return out
+	}
+	mongoStore, ok := asMongoGatewayStore(hubRuntimeStore(h))
+	if !ok {
+		return out
+	}
+	rows, err := queryMongoTargetAuditSessionsForTarget(ctx, mongoStore, cluster, instance, 24*time.Hour, 250)
+	if err != nil || len(rows) == 0 {
+		return out
+	}
+	if encoded := marshalCappedPluginCatalogJSON(rows, maxPluginCatalogJSONBytes); encoded != "" {
+		out["DOOPS_CATALOG_TARGET_AUDIT_SESSIONS"] = encoded
+	}
+	return out
 }
 
 func isAllowedCatalogInput(key string) bool {

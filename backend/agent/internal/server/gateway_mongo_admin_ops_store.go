@@ -1119,6 +1119,8 @@ func (s *MongoGatewayStore) enqueuePlatformEventInContext(ctx context.Context, e
 		}
 	}
 
+	enrichPlatformEventActorUsername(ctx, s, &ev)
+
 	now := time.Now().UTC()
 	nowText := webhookTS(now)
 	eventDoc := buildMongoOutboxEventDoc(mongoPlatformEventRecord{
@@ -1150,6 +1152,13 @@ func (s *MongoGatewayStore) enqueuePlatformEventInContext(ctx context.Context, e
 			}
 		}
 		return "", false, err
+	}
+
+	// Scheduled inspections that explicitly report zero meaningful activity and
+	// zero risks/offline gaps are recorded in the event log without waking
+	// external webhook channels, preventing empty-report noise.
+	if isQuietIdleInspectionEvent(ev) {
+		return ev.ID, true, nil
 	}
 
 	cursor, err := s.Collection("outbox").Find(ctx, bson.D{

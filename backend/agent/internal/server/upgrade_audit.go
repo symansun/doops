@@ -175,8 +175,12 @@ func (h *ClientService) auditUpgradeVerification(auth TokenAuth, cluster, instan
 	finish := AuditFinish{Status: status, Error: category, Tail: string(evidence), EndedAt: time.Now().UTC()}
 	if err := h.runtimeStore.FinishAudit(id, finish); err != nil {
 		op := h.registerActiveOperation(GatewayActiveOperation{
-			AuditID: id, UserID: auth.UserID, TokenID: auth.TokenID, Cluster: cluster, Instance: instance,
-			Action: ActionAgentUpgrade, Session: args.SessionID, Kind: "rpc",
+			AuditID: id, UserID: auth.UserID, Username: auth.UserName, TokenID: auth.TokenID,
+			Cluster: cluster, Instance: instance, Action: ActionAgentUpgrade,
+			ClientChannel: inferWebhookClientChannel(auth.UserAgent, auth.TokenName),
+			ActivityScenario: "platform_admin", ActivityOperation: "agent:upgrade",
+			ActivityLabel: "Agent 版本升级", ActivityRiskLevel: "high_risk",
+			Session: args.SessionID, Kind: "rpc",
 		}, func() {})
 		_ = h.finishExecutionAudit(id, finish)
 		h.finishActiveOperation(op)

@@ -87,7 +87,7 @@ func inferWebhookActorKind(userID, username string) string {
 	if u == "" && id == "" {
 		return "system"
 	}
-	if u == "system" || u == "internal" || u == "scheduler" || id == "system" || id == "internal" || id == "scheduler" {
+	if u == "system" || u == "internal" || u == "scheduler" || u == "proxy" || id == "system" || id == "internal" || id == "scheduler" || id == "proxy" {
 		return "system"
 	}
 	return "user"
@@ -218,7 +218,7 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 	case "doops_agent_prompt":
 		mode := strings.ToLower(getStr("mode"))
 		switch mode {
-		case "history", "sessions", "status", "attach", "cancel":
+		case "history", "sessions", "status", "attach", "cancel", "metadata":
 			return webhookActivityMeta{
 				Scenario:             "ai_ops",
 				Operation:            "ai:" + mode,
@@ -402,28 +402,32 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		}
 
 	case "doops_file_write":
+		filePath := sanitizeWebhookMetaPath(nonEmptyOr(getStr("path"), getStr("file_path")), 128)
 		return webhookActivityMeta{
 			Scenario:       "workspace",
 			Operation:      "file:write",
 			OperationLabel: "写入目标文件",
 			RiskLevel:      "mutate",
-			TargetResource: sanitizeWebhookMetaPath(getStr("path"), 128),
+			TargetResource: filePath,
 		}
 
 	case "doops_file_read", "doops_workspace_read":
+		filePath := sanitizeWebhookMetaPath(nonEmptyOr(getStr("path"), getStr("file_path")), 128)
 		return webhookActivityMeta{
 			Scenario:       "workspace",
 			Operation:      "file:read",
 			OperationLabel: "读取目标文件",
 			RiskLevel:      "read",
-			TargetResource: sanitizeWebhookMetaPath(getStr("path"), 128),
+			TargetResource: filePath,
 		}
 
-	case "doops_workspace_begin", "doops_workspace_chunk", "doops_workspace_pull_chunk", "doops_task_status", "doops_node_info":
+	case "doops_workspace_begin", "doops_workspace_chunk", "doops_workspace_pull_chunk", "doops_task_status", "doops_node_info",
+		"doops_skill_sync", "doops_mcp_sync", "doops_skill_exec", "doops_cos_sync",
+		"doops_credential_materialize", "doops_credential_cleanup", "doops_credential_import":
 		return webhookActivityMeta{
 			Scenario:             "observability",
 			Operation:            strings.TrimPrefix(toolName, "doops_"),
-			OperationLabel:       "系统状态查询/分片传输",
+			OperationLabel:       "平台内部同步/执行通道",
 			RiskLevel:            "read",
 			SuppressNotification: true,
 		}
@@ -473,11 +477,23 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		}
 
 	case "doops_agent_upgrade":
+		phase := strings.ToLower(getStr("phase"))
+		if phase == "observe" || phase == "verify" {
+			return webhookActivityMeta{
+				Scenario:             "platform_admin",
+				Operation:            "agent:upgrade:" + phase,
+				OperationLabel:       "Agent 升级状态观测",
+				RiskLevel:            "read",
+				SuppressNotification: true,
+			}
+		}
+		targetImg := sanitizeWebhookMetaToken(getStr("image"), 128)
 		return webhookActivityMeta{
 			Scenario:       "platform_admin",
 			Operation:      "agent:upgrade",
 			OperationLabel: "Agent 版本升级",
 			RiskLevel:      "high_risk",
+			TargetResource: targetImg,
 		}
 
 	case "doops_database_inventory":
@@ -851,4 +867,235 @@ func emitAuthWebhookEvent(
 		return
 	}
 	emitHubPlatformEventBestEffort(h, ev)
+}
+
+// enrichPlatformEventActorUsername resolves a missing or raw usr_* actor_username
+// from the users collection so webhook consumers (e.g. DingTalk) always receive
+// human-readable usernames whenever a user record exists.
+func enrichPlatformEventActorUsername(ctx context.Context, s *MongoGatewayStore, ev *PlatformEvent) {
+	if s == nil || ev == nil {
+		return
+	}
+	uid := strings.TrimSpace(ev.ActorUserID)
+	uname := strings.TrimSpace(ev.ActorUsername)
+	if uid == "" || !strings.HasPrefix(uid, "usr_") {
+		return
+	}
+	if uname != "" && uname != uid && !strings.HasPrefix(uname, "usr_") {
+		return
+	}
+	user, found, err := s.findUserByIDAny(ctx, uid)
+	if err != nil || !found || strings.TrimSpace(user.Name) == "" {
+		return
+	}
+	resolved := strings.TrimSpace(user.Name)
+	ev.ActorUsername = resolved
+	ev.ActorKind = inferWebhookActorKind(uid, resolved)
+	if len(ev.Body) == 0 {
+		return
+	}
+	var env map[string]any
+	if err := json.Unmarshal(ev.Body, &env); err != nil {
+		return
+	}
+	data, ok := env["data"].(map[string]any)
+	if !ok {
+		return
+	}
+	data["actor_username"] = resolved
+	data["actor_kind"] = ev.ActorKind
+	if updated, err := json.Marshal(env); err == nil {
+		ev.Body = updated
+	}
+}
+
+func isQuietIdleInspectionEvent(ev PlatformEvent) bool {
+	if ev.Type != "inspection.run.finished" || len(ev.Body) == 0 {
+		return false
+	}
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(ev.Body, &env); err != nil || env.Data == nil {
+		return false
+	}
+	quietIdle, _ := env.Data["quiet_idle"].(bool)
+	triggerKind, _ := env.Data["trigger_kind"].(string)
+	return quietIdle && strings.EqualFold(strings.TrimSpace(triggerKind), "scheduled")
+}
+
+type inspectionArtifactActivitySnippet struct {
+	HasMeaningfulActivity *bool            `json:"has_meaningful_activity"`
+	Summary               string           `json:"summary"`
+	Activities            []map[string]any `json:"activities"`
+	UserSummaries         []map[string]any `json:"user_summaries"`
+	Findings              []map[string]any `json:"findings"`
+}
+
+func inspectionSnippetStr(m map[string]any, key string, limit int) string {
+	if m == nil {
+		return ""
+	}
+	raw, _ := m[key].(string)
+	clean := strings.TrimSpace(redactSecretText(raw))
+	if limit > 0 {
+		return truncateUTF8Head(clean, limit)
+	}
+	return clean
+}
+
+// buildInspectionRunWebhookPayload enriches inspection.run.finished with target
+// Agent names, redacted activity/finding highlights, Stage-2 AI synthesis, and
+// an explicit quiet_idle signal when scheduled activity plugins report zero
+// meaningful user actions and zero warnings/failures.
+func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunItemRecord, finishedAt int64) (string, string, map[string]any) {
+	targetSet := make(map[string]struct{})
+	clusterSet := make(map[string]struct{})
+	targets := make([]string, 0, len(items))
+	highlights := make([]map[string]string, 0, 8)
+	explicitActivityItems := 0
+	anyMeaningfulActivity := false
+
+	for _, it := range items {
+		c := strings.TrimSpace(it.Cluster)
+		inst := strings.TrimSpace(it.Instance)
+		if c != "" && inst != "" {
+			key := c + "/" + inst
+			if _, seen := targetSet[key]; !seen {
+				targetSet[key] = struct{}{}
+				targets = append(targets, key)
+			}
+			clusterSet[c] = struct{}{}
+		}
+		if len(it.ArtifactJSON) == 0 {
+			continue
+		}
+		var doc inspectionArtifactActivitySnippet
+		if err := json.Unmarshal(it.ArtifactJSON, &doc); err != nil {
+			continue
+		}
+		if doc.HasMeaningfulActivity != nil {
+			explicitActivityItems++
+			if *doc.HasMeaningfulActivity {
+				anyMeaningfulActivity = true
+			}
+		}
+		for _, act := range doc.Activities {
+			if len(highlights) >= 8 {
+				break
+			}
+			actor := inspectionSnippetStr(act, "actor", 48)
+			agent := inspectionSnippetStr(act, "agent", 64)
+			if agent == "" && c != "" && inst != "" {
+				agent = c + "/" + inst
+			}
+			res := inspectionSnippetStr(act, "resource", 80)
+			op := inspectionSnippetStr(act, "operation", 120)
+			risk := inspectionSnippetStr(act, "risk", 24)
+			if actor == "" && op == "" {
+				continue
+			}
+			highlights = append(highlights, map[string]string{
+				"actor":     actor,
+				"agent":     agent,
+				"resource":  res,
+				"operation": op,
+				"risk":      risk,
+			})
+		}
+		if len(doc.Activities) == 0 {
+			for _, f := range doc.Findings {
+				if len(highlights) >= 8 {
+					break
+				}
+				title := inspectionSnippetStr(f, "title", 96)
+				detail := inspectionSnippetStr(f, "detail", 120)
+				sev := inspectionSnippetStr(f, "severity", 24)
+				if title == "" && detail == "" {
+					continue
+				}
+				highlights = append(highlights, map[string]string{
+					"agent":     c + "/" + inst,
+					"operation": nonEmptyOr(title, detail),
+					"resource":  detail,
+					"risk":      sev,
+				})
+			}
+		}
+	}
+
+	cluster, instance := "", ""
+	if len(clusterSet) == 1 {
+		for c := range clusterSet {
+			cluster = c
+		}
+		if len(targets) == 1 {
+			_, instance, _ = strings.Cut(targets[0], "/")
+		}
+	}
+	if len(targets) > 24 {
+		targets = targets[:24]
+	}
+
+	riskLevel := "read"
+	switch {
+	case run.FailedChecks > 0 || run.Status == "critical" || run.Status == "failed":
+		riskLevel = "high_risk"
+	case run.WarningChecks > 0 || run.Status == "warning" || run.Status == "partial" || run.OfflineTargets > 0:
+		riskLevel = "mutate"
+	}
+
+	quietIdle := false
+	hasActivity := true
+	if explicitActivityItems > 0 && !anyMeaningfulActivity &&
+		run.Status == "success" && run.FailedChecks == 0 && run.WarningChecks == 0 && run.OfflineTargets == 0 {
+		quietIdle = true
+		hasActivity = false
+	}
+
+	actorName := strings.TrimSpace(run.TriggeredBy)
+	if actorName == "" || strings.EqualFold(actorName, "system") {
+		actorName = "system"
+	}
+	data := map[string]any{
+		"run_id":                  run.ID,
+		"schedule_id":             run.ScheduleID,
+		"schedule_name":           truncateUTF8Head(redactSecretText(strings.TrimSpace(run.ScheduleName)), 120),
+		"skills":                  run.Skills,
+		"targets":                 targets,
+		"status":                  run.Status,
+		"risk_level":              riskLevel,
+		"scenario":                "observability",
+		"trigger_kind":            run.TriggerKind,
+		"actor_user_id":           actorName,
+		"actor_username":          actorName,
+		"actor_kind":              inferWebhookActorKind(actorName, actorName),
+		"summary":                 truncateUTF8Head(redactSecretText(strings.TrimSpace(run.Summary)), 320),
+		"has_meaningful_activity": hasActivity,
+		"quiet_idle":              quietIdle,
+		"counts": map[string]int{
+			"targets": run.TotalTargets,
+			"assets":  run.TotalAssets,
+			"passed":  run.PassedChecks,
+			"warning": run.WarningChecks,
+			"failed":  run.FailedChecks,
+			"skipped": run.SkippedChecks,
+			"offline": run.OfflineTargets,
+		},
+		"started_at":  time.UnixMilli(run.StartedAtMs).UTC().Format(time.RFC3339Nano),
+		"finished_at": time.UnixMilli(finishedAt).UTC().Format(time.RFC3339Nano),
+		"duration_ms": run.DurationMs,
+	}
+	if len(highlights) > 0 {
+		data["highlights"] = highlights
+	}
+	if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
+		if v := strings.TrimSpace(redactSecretText(run.AIAnalysis.Verdict)); v != "" {
+			data["ai_verdict"] = truncateUTF8Head(v, 240)
+		}
+		if s := strings.TrimSpace(redactSecretText(run.AIAnalysis.Summary)); s != "" {
+			data["ai_summary"] = truncateUTF8Head(s, 1400)
+		}
+	}
+	return cluster, instance, data
 }
