@@ -53,6 +53,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 - 维护 DoOps 控制面资产与监控走 `doops asset` / `doops machines` / `doops monitor`（复用 Gateway 登录态、不消费 `-session`，严禁将 Gateway Token 下发至目标机）；删改站点先定位归属业务系统并 `--dry-run` 预演，仅摘除目标网站而不误删整套系统，写后核对回读并按需触发复检（见 `docs/ASSET_MAINTENANCE_GUIDE.md`）。
 - Agent 不能从自身进程替换承载它的 workload，升级由独立控制器完成；镜像构建与 Agent / Gateway 发布
   见 `docs/BUILD_DEPLOY_SOP.md`，不是业务 Helm 发布的准入条件。
+- 禁止未经用户确认直接在 DoOps Agent 自身容器/运行环境内安装软件或部署业务服务：动手前必须先向用户确认用途仅为临时测试、告知 DoOps Agent 会定期升级并清理容器内本地部署与数据，并引导采用最佳实践部署（K8s 独立命名空间 Helm/Deployment + PVC，或独立业务服务器 Docker Compose / systemd，见 `docs/DOOPS_USAGE_GUIDE.md`）。
 
 ## 核心流程
 

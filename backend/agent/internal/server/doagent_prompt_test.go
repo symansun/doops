@@ -700,6 +700,55 @@ func TestBuildDoagentSystemPromptOutputModes(t *testing.T) {
 	}
 }
 
+func TestAgentSystemPromptAndInteractivePolicyRequireConfirmBeforeSelfInstall(t *testing.T) {
+	systemPromptBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "system_prompt.md"))
+	if err != nil {
+		t.Fatalf("read system_prompt.md: %v", err)
+	}
+	systemPrompt := string(systemPromptBytes)
+	for _, want := range []string{
+		"在 Agent 自身安装软件的强制确认与最佳实践",
+		"仅用于临时测试",
+		"会定期升级",
+		"清理容器内本地部署",
+		"Helm Chart",
+		"Docker Compose",
+		"systemd",
+		"自定义基础镜像",
+	} {
+		if !strings.Contains(systemPrompt, want) {
+			t.Fatalf("system_prompt.md missing self-install guardrail phrase %q", want)
+		}
+	}
+
+	shellSkillBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "shell", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read shell SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(shellSkillBytes), "临时测试") || !strings.Contains(string(shellSkillBytes), "定期升级") {
+		t.Fatalf("shell SKILL.md missing self-install confirmation reminder")
+	}
+
+	interactive := buildDoagentSystemPrompt("# Base", "目标运行环境: linux", "console-self-install", "")
+	for _, want := range []string{
+		"禁止未经确认在 DoOps Agent 自身容器/运行环境内直接安装软件或部署服务",
+		"临时测试",
+		"定期升级",
+		"清理容器内本地部署",
+		"Helm Chart",
+		"Docker Compose",
+	} {
+		if !strings.Contains(interactive, want) {
+			t.Fatalf("interactive system prompt missing self-install guardrail phrase %q", want)
+		}
+	}
+
+	inspectMode := buildDoagentSystemPrompt("# Base", "目标运行环境: linux", "skill-inspect-run_456-host", "")
+	if strings.Contains(inspectMode, "禁止未经确认在 DoOps Agent 自身容器/运行环境内直接安装软件或部署服务") {
+		t.Fatalf("automated inspect session should not receive interactive output policy block")
+	}
+}
+
 func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 	k8sTrue := true
 	k8sFalse := false

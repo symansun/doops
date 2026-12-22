@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.273] — 2026-12-22
+
+### Security
+
+- **新增 DoOps Agent 自身直接安装软件的强制确认与最佳实践引导**：当用户通过 AI 助手或 `ask` 要求直接在 DoOps Agent 自身容器/运行环境内安装软件或部署服务时（即使携带 `--apply`），Agent 必须先停步向用户确认用途仅为临时测试、明确告知 DoOps Agent 会定期升级重建并清理容器内本地部署与数据，并给出独立部署最佳实践（K8s 集群使用独立镜像 + Helm Chart / Deployment + PVC 部署到独立业务命名空间，虚机/宿主使用独立业务服务器 + Docker Compose 或 systemd，长期运维工具固化进自定义镜像）；正式或长期服务拒绝在 Agent 内直接部署，部署到目标 K8s 集群工作负载或远端业务主机不受影响。
+
 ## [0.3.272] — 2026-12-22
 
 ### Changed

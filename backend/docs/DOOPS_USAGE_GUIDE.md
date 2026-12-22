@@ -567,6 +567,19 @@ target 授权、session 隔离和完整退出审计，使用命令自身的退�
 
 Use `ask` for AI-assisted troubleshooting or changes on an authorized target. Both Web console AI chat and CLI `ask` share the same built-in `mcp_doops_skill_exec` tool so synced Skills requiring managed `opaqueSecret` credentials (`DOOPS_CRED_FILE_<KEY>`) run securely without exposing secret payloads.
 
+### 在 DoOps Agent 自身安装软件的限制与最佳实践
+
+DoOps Agent 属于无状态运维执行容器，会定期升级版本、滚动重建并清理容器本地文件系统。因此当用户通过 AI 助手或 `ask` 要求**直接在当前 DoOps Agent 自身容器/运行环境内安装软件或部署服务**时（即使会话携带 `--apply`），Agent 必须先暂停安装并向用户完成三项确认与提示：
+
+1. **确认用途仅为临时测试**：仅允许用于一次性验证或临时测试；正式业务或长期运行服务严禁直接部署在 Agent 容器内。
+2. **告知定期升级与清理风险**：明确提示 DoOps Agent 会定期升级重建并清理容器内本地安装的软件、运行状态及临时数据，不会持久化保留。
+3. **引导最佳实践部署方案**：
+   - **Kubernetes 集群目标（首选）**：打包独立镜像（固定版本号或 `sha256` 摘要），使用 Helm Chart 或独立 Deployment / StatefulSet + Service / Ingress + PVC 部署到独立业务命名空间，与 DoOps Agent 完全解耦。
+   - **虚机 / 物理机 / Docker 宿主目标**：部署到独立业务服务器（跨主机使用已纳管机器台账与受管 SSH 通道），使用 Docker Compose（固定镜像 + 持久化挂载卷 + 健康检查）或独立 `systemd` 服务 + 备份回滚目录。
+   - **长期固化运维工具**：若确需在 Agent 环境长期提供某运维命令行工具，应由平台管理员纳入自定义基础镜像构建（Dockerfile）随版本发布，而非在运行中容器手工安装。
+
+> 部署到目标 Kubernetes 集群的独立工作负载或远端业务主机属于规范部署，不触发此限制。
+
 ## Skill Run
 
 Run a synced Skill script deterministically on a target Agent with optional managed `opaqueSecret` credentials injected as one-shot `0600` `DOOPS_CRED_FILE_<KEY>` files (no shell interpolation, shredded on exit, double-layer output redaction):
