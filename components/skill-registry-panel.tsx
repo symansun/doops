@@ -2,18 +2,29 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react"
 import {
+  ArrowUpCircle,
   FileCode2,
   FlaskConical,
   FolderOpen,
+  KeyRound,
   Link2,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
 } from "lucide-react"
+import type { CredentialType } from "@/lib/credentials"
+import {
+  describeCapabilityAccess,
+  extractPluginCredentialRequirements,
+  parseTargetKey,
+  resolveCredentialFocusTypeForUse,
+  type AdminGrantFilterContext,
+} from "@/lib/authorization-links"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
 import type { MonitorRunDiff } from "@/lib/monitor-metrics"
@@ -76,20 +87,34 @@ export function SkillRegistryPanel({
   session,
   targets,
   initialSlug,
+  initialTarget,
+  initialBindingRequest,
   embedded = false,
   onOpenInspection,
   onSkillsChanged,
+  onOpenAdminGrants,
+  onOpenAdminUsers,
+  onOpenCredentials,
 }: {
   session: Session
   targets: Target[]
   initialSlug?: string
+  initialTarget?: string
+  initialBindingRequest?: { slug: string; nonce: number } | null
   embedded?: boolean
   onOpenInspection?: (runId?: string) => void
   onSkillsChanged?: () => Promise<void> | void
+  onOpenAdminGrants?: (ctx: AdminGrantFilterContext) => void
+  onOpenAdminUsers?: () => void
+  onOpenCredentials?: (ctx?: {
+    targetKey?: string
+    focusType?: CredentialType
+    initialView?: "target" | "managed"
+  }) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
-  const [activeTab, setActiveTab] = useState<SkillPanelTab>("registry")
+  const [activeTab, setActiveTab] = useState<SkillPanelTab>(initialTarget ? "agent" : "registry")
   const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -101,7 +126,7 @@ export function SkillRegistryPanel({
   const [revision, setRevision] = useState(0)
 
   // Agent runtime skills inspection state
-  const [selectedTarget, setSelectedTarget] = useState("")
+  const [selectedTarget, setSelectedTarget] = useState(initialTarget || "")
   const [agentSkills, setAgentSkills] = useState<AgentLoadedSkillInfo[]>([])
   const [agentSkillsRoot, setAgentSkillsRoot] = useState("")
   const [agentError, setAgentError] = useState("")
@@ -146,8 +171,17 @@ export function SkillRegistryPanel({
   const [dragActive, setDragActive] = useState(false)
   const [uploadSummary, setUploadSummary] = useState("")
   const [pendingUninstall, setPendingUninstall] = useState<PlatformSkillRecord | null>(null)
+  const [pendingPromote, setPendingPromote] = useState<PlatformSkillRecord | null>(null)
+  const handledBindingNonceRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pluginZipInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (initialTarget) {
+      setSelectedTarget(initialTarget)
+      setActiveTab("agent")
+    }
+  }, [initialTarget])
 
   useEffect(() => {
     if (!selectedTarget && onlineTargets.length > 0) {
@@ -543,6 +577,44 @@ export function SkillRegistryPanel({
     setBindingSelected((sk.target_bindings || []).map((t) => `${t.cluster}/${t.instance}`))
     setBindingError("")
     setBindingResults(null)
+  }
+
+  useEffect(() => {
+    if (!initialBindingRequest?.slug || initialBindingRequest.nonce === handledBindingNonceRef.current) return
+    const match = skills.find((s) => s.slug === initialBindingRequest.slug)
+    if (!match || !match.can_edit) return
+    handledBindingNonceRef.current = initialBindingRequest.nonce
+    setActiveTab("registry")
+    openBindingDialog(match)
+  }, [initialBindingRequest, skills])
+
+  async function confirmPromoteToSystem() {
+    if (!pendingPromote || !isAdmin || busy) return
+    const targetSkill = pendingPromote
+    setBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      const { skill: full } = await fetchPlatformSkillDetail(session, targetSkill.slug)
+      await upsertPlatformSkill(session, {
+        slug: full.slug,
+        name: full.name,
+        description: full.description,
+        scope: "system",
+        category: full.category,
+        enabled: full.enabled,
+        skill_md: full.skill_md || "",
+        files: full.files || [],
+      })
+      setPendingPromote(null)
+      setNotice(`已将自定义技能包「${targetSkill.name}」原位晋升为系统技能包，原有挂载与执行记录已保留。`)
+      reload()
+      await onSkillsChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   function closeBindingDialog() {
@@ -1296,6 +1368,11 @@ export function SkillRegistryPanel({
                 const isRunningThis = runningSlug === sk.slug
                 const bindingBadge = describeSkillTargetBinding(sk)
                 const pluginKind = describeSkillPluginKind(sk)
+                const accessBadge = describeCapabilityAccess(sk)
+                const credReqs = extractPluginCredentialRequirements(sk.ui_manifest_json)
+                const firstBoundTarget = sk.target_bindings?.[0]
+                  ? `${sk.target_bindings[0].cluster}/${sk.target_bindings[0].instance}`
+                  : undefined
                 return (
                   <Card key={sk.slug} className={`flex h-full flex-col transition-opacity ${sk.enabled ? "" : "opacity-65"}`}>
                     <CardContent className="flex flex-1 flex-col justify-between gap-3 p-4">
@@ -1307,6 +1384,9 @@ export function SkillRegistryPanel({
                             </Badge>
                             <Badge variant={pluginKind.variant}>{pluginKind.label}</Badge>
                             <Badge variant="outline">{SKILL_CATEGORY_LABELS[sk.category] || sk.category}</Badge>
+                            <Badge variant={accessBadge.variant} title={accessBadge.title}>
+                              {accessBadge.label}
+                            </Badge>
                             <Badge variant={bindingBadge.variant}>{bindingBadge.label}</Badge>
                           </div>
                           <Switch
@@ -1367,6 +1447,36 @@ export function SkillRegistryPanel({
                             <Button size="sm" disabled={busy} onClick={() => openBindingDialog(sk)}>
                               <Link2 width={12} height={12} />
                               挂载 Agent
+                            </Button>
+                          )}
+                          {credReqs.length > 0 && onOpenCredentials && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              title={`该技能声明了 ${credReqs.map((r) => r.label).join("、")} 凭据输入，点击前往绑定目标凭据`}
+                              onClick={() =>
+                                onOpenCredentials({
+                                  targetKey: firstBoundTarget,
+                                  initialView: "managed",
+                                  focusType: resolveCredentialFocusTypeForUse(credReqs[0]?.use),
+                                })
+                              }
+                            >
+                              <KeyRound width={12} height={12} />
+                              配置凭据
+                            </Button>
+                          )}
+                          {sk.scope === "custom" && isAdmin && !session.demo && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              title="原位晋升为系统技能包，供团队按挂载范围共享"
+                              onClick={() => setPendingPromote(sk)}
+                            >
+                              <ArrowUpCircle width={12} height={12} />
+                              晋升为系统
                             </Button>
                           )}
                           <Button size="sm" disabled={busy} onClick={() => void openSkillEditor(sk.slug)}>
@@ -1459,6 +1569,33 @@ export function SkillRegistryPanel({
                   <Send width={13} height={13} />
                   同步平台技能包到此节点
                 </Button>
+                {onOpenCredentials && selectedTarget && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onOpenCredentials({ targetKey: selectedTarget, initialView: "target" })}
+                  >
+                    <KeyRound width={13} height={13} />
+                    该节点凭据
+                  </Button>
+                )}
+                {isAdmin && onOpenAdminGrants && selectedTarget && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const parsed = parseTargetKey(selectedTarget)
+                      onOpenAdminGrants({
+                        cluster: parsed?.cluster,
+                        instance: parsed?.instance,
+                        nonce: Date.now(),
+                      })
+                    }}
+                  >
+                    <ShieldCheck width={13} height={13} />
+                    该节点授权用户
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1568,7 +1705,36 @@ export function SkillRegistryPanel({
         </div>
       )}
 
-      {bindingSkill && (
+      {pendingPromote && (
+        <Modal
+          open={Boolean(pendingPromote)}
+          onClose={() => !busy && setPendingPromote(null)}
+          title={`将「${pendingPromote.name}」晋升为系统技能包？`}
+          description="晋升后该技能包将由平台管理员统一维护，保留已有挂载范围与执行计数；若包含 plugin.yaml 看板，可在「场景装配」中控制启停。"
+          size="md"
+          footer={
+            <>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingPromote(null)}>
+                取消
+              </Button>
+              <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void confirmPromoteToSystem()}>
+                {busy ? "晋升中…" : "确认晋升为系统"}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            原自定义创建者（<span className="font-mono text-foreground">{pendingPromote.owner_name || pendingPromote.owner_id}</span>）不再单独编辑或删除该系统技能包；普通用户按其访问分级与目标授权决定可见与执行权限。
+          </p>
+        </Modal>
+      )}
+
+      {bindingSkill && (() => {
+        const bindingAccess = describeCapabilityAccess(bindingSkill)
+        const bindingCredReqs = extractPluginCredentialRequirements(bindingSkill.ui_manifest_json)
+        const firstMountedKey = bindingMode === "targets" ? bindingSelected[0] : onlineTargets[0]?.key
+        const firstMountedParsed = firstMountedKey ? parseTargetKey(firstMountedKey) : null
+        return (
         <Modal
           open={Boolean(bindingSkill)}
           onClose={closeBindingDialog}
@@ -1587,6 +1753,76 @@ export function SkillRegistryPanel({
           }
         >
           <Stack gap={4}>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">访问分级：</span>
+                <Badge variant={bindingAccess.variant} title={bindingAccess.title}>
+                  {bindingAccess.label}
+                </Badge>
+                <span className="text-muted-foreground">
+                  {bindingAccess.access === "platform_admin"
+                    ? "仅平台管理员可见与执行"
+                    : "拥有已挂载目标授权的普通成员均可使用"}
+                </span>
+              </div>
+              {isAdmin && bindingAccess.access === "platform_admin" && onOpenAdminUsers && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="link"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => {
+                    closeBindingDialog()
+                    onOpenAdminUsers()
+                  }}
+                >
+                  管理平台管理员 →
+                </Button>
+              )}
+              {isAdmin && bindingAccess.access === "target_member" && onOpenAdminGrants && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="link"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => {
+                    closeBindingDialog()
+                    onOpenAdminGrants({
+                      cluster: firstMountedParsed?.cluster,
+                      instance: firstMountedParsed?.instance,
+                      nonce: Date.now(),
+                    })
+                  }}
+                >
+                  管理目标授权用户 →
+                </Button>
+              )}
+            </div>
+            {bindingCredReqs.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  需绑定目标凭据：{bindingCredReqs.map((item) => item.label).join("、")}
+                </span>
+                {onOpenCredentials && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      closeBindingDialog()
+                      onOpenCredentials({
+                        targetKey: firstMountedKey,
+                        initialView: "managed",
+                        focusType: resolveCredentialFocusTypeForUse(bindingCredReqs[0]?.use),
+                      })
+                    }}
+                  >
+                    <KeyRound width={12} height={12} />
+                    去配置凭据
+                  </Button>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
               <div className="text-xs font-medium text-foreground">挂载范围模式</div>
               <SegmentedControl
@@ -1675,8 +1911,57 @@ export function SkillRegistryPanel({
 
             {bindingResults !== null && (
               <div className="space-y-2">
-                <StatusBanner tone="success">
-                  挂载策略已保存并触发即时同步/卸载。
+                <StatusBanner tone="success" className="flex flex-wrap items-center justify-between gap-2">
+                  <span>挂载策略已保存并触发即时同步/卸载。</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isAdmin && bindingAccess.access === "target_member" && onOpenAdminGrants && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          closeBindingDialog()
+                          onOpenAdminGrants({
+                            cluster: firstMountedParsed?.cluster,
+                            instance: firstMountedParsed?.instance,
+                            nonce: Date.now(),
+                          })
+                        }}
+                      >
+                        下一步：配置目标授权用户
+                      </Button>
+                    )}
+                    {isAdmin && bindingAccess.access === "platform_admin" && onOpenAdminUsers && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          closeBindingDialog()
+                          onOpenAdminUsers()
+                        }}
+                      >
+                        下一步：核对平台管理员
+                      </Button>
+                    )}
+                    {bindingCredReqs.length > 0 && onOpenCredentials && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          closeBindingDialog()
+                          onOpenCredentials({
+                            targetKey: firstMountedKey,
+                            initialView: "managed",
+                            focusType: resolveCredentialFocusTypeForUse(bindingCredReqs[0]?.use),
+                          })
+                        }}
+                      >
+                        配置所需凭据
+                      </Button>
+                    )}
+                  </div>
                 </StatusBanner>
                 {bindingResults.length > 0 && (
                   <div className="divide-y divide-border/50 rounded-lg bg-muted/20">
@@ -1718,7 +2003,8 @@ export function SkillRegistryPanel({
             )}
           </Stack>
         </Modal>
-      )}
+        )
+      })()}
     </section>
   )
 }

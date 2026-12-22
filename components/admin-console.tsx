@@ -23,6 +23,11 @@ import {
   type DataTableRowAction,
 } from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  canJumpToTargetResources,
+  matchesGrantFilter,
+  type AdminGrantFilterContext,
+} from "@/lib/authorization-links"
 import type { Session, Target } from "@/lib/client"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { targetModeLabel } from "@/lib/gateway"
@@ -105,16 +110,22 @@ export function AdminConsole({
   activeTab,
   onTabChange,
   targets = [],
+  initialGrantContext,
   onEnterConsole,
   onOpenCredentials,
+  onOpenTargetCredentials,
+  onOpenTargetSkills,
 }: {
   session: Session
   defaultTab?: AdminTab
   activeTab?: AdminTab
   onTabChange?: (next: AdminTab) => void
   targets?: Target[]
+  initialGrantContext?: AdminGrantFilterContext | null
   onEnterConsole?: () => void
   onOpenCredentials?: () => void
+  onOpenTargetCredentials?: (targetKey: string) => void
+  onOpenTargetSkills?: (targetKey: string) => void
 }) {
   const controlled = activeTab !== undefined && onTabChange !== undefined
   const [internalTab, setInternalTab] = useState<AdminTab>(() => {
@@ -127,8 +138,20 @@ export function AdminConsole({
   // Cross-tab navigation context (e.g. from Instances -> Scope/Upgrade/Grants, Users -> Grants)
   const [scopeTargetKey, setScopeTargetKey] = useState("")
   const [upgradeTargetKey, setUpgradeTargetKey] = useState("")
-  const [grantFilterUserId, setGrantFilterUserId] = useState("")
-  const [grantFilterCluster, setGrantFilterCluster] = useState("")
+  const [grantFilterUserId, setGrantFilterUserId] = useState(initialGrantContext?.userId ?? "")
+  const [grantFilterCluster, setGrantFilterCluster] = useState(initialGrantContext?.cluster ?? "")
+  const [grantFilterInstance, setGrantFilterInstance] = useState(initialGrantContext?.instance ?? "")
+  const [grantAutoOpenCreate, setGrantAutoOpenCreate] = useState(Boolean(initialGrantContext?.autoOpenCreate))
+  const [grantContextNonce, setGrantContextNonce] = useState(initialGrantContext?.nonce ?? 0)
+
+  useEffect(() => {
+    if (!initialGrantContext) return
+    setGrantFilterUserId(initialGrantContext.userId ?? "")
+    setGrantFilterCluster(initialGrantContext.cluster ?? "")
+    setGrantFilterInstance(initialGrantContext.instance ?? "")
+    setGrantAutoOpenCreate(Boolean(initialGrantContext.autoOpenCreate))
+    setGrantContextNonce(initialGrantContext.nonce ?? Date.now())
+  }, [initialGrantContext])
 
   // Standalone mode writes ?tab= to URL; embedded mode delegates to ConsoleShell.
   const changeTab = useCallback((next: AdminTab) => {
@@ -223,9 +246,12 @@ export function AdminConsole({
               setScopeTargetKey(key)
               changeTab("scope")
             }}
-            onOpenGrants={(clusterName) => {
+            onOpenGrants={({ cluster, instance }) => {
               setGrantFilterUserId("")
-              setGrantFilterCluster(clusterName)
+              setGrantFilterCluster(cluster)
+              setGrantFilterInstance(instance)
+              setGrantAutoOpenCreate(false)
+              setGrantContextNonce(Date.now())
               changeTab("grants")
             }}
             onOpenUpgrade={(key) => {
@@ -233,6 +259,8 @@ export function AdminConsole({
               changeTab("upgrade")
             }}
             onOpenModelPolicy={() => changeTab("model-policy")}
+            onOpenTargetCredentials={onOpenTargetCredentials}
+            onOpenTargetSkills={onOpenTargetSkills}
           />
         )}
         {tab === "scope" && <AdminAssetScope initialTargetKey={scopeTargetKey} />}
@@ -247,9 +275,12 @@ export function AdminConsole({
         {tab === "users" && (
           <UsersView
             session={session}
-            onInspectGrants={(uid) => {
+            onInspectGrants={(uid, openCreate = false) => {
               setGrantFilterCluster("")
+              setGrantFilterInstance("")
               setGrantFilterUserId(uid)
+              setGrantAutoOpenCreate(openCreate)
+              setGrantContextNonce(Date.now())
               changeTab("grants")
             }}
           />
@@ -259,6 +290,11 @@ export function AdminConsole({
             session={session}
             initialUserId={grantFilterUserId}
             initialCluster={grantFilterCluster}
+            initialInstance={grantFilterInstance}
+            autoOpenCreate={grantAutoOpenCreate}
+            contextNonce={grantContextNonce}
+            onOpenTargetCredentials={onOpenTargetCredentials}
+            onOpenTargetSkills={onOpenTargetSkills}
           />
         )}
         {tab === "tokens" && <TokensView session={session} />}
@@ -363,12 +399,16 @@ function InstancesView({
   onOpenGrants,
   onOpenUpgrade,
   onOpenModelPolicy,
+  onOpenTargetCredentials,
+  onOpenTargetSkills,
 }: {
   session: Session
   onOpenScope?: (targetKey: string) => void
-  onOpenGrants?: (cluster: string) => void
+  onOpenGrants?: (ctx: { cluster: string; instance: string }) => void
   onOpenUpgrade?: (targetKey: string) => void
   onOpenModelPolicy?: () => void
+  onOpenTargetCredentials?: (targetKey: string) => void
+  onOpenTargetSkills?: (targetKey: string) => void
 }) {
   const [all, setAll] = useState<AdminInstance[]>([])
   const [loading, setLoading] = useState(false)
@@ -802,8 +842,22 @@ function InstancesView({
                 if (!r.archived && onOpenGrants) {
                   overflowActions.push({
                     key: "grants",
-                    label: "授权",
-                    onClick: () => onOpenGrants(r.cluster),
+                    label: "授权用户",
+                    onClick: () => onOpenGrants({ cluster: r.cluster, instance: r.instance }),
+                  })
+                }
+                if (!r.archived && onOpenTargetSkills) {
+                  overflowActions.push({
+                    key: "skills",
+                    label: "已挂插件",
+                    onClick: () => onOpenTargetSkills(rowKey),
+                  })
+                }
+                if (!r.archived && onOpenTargetCredentials) {
+                  overflowActions.push({
+                    key: "credentials",
+                    label: "已绑凭据",
+                    onClick: () => onOpenTargetCredentials(rowKey),
                   })
                 }
                 if (r.status !== "online") {
@@ -867,11 +921,12 @@ function UsersView({
   onInspectGrants,
 }: {
   session: Session
-  onInspectGrants?: (userId: string) => void
+  onInspectGrants?: (userId: string, openCreate?: boolean) => void
 }) {
   const [rows, setRows] = useState<AdminUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const [createdHint, setCreatedHint] = useState<{ id?: string; name: string; isAdmin: boolean } | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState("")
   const [password, setPassword] = useState("")
@@ -903,16 +958,21 @@ function UsersView({
   }, [load])
 
   async function submit() {
-    if (!name.trim() || !password.trim()) return
+    const createdName = name.trim()
+    const createdAdmin = admin
+    if (!createdName || !password.trim()) return
     setBusy(true)
     setError("")
     try {
-      await createUser(session, { name: name.trim(), password, admin })
+      await createUser(session, { name: createdName, password, admin: createdAdmin })
       setName("")
       setPassword("")
       setAdmin(false)
       setShowCreate(false)
-      await load()
+      const nextUsers = await listUsers(session)
+      setRows(nextUsers)
+      const matched = nextUsers.find((u) => u.name === createdName)
+      setCreatedHint({ id: matched?.id, name: createdName, isAdmin: createdAdmin })
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -946,8 +1006,8 @@ function UsersView({
       const ok = await confirm({
         title: nextAdmin ? "授予平台管理员角色" : "取消平台管理员角色",
         message: nextAdmin
-          ? `确定将用户「${u.name}」设为平台管理员吗？该用户将获得全部平台管理、用户授权与全局审计权限。`
-          : `确定取消用户「${u.name}」的平台管理员角色吗？取消后仅保留其显式授权的 Agent 目标访问权。`,
+          ? `确定将用户「${u.name}」设为平台管理员吗？该用户将获得平台管理、用户授权、全局审计以及安全中心/CMDB/安全类插件等 platform_admin 能力。`
+          : `确定取消用户「${u.name}」的平台管理员角色吗？取消后将不再访问安全中心等 platform_admin 能力，仅保留其显式授权的 Agent 目标访问权。`,
         confirmLabel: nextAdmin ? "确认授予" : "确认取消",
         danger: !nextAdmin,
       })
@@ -1092,6 +1152,38 @@ function UsersView({
         </Button>
       </Toolbar>
       <ErrorBar msg={error} />
+      {createdHint && (
+        <StatusBanner
+          tone="success"
+          compact
+          className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs">
+            {createdHint.isAdmin
+              ? `已创建平台管理员「${createdHint.name}」，已具备平台管理与安全中心等 platform_admin 能力；如需在具体目标执行运维，可补充目标授权。`
+              : `已创建普通用户「${createdHint.name}」，请为其授予目标 Agent 权限以开启日常运维、目标插件与已绑凭据引用。`}
+          </span>
+          <div className="flex items-center gap-1.5">
+            {createdHint.id && onInspectGrants && (
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const uid = createdHint.id!
+                  setCreatedHint(null)
+                  onInspectGrants(uid, true)
+                }}
+              >
+                立即授予目标权限
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="ghost" onClick={() => setCreatedHint(null)}>
+              关闭
+            </Button>
+          </div>
+        </StatusBanner>
+      )}
 
       {showCreate && (
         <div data-assist-scope="" className="mx-4 mt-3 flex flex-wrap items-end gap-3 rounded-lg border bg-muted/40 p-3">
@@ -1254,6 +1346,17 @@ function UsersView({
                 return (
                   <DataTableRowActions
                     primary={[
+                      ...(onInspectGrants
+                        ? [
+                            {
+                              key: "grants",
+                              label: "目标授权",
+                              variant: "outline" as const,
+                              disabled: !!busyUserId,
+                              onClick: () => onInspectGrants(u.id, false),
+                            },
+                          ]
+                        : []),
                       {
                         key: "password",
                         label: "改密码",
@@ -1320,22 +1423,33 @@ function GrantsView({
   session,
   initialUserId = "",
   initialCluster = "",
+  initialInstance = "",
+  autoOpenCreate = false,
+  contextNonce = 0,
+  onOpenTargetCredentials,
+  onOpenTargetSkills,
 }: {
   session: Session
   initialUserId?: string
   initialCluster?: string
+  initialInstance?: string
+  autoOpenCreate?: boolean
+  contextNonce?: number
+  onOpenTargetCredentials?: (targetKey: string) => void
+  onOpenTargetSkills?: (targetKey: string) => void
 }) {
   const [grants, setGrants] = useState<AdminGrant[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
-  const [showCreate, setShowCreate] = useState(false)
+  const [showCreate, setShowCreate] = useState(autoOpenCreate)
   const [userId, setUserId] = useState(initialUserId)
   // 集群和实例默认不选；Gateway 会把空值存成 "*"，所以未选择时不允许提交。
   const [cluster, setCluster] = useState(initialCluster)
-  const [instance, setInstance] = useState("")
+  const [instance, setInstance] = useState(initialInstance)
   const [filterUserId, setFilterUserId] = useState(initialUserId)
   const [filterCluster, setFilterCluster] = useState(initialCluster)
+  const [filterInstance, setFilterInstance] = useState(initialInstance)
   const [instances, setInstances] = useState<AdminInstance[]>([])
   const [instancesError, setInstancesError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -1343,26 +1457,29 @@ function GrantsView({
 
   useEffect(() => {
     setFilterUserId(initialUserId)
-    if (initialUserId) setUserId(initialUserId)
-  }, [initialUserId])
-
-  useEffect(() => {
+    setUserId(initialUserId)
     setFilterCluster(initialCluster)
-    if (initialCluster) setCluster(initialCluster)
-  }, [initialCluster])
+    setCluster(initialCluster)
+    setFilterInstance(initialInstance)
+    setInstance(initialInstance)
+    if (autoOpenCreate) setShowCreate(true)
+  }, [initialUserId, initialCluster, initialInstance, autoOpenCreate, contextNonce])
 
   const filteredGrants = useMemo(
     () =>
-      grants.filter((g) => {
-        if (filterUserId && g.user_id !== filterUserId) return false
-        if (filterCluster && g.cluster !== filterCluster && g.cluster !== GRANT_ALL) return false
-        return true
-      }),
-    [grants, filterUserId, filterCluster],
+      grants.filter((g) =>
+        matchesGrantFilter(g, {
+          userId: filterUserId,
+          cluster: filterCluster,
+          instance: filterInstance,
+        }),
+      ),
+    [grants, filterUserId, filterCluster, filterInstance],
   )
 
   const scope = useMemo(() => grantScopeOptions(instances), [instances])
   const instanceChoices = grantInstanceChoices(scope, cluster)
+  const filterInstanceChoices = grantInstanceChoices(scope, filterCluster)
   const validation = validateGrantForm({ userId, cluster, instance }, scope)
   const scopeWarning = grantScopeWarning(cluster, instance)
 
@@ -1488,7 +1605,10 @@ function GrantsView({
         <Select
           aria-label="按集群筛选授权"
           value={filterCluster}
-          onChange={(e) => setFilterCluster(e.target.value)}
+          onChange={(e) => {
+            setFilterCluster(e.target.value)
+            setFilterInstance("")
+          }}
           className="w-40 text-xs"
         >
           <option value="">全部集群</option>
@@ -1496,6 +1616,32 @@ function GrantsView({
             <option key={item.name} value={item.name}>{item.name}</option>
           ))}
         </Select>
+        <Select
+          aria-label="按实例筛选授权"
+          value={filterInstance}
+          onChange={(e) => setFilterInstance(e.target.value)}
+          disabled={!filterCluster}
+          className="w-40 text-xs disabled:opacity-60"
+        >
+          <option value="">{filterCluster ? "全部实例" : "先选集群"}</option>
+          {filterInstanceChoices.map((inst) => (
+            <option key={inst} value={inst}>{inst}</option>
+          ))}
+        </Select>
+        {(filterUserId || filterCluster || filterInstance) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setFilterUserId("")
+              setFilterCluster("")
+              setFilterInstance("")
+            }}
+          >
+            清空筛选
+          </Button>
+        )}
         <Button
           onClick={() => setShowCreate((v) => !v)}
           variant="primary" size="sm"
@@ -1566,7 +1712,7 @@ function GrantsView({
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            授权后用户可使用该 target 的全部运维能力（含 Agent 升级）和它绑定的凭据；平台管理员和凭据管理不随 grant 下发。
+            授权后用户可使用该目标的常规运维能力（含 Agent 升级）、已挂载的 target_member 插件/技能与已激活凭据（不暴露明文）；平台管理、凭据管理与安全中心等 platform_admin 能力不随目标授权下发。
           </p>
           <div>
             <Button
@@ -1632,20 +1778,40 @@ function GrantsView({
               header: "操作",
               enableSorting: false,
               meta: { align: "right", sticky: "right" },
-              cell: ({ row }) => (
-                <DataTableRowActions
-                  primary={[
-                    {
-                      key: "delete",
-                      label: "删除",
-                      variant: "danger-outline",
-                      disabled: busy,
-                      icon: <TrashIcon width={12} height={12} />,
-                      onClick: () => remove(row.original.id),
-                    },
-                  ]}
-                />
-              ),
+              cell: ({ row }) => {
+                const g = row.original
+                const targetKey = canJumpToTargetResources(g) ? `${g.cluster}/${g.instance}` : ""
+                const overflow: DataTableRowAction[] = []
+                if (targetKey && onOpenTargetCredentials) {
+                  overflow.push({
+                    key: "credentials",
+                    label: "已绑凭据",
+                    onClick: () => onOpenTargetCredentials(targetKey),
+                  })
+                }
+                if (targetKey && onOpenTargetSkills) {
+                  overflow.push({
+                    key: "skills",
+                    label: "已挂插件",
+                    onClick: () => onOpenTargetSkills(targetKey),
+                  })
+                }
+                return (
+                  <DataTableRowActions
+                    primary={[
+                      {
+                        key: "delete",
+                        label: "删除",
+                        variant: "danger-outline",
+                        disabled: busy,
+                        icon: <TrashIcon width={12} height={12} />,
+                        onClick: () => remove(g.id),
+                      },
+                    ]}
+                    items={overflow}
+                  />
+                )
+              },
             },
           ]}
         />

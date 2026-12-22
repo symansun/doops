@@ -43,6 +43,10 @@ import {
   type StructuredCredentialPayloadInput,
 } from "@/lib/credential-workflow"
 import {
+  resolveBindableTargets,
+  type AdminGrantFilterContext,
+} from "@/lib/authorization-links"
+import {
   Badge,
   Button,
   DataTable,
@@ -174,6 +178,7 @@ function fmtTime(value?: string) {
 export function CredentialPanel({
   session,
   target,
+  targets = [],
   initialView = "target",
   initialTypeFilter = "all",
   launchNonce,
@@ -181,9 +186,12 @@ export function CredentialPanel({
   returnContext,
   onReturn,
   onModelCredentialActivated,
+  onOpenAdminGrants,
+  onOpenMachines,
 }: {
   session: Session
   target?: Target
+  targets?: Target[]
   initialView?: "target" | "managed"
   initialTypeFilter?: CredentialType | "all"
   launchNonce?: number
@@ -191,8 +199,11 @@ export function CredentialPanel({
   returnContext?: CredentialReturnContext | null
   onReturn?: () => void
   onModelCredentialActivated?: () => void
+  onOpenAdminGrants?: (ctx: AdminGrantFilterContext) => void
+  onOpenMachines?: () => void
 }) {
   const effectiveIsAdmin = isAdmin ?? (session.isAdmin === true || (session.demo === true && session.isAdmin !== false))
+  const bindableTargets = useMemo(() => resolveBindableTargets(targets, target), [targets, target])
   const [view, setView] = useState<"target" | "managed">(target ? initialView : "managed")
   const [typeFilter, setTypeFilter] = useState<CredentialType | "all">(initialTypeFilter)
   const [stateFilter, setStateFilter] = useState<"all" | "active" | "pending" | "revoked">("all")
@@ -223,6 +234,11 @@ export function CredentialPanel({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [postActionHint, setPostActionHint] = useState<{
+    message: string
+    target?: { cluster: string; instance: string }
+    showMachines?: boolean
+  } | null>(null)
   const [modelActivated, setModelActivated] = useState(false)
   const [mutating, setMutating] = useState(false)
   const mutationRef = useRef(false)
@@ -549,12 +565,27 @@ export function CredentialPanel({
       await promoteCredentialVersion(session, resource.id, version.id)
       setAction(null)
       await load()
+      const firstActiveBinding = (resource.bindings ?? []).find((b) => b.state === "active")
+      const hintTarget = firstActiveBinding
+        ? { cluster: firstActiveBinding.scope.cluster, instance: firstActiveBinding.scope.instance }
+        : target
+          ? { cluster: target.cluster, instance: target.instance }
+          : undefined
       if (resource.type === "modelProvider") {
         setModelActivated(true)
         onModelCredentialActivated?.()
         completed(`已激活模型凭据「${resource.name}」，返回 AI 助手后将自动重连`)
+        setPostActionHint({
+          message: `模型凭据「${resource.name}」已生效。拥有该目标权限的用户即可直接调用模型。`,
+          target: hintTarget,
+        })
       } else {
         completed(`已激活「${resource.name}」的所选版本`)
+        setPostActionHint({
+          message: `凭据「${resource.name}」已激活生效。拥有对应目标授权的用户自动获得引用权限（不暴露明文）。`,
+          target: hintTarget,
+          showMachines: resource.type === "opaque",
+        })
       }
     } catch (err) {
       setError((err as Error).message)
@@ -608,8 +639,8 @@ export function CredentialPanel({
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {target
-              ? `${target.cluster}/${target.instance} · 集中管理凭据备注、目标绑定与关联资产`
-              : "我管理的凭据 · 绑定或导入需先选择目标"}
+              ? `${target.cluster}/${target.instance} · 凭据绑定到目标 Agent 并激活后，拥有该目标权限的用户自动可引用（不暴露明文）`
+              : "我管理的凭据 · 可在任意凭据行点击「绑定目标」选择授权给指定 Agent"}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -622,6 +653,22 @@ export function CredentialPanel({
               { value: "managed", label: "我管理的" },
             ]}
           />}
+          {effectiveIsAdmin && target && onOpenAdminGrants && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                onOpenAdminGrants({
+                  cluster: target.cluster,
+                  instance: target.instance,
+                  nonce: Date.now(),
+                })
+              }
+            >
+              目标授权用户
+            </Button>
+          )}
           <Button
             onClick={load}
             disabled={loading}
@@ -743,6 +790,41 @@ export function CredentialPanel({
       {notice && (
         <StatusBanner tone="success" compact className="flex items-center gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6">
           <CheckIcon width={14} height={14} /> {notice}
+        </StatusBanner>
+      )}
+      {postActionHint && effectiveIsAdmin && (onOpenAdminGrants || (postActionHint.showMachines && onOpenMachines)) && (
+        <StatusBanner
+          tone="info"
+          compact
+          className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6"
+        >
+          <span className="min-w-0 flex-1 text-xs">{postActionHint.message}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {postActionHint.target && onOpenAdminGrants && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  onOpenAdminGrants({
+                    cluster: postActionHint.target!.cluster,
+                    instance: postActionHint.target!.instance,
+                    nonce: Date.now(),
+                  })
+                }
+              >
+                管理目标授权用户
+              </Button>
+            )}
+            {postActionHint.showMachines && onOpenMachines && (
+              <Button type="button" size="sm" variant="primary" onClick={onOpenMachines}>
+                去机器资产绑定 SSH 主机
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="ghost" onClick={() => setPostActionHint(null)}>
+              关闭
+            </Button>
+          </div>
         </StatusBanner>
       )}
       {showCreate && (
@@ -1032,6 +1114,16 @@ export function CredentialPanel({
                         onRevoke={(binding) =>
                           setAction({ kind: "revokeBinding", credential: resource, binding })
                         }
+                        onManageTargetUsers={
+                          effectiveIsAdmin && onOpenAdminGrants
+                            ? (binding) =>
+                                onOpenAdminGrants({
+                                  cluster: binding.scope.cluster,
+                                  instance: binding.scope.instance,
+                                  nonce: Date.now(),
+                                })
+                            : undefined
+                        }
                       />
                       {boundMachines.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -1097,6 +1189,16 @@ export function CredentialPanel({
                   ]
                   const overflowActions: DataTableRowAction[] = []
                   if (canManage) {
+                    if (stage?.primaryAction === "binding") {
+                      primaryActions.push({
+                        key: "binding",
+                        label: "绑定目标",
+                        variant: "primary",
+                        disabled: bindableTargets.length === 0 || mutating,
+                        icon: <ShieldIcon width={12} height={12} />,
+                        onClick: () => setAction({ kind: "binding", credential: resource }),
+                      })
+                    }
                     if (stage?.primaryAction === "verify" && stage.verifyBinding && version?.state === "staged") {
                       primaryActions.push({
                         key: "verify",
@@ -1137,13 +1239,15 @@ export function CredentialPanel({
                         onClick: () => setAction({ kind: "payload", credential: resource }),
                       })
                     }
-                    overflowActions.push({
-                      key: "binding",
-                      label: "绑定目标",
-                      disabled: !target || mutating,
-                      icon: <ShieldIcon width={12} height={12} />,
-                      onClick: () => setAction({ kind: "binding", credential: resource }),
-                    })
+                    if (stage?.primaryAction !== "binding") {
+                      overflowActions.push({
+                        key: "binding",
+                        label: "绑定目标",
+                        disabled: bindableTargets.length === 0 || mutating,
+                        icon: <ShieldIcon width={12} height={12} />,
+                        onClick: () => setAction({ kind: "binding", credential: resource }),
+                      })
+                    }
                     if (target && canImportFromSecret(resource.type)) {
                       overflowActions.push({
                         key: "import",
@@ -1186,7 +1290,7 @@ export function CredentialPanel({
             const cred = action.credential
             rememberVersion(cred.id, version)
             const hasActiveBinding = (cred.bindings ?? []).some((binding) => binding.state === "active")
-            if (target && !hasActiveBinding) {
+            if (bindableTargets.length > 0 && !hasActiveBinding) {
               setAction({ kind: "binding", credential: cred })
               completed(`已为「${cred.name}」写入待激活版本，请继续第 2/4 步：绑定目标`)
             } else {
@@ -1218,10 +1322,11 @@ export function CredentialPanel({
           onError={setError}
         />
       )}
-      {target && action?.kind === "binding" && (
+      {bindableTargets.length > 0 && action?.kind === "binding" && (
         <BindingDialog
           session={session}
-          target={target}
+          targets={bindableTargets}
+          initialTarget={target}
           credential={action.credential}
           onClose={() => setAction(null)}
           onDone={async (binding, message) => {
@@ -1236,6 +1341,13 @@ export function CredentialPanel({
               setAction({ kind: "verify", credential: cred, version: staged, binding })
             } else {
               completed(message)
+              if (binding?.scope) {
+                setPostActionHint({
+                  message: `${message}。如需让其他成员在该目标使用此凭据，可前往授权对应目标用户。`,
+                  target: { cluster: binding.scope.cluster, instance: binding.scope.instance },
+                  showMachines: cred.type === "opaque",
+                })
+              }
             }
           }}
           onError={setError}
@@ -1724,6 +1836,7 @@ function BindingSummary({
   busy = false,
   onVerify,
   onRevoke,
+  onManageTargetUsers,
 }: {
   resource: CredentialResource
   version?: CredentialVersion
@@ -1731,6 +1844,7 @@ function BindingSummary({
   busy?: boolean
   onVerify: (binding: CredentialBinding) => void
   onRevoke: (binding: CredentialBinding) => void
+  onManageTargetUsers?: (binding: CredentialBinding) => void
 }) {
   if (!resource.bindings?.length) return <span>暂无目标绑定</span>
   return (
@@ -1745,6 +1859,18 @@ function BindingSummary({
             {binding.scope.use && <span>{USE_LABELS[binding.scope.use]}</span>}
             {binding.scope.namespace && bindingNeedsExplicitNamespace(binding.scope.use) && (
               <span className="font-mono text-2xs">ns:{binding.scope.namespace}</span>
+            )}
+            {binding.state === "active" && onManageTargetUsers && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-2xs"
+                onClick={() => onManageTargetUsers(binding)}
+                title={`查看或添加有权访问 ${binding.scope.cluster}/${binding.scope.instance} 的用户`}
+              >
+                授权用户
+              </Button>
             )}
             {binding.state === "active" && !disabled && version?.state === "staged" && (
               <Button
@@ -2403,19 +2529,41 @@ function PayloadDialog({
 
 function BindingDialog({
   session,
-  target,
+  targets,
+  initialTarget,
   credential,
   onClose,
   onDone,
   onError,
 }: {
   session: Session
-  target: Target
+  targets: Target[]
+  initialTarget?: Target
   credential: CredentialResource
   onClose: () => void
   onDone: (binding: CredentialBinding, message: string) => void
   onError: (message: string) => void
 }) {
+  const activeBoundKeys = useMemo(
+    () =>
+      new Set(
+        (credential.bindings ?? [])
+          .filter((b) => b.state === "active")
+          .map((b) => `${b.scope.cluster}/${b.scope.instance}`),
+      ),
+    [credential.bindings],
+  )
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>(() => {
+    if (initialTarget?.key && targets.some((t) => t.key === initialTarget.key)) {
+      return initialTarget.key
+    }
+    const unbound = targets.find((t) => !activeBoundKeys.has(t.key))
+    return unbound?.key ?? targets[0]?.key ?? ""
+  })
+  const selectedTarget = useMemo(
+    () => targets.find((t) => t.key === selectedTargetKey) ?? initialTarget ?? targets[0],
+    [targets, selectedTargetKey, initialTarget],
+  )
   const [selectedUse, setSelectedUse] = useState<CredentialUse>(TYPE_USES[credential.type])
   const use = selectedUse
   const needsExplicitNamespace = bindingNeedsExplicitNamespace(use)
@@ -2424,9 +2572,13 @@ function BindingDialog({
   const [busy, setBusy] = useState(false)
 
   async function submit() {
+    if (!selectedTarget) {
+      onError("请先选择目标 Agent")
+      return
+    }
     let scope: CredentialBindingScope
     try {
-      scope = buildBindingScope(target, {
+      scope = buildBindingScope(selectedTarget, {
         use,
         namespace: needsExplicitNamespace ? namespace : defaultBindingNamespace(use),
         requiredKeys,
@@ -2439,7 +2591,7 @@ function BindingDialog({
     onError("")
     try {
       const binding = await bindCredentialToTarget(session, credential.id, scope)
-      onDone(binding, `已绑定 ${credential.name} 到 ${target.cluster}/${target.instance}`)
+      onDone(binding, `已绑定 ${credential.name} 到 ${selectedTarget.cluster}/${selectedTarget.instance}`)
     } catch (err) {
       onError((err as Error).message)
     } finally {
@@ -2448,9 +2600,31 @@ function BindingDialog({
   }
 
   return (
-    <DialogFrame title={`绑定当前目标 · ${credential.name}`} onClose={onClose}>
+    <DialogFrame title={`绑定目标 Agent · ${credential.name}`} onClose={onClose}>
       <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
-        <ReadOnlyField label="目标" value={`${target.cluster}/${target.instance}`} />
+        {targets.length > 1 ? (
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            目标 Agent
+            <Select
+              aria-label="绑定目标 Agent"
+              value={selectedTargetKey}
+              onChange={(event) => setSelectedTargetKey(event.target.value)}
+            >
+              {targets.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.cluster}/{item.instance}
+                  {item.status === "offline" ? "（离线）" : ""}
+                  {activeBoundKeys.has(item.key) ? " · 已绑定" : ""}
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : (
+          <ReadOnlyField
+            label="目标 Agent"
+            value={selectedTarget ? `${selectedTarget.cluster}/${selectedTarget.instance}` : "-"}
+          />
+        )}
         {credential.type === "opaque" ? (
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             用途
@@ -2469,12 +2643,12 @@ function BindingDialog({
               placeholder="例如 agents-test"
             />
             <p className="text-xs text-muted-foreground sm:col-span-2">
-              请填写目标 Agent 已获 Kubernetes RBAC 授权、可创建临时 Secret 的 namespace。Gateway 当前不会提供可写 namespace 列表；不要假设 default 可用。
+              请填写目标 Agent 已获 Kubernetes RBAC 授权、可创建临时 Secret 的 namespace。绑定并激活后，拥有该目标权限的用户即可在运行期安全引用（不暴露明文）。
             </p>
           </>
         ) : (
           <p className="rounded-md bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:col-span-2">
-            模型服务凭据会直接加密下发到目标 Agent 的运行时模型配置（settings.json），不创建 Kubernetes Secret，无需填写 Secret namespace。
+            模型服务凭据会直接加密下发到目标 Agent 的运行时模型配置（settings.json），不创建 Kubernetes Secret；激活后拥有该目标权限的用户即可使用 AI 助手。
           </p>
         )}
         {use === "opaqueSecret" && (
@@ -2497,7 +2671,7 @@ function BindingDialog({
           <Button
             type="button"
             onClick={submit}
-            disabled={busy || (needsExplicitNamespace && !namespace.trim())}
+            disabled={busy || !selectedTarget || (needsExplicitNamespace && !namespace.trim())}
             variant="primary" size="sm"
           >
             <ShieldIcon width={14} height={14} /> {busy ? "绑定中" : "确认绑定"}

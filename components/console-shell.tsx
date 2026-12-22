@@ -74,6 +74,7 @@ import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
 import { extractAgentExecutionEntries, type AgentTimelineToolItemLike } from "@/lib/agent-execution-stream"
 import { agentBusyView } from "@/lib/agent-busy-banner"
 import { createDoopsCodeWorkspace } from "@/lib/agent-code-workspace"
+import type { AdminGrantFilterContext } from "@/lib/authorization-links"
 import type { CredentialType } from "@/lib/credentials"
 import { KnowledgeBase } from "./knowledge-base"
 import { AuditPanel } from "./audit-panel"
@@ -184,6 +185,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [tasksSub, setTasksSub] = useState<AutomationSubTab>("schedules")
   const [tasksRunId, setTasksRunId] = useState("")
   const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined)
+  const [adminGrantContext, setAdminGrantContext] = useState<AdminGrantFilterContext | null>(null)
+  const [skillTargetFocus, setSkillTargetFocus] = useState("")
   const [terminalPrefill, setTerminalPrefill] = useState<TerminalPrefill | null>(null)
   // 终端标签按需挂载；记录已消费的 nonce，避免重新进入终端时再次预填旧命令。
   const [consumedPrefillNonce, setConsumedPrefillNonce] = useState(0)
@@ -1064,18 +1067,53 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setObservabilityPage({ section: "board" })
   }
 
-  function openPluginCenter(opts?: { sub?: PluginCenterSubTab; slug?: string }): void {
+  function openPluginCenter(opts?: { sub?: PluginCenterSubTab; slug?: string; targetKey?: string }): void {
     if (view !== "extensions" && blockTerminalSwitch()) return
     setError("")
     setNeedsTarget(false)
     setAssetOrigin(null)
     setView("extensions")
     const sub = opts?.sub
+    setSkillTargetFocus(sub === "skills" && opts?.targetKey ? opts.targetKey : "")
     setExtensionPage({
       section: "plugins",
       ...(sub && sub !== "apps" ? { sub } : {}),
       ...(sub === "skills" && opts?.slug ? { slug: opts.slug } : {}),
     })
+  }
+
+  function openAdminGrants(ctx: AdminGrantFilterContext): void {
+    if (!session || !sessionIsAdmin(session)) return
+    if (view !== "admin" && blockTerminalSwitch()) return
+    setAdminGrantContext({ ...ctx, nonce: ctx.nonce ?? Date.now() })
+    setAdminTab("grants")
+    openView("admin")
+  }
+
+  function openAdminUsers(): void {
+    if (!session || !sessionIsAdmin(session)) return
+    if (view !== "admin" && blockTerminalSwitch()) return
+    setAdminTab("users")
+    openView("admin")
+  }
+
+  function openCredentialsForTarget(opts?: {
+    targetKey?: string
+    focusType?: CredentialType
+    initialView?: "target" | "managed"
+  }): void {
+    if (blockTerminalSwitch()) return
+    if (opts?.targetKey) {
+      const matched = directory.find((t) => t.key === opts.targetKey)
+      if (matched) selectTarget(matched)
+    }
+    setCredentialLaunch({
+      nonce: Date.now(),
+      initialView: opts?.initialView ?? (opts?.targetKey ? "target" : "managed"),
+      focusType: opts?.focusType,
+    })
+    openView("console")
+    selectTab("credentials")
   }
 
   function navigateDestination(destination: ConsoleNavEntry["destination"]) {
@@ -1882,10 +1920,17 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           key={`credentials-${consoleScopeKey(session)}`}
           session={session}
           target={selected ?? undefined}
+          targets={directory}
           isAdmin={isAdmin}
           initialView={credentialLaunch?.initialView ?? (view === "catalog" ? "managed" : "target")}
           initialTypeFilter={credentialLaunch?.focusType ?? "all"}
           launchNonce={credentialLaunch?.nonce}
+          onOpenAdminGrants={isAdmin ? openAdminGrants : undefined}
+          onOpenMachines={
+            isAdmin && canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin }).ok
+              ? () => navigateDestination({ view: "assets", area: "machines" })
+              : undefined
+          }
           returnContext={credentialLaunch?.returnTo ? {
             label: credentialLaunch.returnTo.label,
             description: credentialLaunch.returnTo.description,
@@ -2181,19 +2226,24 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             <PluginCenterPanel
               key={consoleScopeKey(session)}
               session={session}
-              targets={targets}
+              targets={directory}
               subTab={extensionPage.sub ?? "apps"}
               initialSkillSlug={extensionPage.slug}
+              initialSkillTarget={skillTargetFocus || undefined}
               pluginState={pluginState}
               pluginStatus={pluginStatus}
-              onSubTabChange={(next) =>
+              onSubTabChange={(next) => {
+                if (next !== "skills") setSkillTargetFocus("")
                 setExtensionPage({
                   section: "plugins",
                   ...(next === "apps" ? {} : { sub: next }),
                 })
-              }
+              }}
               onRefreshPlugins={() => refreshPlugins({ force: true })}
               onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
+              onOpenAdminGrants={isAdmin ? openAdminGrants : undefined}
+              onOpenAdminUsers={isAdmin ? openAdminUsers : undefined}
+              onOpenCredentials={openCredentialsForTarget}
               onOpenInspection={
                 canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
                   ? (runId?: string) => {
@@ -2276,12 +2326,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               activeTab={adminTab ?? "instances"}
               onTabChange={(next) => setAdminTab(next)}
               targets={directory}
+              initialGrantContext={adminGrantContext}
               onEnterConsole={() => openView(CONSOLE_HOME)}
-              onOpenCredentials={() => {
-                setCredentialLaunch({ nonce: Date.now(), initialView: "managed", focusType: "modelProvider" })
-                openView("console")
-                selectTab("credentials")
-              }}
+              onOpenCredentials={() => openCredentialsForTarget({ initialView: "managed", focusType: "modelProvider" })}
+              onOpenTargetCredentials={(targetKey) => openCredentialsForTarget({ targetKey, initialView: "target" })}
+              onOpenTargetSkills={(targetKey) => openPluginCenter({ sub: "skills", targetKey })}
             />
           ) : (
             <ConsolePage variant="prose" contentClassName="space-y-3">

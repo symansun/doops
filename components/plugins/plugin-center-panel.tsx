@@ -13,6 +13,13 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react"
+import type { CredentialType } from "@/lib/credentials"
+import {
+  describeCapabilityAccess,
+  extractPluginCredentialRequirements,
+  resolveCredentialFocusTypeForUse,
+  type AdminGrantFilterContext,
+} from "@/lib/authorization-links"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { defaultPluginCenterSubTab, type PluginCenterSubTab } from "@/lib/console-views"
 import { formatPluginOriginLabel } from "@/lib/plugin-workbench"
@@ -77,23 +84,35 @@ export function PluginCenterPanel({
   targets,
   subTab,
   initialSkillSlug,
+  initialSkillTarget,
   pluginState,
   pluginStatus,
   onSubTabChange,
   onRefreshPlugins,
   onOpenPlugin,
   onOpenInspection,
+  onOpenAdminGrants,
+  onOpenAdminUsers,
+  onOpenCredentials,
 }: {
   session: Session
   targets: Target[]
   subTab: PluginCenterSubTab
   initialSkillSlug?: string
+  initialSkillTarget?: string
   pluginState: PluginStateResponse | null
   pluginStatus: "loading" | "ready" | "unsupported" | "error"
   onSubTabChange: (next: PluginCenterSubTab) => void
   onRefreshPlugins: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
   onOpenInspection?: (runId?: string) => void
+  onOpenAdminGrants?: (ctx: AdminGrantFilterContext) => void
+  onOpenAdminUsers?: () => void
+  onOpenCredentials?: (ctx?: {
+    targetKey?: string
+    focusType?: CredentialType
+    initialView?: "target" | "managed"
+  }) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const state = pluginState ?? buildDefaultPluginState({ supported: pluginStatus !== "unsupported" })
@@ -105,6 +124,7 @@ export function PluginCenterPanel({
   const [successNotice, setSuccessNotice] = useState("")
   const [preview, setPreview] = useState<PendingPreview | null>(null)
   const [appsRefreshTick, setAppsRefreshTick] = useState(0)
+  const [requestedBindingSkill, setRequestedBindingSkill] = useState<{ slug: string; nonce: number } | null>(null)
 
   const overrideCount = useMemo(() => activeOverrideCount(state), [state])
   const appCount = useMemo(() => listAppCenterPlugins(state).length, [state])
@@ -513,6 +533,7 @@ export function PluginCenterPanel({
             <div className="grid gap-3 md:grid-cols-2">
               {builtinPlugins.map((plugin) => {
                 const isOverridden = plugin.override !== null && plugin.override !== plugin.scenario_default
+                const accessBadge = describeCapabilityAccess(plugin)
                 return (
                   <Card key={plugin.id} className={plugin.effective ? "bg-card" : "bg-muted/20 opacity-85"}>
                     <CardContent className="space-y-3 p-4">
@@ -521,6 +542,9 @@ export function PluginCenterPanel({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-semibold text-foreground">{plugin.name}</span>
                             <Badge variant="outline">{PLUGIN_CATEGORY_LABELS[plugin.category] ?? plugin.category}</Badge>
+                            <Badge variant={accessBadge.variant} title={accessBadge.title}>
+                              {accessBadge.label}
+                            </Badge>
                             {isOverridden && <Badge variant="warning">已覆盖</Badge>}
                           </div>
                           <p className="text-xs leading-relaxed text-muted-foreground">{plugin.description}</p>
@@ -540,9 +564,11 @@ export function PluginCenterPanel({
                         </div>
                       </div>
 
-                      {(plugin.dependencies.skills.length > 0 || plugin.dependencies.mcp.length > 0) && (
+                      {(plugin.dependencies.skills.length > 0 || plugin.dependencies.mcp.length > 0 || (isAdmin && (onOpenAdminUsers || onOpenAdminGrants))) && (
                         <div className="flex flex-wrap items-center gap-1.5 border-t pt-2.5 text-2xs">
-                          <span className="text-muted-foreground">关联能力：</span>
+                          {(plugin.dependencies.skills.length > 0 || plugin.dependencies.mcp.length > 0) && (
+                            <span className="text-muted-foreground">关联能力：</span>
+                          )}
                           {plugin.dependencies.skills.map((dep) => (
                             <Button
                               key={`skill-${dep.slug}`}
@@ -575,6 +601,28 @@ export function PluginCenterPanel({
                               </Badge>
                             </Button>
                           ))}
+                          {isAdmin && accessBadge.access === "platform_admin" && onOpenAdminUsers && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="link"
+                              onClick={onOpenAdminUsers}
+                              className="ml-auto h-auto p-0 text-2xs"
+                            >
+                              管理管理员角色 →
+                            </Button>
+                          )}
+                          {isAdmin && accessBadge.access === "target_member" && onOpenAdminGrants && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="link"
+                              onClick={() => onOpenAdminGrants({ nonce: Date.now() })}
+                              className="ml-auto h-auto p-0 text-2xs"
+                            >
+                              管理用户目标权限 →
+                            </Button>
+                          )}
                         </div>
                       )}
                     </CardContent>
@@ -617,6 +665,9 @@ export function PluginCenterPanel({
                   const isOverridden = plugin.override !== null && plugin.override !== plugin.scenario_default
                   const isSystem = plugin.scope === "system"
                   const canToggleL2 = canMutate && isSystem && !plugin.manifest_error && plugin.skill_enabled !== false
+                  const accessBadge = describeCapabilityAccess(plugin)
+                  const credReqs = extractPluginCredentialRequirements(plugin.manifest)
+                  const skillSlug = plugin.skill_slug || (plugin.id.startsWith("skill.") ? plugin.id.slice("skill.".length) : "")
                   return (
                     <Card key={plugin.id} className={plugin.effective ? "bg-card" : "bg-muted/20 opacity-85"}>
                       <CardContent className="space-y-3 p-4">
@@ -628,6 +679,9 @@ export function PluginCenterPanel({
                                 {formatPluginOriginLabel(plugin)}
                               </Badge>
                               <Badge variant="outline">{PLUGIN_CATEGORY_LABELS[plugin.category] ?? plugin.category}</Badge>
+                              <Badge variant={accessBadge.variant} title={accessBadge.title}>
+                                {accessBadge.label}
+                              </Badge>
                               {plugin.manifest?.plugin.opt_in && <Badge variant="outline">按需启用</Badge>}
                               {isOverridden && <Badge variant="warning">已覆盖</Badge>}
                             </div>
@@ -679,17 +733,60 @@ export function PluginCenterPanel({
                               <Badge variant="outline">伴生技能包: {plugin.manifest.capabilities.companion_agent_skill}</Badge>
                             )}
                             {plugin.manifest.schedule_template && <Badge variant="outline">推荐定时计划</Badge>}
-                            {!isSystem && (
+                            {credReqs.length > 0 && onOpenCredentials && (
                               <Button
                                 type="button"
                                 size="sm"
-                                variant="link"
-                                onClick={() => onSubTabChange("skills")}
-                                className="ml-auto h-auto p-0 text-2xs"
+                                variant="outline"
+                                onClick={() =>
+                                  onOpenCredentials({
+                                    initialView: "managed",
+                                    focusType: resolveCredentialFocusTypeForUse(credReqs[0]?.use),
+                                  })
+                                }
+                                className="h-6 px-2 text-2xs"
                               >
-                                在技能包 (Skills) 管理开关 →
+                                配置凭据 ({credReqs.length})
                               </Button>
                             )}
+                            <div className="ml-auto flex flex-wrap items-center gap-2">
+                              {skillSlug && (isAdmin || !isSystem) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="link"
+                                  onClick={() => {
+                                    setRequestedBindingSkill({ slug: skillSlug, nonce: Date.now() })
+                                    onSubTabChange("skills")
+                                  }}
+                                  className="h-auto p-0 text-2xs"
+                                >
+                                  挂载 Agent →
+                                </Button>
+                              )}
+                              {isAdmin && accessBadge.access === "platform_admin" && onOpenAdminUsers && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="link"
+                                  onClick={onOpenAdminUsers}
+                                  className="h-auto p-0 text-2xs"
+                                >
+                                  管理员角色 →
+                                </Button>
+                              )}
+                              {isAdmin && accessBadge.access === "target_member" && onOpenAdminGrants && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="link"
+                                  onClick={() => onOpenAdminGrants({ nonce: Date.now() })}
+                                  className="h-auto p-0 text-2xs"
+                                >
+                                  用户目标权限 →
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         )}
                       </CardContent>
@@ -706,9 +803,14 @@ export function PluginCenterPanel({
             session={session}
             targets={targets}
             initialSlug={initialSkillSlug}
+            initialTarget={initialSkillTarget}
+            initialBindingRequest={requestedBindingSkill}
             embedded
             onOpenInspection={onOpenInspection}
             onSkillsChanged={onRefreshPlugins}
+            onOpenAdminGrants={onOpenAdminGrants}
+            onOpenAdminUsers={onOpenAdminUsers}
+            onOpenCredentials={onOpenCredentials}
           />
         </TabsContent>
 
