@@ -240,6 +240,11 @@ func ReportedDenial(output string) *BlockedError {
 			return denied
 		}
 	}
+	for _, rule := range selfInstallGuardReportedRules {
+		if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
+			return denied
+		}
+	}
 	rules, err := configuredRules()
 	if err != nil {
 		return nil

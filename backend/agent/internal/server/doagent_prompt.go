@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -122,6 +124,39 @@ const doagentInteractiveOutputPolicy = `# 输出模式与表达边界
 
 func isAutomatedInspectSession(sessionID string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(sessionID)), "skill-inspect-")
+}
+
+const doagentSelfInstallTurnReminder = `[DoOps 运行时强制限制 — 未获临时测试确认禁止直接安装]
+当前请求涉及直接在 DoOps Agent 自身容器内安装软件或部署服务，且用户尚未明确确认仅用于临时测试。严禁执行任何安装命令（即使携带 --apply）；请立即停步并直接用中文回复用户：（1）向用户确认用途是否仅为临时测试（正式/长期业务拒绝装在 Agent 内）；（2）明确告知 DoOps Agent 会定期升级重建并清理容器内本地部署与数据，无法持久化保留；（3）给出最佳实践部署方案（K8s 集群使用独立镜像 + Helm Chart 或 Deployment/StatefulSet + PVC 部署到独立业务命名空间；虚机/宿主使用独立业务服务器 + Docker Compose 或 systemd + 持久化目录；长期运维工具应固化进自定义镜像构建）。`
+
+var (
+	reSelfInstallConfirmReject  = regexp.MustCompile(`(?i)不是测试|非测试|不是临时|非临时|正式业务|正式环境|生产用|生产环境|长期运行|长期使用|线上使用|长期部署|not\s+for\s+test|for\s+production`)
+	reSelfInstallConfirmIntent  = regexp.MustCompile(`(?i)确认|同意|知晓|知道|明白|了解|接受|继续|仍要|还是装|帮我装|请安装|可以装|proceed|confirm|yes`)
+	reSelfInstallConfirmPurpose = regexp.MustCompile(`(?i)临时测试|仅作测试|仅用于测试|只用于测试|用于测试|只是测试|只做测试|测试用途|用来测试|就是测试|仅测试|测试用|temporary\s+test|temp\s+test|for\s+testing\s+only|only\s+for\s+test`)
+
+	reSelfInstallReadOnly       = regexp.MustCompile(`(?i)只读|排查|检查|查看|是否安装|有没有装|版本查看|仅查询`)
+	reSelfInstallExternalTarget = regexp.MustCompile(`(?i)\bhelm\b|\bdeployment\b|\bstatefulset\b|\bdaemonset\b|\bnamespace\b|命名空间|\bk8s\b|kubernetes|集群里部署|发到集群|\bchart\b|\bkubectl\b|\bssh\b|远端|远程主机|业务服务器|虚机|物理机|宿主机|目标机|\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	reSelfInstallAction         = regexp.MustCompile(`(?i)安装|装一个|装个|装一下|装上|部署|apt-get|apt\s+install|apk\s+add|yum\s+install|dnf\s+install|pip3?\s+install|npm\s+install|dpkg\s+-i`)
+	reSelfInstallAgentTarget    = regexp.MustCompile(`(?i)doops[\s-]*agent|agent[\s]*(容器|里|内|自身|环境|中)|当前容器|这个容器|本容器|容器里|容器内|apt-get|apt\s+install|apk\s+add|yum\s+install|dnf\s+install|pip3?\s+install|npm\s+install|dpkg\s+-i`)
+)
+
+func hasAgentSelfInstallTestConfirmation(instr string) bool {
+	text := strings.TrimSpace(instr)
+	if text == "" || reSelfInstallConfirmReject.MatchString(text) {
+		return false
+	}
+	return reSelfInstallConfirmIntent.MatchString(text) && reSelfInstallConfirmPurpose.MatchString(text)
+}
+
+func looksLikeAgentSelfInstallRequest(instr string) bool {
+	text := strings.TrimSpace(instr)
+	if text == "" {
+		return false
+	}
+	if reSelfInstallReadOnly.MatchString(text) || reSelfInstallExternalTarget.MatchString(text) {
+		return false
+	}
+	return reSelfInstallAction.MatchString(text) && reSelfInstallAgentTarget.MatchString(text)
 }
 
 const envSystemPromptPath = "DOOPS_SYSTEM_PROMPT_PATH"
@@ -507,6 +542,20 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	if managed && entry != nil && targetFactsHash != "" && targetFactsHash != prevTargetFactsHash {
 		instr = targetFacts + "\n" + instr
 		targetFactsInjectedOnReuse = true
+	}
+	if responseFormat != "json" && !isAutomatedInspectSession(doopsSessionID) {
+		if hasAgentSelfInstallTestConfirmation(instr) {
+			if err := dispatcher.ConfirmAgentSelfInstallForSession(doopsSessionID); err != nil {
+				log.Printf("⚠️ [doagent] failed to persist self-install temp-test confirmation for session %s: %v", doopsSessionID, err)
+			} else {
+				log.Printf("✅ [doagent] session %s confirmed temporary-test self-install", doopsSessionID)
+			}
+			if targetSessionID != "" && targetSessionID != doopsSessionID {
+				_ = dispatcher.ConfirmAgentSelfInstallForSession(targetSessionID)
+			}
+		} else if !dispatcher.IsAgentSelfInstallConfirmedForSession(doopsSessionID) && looksLikeAgentSelfInstallRequest(instr) {
+			instr = doagentSelfInstallTurnReminder + "\n\n用户原始请求：\n" + instr
+		}
 	}
 	promptValue := interface{}(instr)
 	if len(promptAttachments) > 0 {

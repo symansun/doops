@@ -11,13 +11,22 @@ import (
 )
 
 func main() {
+	cwd, _ := os.Getwd()
 	var cmd *exec.Cmd
 	var err error
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "-c":
-		cmd, err = dispatcher.ShellCommand(os.Args[2], true)
+		if blocked := dispatcher.CheckAgentSelfInstallCommand(os.Args[2], cwd); blocked != nil {
+			err = blocked
+		} else {
+			cmd, err = dispatcher.ShellCommand(os.Args[2], true)
+		}
 	case len(os.Args) >= 3 && os.Args[1] == "--argv":
-		cmd, err = dispatcher.CommandContext(context.Background(), os.Args[2], os.Args[3:]...)
+		if blocked := dispatcher.CheckAgentSelfInstallArgv(cwd, os.Args[2], os.Args[3:]...); blocked != nil {
+			err = blocked
+		} else {
+			cmd, err = dispatcher.CommandContext(context.Background(), os.Args[2], os.Args[3:]...)
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "usage: doops-shell -c command | --argv program [arg ...]")
 		os.Exit(2)

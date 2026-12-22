@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.275] — 2026-12-22
+
+### Security
+
+- **为 DoOps Agent 自身安装软件限制补齐运行时硬门禁与防伪造会话确认（`doops-shell` AST 校验 + HMAC 会话令牌）**：
+  - 在 `do-agent` 容器入口启用 `DOOPS_AGENT_SELF_INSTALL_GUARD=1`，由 `/app/doops-shell` 基于 Shell AST 在执行前确定性拦截未获确认的容器本地包安装（`apt`/`apt-get`/`dpkg`/`apk`/`yum`/`dnf`/`pip`/`npm`/`go install`/`cargo install` 及 `curl|wget ... | sh`），即使小模型忽略系统提示词也绝不落地执行，同时放行 `kubectl`/`helm`/`ssh`/`docker`/`nsenter` 等规范远端或集群部署与只读/卸载命令；
+  - 仅当用户在对话中明确确认「仅用于临时测试且知晓定期升级与清理风险」后，才由 `doops-agent` 使用进程独享的 `DO_AGENT_MUTATION_AUTHORITY_SECRET` 签发该会话专属的 HMAC 临时测试放行标记（子进程无法读取密钥或伪造），并对未确认的同类请求在当前轮自动叠加行内停步确认提示。
+
 ## [0.3.274] — 2026-12-22
 
 ### Added

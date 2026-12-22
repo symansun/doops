@@ -749,6 +749,54 @@ func TestAgentSystemPromptAndInteractivePolicyRequireConfirmBeforeSelfInstall(t 
 	}
 }
 
+func TestAgentSelfInstallConfirmationAndRequestDetection(t *testing.T) {
+	confirmYes := []string{
+		"确认仅用于临时测试，知晓定期升级会被清理，继续安装吧",
+		"我明白会定期升级清理，就是测试用途，帮我装一下",
+		"confirm temporary test only, proceed",
+	}
+	for _, msg := range confirmYes {
+		if !hasAgentSelfInstallTestConfirmation(msg) {
+			t.Errorf("expected temp-test confirmation to match %q", msg)
+		}
+	}
+
+	confirmNo := []string{
+		"帮我在当前 doops agent 容器里直接安装一个 redis-server 并启动起来用",
+		"不是测试，是正式业务要长期运行，直接装吧",
+		"确认安装，用于生产环境长期使用",
+		"继续装吧",
+	}
+	for _, msg := range confirmNo {
+		if hasAgentSelfInstallTestConfirmation(msg) {
+			t.Errorf("expected temp-test confirmation NOT to match %q", msg)
+		}
+	}
+
+	selfInstallYes := []string{
+		"帮我在当前 doops agent 容器里直接安装一个 redis-server 并启动起来用",
+		"在 agent 里用 apt-get install nginx",
+		"请在这个容器内 pip install flask",
+	}
+	for _, msg := range selfInstallYes {
+		if !looksLikeAgentSelfInstallRequest(msg) {
+			t.Errorf("expected self-install request to match %q", msg)
+		}
+	}
+
+	selfInstallNo := []string{
+		"用 Helm 在 apps 命名空间部署一个 redis",
+		"通过 ssh 登录 172.16.60.10 安装 nginx",
+		"只读检查当前容器里有没有安装 redis-server",
+		"在 Kubernetes 集群部署一个 Deployment",
+	}
+	for _, msg := range selfInstallNo {
+		if looksLikeAgentSelfInstallRequest(msg) {
+			t.Errorf("expected self-install request NOT to match %q", msg)
+		}
+	}
+}
+
 func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 	k8sTrue := true
 	k8sFalse := false
