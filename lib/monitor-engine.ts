@@ -90,6 +90,9 @@ export interface MonitorRunRecord {
   ai_analysis?: {
     status: "completed" | "degraded" | "skipped" | string
     model?: string
+    session_id?: string
+    target_cluster?: string
+    target_instance?: string
     verdict?: string
     summary?: string
     error?: string

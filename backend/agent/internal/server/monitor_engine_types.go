@@ -173,13 +173,16 @@ type monitorRunRecord struct {
 // monitorRunAIAnalysis stores the Stage-2 batch AI synthesis generated after
 // Stage-1 deterministic collectors complete for a monitor run.
 type monitorRunAIAnalysis struct {
-	Status       string `json:"status" bson:"status"` // completed | degraded | skipped
-	Model        string `json:"model,omitempty" bson:"model,omitempty"`
-	Verdict      string `json:"verdict,omitempty" bson:"verdict,omitempty"`
-	Summary      string `json:"summary,omitempty" bson:"summary,omitempty"`
-	Error        string `json:"error,omitempty" bson:"error,omitempty"`
-	AnalyzedAtMs int64  `json:"analyzed_at_ms,omitempty" bson:"analyzed_at_ms,omitempty"`
-	DurationMs   int64  `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
+	Status         string `json:"status" bson:"status"` // completed | degraded | skipped
+	Model          string `json:"model,omitempty" bson:"model,omitempty"`
+	SessionID      string `json:"session_id,omitempty" bson:"session_id,omitempty"`
+	TargetCluster  string `json:"target_cluster,omitempty" bson:"target_cluster,omitempty"`
+	TargetInstance string `json:"target_instance,omitempty" bson:"target_instance,omitempty"`
+	Verdict        string `json:"verdict,omitempty" bson:"verdict,omitempty"`
+	Summary        string `json:"summary,omitempty" bson:"summary,omitempty"`
+	Error          string `json:"error,omitempty" bson:"error,omitempty"`
+	AnalyzedAtMs   int64  `json:"analyzed_at_ms,omitempty" bson:"analyzed_at_ms,omitempty"`
+	DurationMs     int64  `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
 }
 
 // monitorRunItemRecord is one asset row of a monitor run. A Skill row carries the

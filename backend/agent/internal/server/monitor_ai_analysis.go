@@ -561,8 +561,9 @@ func runBatchMonitorAIAnalysis(
 		Evidence: map[string]any{},
 	}
 	configuredModel := strings.TrimSpace(os.Getenv(envMonitorAIModel))
+	sessionID := "run-ai-" + run.ID
 	promptArgs := map[string]any{
-		"session_id":  "run-ai-" + run.ID,
+		"session_id":  sessionID,
 		"instruction": instruction,
 		"operation":   "ask",
 	}
@@ -601,29 +602,38 @@ func runBatchMonitorAIAnalysis(
 			errCode = "ai_analysis_target_busy"
 		}
 		return &monitorRunAIAnalysis{
-			Status:       "degraded",
-			Model:        configuredModel,
-			Error:        errCode,
-			AnalyzedAtMs: time.Now().UnixMilli(),
-			DurationMs:   durationMs,
+			Status:         "degraded",
+			Model:          configuredModel,
+			SessionID:      sessionID,
+			TargetCluster:  cluster,
+			TargetInstance: instance,
+			Error:          errCode,
+			AnalyzedAtMs:   time.Now().UnixMilli(),
+			DurationMs:     durationMs,
 		}
 	}
 	cleaned := truncateUTF8Head(dedupeRepeatedAIOutput(redactSecretText(rawOut)), monitorAIAnalysisMaxSummaryBytes)
 	if cleaned == "" {
 		return &monitorRunAIAnalysis{
-			Status:       "degraded",
-			Model:        configuredModel,
-			Error:        "ai_analysis_empty",
-			AnalyzedAtMs: time.Now().UnixMilli(),
-			DurationMs:   durationMs,
+			Status:         "degraded",
+			Model:          configuredModel,
+			SessionID:      sessionID,
+			TargetCluster:  cluster,
+			TargetInstance: instance,
+			Error:          "ai_analysis_empty",
+			AnalyzedAtMs:   time.Now().UnixMilli(),
+			DurationMs:     durationMs,
 		}
 	}
 	return &monitorRunAIAnalysis{
-		Status:       "completed",
-		Model:        configuredModel,
-		Verdict:      extractMonitorAIVerdict(cleaned),
-		Summary:      cleaned,
-		AnalyzedAtMs: time.Now().UnixMilli(),
-		DurationMs:   durationMs,
+		Status:         "completed",
+		Model:          configuredModel,
+		SessionID:      sessionID,
+		TargetCluster:  cluster,
+		TargetInstance: instance,
+		Verdict:        extractMonitorAIVerdict(cleaned),
+		Summary:        cleaned,
+		AnalyzedAtMs:   time.Now().UnixMilli(),
+		DurationMs:     durationMs,
 	}
 }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { CalendarClock, ChevronDown, ChevronRight, Download, Pencil, Play, Plus, Trash2, Upload } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import type { AiFollowUpRequest } from "@/lib/console-navigation"
 import { formatDateTime, formatDuration } from "@/lib/format"
 import {
   describeScheduleScopeForTarget,
@@ -104,6 +105,7 @@ export function MonitorTaskWorkspace({
   onClearInitialRun,
   onScheduleCountChange,
   onOpenSkills,
+  onAskAiFollowUp,
 }: {
   session: Session
   targets: Target[]
@@ -115,6 +117,7 @@ export function MonitorTaskWorkspace({
   onClearInitialRun?: () => void
   onScheduleCountChange?: (counts: { targetCount: number; totalCount: number }) => void
   onOpenSkills?: () => void
+  onAskAiFollowUp?: (request: AiFollowUpRequest) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
 
@@ -902,6 +905,8 @@ export function MonitorTaskWorkspace({
         onBack={closeRun}
         onSelectRun={openRun}
         onRunCreated={reload}
+        targets={targets}
+        onAskAiFollowUp={onAskAiFollowUp}
       />
     )
   }

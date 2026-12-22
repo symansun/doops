@@ -23,6 +23,7 @@ import {
   type SecurityHeadlineBrief,
 } from "@/lib/security/security-brief"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
+import { returnOriginLabel, type AiFollowUpRequest, type ReturnOrigin } from "@/lib/console-navigation"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
@@ -197,7 +198,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [splitRightPct, setSplitRightPct] = useState(45)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const [aiComposerPrefill, setAiComposerPrefill] = useState<ComposerPrefill | undefined>(undefined)
-  const pendingAskPrefill = useRef<{ targetKey: string; sessionId: string; text: string } | null>(null)
+  const pendingAskPrefill = useRef<{ targetKey: string; sessionId: string; text: string; autoSend?: boolean } | null>(null)
   const [terminalAiNotice, setTerminalAiNotice] = useState("")
   const terminalRunning = useRef(false)
   const [view, setView] = useState<ConsoleView>(CONSOLE_HOME)
@@ -251,9 +252,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   } | null>(null)
   const [agentReconnectNonce, setAgentReconnectNonce] = useState(0)
   const [automationFocusScheduleId, setAutomationFocusScheduleId] = useState("")
-  type OriginContext =
-    | { view: "assets"; page: AssetPage }
-    | { view: "observability"; page: ObservabilityPage }
+  type OriginContext = ReturnOrigin
   const [assetOrigin, setAssetOrigin] = useState<{ origin: OriginContext; targetKey: string; scope: string } | null>(null)
   const [assetPage, setAssetPage] = useState<AssetPage>({ section: "machines" })
   const [observabilityPage, setObservabilityPage] = useState<ObservabilityPage>({ section: "board" })
@@ -467,20 +466,36 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }, [agentRuntime, tab, terminalAiOpen, view])
   useEffect(() => {
     const pending = pendingAskPrefill.current
-    if (pending && pending.targetKey === selected?.key && pending.sessionId === sessionId) {
-      pendingAskPrefill.current = null
-      setAiComposerPrefill({
-        id: crypto.randomUUID(),
-        sessionId,
-        text: pending.text,
-        mode: "append",
-      })
-    } else {
+    const activeAskSession = pluginAskSessionId || sessionId
+    if (pending && pending.targetKey === selected?.key && pending.sessionId === activeAskSession) {
+      if (pending.autoSend && agentRuntime) {
+        pendingAskPrefill.current = null
+        setOpenedAgentRuntime(agentRuntime)
+        void dispatchTerminalPromptToAi({
+          runtime: agentRuntime,
+          sessionId: activeAskSession,
+          request: {
+            id: crypto.randomUUID(),
+            prompt: pending.text,
+            fallbackPrefill: pending.text,
+          },
+          onPrefill: (payload) => setAiComposerPrefill(payload),
+        })
+      } else if (!pending.autoSend) {
+        pendingAskPrefill.current = null
+        setAiComposerPrefill({
+          id: crypto.randomUUID(),
+          sessionId: activeAskSession,
+          text: pending.text,
+          mode: "append",
+        })
+      }
+    } else if (!pending) {
       setAiComposerPrefill(undefined)
     }
     setTerminalAiNotice("")
     setAskFocusedToolId(undefined)
-  }, [selected?.key, sessionId])
+  }, [selected?.key, sessionId, pluginAskSessionId, agentRuntime])
   const handleComposerPrefillApplied = useCallback((id: string) => {
     setAiComposerPrefill((current) => (current?.id === id ? undefined : current))
   }, [])
@@ -1327,52 +1342,95 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (!selected) pendingHomeTab.current = next
   }
 
-  function openAskWithPrompt(prompt: string, dedicatedSessionId?: string) {
-    if (!onlineSelected || !agentRuntime) {
+  function openAiFollowUp(request: AiFollowUpRequest) {
+    const target = request.target ?? onlineSelected
+    if (!target) {
       setError("请先在顶部选择一台在线 Agent，再使用 AI 助手执行分析")
       return
     }
-    const nextSessionId = dedicatedSessionId || sessionId
-    setPluginAskSessionId(dedicatedSessionId || null)
-    setError("")
-    setOpenedAgentRuntime(agentRuntime)
-    setAiComposerPrefill({
-      id: crypto.randomUUID(),
-      sessionId: nextSessionId,
-      text: prompt,
-      mode: "append",
-    })
-    openView("console")
-    selectTab("ask")
-  }
-
-  function openTargetAskWithPrompt(target: Target, prompt: string, origin?: OriginContext | null) {
     if (blockTerminalSwitch()) return
     if (target.status === "offline") {
       setError(`目标 ${target.cluster}/${target.instance} 当前离线，无法发送到 AI 助手`)
       return
     }
+    const dedicated = request.dedicatedSessionId?.trim() || null
     const sameTarget = selected?.key === target.key
+    let nextSessionId = dedicated || sessionId
+
     if (!sameTarget) {
       if (!selectTarget(target)) return
-      const nextSessionId = randomSession()
-      setSessionId(nextSessionId)
-      pendingAskPrefill.current = { targetKey: target.key, sessionId: nextSessionId, text: prompt }
+      if (dedicated) {
+        setPluginAskSessionId(dedicated)
+        nextSessionId = dedicated
+      } else {
+        setPluginAskSessionId(null)
+        nextSessionId = randomSession()
+        setSessionId(nextSessionId)
+      }
+      pendingAskPrefill.current = {
+        targetKey: target.key,
+        sessionId: nextSessionId,
+        text: request.prompt,
+        autoSend: request.autoSend,
+      }
     } else {
+      setPluginAskSessionId(dedicated)
       if (agentRuntime) setOpenedAgentRuntime(agentRuntime)
-      setAiComposerPrefill({
-        id: crypto.randomUUID(),
-        sessionId,
-        text: prompt,
-        mode: "append",
-      })
+      if (request.autoSend && agentRuntime) {
+        // 如果切换了专用会话 ID，交给 effect 在挂载/对齐后再直发；同一会话则立即直发。
+        const activeAskSession = pluginAskSessionId || sessionId
+        if (nextSessionId !== activeAskSession) {
+          pendingAskPrefill.current = {
+            targetKey: target.key,
+            sessionId: nextSessionId,
+            text: request.prompt,
+            autoSend: true,
+          }
+        } else {
+          void dispatchTerminalPromptToAi({
+            runtime: agentRuntime,
+            sessionId: nextSessionId,
+            request: {
+              id: crypto.randomUUID(),
+              prompt: request.prompt,
+              fallbackPrefill: request.prompt,
+            },
+            onPrefill: (payload) => setAiComposerPrefill(payload),
+          })
+        }
+      } else {
+        setAiComposerPrefill({
+          id: crypto.randomUUID(),
+          sessionId: nextSessionId,
+          text: request.prompt,
+          mode: "append",
+        })
+      }
     }
     setError("")
     openView("console")
-    if (origin && session) {
-      setAssetOrigin({ origin, targetKey: target.key, scope: consoleScopeKey(session) })
+    if (request.origin && session) {
+      setAssetOrigin({ origin: request.origin, targetKey: target.key, scope: consoleScopeKey(session) })
     }
     selectTab("ask")
+  }
+
+  function openAskWithPrompt(prompt: string, dedicatedSessionId?: string, origin?: ReturnOrigin | null) {
+    openAiFollowUp({
+      prompt,
+      dedicatedSessionId,
+      origin,
+      autoSend: false,
+    })
+  }
+
+  function openTargetAskWithPrompt(target: Target, prompt: string, origin?: OriginContext | null) {
+    openAiFollowUp({
+      target,
+      prompt,
+      origin,
+      autoSend: false,
+    })
   }
 
   function openTargetConsoleTool(
@@ -1839,27 +1897,56 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               </>
             )}
             {fromAsset && assetOrigin && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={skillRunning}
-                onClick={() => {
-                  if (blockTerminalSwitch()) return
-                  const origin = assetOrigin.origin
-                  setAssetOrigin(null)
-                  if (origin.view === "assets") {
-                    setView("assets")
-                    openAssetPage(origin.page)
-                  } else {
-                    setView("observability")
-                    setObservabilityPage(origin.page)
-                  }
-                }}
-              >
-                {assetOrigin.origin.view === "assets"
-                  ? assetReturnLabel(assetOrigin.origin.page)
-                  : observabilityReturnLabel(assetOrigin.origin.page)}
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={skillRunning}
+                  onClick={() => {
+                    if (blockTerminalSwitch()) return
+                    const origin = assetOrigin.origin
+                    setAssetOrigin(null)
+                    if (origin.view === "assets") {
+                      setView("assets")
+                      openAssetPage(origin.page)
+                    } else if (origin.view === "observability") {
+                      setView("observability")
+                      setObservabilityPage(origin.page)
+                    } else if (origin.view === "security") {
+                      setView("security")
+                      setSecurityPage(origin.page)
+                    } else if (origin.view === "tasks") {
+                      setTasksSub(origin.sub)
+                      setTasksRunId(origin.runId ?? "")
+                      openView("console")
+                      selectTab("tasks")
+                    } else if (origin.view === "plugin") {
+                      openView("console")
+                      selectTab(`plugin:${origin.pluginId}` as Tab)
+                    } else if (origin.view === "catalog") {
+                      setCatalogKind(origin.kind)
+                      if (origin.dbView) setDatabaseCatalogView(origin.dbView)
+                      openView("catalog")
+                    } else if (origin.view === "overview") {
+                      openView("console")
+                      selectTab("overview")
+                    }
+                  }}
+                >
+                  {returnOriginLabel(assetOrigin.origin, {
+                    assetLabel: assetReturnLabel,
+                    observabilityLabel: observabilityReturnLabel,
+                  })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="关闭返回提示栏"
+                  onClick={() => setAssetOrigin(null)}
+                >
+                  ×
+                </Button>
+              </>
             )}
             {showCompareReturn && selected && (
               <>
@@ -2009,7 +2096,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     onOpenTargetTool={catalogKind === "database" ? (target) => openTargetConsoleTool(target, "database", { clearCatalog: true }) : undefined}
                     onOperate={(row, target) => {
                       if (row.kind === "repository") {
-                        openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
+                        openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row), { view: "catalog", kind: catalogKind })
                         return
                       }
                       const check = canNavigateDestination({ view: "console", tab: row.kind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
@@ -2019,7 +2106,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openView("console"); selectTab(row.kind)
                     }}
                     onAsk={(row, target) => {
-                      openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
+                      openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row), { view: "catalog", kind: catalogKind })
                     }}
                     onBuildImage={catalogKind === "repository" && (!pluginState || isPluginEnabled(pluginState, "doops.image")) ? (_row, target) => openTargetConsoleTool(target, "image", { clearCatalog: true }) : undefined}
                     onOpenCredentials={catalogKind === "repository" ? (row, target) => {
@@ -2190,7 +2277,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   }
                 : undefined
             }
-            onOpenAskWithPrompt={openAskWithPrompt}
+            onOpenAskWithPrompt={(prompt) =>
+              openAskWithPrompt(prompt, undefined, { view: "security", page: securityPage })
+            }
             onOpenMachineLedger={
               canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin }).ok
                 ? (machineId?: string) => {
@@ -2370,20 +2459,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 onSelectTarget={(t) => { selectTarget(t) }}
                 onOpenSkills={() => openPluginCenter({ sub: "skills" })}
                 onExplainTask={(prompt) => {
-                  if (!onlineSelected || !agentRuntime) {
-                    setError("当前目标离线，无法发送到 AI 助手")
-                    return
-                  }
-                  setError("")
-                  setOpenedAgentRuntime(agentRuntime)
-                  setAiComposerPrefill({
-                    id: crypto.randomUUID(),
-                    sessionId,
-                    text: prompt,
-                    mode: "append",
+                  openAiFollowUp({
+                    prompt,
+                    origin: { view: "tasks", sub: "bg", label: "返回一次性后台执行" },
                   })
-                  selectTab("ask")
                 }}
+                onAskAiFollowUp={openAiFollowUp}
               />
             </ConsolePage>
           ) : tab === "audit" ? (
@@ -2411,7 +2492,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               onOpenResourceMonitor={() => openObservabilityArea("monitor", { monitorSub: "target", targetKey: selected.key })}
               onAskManifestResource={(manifestRes) => {
                 if (!onlineSelected) return
-                openTargetAskWithPrompt(onlineSelected, buildManifestResourcePrompt(manifestRes))
+                openTargetAskWithPrompt(onlineSelected, buildManifestResourcePrompt(manifestRes), { view: "overview" })
               }}
               onRunningChange={setSkillRunning}
             />
@@ -2436,7 +2517,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     targets={directory}
                     selectedTarget={onlineSelected}
                     scopedTarget={selected}
-                    onOpenAskWithPrompt={openAskWithPrompt}
+                    onOpenAskWithPrompt={(prompt, dedicatedSessionId) =>
+                      openAskWithPrompt(prompt, dedicatedSessionId, {
+                        view: "plugin",
+                        pluginId: targetPlugin.id,
+                        label: targetPlugin.name,
+                      })
+                    }
                     onFillTerminal={(cmd) => openTerminalWithCommand(cmd, { openAiSplit: true })}
                     onOpenTerminalSplit={(prompt) => openTerminalWithCommand(undefined, { openAiSplit: true, aiPrompt: prompt })}
                     onOpenInspectionRun={(runId) => {

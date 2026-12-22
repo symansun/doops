@@ -19,13 +19,20 @@ import {
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
 import { toInspectionViewerProps } from "@/lib/monitor-metrics"
+import {
+  buildMonitorRunFollowUpPrompt,
+  buildMonitorRunQuickPrompts,
+  resolveMonitorRunFollowUpTarget,
+  resolveMonitorRunSessionId,
+  type AiFollowUpRequest,
+} from "@/lib/console-navigation"
 import { buildFindingContextFromCheck, type ControlPlaneFindingContext } from "@/lib/control-plane-ai"
 import type { PlatformSkillRecord } from "@/lib/skills-registry"
 import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import { RefreshIcon } from "./icons"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
 import { Markdown } from "./markdown"
-import { Badge, Button, Card, CardContent, Inline, Select, Stack, StatusBanner } from "./ui"
+import { Badge, Button, Card, CardContent, Inline, Input, Select, Stack, StatusBanner } from "./ui"
 
 const fmtStamp = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms" })
 const fmtDuration = (ms?: number) => formatDuration(ms)
@@ -176,6 +183,8 @@ export function MonitorRunDetailView({
   onBack,
   onSelectRun,
   onRunCreated,
+  targets = [],
+  onAskAiFollowUp,
 }: {
   session: Session
   runId: string
@@ -187,6 +196,8 @@ export function MonitorRunDetailView({
   onBack: () => void
   onSelectRun: (nextRunId: string) => void
   onRunCreated?: () => void
+  targets?: Target[]
+  onAskAiFollowUp?: (request: AiFollowUpRequest) => void
 }) {
   const [runDetail, setRunDetail] = useState<MonitorRunDetailData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -199,6 +210,7 @@ export function MonitorRunDetailView({
   const [userPinnedScope, setUserPinnedScope] = useState(false)
   const [revision, setRevision] = useState(0)
   const [disposalFinding, setDisposalFinding] = useState<ControlPlaneFindingContext | null>(null)
+  const [followUpInput, setFollowUpInput] = useState("")
 
   const reload = useCallback(() => setRevision((v) => v + 1), [])
 
@@ -446,6 +458,73 @@ export function MonitorRunDetailView({
                   )}
                 </div>
               )}
+              {onAskAiFollowUp && (() => {
+                const skillLabels = (run.skills ?? []).map((slug) => skillBySlug.get(slug)?.name || slug)
+                const runTitle = describeInspectionRunTitle(run, skillNameBySlug, scheduleById)
+                const quickPrompts = buildMonitorRunQuickPrompts(run, skillLabels)
+                const followUpTarget = resolveMonitorRunFollowUpTarget(run, runDetail.items, targets, focusTarget)
+                const followUpSessionId = resolveMonitorRunSessionId(run)
+                const submitFollowUp = (question: string, autoSend = true) => {
+                  const trimmed = question.trim()
+                  if (!trimmed) return
+                  onAskAiFollowUp({
+                    target: followUpTarget,
+                    dedicatedSessionId: followUpSessionId,
+                    autoSend,
+                    origin: { view: "tasks", sub: "runs", runId, label: `返回执行报告 #${runId}` },
+                    prompt: buildMonitorRunFollowUpPrompt({
+                      run,
+                      items: runDetail.items,
+                      question: trimmed,
+                      runTitle,
+                      skillLabels,
+                    }),
+                  })
+                  setFollowUpInput("")
+                }
+                return (
+                  <div className="space-y-2 border-t pt-3">
+                    <form
+                      className="flex flex-wrap items-center gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        submitFollowUp(followUpInput, true)
+                      }}
+                    >
+                      <Input
+                        scale="sm"
+                        className="min-w-56 flex-1"
+                        value={followUpInput}
+                        onChange={(e) => setFollowUpInput(e.target.value)}
+                        placeholder="针对本次巡检继续追问 AI，例如：排查异常站点 503 的反代与源站日志…"
+                        aria-label="针对本次巡检继续追问 AI"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="primary"
+                        disabled={!followUpInput.trim()}
+                      >
+                        追问 AI
+                      </Button>
+                    </form>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-2xs text-muted-foreground">快捷追问：</span>
+                      {quickPrompts.map((qp) => (
+                        <Button
+                          key={qp.id}
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => submitFollowUp(qp.prompt, true)}
+                        >
+                          {qp.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
               <Inline gap={2} wrap>
                 <button
                   type="button"
@@ -577,6 +656,32 @@ export function MonitorRunDetailView({
                         >
                           AI 排查与处置
                         </Button>
+                        {onAskAiFollowUp && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const target = resolveMonitorRunFollowUpTarget(run, [entry.item], targets, focusTarget)
+                              const skillLabels = (run.skills ?? []).map((slug) => skillBySlug.get(slug)?.name || slug)
+                              const runTitle = describeInspectionRunTitle(run, skillNameBySlug, scheduleById)
+                              onAskAiFollowUp({
+                                target,
+                                dedicatedSessionId: resolveMonitorRunSessionId(run),
+                                autoSend: false,
+                                origin: { view: "tasks", sub: "runs", runId, label: `返回执行报告 #${runId}` },
+                                prompt: buildMonitorRunFollowUpPrompt({
+                                  run,
+                                  items: [entry.item],
+                                  runTitle,
+                                  skillLabels,
+                                  question: `请针对巡检异常项「${entry.title}」（目标 ${entry.item.cluster}/${entry.item.instance}，资产 ${entry.item.asset_name || entry.item.asset_id}，级别 ${entry.severity}${entry.detail ? `，详情：${entry.detail}` : ""}）做进一步只读排查，定位根因并给出修复建议。`,
+                                }),
+                              })
+                            }}
+                          >
+                            追问 AI
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"

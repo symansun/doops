@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **全站统一 AI 追问调度与无损回程闭环（Phase 1）**：
+  - 巡检执行报告（`MonitorRunDetail`）新增「AI 批次研判」卡片内置追问输入框、按本轮结果动态生成的快捷追问胶囊及异常行「追问 AI」按钮；后端 `monitorRunAIAnalysis` 落盘 `session_id`、`target_cluster`、`target_instance`，支持一键直发并续聊原 `run-ai-<runId>` 研判会话，同时为会话过期或研判降级场景自动补齐精炼巡检事实与关联 Skill 提示。
+  - 控制台收口全站通用的 `ReturnOrigin` 统一返回栏与 `openAiFollowUp` 调度入口，支持跨目标保留专用会话与直发/预填双模式，并打通执行报告、安全中心、场景插件、资源目录、概览页跳入 AI 助手后一键无损返回原现场（保留子 Tab 与报告 ID）。
+
 ### Changed
 
 - **`doops-agent` Helm Chart 默认启用容器资源配额并支持按节点规模覆写**：`backend/deploy/helm/doops-agent` 新增 `resources` 配置项（默认 `requests: 250m / 512Mi`、`limits: 2 / 2Gi`）及 JSON Schema 校验，避免新装 Agent 落入 `BestEffort` 驱逐风险；`adopt_agent.py` 收编存量 Deployment 时自动保留已有 `resources` 配额，并补充 `CLUSTER_INSTALL_GUIDE.md` 分级规格建议。

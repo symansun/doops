@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { AutomationSubTab } from "@/lib/console-views"
+import type { AiFollowUpRequest } from "@/lib/console-navigation"
 import {
   backgroundTaskTabBadge,
   summarizeBackgroundTasks,
@@ -29,6 +30,7 @@ export function AutomationPanel({
   onSelectTarget,
   onOpenSkills,
   onExplainTask,
+  onAskAiFollowUp,
 }: {
   session: Session
   targets: Target[]
@@ -42,6 +44,7 @@ export function AutomationPanel({
   onSelectTarget?: (target: Target) => void
   onOpenSkills?: () => void
   onExplainTask?: (prompt: string) => void
+  onAskAiFollowUp?: (request: AiFollowUpRequest) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = targets.filter((t) => t.status !== "offline")
@@ -149,6 +152,7 @@ export function AutomationPanel({
           onSelectRun={onRunIdChange}
           onClearInitialRun={() => onRunIdChange?.("")}
           onOpenSkills={onOpenSkills}
+          onAskAiFollowUp={onAskAiFollowUp}
         />
       ) : currentTab === "trends" ? (
         <SkillTrendsPanel
