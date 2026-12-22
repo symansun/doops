@@ -83,6 +83,7 @@ import { PlatformAssetScope } from "./agent-asset-scope"
 import { assetGet } from "@/lib/assets"
 import type { TargetRef } from "@/lib/console-refresh"
 import { AdminConfigDispatch } from "./admin-config-dispatch"
+import { AdminK8sRBACPanel } from "./admin-k8s-rbac-panel"
 import { AdminModelPolicyPanel } from "./admin-model-policy-panel"
 import { FleetUpgradeCenter } from "./fleet-upgrade-center"
 import { AuditPanel } from "./audit-panel"
@@ -138,6 +139,7 @@ export function AdminConsole({
   // Cross-tab navigation context (e.g. from Instances -> Scope/Upgrade/Grants, Users -> Grants)
   const [scopeTargetKey, setScopeTargetKey] = useState("")
   const [upgradeTargetKey, setUpgradeTargetKey] = useState("")
+  const [rbacTargetKey, setRbacTargetKey] = useState("")
   const [grantFilterUserId, setGrantFilterUserId] = useState(initialGrantContext?.userId ?? "")
   const [grantFilterCluster, setGrantFilterCluster] = useState(initialGrantContext?.cluster ?? "")
   const [grantFilterInstance, setGrantFilterInstance] = useState(initialGrantContext?.instance ?? "")
@@ -261,6 +263,10 @@ export function AdminConsole({
             onOpenModelPolicy={() => changeTab("model-policy")}
             onOpenTargetCredentials={onOpenTargetCredentials}
             onOpenTargetSkills={onOpenTargetSkills}
+            onOpenK8sRBAC={(key) => {
+              setRbacTargetKey(key)
+              changeTab("k8s-rbac")
+            }}
           />
         )}
         {tab === "scope" && <AdminAssetScope initialTargetKey={scopeTargetKey} />}
@@ -295,6 +301,25 @@ export function AdminConsole({
             contextNonce={grantContextNonce}
             onOpenTargetCredentials={onOpenTargetCredentials}
             onOpenTargetSkills={onOpenTargetSkills}
+            onOpenK8sRBAC={(key) => {
+              setRbacTargetKey(key)
+              changeTab("k8s-rbac")
+            }}
+          />
+        )}
+        {tab === "k8s-rbac" && (
+          <AdminK8sRBACPanel
+            session={session}
+            targets={targets}
+            initialTargetKey={rbacTargetKey}
+            onOpenGrants={(ctx) => {
+              setGrantFilterUserId(ctx.userId ?? "")
+              setGrantFilterCluster(ctx.cluster ?? "")
+              setGrantFilterInstance(ctx.instance ?? "")
+              setGrantAutoOpenCreate(Boolean(ctx.autoOpenCreate))
+              setGrantContextNonce(ctx.nonce ?? Date.now())
+              changeTab("grants")
+            }}
           />
         )}
         {tab === "tokens" && <TokensView session={session} />}
@@ -401,6 +426,7 @@ function InstancesView({
   onOpenModelPolicy,
   onOpenTargetCredentials,
   onOpenTargetSkills,
+  onOpenK8sRBAC,
 }: {
   session: Session
   onOpenScope?: (targetKey: string) => void
@@ -409,6 +435,7 @@ function InstancesView({
   onOpenModelPolicy?: () => void
   onOpenTargetCredentials?: (targetKey: string) => void
   onOpenTargetSkills?: (targetKey: string) => void
+  onOpenK8sRBAC?: (targetKey: string) => void
 }) {
   const [all, setAll] = useState<AdminInstance[]>([])
   const [loading, setLoading] = useState(false)
@@ -858,6 +885,13 @@ function InstancesView({
                     key: "credentials",
                     label: "已绑凭据",
                     onClick: () => onOpenTargetCredentials(rowKey),
+                  })
+                }
+                if (!r.archived && r.status === "online" && (r.mode === "kubernetes" || r.kubernetes_available) && onOpenK8sRBAC) {
+                  overflowActions.push({
+                    key: "k8s-rbac",
+                    label: "K8s 权限",
+                    onClick: () => onOpenK8sRBAC(rowKey),
                   })
                 }
                 if (r.status !== "online") {
@@ -1428,6 +1462,7 @@ function GrantsView({
   contextNonce = 0,
   onOpenTargetCredentials,
   onOpenTargetSkills,
+  onOpenK8sRBAC,
 }: {
   session: Session
   initialUserId?: string
@@ -1437,6 +1472,7 @@ function GrantsView({
   contextNonce?: number
   onOpenTargetCredentials?: (targetKey: string) => void
   onOpenTargetSkills?: (targetKey: string) => void
+  onOpenK8sRBAC?: (targetKey: string) => void
 }) {
   const [grants, setGrants] = useState<AdminGrant[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
@@ -1794,6 +1830,13 @@ function GrantsView({
                     key: "skills",
                     label: "已挂插件",
                     onClick: () => onOpenTargetSkills(targetKey),
+                  })
+                }
+                if (targetKey && onOpenK8sRBAC) {
+                  overflow.push({
+                    key: "k8s-rbac",
+                    label: "K8s 权限",
+                    onClick: () => onOpenK8sRBAC(targetKey),
                   })
                 }
                 return (

@@ -340,6 +340,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	fleetUpgradeHandler := newFleetUpgradeHTTPHandler(h, h.fleetUpgrade)
 	admin("/v1/admin/upgrades", fleetUpgradeHandler.Handle)
 	admin("/v1/admin/upgrades/", fleetUpgradeHandler.Handle)
+	k8sRBACHandler := newK8sRBACHandler(h)
+	admin("/v1/admin/k8s-rbac/", k8sRBACHandler.Handle)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if h.IsDraining() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)

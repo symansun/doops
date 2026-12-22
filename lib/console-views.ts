@@ -91,6 +91,7 @@ export type AdminTab =
   | "upgrade"
   | "users"
   | "grants"
+  | "k8s-rbac"
   | "tokens"
   | "model-policy"
   | "sensitive"
@@ -121,6 +122,7 @@ export const ADMIN_TABS: AdminTabDefinition[] = [
   { id: "upgrade", label: "版本升级", group: "agents" },
   { id: "users", label: "用户", group: "access" },
   { id: "grants", label: "权限", group: "access" },
+  { id: "k8s-rbac", label: "K8s 权限", group: "access" },
   { id: "tokens", label: "令牌", group: "access" },
   { id: "model-policy", label: "模型策略", group: "policy" },
   { id: "sensitive", label: "敏感词", group: "policy" },

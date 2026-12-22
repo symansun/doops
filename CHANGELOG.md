@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.276] — 2026-12-22
+
+### Added
+
+- **上线 Kubernetes 原生 RBAC 权限治理闭环（界面可视化 + 自然语言双模式控制）**：
+  - **Gateway 独立治理控制器（`k8s_rbac_governance.go`，零新增数据库表与 God Object 方法）**：新增管理员专属审计接口 `GET /v1/admin/k8s-rbac/inspect`、`POST /v1/admin/k8s-rbac/plan` 与 `POST /v1/admin/k8s-rbac/apply`，实时探测目标 Agent 的 `ServiceAccount` 身份、全部 `ClusterRoleBinding`/`RoleBinding`、命名空间覆盖范围与关联用户，自动识别并告警「`cluster-admin` 或 Secret 权限暴露给普通用户」的高危配置；
+  - **界面可视化矩阵 + 自然语言受控编排**：在「平台管理 → K8s 权限」（及「Agent 实例」「权限」行内快捷入口）支持按预设（`应用运维（推荐，默认禁 Secret）`/`只读排障`/`命名空间管理`/`自定义 8 类资源矩阵`）勾选集群真实命名空间，或直接用自然语言查询/收窄/扩容 K8s 资源权限；全部变更均先经同集群高权限控制 Agent 执行 `kubectl apply --dry-run=server` 预演、生成带 `plan_digest` 防篡改校验的 Diff 与 YAML、阻断控制节点自锁（`rbac_self_mutation_blocked`），确认应用后自动执行 `kubectl auth can-i` 实时核验；
+  - **首次接入可视化受限 RBAC 生成器**：「平台管理 → 首次接入」新增交互式 Helm `values.yaml` 与安装命令生成器，支持一键输出按 `rbac.namespaces` 命名空间隔离且关闭特权容器的 GitOps 配置。
+
 ## [0.3.275] — 2026-12-22
 
 ### Security

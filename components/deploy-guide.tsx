@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { ArrowLeft, ArrowRight } from "lucide-react"
-import { Button } from "./ui"
+import { buildRestrictedAgentHelmSnippet } from "@/lib/k8s-rbac"
+import { Button, Input, SegmentedControl, Select, StatusBanner, Switch } from "./ui"
 import {
   ServerIcon,
   TerminalIcon,
@@ -129,6 +130,7 @@ function deploySteps(onEnterConsole?: () => void): Step[] {
           的“安装”章节执行。当前没有 K8S Agent 自动 installer；完成 Gateway 注册和安装验收后再使用 target。
           已有对象离线或损坏属于恢复，不能重新初装覆盖。
         </p>
+        <RestrictedK8sHelmGenerator />
       </div>
     ),
   },
@@ -208,6 +210,125 @@ function deploySteps(onEnterConsole?: () => void): Step[] {
     ),
   },
 ]
+}
+
+function RestrictedK8sHelmGenerator() {
+  const [cluster, setCluster] = useState("prod")
+  const [instance, setInstance] = useState("app-a")
+  const [releaseNamespace, setReleaseNamespace] = useState("app-a")
+  const [serviceAccount, setServiceAccount] = useState("doops-agent")
+  const [gatewayUrl, setGatewayUrl] = useState(() =>
+    typeof window !== "undefined" && window.location?.host
+      ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/v1/agent/connect`
+      : "wss://doops.example.com/v1/agent/connect",
+  )
+  const [scopeMode, setScopeMode] = useState<"namespaces" | "cluster_admin">("namespaces")
+  const [namespacesInput, setNamespacesInput] = useState("app-a")
+  const [clusterRole, setClusterRole] = useState<"view" | "edit" | "admin" | "cluster-admin">("edit")
+  const [disablePrivileged, setDisablePrivileged] = useState(true)
+
+  const snippet = useMemo(
+    () =>
+      buildRestrictedAgentHelmSnippet({
+        releaseNamespace,
+        cluster,
+        instance,
+        gatewayUrl,
+        serviceAccount,
+        scopeMode,
+        namespaces: namespacesInput.split(/[,，\s]+/).filter(Boolean),
+        clusterRole,
+        disablePrivileged,
+      }),
+    [releaseNamespace, cluster, instance, gatewayUrl, serviceAccount, scopeMode, namespacesInput, clusterRole, disablePrivileged],
+  )
+
+  return (
+    <details className="mt-3 rounded-lg bg-muted/20 p-3">
+      <summary className="cursor-pointer text-xs font-semibold text-foreground">
+        K8s 受限权限 Helm Values 生成器（按命名空间 RBAC 隔离）
+      </summary>
+      <div className="mt-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-2xs text-muted-foreground">
+            面向普通业务用户的 K8s Agent 强烈建议选择「指定命名空间 RoleBinding」并关闭特权容器。
+          </span>
+          <SegmentedControl
+            ariaLabel="Agent K8s 权限范围"
+            value={scopeMode}
+            onChange={(val) => setScopeMode(val)}
+            options={[
+              { value: "namespaces", label: "指定命名空间（推荐）" },
+              { value: "cluster_admin", label: "全集群 cluster-admin" },
+            ]}
+          />
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+            Cluster 标识
+            <Input scale="sm" className="font-mono" value={cluster} onChange={(e) => setCluster(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+            Instance 标识
+            <Input scale="sm" className="font-mono" value={instance} onChange={(e) => setInstance(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+            部署命名空间
+            <Input scale="sm" className="font-mono" value={releaseNamespace} onChange={(e) => setReleaseNamespace(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+            ServiceAccount 名称
+            <Input scale="sm" className="font-mono" value={serviceAccount} onChange={(e) => setServiceAccount(e.target.value)} />
+          </label>
+          {scopeMode === "namespaces" && (
+            <>
+              <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                授权命名空间（逗号分隔）
+                <Input
+                  scale="sm"
+                  className="font-mono"
+                  value={namespacesInput}
+                  onChange={(e) => setNamespacesInput(e.target.value)}
+                  placeholder="app-a,app-a-test"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                内置角色预设
+                <Select
+                  scale="sm"
+                  aria-label="内置角色预设"
+                  value={clusterRole}
+                  onChange={(e) => setClusterRole(e.target.value as "view" | "edit" | "admin")}
+                >
+                  <option value="view">只读排查 (view)</option>
+                  <option value="edit">应用运维读写 (edit)</option>
+                  <option value="admin">命名空间管理 (admin)</option>
+                </Select>
+              </label>
+            </>
+          )}
+          <label className="flex flex-col gap-1 text-2xs text-muted-foreground sm:col-span-2 lg:col-span-3">
+            Gateway WebSocket 地址
+            <Input scale="sm" className="font-mono" value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)} />
+          </label>
+        </div>
+        <label className="flex items-center gap-2 text-xs text-foreground">
+          <Switch checked={disablePrivileged} onCheckedChange={setDisablePrivileged} />
+          <span>关闭特权容器与宿主机访问（`privileged=false`、`hostAccess.enabled=false`）</span>
+        </label>
+        {!snippet.valid ? (
+          <StatusBanner tone="error" compact>{snippet.error}</StatusBanner>
+        ) : (
+          <div className="space-y-2">
+            <div className="text-2xs font-medium text-foreground">1. 保存为 `values-{instance || "agent"}.yaml`（纳入 GitOps 审查）</div>
+            <Cmd>{snippet.valuesYaml}</Cmd>
+            <div className="text-2xs font-medium text-foreground">2. 经授权集群管理上下文安装（安装后还可在「平台管理 → K8s 权限」进一步按资源矩阵精细收窄）</div>
+            <Cmd>{snippet.helmCommand}</Cmd>
+          </div>
+        )}
+      </div>
+    </details>
+  )
 }
 
 const TROUBLE = [
