@@ -1204,6 +1204,7 @@ metrics = [
 
 payload = {
     "target": AGENT_LABEL,
+    "digest_kind": "activity",
     "status": overall_status,
     "summary": overall_summary,
     "collected_at": NOW_DT.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1255,6 +1256,7 @@ cat <<EOF
 \`\`\`json
 {
   "target": "${TARGET}",
+  "digest_kind": "activity",
   "status": "warning",
   "summary": "${TARGET} 缺少 python3，行为审计已降级",
   "collected_at": "${NOW_ISO}",

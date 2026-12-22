@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.288] — 2026-12-22
+
+### Added
+
+- **新增独立插件 `plugins/system-health-digest/`（系统运维监控），与「人员操作监控」形成双维度推送体系**：
+  - 新增通用只读目录输入 `fleet_health_digest`（`DOOPS_CATALOG_FLEET_HEALTH_DIGEST`），直接复用 Gateway 实时监控快照、Agent 在线状态、打开阈值告警与近 24 小时未恢复异常巡检（自动剔除已恢复计划与汇总类插件自身），无需重复扫描全量主机，零新增数据库集合。
+  - `plugins/system-health-digest/` 按管理员设定的 CPU/内存/磁盘/GPU 水位线与回溯窗口定时汇总离线 Agent、高水位热点机器与 K8s/主机/网站/安全异常，全部健康时自动静默不打扰。
+  - 钉钉简报与 Stage-2 AI 研判全面区分「**人员操作监控**（`digest_kind=activity`）」与「**系统运维监控**（`digest_kind=health`）」两个维度：均采用自然、平实、非模板化的中文口头同步风格，常规提醒不 `@所有人`，仅真实严重异常才触发红标预警；同时在 MongoDB 审计查询层补充排除 `ssh-mon-*`/`ssh-cmd-*`/`tcp-mon-*` 等主机监控自动会话，彻底杜绝批量探活误报旁路操作。
+
 ## [0.3.287] — 2026-12-22
 
 ### Changed

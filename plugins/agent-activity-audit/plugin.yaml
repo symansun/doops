@@ -2,7 +2,7 @@ apiVersion: doops.sh/v1alpha1
 kind: SkillPlugin
 plugin:
   id: skill.agent-activity-audit
-  name: Agent 操作行为监控
+  name: 人员操作监控
   description: 独立安全审计插件：定时关联 Gateway 用户身份与 Agent 本地 Shell/终端/AI 执行日志，精准反馈谁在哪个 Agent 操作了什么资源，过滤轮询噪音并检出非法高危操作
   category: security
   access: platform_admin
@@ -81,16 +81,16 @@ ui:
   slots:
     sidebar:
       enabled: true
-      label: Agent 行为监控
+      label: 人员操作监控
       group: extensions
       order: 25
     target_tab:
       enabled: true
-      label: 操作行为审计
+      label: 人员操作审计
       order: 25
     home_widget:
       enabled: true
-      title: Agent 行为监控
+      title: 人员操作监控
       span: 1
       metrics:
         - key: activity_total
@@ -288,7 +288,7 @@ ui:
     - type: artifact_viewer
       title: 完整行为审计报告
 schedule_template:
-  name: 非管理员操作行为监控（30分钟）
+  name: 人员操作监控（30分钟）
   description: 每 30 分钟分析选定 Agent 上的非管理员账号操作，自动过滤系统与只读正常行为，以通俗中文简报反馈谁做了什么并预警非法操作（无操作静默）
   interval_seconds: 1800
   scope_mode: targets

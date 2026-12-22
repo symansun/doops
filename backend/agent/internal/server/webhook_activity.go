@@ -925,10 +925,12 @@ func isQuietIdleInspectionEvent(ev PlatformEvent) bool {
 }
 
 type inspectionArtifactActivitySnippet struct {
+	DigestKind            string           `json:"digest_kind"`
 	HasMeaningfulActivity *bool            `json:"has_meaningful_activity"`
 	Summary               string           `json:"summary"`
 	Activities            []map[string]any `json:"activities"`
 	UserSummaries         []map[string]any `json:"user_summaries"`
+	HealthHighlights      []map[string]any `json:"health_highlights"`
 	Findings              []map[string]any `json:"findings"`
 }
 
@@ -956,6 +958,8 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	activeTargets := make([]string, 0, len(items))
 	highlights := make([]map[string]string, 0, 8)
 	userSummaries := make([]map[string]string, 0, 8)
+	healthHighlights := make([]map[string]string, 0, 8)
+	digestKind := ""
 	explicitActivityItems := 0
 	anyMeaningfulActivity := false
 
@@ -979,6 +983,9 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 			continue
 		}
 		itemHasActivity := false
+		if dk := strings.ToLower(strings.TrimSpace(doc.DigestKind)); dk == "health" || dk == "activity" {
+			digestKind = dk
+		}
 		if doc.HasMeaningfulActivity != nil {
 			explicitActivityItems++
 			if *doc.HasMeaningfulActivity {
@@ -1043,7 +1050,25 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 				"risk":      risk,
 			})
 		}
-		if len(doc.Activities) == 0 {
+		for _, hh := range doc.HealthHighlights {
+			if len(healthHighlights) >= 8 {
+				break
+			}
+			kind := inspectionSnippetStr(hh, "kind", 32)
+			sev := inspectionSnippetStr(hh, "severity", 24)
+			target := inspectionSnippetStr(hh, "target", 80)
+			detail := inspectionSnippetStr(hh, "detail", 180)
+			if target == "" && detail == "" {
+				continue
+			}
+			healthHighlights = append(healthHighlights, map[string]string{
+				"kind":     kind,
+				"severity": sev,
+				"target":   target,
+				"detail":   detail,
+			})
+		}
+		if len(doc.Activities) == 0 && len(doc.HealthHighlights) == 0 {
 			for _, f := range doc.Findings {
 				if len(highlights) >= 8 {
 					break
@@ -1099,6 +1124,9 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	scenario := "observability"
 	if explicitActivityItems > 0 {
 		scenario = "auth_security"
+		if digestKind == "" {
+			digestKind = "activity"
+		}
 	}
 
 	actorName := strings.TrimSpace(run.TriggeredBy)
@@ -1135,8 +1163,14 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		"finished_at": time.UnixMilli(finishedAt).UTC().Format(time.RFC3339Nano),
 		"duration_ms": run.DurationMs,
 	}
+	if digestKind != "" {
+		data["digest_kind"] = digestKind
+	}
 	if len(userSummaries) > 0 {
 		data["user_summaries"] = userSummaries
+	}
+	if len(healthHighlights) > 0 {
+		data["health_highlights"] = healthHighlights
 	}
 	if len(highlights) > 0 {
 		data["highlights"] = highlights

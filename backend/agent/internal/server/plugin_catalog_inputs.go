@@ -14,6 +14,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/url"
 	"sort"
 	"strings"
@@ -91,6 +92,443 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 			return resolveTargetAuditSessionsEnv(ctx, h, cluster, instance)
 		},
 	},
+	"fleet_health_digest": {
+		Key:         "fleet_health_digest",
+		EnvVar:      "DOOPS_CATALOG_FLEET_HEALTH_DIGEST",
+		EvidenceKey: "catalog_fleet_health_count",
+		CustomResolve: func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {
+			return resolveFleetHealthDigestEnv(ctx, h, cluster, instance)
+		},
+	},
+}
+
+type fleetHealthDigestPayload struct {
+	Cluster            string                   `json:"cluster"`
+	CollectedAt        string                   `json:"collected_at"`
+	Agents             fleetAgentHealthSummary  `json:"agents"`
+	Overview           fleetOverviewHealthStats `json:"overview"`
+	HotResources       []fleetHotResourceRow    `json:"hot_resources,omitempty"`
+	OpenAlerts         []fleetOpenAlertRow      `json:"open_alerts,omitempty"`
+	AbnormalRuns       []fleetAbnormalRunDigest `json:"abnormal_runs,omitempty"`
+	RecentOfflineHosts []fleetOfflineHostRow    `json:"recent_offline_hosts,omitempty"`
+}
+
+type fleetAgentHealthSummary struct {
+	Online      int                 `json:"online"`
+	Offline     int                 `json:"offline"`
+	OnlineNames []string            `json:"online_names,omitempty"`
+	OfflineList []fleetOfflineAgent `json:"offline_list,omitempty"`
+}
+
+type fleetOfflineAgent struct {
+	Cluster  string `json:"cluster"`
+	Instance string `json:"instance"`
+	LastSeen string `json:"last_seen,omitempty"`
+}
+
+type fleetOverviewHealthStats struct {
+	TotalAssets      int     `json:"total_assets"`
+	CoveredAssets    int     `json:"covered_assets"`
+	HealthyAssets    int     `json:"healthy_assets"`
+	WarningAssets    int     `json:"warning_assets"`
+	CriticalAssets   int     `json:"critical_assets"`
+	OfflineAssets    int     `json:"offline_assets"`
+	AvgCPUPercent    float64 `json:"avg_cpu_pct"`
+	AvgMemoryPercent float64 `json:"avg_mem_pct"`
+	AvgDiskPercent   float64 `json:"avg_disk_pct"`
+	MaxCPUPercent    float64 `json:"max_cpu_pct"`
+	MaxMemoryPercent float64 `json:"max_mem_pct"`
+	MaxDiskPercent   float64 `json:"max_disk_pct"`
+	PeakCPUAsset     string  `json:"peak_cpu_asset,omitempty"`
+	PeakMemoryAsset  string  `json:"peak_mem_asset,omitempty"`
+	PeakDiskAsset    string  `json:"peak_disk_asset,omitempty"`
+	OpenAlertsCount  int     `json:"open_alerts_count"`
+}
+
+type fleetHotResourceRow struct {
+	AssetName     string   `json:"asset_name"`
+	AssetID       string   `json:"asset_id"`
+	Cluster       string   `json:"cluster"`
+	Instance      string   `json:"instance"`
+	AssetKind     string   `json:"asset_kind"`
+	Status        string   `json:"status"`
+	CPUPercent    *float64 `json:"cpu_pct,omitempty"`
+	MemoryPercent *float64 `json:"mem_pct,omitempty"`
+	DiskPercent   *float64 `json:"disk_pct,omitempty"`
+	GPUPercent    *float64 `json:"gpu_pct,omitempty"`
+	IssueSummary  string   `json:"issue_summary,omitempty"`
+	CollectedAtMs int64    `json:"collected_at_ms"`
+}
+
+type fleetOpenAlertRow struct {
+	Cluster         string  `json:"cluster"`
+	Instance        string  `json:"instance"`
+	AssetID         string  `json:"asset_id"`
+	AssetType       string  `json:"asset_type,omitempty"`
+	Metric          string  `json:"metric"`
+	Threshold       float64 `json:"threshold"`
+	DurationSeconds int     `json:"duration_seconds"`
+	OpenedMs        int64   `json:"opened_ms"`
+}
+
+type fleetOfflineHostRow struct {
+	AssetName     string `json:"asset_name"`
+	AssetID       string `json:"asset_id"`
+	Instance      string `json:"instance"`
+	AssetKind     string `json:"asset_kind"`
+	CollectedAtMs int64  `json:"collected_at_ms"`
+}
+
+type fleetAbnormalRunDigest struct {
+	RunID         string   `json:"run_id"`
+	ScheduleName  string   `json:"schedule_name"`
+	Skills        []string `json:"skills"`
+	Status        string   `json:"status"`
+	FinishedAtMs  int64    `json:"finished_at_ms"`
+	CriticalCount int      `json:"critical_count"`
+	WarningCount  int      `json:"warning_count"`
+	OfflineCount  int      `json:"offline_count"`
+	TotalAssets   int      `json:"total_assets"`
+	Summary       string   `json:"summary,omitempty"`
+	AIVerdict     string   `json:"ai_verdict,omitempty"`
+	TopIssues     []string `json:"top_issues,omitempty"`
+}
+
+func roundOneDecimalPtr(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	r := math.Round(*v*10) / 10
+	return &r
+}
+
+func buildFleetHealthDigestPayload(ctx context.Context, h *GatewayHub, cluster string) fleetHealthDigestPayload {
+	now := time.Now().UTC()
+	nowMs := now.UnixMilli()
+	clusterFilter := strings.TrimSpace(cluster)
+	digest := fleetHealthDigestPayload{
+		Cluster:     nonEmptyOr(clusterFilter, "all"),
+		CollectedAt: now.Format(time.RFC3339),
+	}
+	if h == nil || h.monitorStore == nil {
+		return digest
+	}
+
+	// 1. Live vs offline registered Agents (non-archived).
+	liveTargets := make(map[string]bool)
+	onlineNames := make([]string, 0, 16)
+	for _, t := range h.ListTargets() {
+		if clusterFilter != "" && t.Cluster != clusterFilter {
+			continue
+		}
+		key := tunnelKey(t.Cluster, t.Instance)
+		if !liveTargets[key] {
+			liveTargets[key] = true
+			label := strings.TrimSpace(t.Instance)
+			if clusterFilter == "" {
+				label = strings.Trim(t.Cluster+"/"+t.Instance, "/")
+			}
+			onlineNames = append(onlineNames, label)
+		}
+	}
+	sort.Strings(onlineNames)
+	if len(onlineNames) > 30 {
+		onlineNames = onlineNames[:30]
+	}
+
+	offlineSeen := make(map[string]bool)
+	offlineAgents := make([]fleetOfflineAgent, 0, 8)
+	if statuses, err := h.monitorStore.ListAgentStatus(); err == nil {
+		for _, st := range statuses {
+			if meaningfulInstanceTime(st.ArchivedAt) {
+				continue
+			}
+			if clusterFilter != "" && st.Cluster != clusterFilter {
+				continue
+			}
+			key := tunnelKey(st.Cluster, st.Instance)
+			if liveTargets[key] || offlineSeen[key] {
+				continue
+			}
+			offlineSeen[key] = true
+			lastSeen := ""
+			if !st.LastSeen.IsZero() {
+				lastSeen = st.LastSeen.UTC().Format(time.RFC3339)
+			}
+			offlineAgents = append(offlineAgents, fleetOfflineAgent{
+				Cluster:  st.Cluster,
+				Instance: st.Instance,
+				LastSeen: lastSeen,
+			})
+		}
+	}
+	sort.Slice(offlineAgents, func(i, j int) bool {
+		if offlineAgents[i].Cluster != offlineAgents[j].Cluster {
+			return offlineAgents[i].Cluster < offlineAgents[j].Cluster
+		}
+		return offlineAgents[i].Instance < offlineAgents[j].Instance
+	})
+	digest.Agents = fleetAgentHealthSummary{
+		Online:      len(liveTargets),
+		Offline:     len(offlineAgents),
+		OnlineNames: onlineNames,
+	}
+	if len(offlineAgents) > 15 {
+		digest.Agents.OfflineList = offlineAgents[:15]
+	} else {
+		digest.Agents.OfflineList = offlineAgents
+	}
+
+	// 2. Latest resource snapshots + overview KPIs + hot resources.
+	systemAuth := TokenAuth{UserID: "system"}
+	resources, err := h.monitorStore.ListLatestMonitorResourceSnapshots(ctx, systemAuth, true, clusterFilter, "")
+	if err == nil {
+		filtered := make([]monitorResourceSnapshot, 0, len(resources))
+		for _, snap := range resources {
+			snap.Online = monitorSnapshotOnline(snap, liveTargets[tunnelKey(snap.Cluster, snap.Instance)])
+			staleThresholdMs := int64(15 * 60 * 1000)
+			if isRemoteMachineSnapshot(snap) {
+				staleThresholdMs = 26 * 60 * 60 * 1000
+			}
+			snap.Stale = nowMs-snap.CollectedAtMs > staleThresholdMs
+			if snap.AssetKind == "skill" && !monitorSnapshotHasTelemetry(snap) && (!isMonitorHostSkillSnapshot(snap) || snap.Online) {
+				continue
+			}
+			filtered = append(filtered, snap)
+		}
+		resources = dedupeMonitorOverviewHostSnapshots(filtered)
+		extras := resolveMonitorOverviewExtrasStore(h)
+		if extras != nil {
+			extras.EnrichMonitorResourceIssues(ctx, resources)
+		}
+
+		var ov fleetOverviewHealthStats
+		ov.TotalAssets = len(resources)
+		var cpuSum, memSum, diskSum float64
+		var cpuCnt, memCnt, diskCnt int
+		var cpuMax, memMax, diskMax float64
+		var peakCPU, peakMem, peakDisk string
+
+		type scoredHot struct {
+			row  fleetHotResourceRow
+			rank int
+			peak float64
+		}
+		hotCandidates := make([]scoredHot, 0, 24)
+		recentOffline := make([]fleetOfflineHostRow, 0, 8)
+		recentOfflineCutoffMs := nowMs - 24*60*60*1000
+
+		for _, r := range resources {
+			if r.Online && !r.Stale && r.Status != "offline" && r.Status != "error" {
+				ov.CoveredAssets++
+			}
+			switch {
+			case !r.Online || r.Status == "offline":
+				ov.OfflineAssets++
+				if r.CollectedAtMs >= recentOfflineCutoffMs {
+					recentOffline = append(recentOffline, fleetOfflineHostRow{
+						AssetName:     truncateMonitorIssueText(redactSecretText(nonEmptyOr(r.AssetName, r.AssetID)), 64),
+						AssetID:       truncateMonitorIssueText(redactSecretText(r.AssetID), 48),
+						Instance:      r.Instance,
+						AssetKind:     r.AssetKind,
+						CollectedAtMs: r.CollectedAtMs,
+					})
+				}
+			case r.Status == "critical" || r.Status == "error":
+				ov.CriticalAssets++
+			case r.Status == "warning":
+				ov.WarningAssets++
+			default:
+				ov.HealthyAssets++
+			}
+
+			if isMonitorFleetHostOrClusterSnapshot(r) {
+				if r.CPUPercent != nil {
+					v := *r.CPUPercent
+					cpuSum += v
+					if cpuCnt == 0 || v > cpuMax {
+						cpuMax = v
+						peakCPU = monitorSnapshotPeakAssetLabel(r, false)
+					}
+					cpuCnt++
+				}
+				if r.MemoryPercent != nil {
+					v := *r.MemoryPercent
+					memSum += v
+					if memCnt == 0 || v > memMax {
+						memMax = v
+						peakMem = monitorSnapshotPeakAssetLabel(r, false)
+					}
+					memCnt++
+				}
+				if r.DiskPercent != nil {
+					v := *r.DiskPercent
+					diskSum += v
+					if diskCnt == 0 || v > diskMax {
+						diskMax = v
+						peakDisk = monitorSnapshotPeakAssetLabel(r, true)
+					}
+					diskCnt++
+				}
+			}
+
+			if !r.Online || r.Stale {
+				continue
+			}
+			peak := 0.0
+			for _, p := range []*float64{r.CPUPercent, r.MemoryPercent, r.DiskPercent, r.GPUPercent} {
+				if p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) && *p > peak {
+					peak = *p
+				}
+			}
+			issueSummary := truncateMonitorIssueText(strings.TrimSpace(redactSecretText(r.IssueSummary)), 120)
+			if peak >= 60.0 || ((r.Status == "critical" || r.Status == "error" || r.Status == "warning") && issueSummary != "") {
+				rank := 2
+				if r.Status == "critical" || r.Status == "error" || peak >= 90.0 {
+					rank = 0
+				} else if r.Status == "warning" || peak >= 80.0 {
+					rank = 1
+				}
+				hotCandidates = append(hotCandidates, scoredHot{
+					row: fleetHotResourceRow{
+						AssetName:     truncateMonitorIssueText(redactSecretText(nonEmptyOr(r.AssetName, r.AssetID)), 64),
+						AssetID:       truncateMonitorIssueText(redactSecretText(r.AssetID), 48),
+						Cluster:       r.Cluster,
+						Instance:      r.Instance,
+						AssetKind:     r.AssetKind,
+						Status:        r.Status,
+						CPUPercent:    roundOneDecimalPtr(r.CPUPercent),
+						MemoryPercent: roundOneDecimalPtr(r.MemoryPercent),
+						DiskPercent:   roundOneDecimalPtr(r.DiskPercent),
+						GPUPercent:    roundOneDecimalPtr(r.GPUPercent),
+						IssueSummary:  issueSummary,
+						CollectedAtMs: r.CollectedAtMs,
+					},
+					rank: rank,
+					peak: peak,
+				})
+			}
+		}
+
+		if cpuCnt > 0 {
+			ov.AvgCPUPercent = math.Round((cpuSum/float64(cpuCnt))*10) / 10
+			ov.MaxCPUPercent = math.Round(cpuMax*10) / 10
+			ov.PeakCPUAsset = truncateMonitorIssueText(redactSecretText(peakCPU), 64)
+		}
+		if memCnt > 0 {
+			ov.AvgMemoryPercent = math.Round((memSum/float64(memCnt))*10) / 10
+			ov.MaxMemoryPercent = math.Round(memMax*10) / 10
+			ov.PeakMemoryAsset = truncateMonitorIssueText(redactSecretText(peakMem), 64)
+		}
+		if diskCnt > 0 {
+			ov.AvgDiskPercent = math.Round((diskSum/float64(diskCnt))*10) / 10
+			ov.MaxDiskPercent = math.Round(diskMax*10) / 10
+			ov.PeakDiskAsset = truncateMonitorIssueText(redactSecretText(peakDisk), 64)
+		}
+
+		sort.Slice(hotCandidates, func(i, j int) bool {
+			if hotCandidates[i].rank != hotCandidates[j].rank {
+				return hotCandidates[i].rank < hotCandidates[j].rank
+			}
+			if hotCandidates[i].peak != hotCandidates[j].peak {
+				return hotCandidates[i].peak > hotCandidates[j].peak
+			}
+			return hotCandidates[i].row.AssetName < hotCandidates[j].row.AssetName
+		})
+		if len(hotCandidates) > 18 {
+			hotCandidates = hotCandidates[:18]
+		}
+		for _, hc := range hotCandidates {
+			digest.HotResources = append(digest.HotResources, hc.row)
+		}
+
+		sort.Slice(recentOffline, func(i, j int) bool {
+			return recentOffline[i].CollectedAtMs > recentOffline[j].CollectedAtMs
+		})
+		if len(recentOffline) > 8 {
+			recentOffline = recentOffline[:8]
+		}
+		digest.RecentOfflineHosts = recentOffline
+
+		if extras != nil {
+			alerts := extras.ReadOpenThresholdAlerts(ctx, systemAuth, true, clusterFilter)
+			ov.OpenAlertsCount = len(alerts)
+			for i, a := range alerts {
+				if i >= 10 {
+					break
+				}
+				digest.OpenAlerts = append(digest.OpenAlerts, fleetOpenAlertRow{
+					Cluster:         a.Cluster,
+					Instance:        a.Instance,
+					AssetID:         truncateMonitorIssueText(redactSecretText(a.AssetID), 48),
+					AssetType:       a.AssetType,
+					Metric:          a.Metric,
+					Threshold:       a.Threshold,
+					DurationSeconds: a.DurationSeconds,
+					OpenedMs:        a.OpenedMs,
+				})
+			}
+		}
+		digest.Overview = ov
+	}
+
+	// 3. Latest abnormal inspection runs per schedule/skill in last 24h (excluding digest plugins).
+	if mongoStore, ok := asMongoGatewayStore(hubRuntimeStore(h)); ok {
+		if runs, runErr := queryMongoRecentAbnormalRunsForCluster(ctx, mongoStore, clusterFilter, 24*time.Hour, 10); runErr == nil && len(runs) > 0 {
+			digest.AbnormalRuns = runs
+		}
+	}
+
+	return digest
+}
+
+func marshalCappedFleetHealthDigestJSON(payload fleetHealthDigestPayload, maxBytes int) string {
+	if maxBytes <= 128 {
+		return "{}"
+	}
+	if b, err := json.Marshal(payload); err == nil && len(b) <= maxBytes {
+		return string(b)
+	}
+	cp := payload
+	cp.HotResources = append([]fleetHotResourceRow(nil), payload.HotResources...)
+	cp.AbnormalRuns = append([]fleetAbnormalRunDigest(nil), payload.AbnormalRuns...)
+	cp.OpenAlerts = append([]fleetOpenAlertRow(nil), payload.OpenAlerts...)
+	cp.RecentOfflineHosts = append([]fleetOfflineHostRow(nil), payload.RecentOfflineHosts...)
+	for i := 0; i < 32; i++ {
+		if len(cp.RecentOfflineHosts) > 3 {
+			cp.RecentOfflineHosts = cp.RecentOfflineHosts[:len(cp.RecentOfflineHosts)-1]
+		} else if len(cp.HotResources) > 6 {
+			cp.HotResources = cp.HotResources[:len(cp.HotResources)-1]
+		} else if len(cp.AbnormalRuns) > 4 {
+			cp.AbnormalRuns = cp.AbnormalRuns[:len(cp.AbnormalRuns)-1]
+		} else if len(cp.OpenAlerts) > 4 {
+			cp.OpenAlerts = cp.OpenAlerts[:len(cp.OpenAlerts)-1]
+		} else if len(cp.AbnormalRuns) > 0 {
+			cp.AbnormalRuns = cp.AbnormalRuns[:len(cp.AbnormalRuns)-1]
+		} else if len(cp.HotResources) > 0 {
+			cp.HotResources = cp.HotResources[:len(cp.HotResources)-1]
+		} else {
+			break
+		}
+		if b, err := json.Marshal(cp); err == nil && len(b) <= maxBytes {
+			return string(b)
+		}
+	}
+	cp.HotResources = nil
+	cp.AbnormalRuns = nil
+	cp.OpenAlerts = nil
+	cp.RecentOfflineHosts = nil
+	if b, err := json.Marshal(cp); err == nil && len(b) <= maxBytes {
+		return string(b)
+	}
+	return "{}"
+}
+
+func resolveFleetHealthDigestEnv(ctx context.Context, h *GatewayHub, cluster, _ string) map[string]string {
+	payload := buildFleetHealthDigestPayload(ctx, h, cluster)
+	return map[string]string{
+		"DOOPS_CATALOG_FLEET_HEALTH_DIGEST": marshalCappedFleetHealthDigestJSON(payload, maxPluginCatalogJSONBytes),
+	}
 }
 
 func resolveTargetAuditSessionsEnv(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {

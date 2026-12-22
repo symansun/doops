@@ -326,25 +326,38 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 	case "inspection.run.finished":
 		schedName := strField("schedule_name")
 		runID := strField("run_id")
-		isActivityAudit := scenario == "auth_security"
-		planLabel := nonEmptyOr(schedName, "Agent 行为监控")
+		isDigestCard := scenario == "auth_security"
+		digestKind := strings.ToLower(strings.TrimSpace(strField("digest_kind")))
+		isHealthDigest := isDigestCard && digestKind == "health"
+		defaultPlanLabel := "人员操作监控"
+		if isHealthDigest {
+			defaultPlanLabel = "系统运维监控"
+		}
+		planLabel := nonEmptyOr(schedName, defaultPlanLabel)
 		switch strings.ToLower(strings.TrimSpace(status)) {
 		case "critical", "failed":
 			icon = "🚨"
 			shouldMention = true
-			if isActivityAudit {
-				heading = fmt.Sprintf("### %s 发现疑似非法操作 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 发现疑似非法操作 · %s", icon, planLabel)
+			if isHealthDigest {
+				heading = fmt.Sprintf("### %s 系统运维监控告警 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 系统运维监控告警 · %s", icon, planLabel)
+			} else if isDigestCard {
+				heading = fmt.Sprintf("### %s 人员操作监控告警 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 人员操作监控告警 · %s", icon, planLabel)
 			} else {
 				heading = fmt.Sprintf("### %s DoOps 巡检异常 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s %s · 严重异常", icon, planLabel)
 			}
 		case "warning", "partial":
 			icon = "📌"
-			if isActivityAudit {
+			if isHealthDigest {
 				shouldMention = false
-				heading = fmt.Sprintf("### %s 用户操作动态 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 用户操作动态 · %s", icon, planLabel)
+				heading = fmt.Sprintf("### %s 系统运维监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 系统运维监控 · %s", icon, planLabel)
+			} else if isDigestCard {
+				shouldMention = false
+				heading = fmt.Sprintf("### %s 人员操作监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 人员操作监控 · %s", icon, planLabel)
 			} else {
 				icon = "⚠️"
 				shouldMention = true
@@ -352,11 +365,16 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 				title = fmt.Sprintf("[DoOps] %s %s · 告警提醒", icon, planLabel)
 			}
 		default:
-			icon = "📋"
-			if isActivityAudit {
-				heading = fmt.Sprintf("### %s 用户操作简报 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 用户操作简报 · %s", icon, planLabel)
+			if isHealthDigest {
+				icon = "📊"
+				heading = fmt.Sprintf("### %s 系统运维监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 系统运维监控 · %s", icon, planLabel)
+			} else if isDigestCard {
+				icon = "📋"
+				heading = fmt.Sprintf("### %s 人员操作监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 人员操作监控 · %s", icon, planLabel)
 			} else {
+				icon = "📋"
 				heading = fmt.Sprintf("### %s DoOps 巡检完成 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s %s · %s", icon, planLabel, formatDingTalkStatusLabel(status))
 			}
@@ -382,7 +400,46 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 			}
 		}
 
-		if isActivityAudit {
+		if isHealthDigest {
+			// System ops health digest card: hero AI plain-Chinese briefing (or concise Chinese
+			// fallback highlights), zero raw pass/check counters or collection-hub clutter.
+			if aiSummary := strField("ai_summary"); aiSummary != "" {
+				extraLines = append(extraLines, "", dingtalkTruncateRunes(aiSummary, 1100))
+			} else if rawHH, ok := data["health_highlights"].([]any); ok && len(rawHH) > 0 {
+				extraLines = append(extraLines, "")
+				for i, item := range rawHH {
+					if i >= 6 {
+						break
+					}
+					hm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					hKind, _ := hm["kind"].(string)
+					hSev, _ := hm["severity"].(string)
+					hTarget, _ := hm["target"].(string)
+					hDetail, _ := hm["detail"].(string)
+					if hKind == "fleet_overview" {
+						extraLines = append(extraLines, "- "+dingtalkTruncateRunes(hDetail, 180))
+						continue
+					}
+					badge := "·"
+					if hSev == "critical" {
+						badge = "🚨"
+					} else if hSev == "warning" {
+						badge = "📌"
+					}
+					if hTarget != "" && hDetail != "" {
+						extraLines = append(extraLines, fmt.Sprintf("- %s **%s**：%s", badge, dingtalkEscapeInline(hTarget), dingtalkTruncateRunes(hDetail, 140)))
+					} else if hDetail != "" {
+						extraLines = append(extraLines, fmt.Sprintf("- %s %s", badge, dingtalkTruncateRunes(hDetail, 160)))
+					}
+				}
+			} else if summaryText := strField("summary"); summaryText != "" {
+				extraLines = append(extraLines, "", dingtalkTruncateRunes(summaryText, 240))
+			}
+			_ = runID
+		} else if isDigestCard {
 			// Executive-friendly card: hero AI plain-Chinese briefing (or concise Chinese fallback),
 			// zero raw shell dumps and zero technical pass/check counters.
 			if len(activeTargetLabels) > 0 {
@@ -538,7 +595,11 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 			if runID := strField("run_id"); runID != "" {
 				link += "&run=" + url.QueryEscape(runID)
 			}
-			footer += fmt.Sprintf(" · [查看完整审计报告](%s)", link)
+			linkLabel := "查看完整审计报告"
+			if strings.EqualFold(strField("digest_kind"), "health") {
+				linkLabel = "查看系统运维详情"
+			}
+			footer += fmt.Sprintf(" · [%s](%s)", linkLabel, link)
 		}
 		lines = append(lines, "", footer)
 	} else {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/user/doops/agent/api"
 )
 
 func TestAgentActivityAuditPluginManifestParsesStrictly(t *testing.T) {
@@ -344,5 +346,293 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}
 	if len(rows) != 1 || rows[0]["username"] != "ops-zhangsan" || rows[0]["session"] != "sess-real-1" || rows[0]["is_admin"] != "false" {
 		t.Fatalf("unexpected target audit rows: %+v", rows)
+	}
+}
+
+func TestSystemHealthDigestPluginManifestParsesStrictly(t *testing.T) {
+	pluginDir := filepath.Join("..", "..", "..", "..", "plugins", "system-health-digest")
+	skillMDBytes, err := os.ReadFile(filepath.Join(pluginDir, "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(pluginDir, "plugin.yaml"))
+	if err != nil {
+		t.Fatalf("read plugin.yaml: %v", err)
+	}
+	scriptBytes, err := os.ReadFile(filepath.Join(pluginDir, "scripts", "inspect.sh"))
+	if err != nil {
+		t.Fatalf("read scripts/inspect.sh: %v", err)
+	}
+
+	files := []platformSkillFile{
+		{Path: "plugin.yaml", Content: string(manifestBytes)},
+		{Path: "scripts/inspect.sh", Content: string(scriptBytes)},
+	}
+	meta, err := parseBuiltinSkillPackageMetadata("system-health-digest", string(skillMDBytes), files)
+	if err != nil {
+		t.Fatalf("parseBuiltinSkillPackageMetadata failed: %v", err)
+	}
+	if meta.Entrypoint != "scripts/inspect.sh" {
+		t.Fatalf("entrypoint = %q, want scripts/inspect.sh", meta.Entrypoint)
+	}
+	manifest, _, err := parseSkillUIManifestFromFiles("system-health-digest", files)
+	if err != nil || manifest == nil {
+		t.Fatalf("parseSkillUIManifestFromFiles failed: manifest=%v err=%v", manifest, err)
+	}
+	if manifest.Plugin.ID != "skill.system-health-digest" || manifest.Plugin.Access != "platform_admin" || !manifest.Plugin.OptIn {
+		t.Fatalf("unexpected plugin meta: %+v", manifest.Plugin)
+	}
+	if len(manifest.Capabilities.CatalogInputs) != 1 || manifest.Capabilities.CatalogInputs[0] != "fleet_health_digest" {
+		t.Fatalf("unexpected catalog_inputs: %+v", manifest.Capabilities.CatalogInputs)
+	}
+	if manifest.ScheduleTemplate == nil || manifest.ScheduleTemplate.IntervalSeconds != 3600 || manifest.ScheduleTemplate.ScopeMode != "targets" {
+		t.Fatalf("unexpected schedule_template: %+v", manifest.ScheduleTemplate)
+	}
+}
+
+func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
+	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+
+	// 1. Healthy idle run -> quiet_idle=true
+	idleRun := monitorRunRecord{
+		ID:           "run_health_idle",
+		ScheduleID:   "sch_health_1h",
+		ScheduleName: "系统运维监控（1小时）",
+		TriggerKind:  "scheduled",
+		TriggeredBy:  "system",
+		Status:       "success",
+		Skills:       []string{"system-health-digest"},
+		TotalTargets: 1,
+		TotalAssets:  1,
+		PassedChecks: 4,
+		StartedAtMs:  now.Add(-2 * time.Second).UnixMilli(),
+		FinishedAtMs: now.UnixMilli(),
+		DurationMs:   2000,
+	}
+	idleItems := []monitorRunItemRecord{
+		{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"health","has_meaningful_activity":false,"health_highlights":[]}`)},
+	}
+	cIdle, iIdle, idleData := buildInspectionRunWebhookPayload(idleRun, idleItems, now.UnixMilli())
+	if idleData["digest_kind"] != "health" || idleData["scenario"] != "auth_security" {
+		t.Fatalf("unexpected health idle metadata: digest_kind=%v scenario=%v", idleData["digest_kind"], idleData["scenario"])
+	}
+	idleEv, err := newPlatformEvent("inspection.run.finished", now, "system", cIdle, iIdle, idleRun.ID, idleData, "inspection:health:idle")
+	if err != nil {
+		t.Fatalf("newPlatformEvent idle: %v", err)
+	}
+	if !isQuietIdleInspectionEvent(idleEv) {
+		t.Fatalf("expected healthy scheduled system-health-digest run to be quiet_idle")
+	}
+
+	// 2. Warning run (resource hotspots, no @all) -> distinct "系统运维监控" card
+	warnRun := monitorRunRecord{
+		ID:            "run_health_warn",
+		ScheduleID:    "sch_health_1h",
+		ScheduleName:  "系统运维监控（1小时）",
+		TriggerKind:   "scheduled",
+		TriggeredBy:   "system",
+		Status:        "warning",
+		Skills:        []string{"system-health-digest"},
+		TotalTargets:  1,
+		TotalAssets:   1,
+		PassedChecks:  2,
+		WarningChecks: 2,
+		StartedAtMs:   now.Add(-3 * time.Second).UnixMilli(),
+		FinishedAtMs:  now.UnixMilli(),
+		DurationMs:    3000,
+	}
+	warnItems := []monitorRunItemRecord{
+		{
+			Cluster:  "zheyin",
+			Instance: "admin",
+			Status:   "warning",
+			ArtifactJSON: json.RawMessage(`{
+				"digest_kind": "health",
+				"has_meaningful_activity": true,
+				"health_highlights": [
+					{"kind":"fleet_overview","severity":"info","target":"zheyin","detail":"集群 zheyin 当前 7 个 Agent 在线（全部在线），纳管资产 404 台。"},
+					{"kind":"resource_hot","severity":"warning","target":"新网办 (172.16.99.140)","detail":"内存 94.7%"},
+					{"kind":"abnormal_inspection","severity":"warning","target":"K8s 集群 · K8s日常巡检","detail":"Pod 重启频繁：ns/app-web 重启 6 次"}
+				]
+			}`),
+		},
+	}
+	cW, iW, warnData := buildInspectionRunWebhookPayload(warnRun, warnItems, now.UnixMilli())
+	warnEv, err := newPlatformEvent("inspection.run.finished", now, "system", cW, iW, warnRun.ID, warnData, "inspection:health:warn")
+	if err != nil {
+		t.Fatalf("newPlatformEvent warn: %v", err)
+	}
+	rawCard, err := renderDingTalkMarkdownPayload(&webhookDeliveryJob{
+		EventID:    warnEv.ID,
+		EventType:  warnEv.Type,
+		OccurredAt: now.Format(time.RFC3339Nano),
+		Body:       warnEv.Body,
+		ProviderOptions: &WebhookProviderOptions{
+			AtAllOnRisk: true,
+			ConsoleURL:  "https://doops.example.test",
+		},
+	})
+	if err != nil {
+		t.Fatalf("renderDingTalkMarkdownPayload: %v", err)
+	}
+	var card dingtalkMarkdownPayload
+	if err := json.Unmarshal(rawCard, &card); err != nil {
+		t.Fatalf("unmarshal card: %v", err)
+	}
+	if card.At != nil && card.At.IsAtAll {
+		t.Fatalf("warning health digest must NOT @all: %+v", card.At)
+	}
+	for _, want := range []string{"系统运维监控", "新网办 (172.16.99.140)", "内存 94.7%", "Pod 重启频繁", "查看系统运维详情"} {
+		if !strings.Contains(card.Markdown.Text, want) {
+			t.Fatalf("health DingTalk card missing %q:\n%s", want, card.Markdown.Text)
+		}
+	}
+	for _, banned := range []string{"人员操作监控", "涉及 Agent", "核查统计"} {
+		if strings.Contains(card.Markdown.Text, banned) {
+			t.Fatalf("health DingTalk card should not contain %q:\n%s", banned, card.Markdown.Text)
+		}
+	}
+
+	// 3. Stage-2 AI digest & prompt include [item_health_highlights] and natural ops rules
+	digest := buildMonitorBatchAnalysisDigest(warnRun, warnItems)
+	for _, want := range []string{"[item_health_highlights]", "新网办 (172.16.99.140)", "内存 94.7%"} {
+		if !strings.Contains(digest, want) {
+			t.Fatalf("health AI digest missing %q:\n%s", want, digest)
+		}
+	}
+	instr := buildMonitorBatchAnalysisInstruction(warnRun, digest)
+	if !strings.Contains(instr, "系统运维同事") || !strings.Contains(instr, "禁止僵化套模板") {
+		t.Fatalf("health AI instruction missing natural ops briefing rules:\n%s", instr)
+	}
+}
+
+func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
+	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "test-only-synthetic-key-for-fleet-health-digest-32b")
+	store := openTestGatewayStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	nowMs := now.UnixMilli()
+
+	// Seed one offline Agent in zheyin (registered in store but not live in hub)
+	if err := store.MarkAgentOnline(AgentStatus{
+		Cluster:  "zheyin",
+		Instance: "yingong",
+		Status:   "offline",
+		LastSeen: now.Add(-20 * time.Minute),
+	}); err != nil {
+		t.Fatalf("MarkAgentOnline offline seed: %v", err)
+	}
+
+	// Seed a high-memory host snapshot and an abnormal K8s run plus a resolved run and a digest run
+	memVal := 94.7
+	diskVal := 86.2
+	cpuVal := 22.5
+	k8sRun := monitorRunRecord{
+		ID:            "run_k8s_abn",
+		ScheduleID:    "sch_k8s",
+		ScheduleName:  "K8s 集群日常巡检",
+		TriggerKind:   "scheduled",
+		TriggeredBy:   "system",
+		Status:        "warning",
+		Skills:        []string{"inspect-k8s-cluster"},
+		TotalTargets:  1,
+		TotalAssets:   1,
+		WarningChecks: 1,
+		Summary:       "发现 1 项告警",
+		StartedAtMs:   nowMs - 10*60*1000,
+		FinishedAtMs:  nowMs - 9*60*1000,
+	}
+	k8sItems := []monitorRunItemRecord{{
+		RunID:     k8sRun.ID,
+		Cluster:   "zheyin",
+		Instance:  "admin",
+		AssetID:   "k8s-cluster",
+		AssetName: "zheyin-k8s",
+		Status:    "warning",
+		Checks: []api.MonitorInspectCheck{{
+			ID: "k8s.pods", Name: "Pod 健康检查", Status: "warning", Value: "1 abnormal", Detail: "doops/web-0 CrashLoopBackOff",
+		}},
+	}}
+	snaps := []monitorResourceSnapshot{{
+		Cluster:       "zheyin",
+		Instance:      "admin",
+		AssetKind:     "vm",
+		AssetID:       "172.16.99.140",
+		AssetName:     "新网办 (172.16.99.140)",
+		Status:        "warning",
+		CollectorMethod: "ssh",
+		CPUPercent:    &cpuVal,
+		MemoryPercent: &memVal,
+		DiskPercent:   &diskVal,
+		CollectedAtMs: nowMs - 2*60*1000,
+	}}
+	if err := store.CreateMonitorRun(ctx, k8sRun); err != nil {
+		t.Fatalf("CreateMonitorRun k8s: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, k8sRun, k8sItems, snaps, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults k8s: %v", err)
+	}
+
+	// Seed a resolved schedule: older critical superseded by newer success -> must NOT appear in abnormal_runs
+	oldFail := monitorRunRecord{
+		ID: "run_web_old_fail", ScheduleID: "sch_web", ScheduleName: "网站巡检",
+		Status: "critical", Skills: []string{"website-inspect"},
+		StartedAtMs: nowMs - 30*60*1000, FinishedAtMs: nowMs - 29*60*1000,
+	}
+	if err := store.CreateMonitorRun(ctx, oldFail); err != nil {
+		t.Fatalf("CreateMonitorRun oldFail: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, oldFail, []monitorRunItemRecord{{RunID: oldFail.ID, Cluster: "zheyin", Instance: "admin", AssetID: "web1", Status: "critical"}}, nil, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults oldFail: %v", err)
+	}
+	newOK := monitorRunRecord{
+		ID: "run_web_new_ok", ScheduleID: "sch_web", ScheduleName: "网站巡检",
+		Status: "success", Skills: []string{"website-inspect"},
+		StartedAtMs: nowMs - 5*60*1000, FinishedAtMs: nowMs - 4*60*1000,
+	}
+	if err := store.CreateMonitorRun(ctx, newOK); err != nil {
+		t.Fatalf("CreateMonitorRun newOK: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, newOK, []monitorRunItemRecord{{RunID: newOK.ID, Cluster: "zheyin", Instance: "admin", AssetID: "web1", Status: "pass"}}, nil, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults newOK: %v", err)
+	}
+
+	// Seed a digest plugin run (has_meaningful_activity) -> must be excluded from abnormal_runs
+	digestRun := monitorRunRecord{
+		ID: "run_activity_digest", ScheduleID: "sch_act", ScheduleName: "人员操作监控（30分钟）",
+		Status: "warning", Skills: []string{"agent-activity-audit"},
+		StartedAtMs: nowMs - 3*60*1000, FinishedAtMs: nowMs - 2*60*1000,
+	}
+	if err := store.CreateMonitorRun(ctx, digestRun); err != nil {
+		t.Fatalf("CreateMonitorRun digestRun: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, digestRun, []monitorRunItemRecord{{
+		RunID: digestRun.ID, Cluster: "zheyin", Instance: "admin", AssetID: "act", Status: "warning",
+		ArtifactJSON: json.RawMessage(`{"digest_kind":"activity","has_meaningful_activity":true}`),
+	}}, nil, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults digestRun: %v", err)
+	}
+
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	env := resolveFleetHealthDigestEnv(ctx, hub, "zheyin", "admin")
+	raw := env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"]
+	if raw == "" || len(raw) > maxPluginCatalogJSONBytes {
+		t.Fatalf("unexpected digest env length: %d", len(raw))
+	}
+	var parsed fleetHealthDigestPayload
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal fleet health digest: %v\nraw=%s", err, raw)
+	}
+	if parsed.Agents.Offline != 1 || len(parsed.Agents.OfflineList) != 1 || parsed.Agents.OfflineList[0].Instance != "yingong" {
+		t.Fatalf("unexpected offline agents: %+v", parsed.Agents)
+	}
+	if len(parsed.HotResources) != 1 || parsed.HotResources[0].AssetName != "新网办 (172.16.99.140)" {
+		t.Fatalf("unexpected hot_resources: %+v", parsed.HotResources)
+	}
+	if len(parsed.AbnormalRuns) != 1 || parsed.AbnormalRuns[0].RunID != "run_k8s_abn" {
+		t.Fatalf("expected only unresolved infra abnormal run run_k8s_abn (excluding resolved & digest runs), got: %+v", parsed.AbnormalRuns)
+	}
+	if len(parsed.AbnormalRuns[0].TopIssues) == 0 || !strings.Contains(parsed.AbnormalRuns[0].TopIssues[0], "CrashLoopBackOff") {
+		t.Fatalf("expected concrete top_issues detail, got: %+v", parsed.AbnormalRuns[0].TopIssues)
 	}
 }

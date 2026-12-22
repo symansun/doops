@@ -1,0 +1,290 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.system-health-digest
+  name: 系统运维监控
+  description: 独立系统运维监控插件：定时汇总集群 Agent 在线状态、主机与 K8s 高水位资源热点（CPU/内存/磁盘/GPU）、阈值告警与近期异常巡检，以自然中文简报推送告警摘要，全绿静默
+  category: observability
+  access: platform_admin
+  icon: activity
+  opt_in: true
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - system-health-digest
+  catalog_inputs:
+    - fleet_health_digest
+  companion_agent_skill: inspect-host
+catalog_schemas:
+  - key: ignore_assets
+    label: 运维监控忽略名单
+    description: 管理员自助维护需忽略的已知测试机、退役资产或定时计划关键词（不含任何凭据）
+    env_var: DOOPS_PLUGIN_HEALTH_IGNORE_ASSETS
+    primary_field: pattern
+    max_items: 48
+    fields:
+      - key: pattern
+        label: 匹配关键词
+        placeholder: test-node
+        type: label
+      - key: scope
+        label: 忽略维度
+        type: enum
+        default: asset
+        options:
+          - asset
+          - schedule
+      - key: note
+        label: 说明标识
+        placeholder: decommissioned
+        type: label
+        default: ignored
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: 系统运维监控
+      group: extensions
+      order: 26
+    target_tab:
+      enabled: true
+      label: 系统运维简报
+      order: 26
+    home_widget:
+      enabled: true
+      title: 系统运维监控
+      span: 1
+      metrics:
+        - key: offline_agents_total
+          label: 离线 Agent
+          unit: "个"
+          aggregate: max
+        - key: hot_resources_total
+          label: 资源高水位
+          unit: "台"
+          aggregate: max
+        - key: critical_issues_total
+          label: 严重异常
+          unit: "项"
+          aggregate: max
+        - key: warning_issues_total
+          label: 需关注告警
+          unit: "项"
+          aggregate: max
+    ask_presets:
+      - title: 汇总当前集群资源高水位与近期异常
+        description: 结合集群最新监控快照与近 6 小时巡检结果，梳理高负载主机、离线节点与服务异常
+        prompt: 请使用 system-health-digest Skill 对当前集群做只读系统运维汇总，按 Agent 在线状态、高水位资源（CPU/内存/磁盘/GPU）和近期异常巡检输出简明中文运维简报与优先处置建议，严禁执行变更或输出任何凭据原文。
+  inputs:
+    - key: CPU_WARN_PCT
+      label: CPU 告警阈值
+      description: 超过该使用率的主机或节点将被纳入高水位资源提醒
+      type: number
+      default: 80
+      min: 50
+      max: 99
+      step: 5
+      unit: "%"
+    - key: MEM_WARN_PCT
+      label: 内存告警阈值
+      description: 超过该使用率的主机或节点将被纳入高水位资源提醒（达到阈值+10% 升级为严重）
+      type: number
+      default: 85
+      min: 50
+      max: 99
+      step: 5
+      unit: "%"
+    - key: DISK_WARN_PCT
+      label: 磁盘告警阈值
+      description: 超过该使用率的主机或节点将被纳入高水位资源提醒（达到阈值+8% 升级为严重）
+      type: number
+      default: 85
+      min: 50
+      max: 99
+      step: 5
+      unit: "%"
+    - key: GPU_WARN_PCT
+      label: GPU 告警阈值
+      description: 超过该显存/算力占用率的 GPU 节点将被纳入高水位提醒
+      type: number
+      default: 90
+      min: 50
+      max: 99
+      step: 5
+      unit: "%"
+    - key: LOOKBACK_HOURS
+      label: 异常巡检回溯窗口
+      description: 汇总最近多少小时内仍处于异常状态的 K8s/主机/网站/安全巡检计划（已恢复的自动忽略）
+      type: number
+      default: 6
+      min: 1
+      max: 24
+      step: 1
+      unit: "小时"
+    - key: INCLUDE_SECURITY_RUNS
+      label: 纳入主机安全基线异常
+      description: 汇总近期主机安全巡检中发现的严重/高危安全问题（关闭后仅关注资源与服务可用性）
+      type: boolean
+      default: true
+    - key: INCLUDE_OFFLINE_HOSTS
+      label: 纳入近 24 小时失联主机
+      description: 默认仅对离线 DoOps Agent 强制告警，避免历史退役机器刷屏；开启后一并列出近 24 小时探测失联的远端主机
+      type: boolean
+      default: false
+  presets:
+    - id: health-1h-standard
+      title: 1 小时标准运维汇总
+      description: 汇总 Agent 在线态、高水位资源与近 6 小时异常巡检（推荐日常定时使用）
+      mode: script
+      inputs:
+        CPU_WARN_PCT: 80
+        MEM_WARN_PCT: 85
+        DISK_WARN_PCT: 85
+        GPU_WARN_PCT: 90
+        LOOKBACK_HOURS: 6
+        INCLUDE_SECURITY_RUNS: true
+        INCLUDE_OFFLINE_HOSTS: false
+    - id: health-strict-24h
+      title: 24 小时全面排查
+      description: 放宽回溯窗口至 24 小时并收紧资源水位线，同时纳入近 24 小时失联远端主机
+      mode: script
+      inputs:
+        CPU_WARN_PCT: 70
+        MEM_WARN_PCT: 80
+        DISK_WARN_PCT: 80
+        GPU_WARN_PCT: 85
+        LOOKBACK_HOURS: 24
+        INCLUDE_SECURITY_RUNS: true
+        INCLUDE_OFFLINE_HOSTS: true
+    - id: health-resources-only
+      title: 仅资源与可用性监控
+      description: 聚焦 Agent 离线、CPU/内存/磁盘/GPU 高水位与实时阈值告警，不含安全基线巡检
+      mode: script
+      inputs:
+        CPU_WARN_PCT: 80
+        MEM_WARN_PCT: 85
+        DISK_WARN_PCT: 85
+        GPU_WARN_PCT: 90
+        LOOKBACK_HOURS: 6
+        INCLUDE_SECURITY_RUNS: false
+        INCLUDE_OFFLINE_HOSTS: false
+  actions:
+    - id: ops-readonly-diagnose
+      label: 只读排查资源与服务异常
+      description: 针对本轮命中的高水位资源或异常巡检项开展只读根因定位，严禁修改主机
+      mode: check
+      skill: inspect-host
+      prompt_template: 请只读复核当前集群在 system-health-digest 中发现的离线 Agent、高水位主机与异常巡检项，梳理首要根因与只读核验/缓解建议，严禁执行变更或输出任何凭据原文。
+  views:
+    - type: kpi_grid
+      title: 系统运维监控概览
+      items:
+        - key: offline_agents_total
+          label: 离线 Agent
+          unit: "个"
+          crit_threshold: 1
+        - key: hot_resources_total
+          label: 资源高水位资产
+          unit: "台"
+          warn_threshold: 1
+        - key: critical_issues_total
+          label: 严重异常项
+          unit: "项"
+          crit_threshold: 1
+        - key: warning_issues_total
+          label: 需关注告警
+          unit: "项"
+          warn_threshold: 1
+        - key: peak_memory_percent
+          label: 峰值内存
+          unit: "%"
+          warn_threshold: 85
+          crit_threshold: 95
+        - key: peak_disk_percent
+          label: 峰值磁盘
+          unit: "%"
+          warn_threshold: 85
+          crit_threshold: 95
+        - key: peak_cpu_percent
+          label: 峰值 CPU
+          unit: "%"
+          warn_threshold: 80
+          crit_threshold: 95
+        - key: monitored_assets_total
+          label: 已纳管资产
+          unit: "台"
+    - type: findings_list
+      title: 关键运维告警与高水位异常
+    - type: resource_table
+      title: 资源高水位热点清单
+      source_key: hot_resources
+      row_action_id: ops-readonly-diagnose
+      columns:
+        - key: asset_name
+          label: 资产名称
+          kind: text
+        - key: instance
+          label: 所属 Agent
+          kind: code
+        - key: cpu_pct
+          label: CPU
+          kind: text
+        - key: mem_pct
+          label: 内存
+          kind: text
+        - key: disk_pct
+          label: 磁盘
+          kind: text
+        - key: level
+          label: 状态
+          kind: badge
+        - key: detail
+          label: 说明
+          kind: text
+    - type: resource_table
+      title: 近期异常巡检与告警
+      source_key: abnormal_issues
+      columns:
+        - key: category
+          label: 维度
+          kind: badge
+        - key: source
+          label: 来源计划/对象
+          kind: text
+        - key: status
+          label: 级别
+          kind: badge
+        - key: summary
+          label: 异常摘要
+          kind: text
+        - key: updated_at
+          label: 最近时间
+          kind: code
+    - type: checks_table
+      title: 系统运维核查维度
+    - type: trend_series
+      title: 运维异常与高水位趋势
+      metric_keys:
+        - hot_resources_total
+        - critical_issues_total
+        - warning_issues_total
+        - peak_memory_percent
+      range: 7d
+    - type: artifact_viewer
+      title: 完整系统运维简报
+schedule_template:
+  name: 系统运维监控（1小时）
+  description: 每小时汇总集群 Agent 在线状态、高水位主机资源（CPU/内存/磁盘/GPU）与近期 K8s/主机/网站/安全巡检异常，以通俗中文简报推送（全部健康时自动静默）
+  interval_seconds: 3600
+  scope_mode: targets
+  inputs:
+    CPU_WARN_PCT: 80
+    MEM_WARN_PCT: 85
+    DISK_WARN_PCT: 85
+    GPU_WARN_PCT: 90
+    LOOKBACK_HOURS: 6
+    INCLUDE_SECURITY_RUNS: true
+    INCLUDE_OFFLINE_HOSTS: false

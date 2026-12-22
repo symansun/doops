@@ -1972,4 +1972,285 @@ func (s *MongoGatewayStore) RecordPlatformSkillRun(ctx context.Context, slugs []
 	}
 }
 
+// queryMongoRecentAbnormalRunsForCluster returns the latest terminal abnormal
+// inspection run per distinct schedule/skill series within window for cluster
+// (or all clusters when cluster is empty). Digest/meta plugins whose items
+// declare has_meaningful_activity or digest_kind are automatically excluded so
+// fleet health summaries never recursively digest themselves or activity audits.
+func queryMongoRecentAbnormalRunsForCluster(
+	ctx context.Context,
+	s *MongoGatewayStore,
+	cluster string,
+	window time.Duration,
+	limit int,
+) ([]fleetAbnormalRunDigest, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cluster = strings.TrimSpace(cluster)
+	if window <= 0 {
+		window = 24 * time.Hour
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 10
+	}
+	cutoffMs := time.Now().UTC().Add(-window).UnixMilli()
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run"},
+			{Key: "run.finished_at_ms", Value: bson.D{{Key: "$gte", Value: cutoffMs}}},
+			{Key: "run.status", Value: bson.D{{Key: "$in", Value: bson.A{"success", "critical", "warning", "failed", "partial"}}}},
+		},
+		options.Find().
+			SetSort(bson.D{
+				{Key: "run.started_at_ms", Value: -1},
+				{Key: "run.id", Value: -1},
+			}).
+			SetLimit(120),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	seenSeries := make(map[string]bool)
+	abnormalRuns := make([]monitorRunRecord, 0, limit)
+	abnormalIDs := make(bson.A, 0, limit)
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		run := doc.Run
+		run.Skills = normalizeSkillSlugs(run.Skills)
+		seriesKey := strings.TrimSpace(run.ScheduleID)
+		if seriesKey == "" {
+			seriesKey = "skills:" + strings.Join(run.Skills, ",")
+		}
+		if seenSeries[seriesKey] {
+			continue
+		}
+		seenSeries[seriesKey] = true
+		switch run.Status {
+		case "critical", "warning", "failed", "partial":
+			abnormalRuns = append(abnormalRuns, run)
+			abnormalIDs = append(abnormalIDs, run.ID)
+		}
+		if len(abnormalRuns) >= limit*2 {
+			break
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	if len(abnormalRuns) == 0 {
+		return nil, nil
+	}
+
+	// Fetch lightweight item projections for candidate abnormal runs so we can
+	// scope by cluster, skip digest-kind runs without hardcoded slugs, and
+	// collect concrete grouped abnormal check details.
+	itemFilter := bson.D{
+		{Key: "kind", Value: "monitor_run_item"},
+		{Key: "item.run_id", Value: bson.D{{Key: "$in", Value: abnormalIDs}}},
+	}
+	if cluster != "" {
+		itemFilter = append(itemFilter, bson.E{Key: "item.cluster", Value: cluster})
+	}
+	itemCursor, err := s.Collection("runs").Find(
+		ctx,
+		itemFilter,
+		options.Find().SetProjection(bson.D{
+			{Key: "item.run_id", Value: 1},
+			{Key: "item.cluster", Value: 1},
+			{Key: "item.instance", Value: 1},
+			{Key: "item.asset_id", Value: 1},
+			{Key: "item.asset_name", Value: 1},
+			{Key: "item.status", Value: 1},
+			{Key: "item.reason", Value: 1},
+			{Key: "item.checks", Value: 1},
+			{Key: "item.artifact_json", Value: 1},
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer itemCursor.Close(ctx)
+
+	type lightItem struct {
+		runID        string
+		cluster      string
+		instance     string
+		assetID      string
+		assetName    string
+		status       string
+		reason       string
+		checks       []api.MonitorInspectCheck
+		artifactJSON string
+	}
+	itemsByRun := make(map[string][]lightItem, len(abnormalRuns))
+	digestRuns := make(map[string]bool)
+	for itemCursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := itemCursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		it := doc.Item
+		if strings.Contains(it.ArtifactJSON, `"has_meaningful_activity"`) || strings.Contains(it.ArtifactJSON, `"digest_kind"`) {
+			digestRuns[it.RunID] = true
+		}
+		itemsByRun[it.RunID] = append(itemsByRun[it.RunID], lightItem{
+			runID:        it.RunID,
+			cluster:      it.Cluster,
+			instance:     it.Instance,
+			assetID:      it.AssetID,
+			assetName:    it.AssetName,
+			status:       it.Status,
+			reason:       it.Reason,
+			checks:       it.Checks,
+			artifactJSON: it.ArtifactJSON,
+		})
+	}
+	if err := itemCursor.Err(); err != nil {
+		return nil, err
+	}
+
+	type groupedIssue struct {
+		rank         int
+		name         string
+		status       string
+		count        int
+		sampleAsset  string
+		sampleDetail string
+	}
+
+	out := make([]fleetAbnormalRunDigest, 0, limit)
+	for _, run := range abnormalRuns {
+		if digestRuns[run.ID] {
+			continue
+		}
+		runItems := itemsByRun[run.ID]
+		if cluster != "" && len(runItems) == 0 {
+			continue
+		}
+		groups := make(map[string]*groupedIssue)
+		for _, it := range runItems {
+			assetLabel := strings.TrimSpace(it.assetName)
+			if assetLabel == "" {
+				assetLabel = strings.TrimSpace(it.assetID)
+			}
+			if assetLabel == "" && it.instance != "" {
+				assetLabel = strings.Trim(it.cluster+"/"+it.instance, "/")
+			}
+			hasCheckIssue := false
+			for _, ck := range it.checks {
+				st := strings.ToLower(strings.TrimSpace(ck.Status))
+				if st != "critical" && st != "warning" && st != "error" {
+					continue
+				}
+				hasCheckIssue = true
+				name := strings.TrimSpace(ck.Name)
+				if name == "" {
+					name = strings.TrimSpace(ck.ID)
+				}
+				if name == "" {
+					name = "巡检异常"
+				}
+				gKey := st + "|" + nonEmptyOr(strings.TrimSpace(ck.ID), name)
+				g, ok := groups[gKey]
+				if !ok {
+					detail := strings.TrimSpace(redactSecretText(nonEmptyOr(ck.Detail, ck.Value)))
+					g = &groupedIssue{
+						rank:         monitorIssueSeverityRank(st),
+						name:         truncateMonitorIssueText(redactSecretText(name), 40),
+						status:       st,
+						sampleAsset:  truncateMonitorIssueText(redactSecretText(assetLabel), 48),
+						sampleDetail: truncateMonitorIssueText(detail, 84),
+					}
+					groups[gKey] = g
+				}
+				g.count++
+			}
+			if !hasCheckIssue && (it.status == "critical" || it.status == "error" || it.status == "offline" || it.status == "warning") {
+				st := strings.ToLower(strings.TrimSpace(it.status))
+				reason := strings.TrimSpace(redactSecretText(nonEmptyOr(it.reason, it.status)))
+				gKey := st + "|item|" + reason
+				g, ok := groups[gKey]
+				if !ok {
+					g = &groupedIssue{
+						rank:         monitorIssueSeverityRank(st),
+						name:         truncateMonitorIssueText(reason, 40),
+						status:       st,
+						sampleAsset:  truncateMonitorIssueText(redactSecretText(assetLabel), 48),
+						sampleDetail: "",
+					}
+					groups[gKey] = g
+				}
+				g.count++
+			}
+		}
+
+		sortedGroups := make([]*groupedIssue, 0, len(groups))
+		for _, g := range groups {
+			sortedGroups = append(sortedGroups, g)
+		}
+		sort.Slice(sortedGroups, func(i, j int) bool {
+			if sortedGroups[i].rank != sortedGroups[j].rank {
+				return sortedGroups[i].rank < sortedGroups[j].rank
+			}
+			if sortedGroups[i].count != sortedGroups[j].count {
+				return sortedGroups[i].count > sortedGroups[j].count
+			}
+			return sortedGroups[i].name < sortedGroups[j].name
+		})
+		topIssues := make([]string, 0, 4)
+		for i, g := range sortedGroups {
+			if i >= 4 {
+				break
+			}
+			var line string
+			if g.count > 1 {
+				if g.sampleDetail != "" {
+					line = fmt.Sprintf("%s（%d 项，例：%s %s）", g.name, g.count, g.sampleAsset, g.sampleDetail)
+				} else {
+					line = fmt.Sprintf("%s（%d 项，例：%s）", g.name, g.count, g.sampleAsset)
+				}
+			} else {
+				if g.sampleDetail != "" && g.sampleAsset != "" {
+					line = fmt.Sprintf("%s · %s：%s", g.sampleAsset, g.name, g.sampleDetail)
+				} else if g.sampleAsset != "" {
+					line = fmt.Sprintf("%s · %s", g.sampleAsset, g.name)
+				} else {
+					line = nonEmptyOr(g.sampleDetail, g.name)
+				}
+			}
+			topIssues = append(topIssues, truncateMonitorIssueText(line, 130))
+		}
+
+		verdict := ""
+		if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
+			verdict = truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.AIAnalysis.Verdict)), 140)
+		}
+		out = append(out, fleetAbnormalRunDigest{
+			RunID:         run.ID,
+			ScheduleName:  truncateMonitorIssueText(strings.TrimSpace(redactSecretText(nonEmptyOr(run.ScheduleName, strings.Join(run.Skills, ",")))), 64),
+			Skills:        run.Skills,
+			Status:        run.Status,
+			FinishedAtMs:  run.FinishedAtMs,
+			CriticalCount: run.FailedChecks,
+			WarningCount:  run.WarningChecks,
+			OfflineCount:  run.OfflineTargets,
+			TotalAssets:   run.TotalAssets,
+			Summary:       truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.Summary)), 120),
+			AIVerdict:     verdict,
+			TopIssues:     topIssues,
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 var _ monitorPersistence = (*MongoGatewayStore)(nil)

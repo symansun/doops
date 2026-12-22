@@ -141,6 +141,7 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 	var loopbackAlerts []string
 	var abnormalRows []string
 	var activityHighlights []string
+	var healthHighlights []string
 	executedDurations := 0
 	for _, it := range items {
 		if it.Status != "offline" && it.Status != "skipped" {
@@ -209,10 +210,22 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		if len(itemAbn) > 0 || it.Status == "critical" || it.Status == "error" || it.Status == "warning" {
 			abnormalRows = append(abnormalRows, fmt.Sprintf("- [%s] %s (%s): %s", it.Status, label, it.AssetID, strings.Join(itemAbn, "; ")))
 		}
-		if len(it.ArtifactJSON) > 0 && len(activityHighlights) < 40 {
+		if len(it.ArtifactJSON) > 0 && (len(activityHighlights) < 40 || len(healthHighlights) < 24) {
 			var doc inspectionArtifactActivitySnippet
 			if json.Unmarshal(it.ArtifactJSON, &doc) == nil {
 				agentLabel := strings.Trim(it.Cluster+"/"+it.Instance, "/")
+				for _, hh := range doc.HealthHighlights {
+					if len(healthHighlights) >= 24 {
+						break
+					}
+					kind := inspectionSnippetStr(hh, "kind", 32)
+					sev := inspectionSnippetStr(hh, "severity", 24)
+					target := inspectionSnippetStr(hh, "target", 80)
+					detail := inspectionSnippetStr(hh, "detail", 180)
+					if target != "" || detail != "" {
+						healthHighlights = append(healthHighlights, fmt.Sprintf("- [%s/%s] %s: %s", nonEmptyOr(sev, "info"), nonEmptyOr(kind, "health"), target, detail))
+					}
+				}
 				for _, u := range doc.UserSummaries {
 					if len(activityHighlights) >= 40 {
 						break
@@ -330,15 +343,30 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		}
 	}
 
+	if len(healthHighlights) > 0 {
+		b.WriteString("\n[item_health_highlights]\n")
+		for _, row := range healthHighlights {
+			fmt.Fprintf(&b, "%s\n", row)
+		}
+	}
+
 	return truncateUTF8Head(b.String(), monitorAIAnalysisMaxDigestBytes)
 }
 
 func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) string {
 	allHealthy := run.FailedChecks == 0 && run.WarningChecks == 0 && run.OfflineTargets == 0 && run.Status == "success"
 	hasActivityHighlights := strings.Contains(digest, "[item_activity_highlights]")
+	hasHealthHighlights := strings.Contains(digest, "[item_health_highlights]")
 	var b strings.Builder
 	b.WriteString("你是 DoOps 巡检研判助手。请严格只读分析（不要执行写操作、不要修改任何主机配置、不要输出任何凭据或敏感载荷）。\n")
-	if hasActivityHighlights {
+	if hasHealthHighlights {
+		b.WriteString("请像一位靠谱的系统运维同事给负责人做 30 秒口头同步一样，用自然、平实、重点清晰的中文总结当前集群的资源水位与系统异常（总字数控制在 360 字以内）：\n")
+		b.WriteString("写作原则：\n")
+		b.WriteString("1. 禁止僵化套模板：不要使用 # 标题，不要机械罗列固定表单字段；直接按轻重缓急用 2～4 条自然流畅的短句说明即可。\n")
+		b.WriteString("2. 先报关键问题：如有 Agent 离线、内存/磁盘/CPU 高水位（写出具体主机名/IP 和使用率）、未恢复阈值告警，或 K8s/主机/网站/安全巡检中的真实异常，直截了当说清对象、现状和一句务实的排查建议。\n")
+		b.WriteString("3. 过滤噪音与重复：健康或正常的机器不必逐台罗列；若同一台机器在资源和巡检里重复出现，自然合并为一句；严禁输出 run_id、毫秒耗时、通过/告警项计数、原始命令行或任何凭据原文。\n")
+		b.WriteString("4. 客观克制：高水位但未宕机的资源按“值得尽快排查/清理”平实提醒，不要过度渲染；所有时间使用东八区 +08:00。\n")
+	} else if hasActivityHighlights {
 		b.WriteString("请像一位靠谱的团队运维同事给负责人做 30 秒口头同步一样，用自然、平实、通俗的中文总结本周期非管理员账号在各 Agent 上做了什么（总字数控制在 320 字以内）：\n")
 		b.WriteString("写作原则：\n")
 		b.WriteString("1. 禁止僵化套模板：不要对每个人重复套用“操作资源/做了什么/风险判断”固定三段表单，也不要使用 # 标题；直接用自然流畅的短句按人分条说明即可。\n")
