@@ -14,13 +14,15 @@
 
 export interface TerminalImeTextareaLike {
   value: string
-  addEventListener: (type: string, listener: EventListener) => void
-  removeEventListener: (type: string, listener: EventListener) => void
+  addEventListener: (type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) => void
+  removeEventListener: (type: string, listener: EventListener, options?: boolean | EventListenerOptions) => void
 }
 
 export interface TerminalImeGuardOptions {
   textarea: TerminalImeTextareaLike | null | undefined
   onFallbackData: (data: string) => void
+  /** 可选回调：在组合结束或兜底补发后触发，用于通知 xterm 强制重绘（规避 Edge DOM 漏刷）。 */
+  onAfterCommit?: () => void
   delayMs?: number
   now?: () => number
   schedule?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
@@ -40,14 +42,24 @@ const GUARDED_INPUT_TYPES = new Set([
   "",
 ])
 const MAX_EMIT_LOG = 48
+const IME_KEYDOWN_WINDOW_MS = 250
 
-export function shouldGuardImeInput(inputType: string, data: string): boolean {
+export function shouldGuardImeInput(
+  inputType: string,
+  data: string,
+  opts: { imeKeyDown?: boolean } = {},
+): boolean {
   if (!data) return false
   if (!GUARDED_INPUT_TYPES.has(inputType)) return false
   if (inputType === "insertFromComposition" || inputType === "insertReplacementText") {
     return true
   }
-  // 单字节纯 ASCII 键盘敲击始终交由 xterm 原生路径处理，不介入。
+  // Windows Edge 在中文输入法切回半角英文态时，单字节 ASCII 仍可能触发 keydown(229/Process) +
+  // input(insertText, composed=true)，此时 xterm._inputEvent 会跳过且 _handleAnyTextareaChanges
+  // 易因 textarea.value 差异丢失字符；仅在刚经历 IME keydown 时才纳管单字节 ASCII，普通英文直通。
+  if (opts.imeKeyDown) {
+    return true
+  }
   return NON_ASCII_RE.test(data) || data.length > 1
 }
 
@@ -71,6 +83,7 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
 
   let disposed = false
   let composing = false
+  let lastImeKeyDownAt = -Infinity
   let emittedSeq = 0
   // Chromium 在处理真实可信事件（如语音上屏/insertText）时，会在 capture 监听器（xterm._inputEvent）
   // 返回后立刻执行一次 microtask checkpoint 再进入 bubble 监听器（onInput），因此绝不能用
@@ -146,6 +159,7 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
         recordEmit(pending.data)
         opts.onFallbackData(pending.data)
       }
+      opts.onAfterCommit?.()
       // 仅在非组合态且 textarea.value 未被后续按键改写时清空，
       // 防止历史中文残留在 textarea 中破坏 xterm 下一次 t.replace(prev, "") 计算。
       if (!composing && textarea.value === pending.expectedValue && textarea.value !== "") {
@@ -155,6 +169,19 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
     pending.timer = timer
     activePending = pending
     extraTimers.add(timer)
+  }
+
+  const onKeyDown: EventListener = (event) => {
+    const ke = event as KeyboardEvent
+    if (isImeKeyEvent(ke)) {
+      lastImeKeyDownAt = now()
+    } else {
+      lastImeKeyDownAt = -Infinity
+      // 若浏览器已切回普通非 IME 按键但漏发了 compositionend，自动解除卡死的 composing 态。
+      if (composing && !ke.isComposing && ke.key !== "Shift" && ke.key !== "Control" && ke.key !== "Alt" && ke.key !== "Meta") {
+        composing = false
+      }
+    }
   }
 
   const onCompositionStart: EventListener = () => {
@@ -167,18 +194,30 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
     const committed = typeof ce.data === "string" ? ce.data : ""
     if (committed) {
       queueFallbackCheck(committed)
+    } else {
+      opts.onAfterCommit?.()
     }
   }
 
   const onInput: EventListener = (event) => {
-    if (composing) return
     const ie = event as InputEvent
     const inputType = typeof ie.inputType === "string" ? ie.inputType : ""
+    // Edge 在全角/半角切换时可能漏发 compositionend，导致 composing 卡死为 true；
+    // 若浏览器明确报告 isComposing === false 且非 insertCompositionText，立即自愈复位。
+    if (composing) {
+      if (ie.isComposing === false && inputType !== "insertCompositionText") {
+        composing = false
+      } else {
+        return
+      }
+    }
     if (inputType === "insertFromPaste" || inputType === "insertCompositionText") return
     const data = typeof ie.data === "string" ? ie.data : ""
-    if (!shouldGuardImeInput(inputType, data)) return
+    const imeKeyDown = now() - lastImeKeyDownAt <= IME_KEYDOWN_WINDOW_MS
+    if (!shouldGuardImeInput(inputType, data, { imeKeyDown })) return
     // 若 xterm._inputEvent 已在本次 input 事件的 capture 阶段发出同一段文本，直接单次消费且不再补发。
     if (consumeRecentXtermEmit(data)) {
+      opts.onAfterCommit?.()
       const expectedValue = textarea.value
       const timer = schedule(() => {
         extraTimers.delete(timer)
@@ -192,6 +231,7 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
     queueFallbackCheck(data)
   }
 
+  textarea.addEventListener("keydown", onKeyDown, true)
   textarea.addEventListener("compositionstart", onCompositionStart)
   textarea.addEventListener("compositionend", onCompositionEnd)
   textarea.addEventListener("input", onInput)
@@ -207,6 +247,7 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
         cancelSchedule(timer)
       }
       extraTimers.clear()
+      textarea.removeEventListener("keydown", onKeyDown, true)
       textarea.removeEventListener("compositionstart", onCompositionStart)
       textarea.removeEventListener("compositionend", onCompositionEnd)
       textarea.removeEventListener("input", onInput)

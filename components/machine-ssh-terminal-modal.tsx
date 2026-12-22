@@ -308,6 +308,13 @@ export function MachineSSHTerminalModal({
     const imeGuard = installTerminalImeGuard({
       textarea: term.textarea,
       onFallbackData: queueInput,
+      onAfterCommit: () => {
+        if (typeof requestAnimationFrame !== "undefined") {
+          requestAnimationFrame(() => {
+            if (termRef.current === term) term.refresh(0, term.rows - 1)
+          })
+        }
+      },
     })
     const onDataDisposable = term.onData((data) => {
       imeGuard.notifyXtermData(data)

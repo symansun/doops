@@ -212,6 +212,8 @@ export function TerminalPty({
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inputEchoWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const readLoopRef = useRef<(run: number) => Promise<void>>(async () => {})
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectAttemptRef = useRef(0)
@@ -341,6 +343,10 @@ export function TerminalPty({
       clearTimeout(inputTimerRef.current)
       inputTimerRef.current = null
     }
+    if (inputEchoWatchdogRef.current) {
+      clearTimeout(inputEchoWatchdogRef.current)
+      inputEchoWatchdogRef.current = null
+    }
     if (resizeTimerRef.current) {
       clearTimeout(resizeTimerRef.current)
       resizeTimerRef.current = null
@@ -375,6 +381,43 @@ export function TerminalPty({
         term: termIdRef.current,
         data: bytesToBase64(new TextEncoder().encode(chunk)),
       })
+      // 下行流缓冲看门狗：若 Edge 或上游反代缓存了 application/x-ndjson 小分片导致敲键后 400ms
+      // 仍无流帧到达，主动发一次 op:read 探针；一旦探针读到新回显，立即自动降级为 250ms 短轮询，
+      // 彻底消除「打字不显示、刷新网页后才出现」的问题（正常非缓冲链路在 20-50ms 内即取消定时器，零开销）。
+      if (aliveRef.current && runRef.current === run && longPollRef.current && !inputEchoWatchdogRef.current) {
+        inputEchoWatchdogRef.current = setTimeout(() => {
+          inputEchoWatchdogRef.current = null
+          if (!aliveRef.current || runRef.current !== run || !longPollRef.current || !termIdRef.current) return
+          void terminalCall(ctxRef.current.session, ctxRef.current.target, sessionId, {
+            op: "read",
+            term: termIdRef.current,
+            cursor: cursorRef.current,
+          })
+            .then((probe) => {
+              if (!aliveRef.current || runRef.current !== run) return
+              if (probe.data) {
+                const bytes = base64ToBytes(probe.data)
+                sniffPtyBytes(bytes)
+                termRef.current?.write(bytes, () => {
+                  if (runRef.current === run) scheduleInitialPromptReady()
+                })
+                if (typeof probe.cursor === "number") cursorRef.current = probe.cursor
+                // 下行流确实被代理/浏览器缓冲：中止卡住的长连接流，无缝切回 250ms 短轮询。
+                longPollRef.current = false
+                if (streamAbortRef.current) {
+                  streamAbortRef.current.abort()
+                  streamAbortRef.current = null
+                }
+                if (readTimerRef.current) {
+                  clearTimeout(readTimerRef.current)
+                  readTimerRef.current = null
+                }
+                void readLoopRef.current(run)
+              }
+            })
+            .catch(() => undefined)
+        }, 400)
+      }
     } catch (err) {
       if (runRef.current === run && !manualDisconnectRef.current) {
         handleDisconnectRef.current(run, err)
@@ -439,6 +482,7 @@ export function TerminalPty({
       readTimerRef.current = setTimeout(() => void readLoop(run), 250)
     }
   }, [sessionId, stopLoops])
+  readLoopRef.current = readLoop
 
   const streamLoop = useCallback(async (run: number) => {
     if (!aliveRef.current || !termIdRef.current) return
@@ -461,6 +505,10 @@ export function TerminalPty({
           if (ev.type === "truncated") {
             termRef.current?.write("\r\n[输出过快，较早的部分已被丢弃]\r\n")
           } else if (ev.type === "data") {
+            if (inputEchoWatchdogRef.current) {
+              clearTimeout(inputEchoWatchdogRef.current)
+              inputEchoWatchdogRef.current = null
+            }
             if (ev.data) {
               const bytes = base64ToBytes(ev.data)
               sniffPtyBytes(bytes)
@@ -1382,6 +1430,13 @@ export function TerminalPty({
     const imeGuard = installTerminalImeGuard({
       textarea: term.textarea,
       onFallbackData: queueInput,
+      onAfterCommit: () => {
+        if (typeof requestAnimationFrame !== "undefined") {
+          requestAnimationFrame(() => {
+            if (termRef.current === term) term.refresh(0, term.rows - 1)
+          })
+        }
+      },
     })
     term.onData((data) => {
       imeGuard.notifyXtermData(data)

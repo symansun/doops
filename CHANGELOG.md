@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.271] — 2026-12-22
+
+### Fixed
+
+- **修复 Microsoft Edge 交互式终端「全角可见、切回半角无显示、刷新后才出现」的严重缺陷**：
+  - **IME 半角守卫与自愈（`lib/terminal-ime.ts`）**：捕获 `textarea` 的 `keydown(keyCode=229 / Process)` 状态窗口，当 Windows Edge 中文输入法切回半角英文模式仍发 `229 + insertText` 且被 xterm 吞字时自动补发（保留单次去重零重复），并在 Edge 漏发 `compositionend` 导致 `composing` 卡死时根据 `isComposing === false` 自动复位；提交后触发 `requestAnimationFrame(() => term.refresh(0, term.rows - 1))` 防止 Edge DOM 漏刷；
+  - **下行流缓冲自动降级看门狗（`components/terminal-pty.tsx`）**：在 `op:input` 发出后 400ms 内若 `/api/terminal-stream` 长连接因浏览器或反向代理缓冲未收到回显分片，主动以 `op:read` 探针拉取回显并无缝自动降级为 250ms 短轮询，彻底消除「敲键无回显、刷新后文字才出现」的现象（正常非缓冲链路零额外开销）。
+
 ## [0.3.270] — 2026-12-22
 
 ### Fixed
