@@ -70,15 +70,17 @@ var pluginAllowedPillars = map[string]bool{
 	"defense": true,
 }
 
-// pluginIconAllowlist restricts L2 manifest icons to the 20 built-in Lucide icon
+// pluginIconAllowlist restricts L2 manifest icons to the built-in Lucide icon
 // tokens mapped statically on the console. Out-of-range icons fall back cleanly
 // to defaultPluginIconName instead of failing parse.
 var pluginIconAllowlist = map[string]bool{
 	"cpu":          true,
 	"shield":       true,
+	"shield-alert": true,
 	"database":     true,
 	"globe":        true,
 	"activity":     true,
+	"heart-pulse":  true,
 	"server":       true,
 	"lock":         true,
 	"layers":       true,
@@ -91,6 +93,10 @@ var pluginIconAllowlist = map[string]bool{
 	"box":          true,
 	"flame":        true,
 	"eye":          true,
+	"user-check":   true,
+	"bell":         true,
+	"file-code":    true,
+	"mail":         true,
 	"wrench":       true,
 	"zap":          true,
 	"check-circle": true,

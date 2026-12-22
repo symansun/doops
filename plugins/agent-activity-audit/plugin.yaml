@@ -7,7 +7,7 @@ plugin:
   category: security
   access: platform_admin
   pillar: defense
-  icon: eye
+  icon: user-check
   opt_in: true
 capabilities:
   target_modes:

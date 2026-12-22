@@ -100,6 +100,14 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 			return resolveFleetHealthDigestEnv(ctx, h, cluster, instance)
 		},
 	},
+	"security_posture_digest": {
+		Key:         "security_posture_digest",
+		EnvVar:      "DOOPS_CATALOG_SECURITY_POSTURE_DIGEST",
+		EvidenceKey: "catalog_security_posture_count",
+		CustomResolve: func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {
+			return resolveSecurityPostureDigestEnv(ctx, h, cluster, instance)
+		},
+	},
 }
 
 type fleetHealthDigestPayload struct {
@@ -183,6 +191,8 @@ type fleetAbnormalRunDigest struct {
 	RunID         string   `json:"run_id"`
 	ScheduleName  string   `json:"schedule_name"`
 	Skills        []string `json:"skills"`
+	Category      string   `json:"category,omitempty"`
+	Pillar        string   `json:"pillar,omitempty"`
 	Status        string   `json:"status"`
 	FinishedAtMs  int64    `json:"finished_at_ms"`
 	CriticalCount int      `json:"critical_count"`
@@ -192,6 +202,32 @@ type fleetAbnormalRunDigest struct {
 	Summary       string   `json:"summary,omitempty"`
 	AIVerdict     string   `json:"ai_verdict,omitempty"`
 	TopIssues     []string `json:"top_issues,omitempty"`
+}
+
+type securityPostureDigestPayload struct {
+	Cluster             string                   `json:"cluster"`
+	CollectedAt         string                   `json:"collected_at"`
+	SecuritySkillsTotal int                      `json:"security_skills_total"`
+	Pillars             []securityPillarOverview `json:"pillars"`
+	SecurityRuns        []fleetAbnormalRunDigest `json:"security_runs,omitempty"`
+	AuthEvents          securityAuthEventSummary `json:"auth_events"`
+}
+
+type securityPillarOverview struct {
+	Pillar         string `json:"pillar"`
+	Label          string `json:"label"`
+	EnabledSkills  int    `json:"enabled_skills"`
+	AbnormalRuns   int    `json:"abnormal_runs"`
+	CriticalChecks int    `json:"critical_checks"`
+	WarningChecks  int    `json:"warning_checks"`
+}
+
+type securityAuthEventSummary struct {
+	LoginFailedCount int      `json:"login_failed_count"`
+	RateLimitedCount int      `json:"rate_limited_count"`
+	ForbiddenCount   int      `json:"forbidden_count"`
+	TopSourceIPs     []string `json:"top_source_ips,omitempty"`
+	TopActors        []string `json:"top_actors,omitempty"`
 }
 
 func roundOneDecimalPtr(v *float64) *float64 {
@@ -528,6 +564,102 @@ func resolveFleetHealthDigestEnv(ctx context.Context, h *GatewayHub, cluster, _ 
 	payload := buildFleetHealthDigestPayload(ctx, h, cluster)
 	return map[string]string{
 		"DOOPS_CATALOG_FLEET_HEALTH_DIGEST": marshalCappedFleetHealthDigestJSON(payload, maxPluginCatalogJSONBytes),
+	}
+}
+
+func buildSecurityPostureDigestPayload(ctx context.Context, h *GatewayHub, cluster string) securityPostureDigestPayload {
+	now := time.Now().UTC()
+	clusterFilter := strings.TrimSpace(cluster)
+	pillarLabels := map[string]string{
+		"surface": "暴露面与关注漏洞",
+		"runtime": "主机与云原生运行态",
+		"code":    "代码与供应链安全",
+		"defense": "边界防线与数据安全",
+	}
+	pillarOrder := []string{"surface", "runtime", "code", "defense"}
+	pillarIndex := make(map[string]*securityPillarOverview, len(pillarOrder))
+	pillars := make([]securityPillarOverview, len(pillarOrder))
+	for i, pid := range pillarOrder {
+		pillars[i] = securityPillarOverview{Pillar: pid, Label: pillarLabels[pid]}
+		pillarIndex[pid] = &pillars[i]
+	}
+
+	out := securityPostureDigestPayload{
+		Cluster:     nonEmptyOr(clusterFilter, "all"),
+		CollectedAt: now.Format(time.RFC3339),
+	}
+	if h == nil {
+		out.Pillars = pillars
+		return out
+	}
+	mongoStore, ok := asMongoGatewayStore(hubRuntimeStore(h))
+	if !ok {
+		out.Pillars = pillars
+		return out
+	}
+
+	// 1. Dynamically discover enabled security skills by pillar (zero hardcoded slugs).
+	skillMap := loadMongoSkillCategoryPillarMap(ctx, mongoStore)
+	for _, sm := range skillMap {
+		if sm.Category != "security" || !sm.Enabled || sm.IsDigest {
+			continue
+		}
+		out.SecuritySkillsTotal++
+		p := sm.Pillar
+		if _, exists := pillarIndex[p]; !exists {
+			p = "defense"
+		}
+		pillarIndex[p].EnabledSkills++
+	}
+
+	// 2. Collect latest unresolved abnormal security runs over the last 24h.
+	if allRuns, err := queryMongoRecentAbnormalRunsForCluster(ctx, mongoStore, clusterFilter, 24*time.Hour, 16); err == nil {
+		for _, r := range allRuns {
+			if r.Category != "security" {
+				continue
+			}
+			out.SecurityRuns = append(out.SecurityRuns, r)
+			p := r.Pillar
+			if _, exists := pillarIndex[p]; !exists {
+				p = "defense"
+			}
+			pillarIndex[p].AbnormalRuns++
+			pillarIndex[p].CriticalChecks += r.CriticalCount
+			pillarIndex[p].WarningChecks += r.WarningCount
+		}
+	}
+
+	// 3. Aggregate recent Gateway auth security events (login failures / rate limits / forbidden).
+	out.AuthEvents = queryMongoRecentSecurityAuthEvents(ctx, mongoStore, 24*time.Hour)
+	out.Pillars = pillars
+	return out
+}
+
+func marshalCappedSecurityPostureDigestJSON(payload securityPostureDigestPayload, maxBytes int) string {
+	if maxBytes <= 128 {
+		return "{}"
+	}
+	if b, err := json.Marshal(payload); err == nil && len(b) <= maxBytes {
+		return string(b)
+	}
+	cp := payload
+	cp.SecurityRuns = append([]fleetAbnormalRunDigest(nil), payload.SecurityRuns...)
+	for len(cp.SecurityRuns) > 0 {
+		cp.SecurityRuns = cp.SecurityRuns[:len(cp.SecurityRuns)-1]
+		if b, err := json.Marshal(cp); err == nil && len(b) <= maxBytes {
+			return string(b)
+		}
+	}
+	if b, err := json.Marshal(cp); err == nil && len(b) <= maxBytes {
+		return string(b)
+	}
+	return "{}"
+}
+
+func resolveSecurityPostureDigestEnv(ctx context.Context, h *GatewayHub, cluster, _ string) map[string]string {
+	payload := buildSecurityPostureDigestPayload(ctx, h, cluster)
+	return map[string]string{
+		"DOOPS_CATALOG_SECURITY_POSTURE_DIGEST": marshalCappedSecurityPostureDigestJSON(payload, maxPluginCatalogJSONBytes),
 	}
 }
 

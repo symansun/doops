@@ -1,0 +1,227 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.security-posture-digest
+  name: 安全态势监控
+  description: 独立安全能力监控插件：动态汇总 DoSecurity 四大安全支柱（暴露面与漏洞、主机与运行态、代码与供应链、边界防线与数据安全）异常与认证拦截态势，自然中文简报推送，无风险静默
+  category: security
+  access: platform_admin
+  pillar: defense
+  icon: shield-alert
+  opt_in: true
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - security-posture-digest
+  catalog_inputs:
+    - security_posture_digest
+  companion_agent_skill: host-security
+catalog_schemas:
+  - key: ignore_findings
+    label: 安全监控忽略名单
+    description: 管理员自助维护已知低风险或已挂起整改的安全计划/关键词（不含任何凭据）
+    env_var: DOOPS_PLUGIN_SECURITY_IGNORE_FINDINGS
+    primary_field: pattern
+    max_items: 48
+    fields:
+      - key: pattern
+        label: 匹配关键词
+        placeholder: test-host
+        type: label
+      - key: scope
+        label: 忽略维度
+        type: enum
+        default: keyword
+        options:
+          - schedule
+          - keyword
+      - key: note
+        label: 说明标识
+        placeholder: accepted-risk
+        type: label
+        default: ignored
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: 安全态势监控
+      group: extensions
+      order: 27
+    target_tab:
+      enabled: true
+      label: 安全态势简报
+      order: 27
+    home_widget:
+      enabled: true
+      title: 安全态势监控
+      span: 1
+      metrics:
+        - key: critical_threats_total
+          label: 高危威胁
+          unit: "项"
+          aggregate: max
+        - key: warning_risks_total
+          label: 安全基线提醒
+          unit: "项"
+          aggregate: max
+        - key: abnormal_pillars_total
+          label: 异常安全支柱
+          unit: "个"
+          aggregate: max
+        - key: auth_anomalies_total
+          label: 鉴权异常次数
+          unit: "次"
+          aggregate: max
+    ask_presets:
+      - title: 汇总全平台四大安全支柱风险与优先整改清单
+        description: 结合暴露面、主机运行态、代码供应链与边界防线最新安全态势，按轻重缓急给出只读治理建议
+        prompt: 请使用 security-posture-digest Skill 对当前平台安全态势做只读汇总，按暴露面漏洞、主机运行态、边界防线/数据安全与认证异常分轻重缓急说明关键风险与务实整改建议，严禁执行变更或输出任何凭据原文。
+  inputs:
+    - key: LOOKBACK_HOURS
+      label: 安全异常回溯窗口
+      description: 汇总最近多少小时内仍处于异常状态的安全类巡检计划（已恢复的自动剔除，默认 24 小时覆盖每日安全快扫）
+      type: number
+      default: 24
+      min: 1
+      max: 24
+      step: 1
+      unit: "小时"
+    - key: MIN_SEVERITY
+      label: 通知关注级别
+      description: 常规模式同时汇总高危威胁与待修补安全基线；严格高危模式仅在出现活跃威胁或高危漏洞时通知
+      type: select
+      default: warning
+      options:
+        - value: warning
+          label: 全部安全风险（高危 + 基线提醒）
+        - value: critical
+          label: 仅高危威胁与活跃攻击线索
+    - key: INCLUDE_AUTH_EVENTS
+      label: 纳入登录暴破与越权拦截
+      description: 统计 Gateway 近期登录失败、登录限流与越权访问拦截记录（不含明文密码或令牌）
+      type: boolean
+      default: true
+    - key: AUTH_FAIL_THRESHOLD
+      label: 认证异常预警阈值
+      description: 近回溯窗口内登录失败或越权拦截累计达到该次数后纳入安全简报提醒
+      type: number
+      default: 5
+      min: 1
+      max: 100
+      step: 1
+      unit: "次"
+  presets:
+    - id: security-4h-standard
+      title: 4 小时安全态势汇总
+      description: 汇总近 24 小时未恢复的四大安全支柱异常与认证拦截（推荐定时使用）
+      mode: script
+      inputs:
+        LOOKBACK_HOURS: 24
+        MIN_SEVERITY: warning
+        INCLUDE_AUTH_EVENTS: true
+        AUTH_FAIL_THRESHOLD: 5
+    - id: security-critical-only
+      title: 仅高危威胁预警
+      description: 仅关注活跃入侵、高危漏洞、防火墙故障与登录暴破，忽略常规补丁与基线提醒
+      mode: script
+      inputs:
+        LOOKBACK_HOURS: 24
+        MIN_SEVERITY: critical
+        INCLUDE_AUTH_EVENTS: true
+        AUTH_FAIL_THRESHOLD: 10
+  actions:
+    - id: security-readonly-triage
+      label: 只读研判高危安全风险
+      description: 针对本轮命中的安全风险与暴露面异常开展只读复核，严禁修改主机或防火墙策略
+      mode: check
+      skill: host-security
+      prompt_template: 请只读复核当前平台在 security-posture-digest 中发现的高危安全风险、暴露面漏洞或基线隐患，区分需立即处置项与可排期加固项，严禁执行变更或输出任何凭据原文。
+  views:
+    - type: kpi_grid
+      title: 安全态势监控概览
+      items:
+        - key: critical_threats_total
+          label: 高危威胁项
+          unit: "项"
+          crit_threshold: 1
+        - key: warning_risks_total
+          label: 待整改基线项
+          unit: "项"
+          warn_threshold: 1
+        - key: abnormal_pillars_total
+          label: 异常安全支柱
+          unit: "个"
+          warn_threshold: 1
+        - key: auth_anomalies_total
+          label: 鉴权异常次数
+          unit: "次"
+          warn_threshold: 5
+          crit_threshold: 15
+        - key: security_skills_total
+          label: 已启用安全能力
+          unit: "项"
+    - type: findings_list
+      title: 高危威胁与安全整改建议
+    - type: resource_table
+      title: 四大安全支柱状态
+      source_key: pillar_summaries
+      columns:
+        - key: label
+          label: 安全支柱
+          kind: text
+        - key: enabled_skills
+          label: 启用能力
+          kind: number
+        - key: abnormal_runs
+          label: 异常计划
+          kind: number
+        - key: status
+          label: 状态
+          kind: badge
+        - key: summary
+          label: 态势摘要
+          kind: text
+    - type: resource_table
+      title: 未恢复安全巡检与风险清单
+      source_key: security_issues
+      row_action_id: security-readonly-triage
+      columns:
+        - key: pillar_label
+          label: 安全支柱
+          kind: badge
+        - key: source
+          label: 安全能力/计划
+          kind: text
+        - key: severity
+          label: 级别
+          kind: badge
+        - key: summary
+          label: 风险摘要
+          kind: text
+        - key: updated_at
+          label: 最近检测
+          kind: code
+    - type: checks_table
+      title: 安全能力监控核查维度
+    - type: trend_series
+      title: 安全威胁与基线趋势
+      metric_keys:
+        - critical_threats_total
+        - warning_risks_total
+        - auth_anomalies_total
+      range: 7d
+    - type: artifact_viewer
+      title: 完整安全态势简报
+schedule_template:
+  name: 安全态势监控（4小时）
+  description: 每 4 小时汇总暴露面漏洞、主机安全基线、代码供应链、边界防火墙/上网行为/数据安全与认证异常，区分高危威胁与常规整改，无风险静默
+  interval_seconds: 14400
+  scope_mode: targets
+  inputs:
+    LOOKBACK_HOURS: 24
+    MIN_SEVERITY: warning
+    INCLUDE_AUTH_EVENTS: true
+    AUTH_FAIL_THRESHOLD: 5

@@ -636,3 +636,215 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 		t.Fatalf("expected concrete top_issues detail, got: %+v", parsed.AbnormalRuns[0].TopIssues)
 	}
 }
+
+func TestSecurityPostureDigestPluginManifestAndIconsParseStrictly(t *testing.T) {
+	pluginDir := filepath.Join("..", "..", "..", "..", "plugins", "security-posture-digest")
+	skillMDBytes, err := os.ReadFile(filepath.Join(pluginDir, "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(pluginDir, "plugin.yaml"))
+	if err != nil {
+		t.Fatalf("read plugin.yaml: %v", err)
+	}
+	scriptBytes, err := os.ReadFile(filepath.Join(pluginDir, "scripts", "inspect.sh"))
+	if err != nil {
+		t.Fatalf("read scripts/inspect.sh: %v", err)
+	}
+
+	files := []platformSkillFile{
+		{Path: "plugin.yaml", Content: string(manifestBytes)},
+		{Path: "scripts/inspect.sh", Content: string(scriptBytes)},
+	}
+	meta, err := parseBuiltinSkillPackageMetadata("security-posture-digest", string(skillMDBytes), files)
+	if err != nil {
+		t.Fatalf("parseBuiltinSkillPackageMetadata failed: %v", err)
+	}
+	if meta.Entrypoint != "scripts/inspect.sh" {
+		t.Fatalf("entrypoint = %q, want scripts/inspect.sh", meta.Entrypoint)
+	}
+	manifest, _, err := parseSkillUIManifestFromFiles("security-posture-digest", files)
+	if err != nil || manifest == nil {
+		t.Fatalf("parseSkillUIManifestFromFiles failed: manifest=%v err=%v", manifest, err)
+	}
+	if manifest.Plugin.ID != "skill.security-posture-digest" || manifest.Plugin.Icon != "shield-alert" || !manifest.Plugin.OptIn {
+		t.Fatalf("unexpected plugin meta: %+v", manifest.Plugin)
+	}
+	if len(manifest.Capabilities.CatalogInputs) != 1 || manifest.Capabilities.CatalogInputs[0] != "security_posture_digest" {
+		t.Fatalf("unexpected catalog_inputs: %+v", manifest.Capabilities.CatalogInputs)
+	}
+	if manifest.ScheduleTemplate == nil || manifest.ScheduleTemplate.IntervalSeconds != 14400 {
+		t.Fatalf("unexpected schedule_template: %+v", manifest.ScheduleTemplate)
+	}
+
+	// Verify distinct semantic icons across all 3 digest plugins parse without falling back to defaultPluginIconName.
+	for _, tc := range []struct {
+		dir      string
+		slug     string
+		wantIcon string
+	}{
+		{"agent-activity-audit", "agent-activity-audit", "user-check"},
+		{"system-health-digest", "system-health-digest", "heart-pulse"},
+		{"security-posture-digest", "security-posture-digest", "shield-alert"},
+	} {
+		rawYAML, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "plugins", tc.dir, "plugin.yaml"))
+		if err != nil {
+			t.Fatalf("read %s plugin.yaml: %v", tc.dir, err)
+		}
+		m, _, err := parseSkillUIManifestFromFiles(tc.slug, []platformSkillFile{{Path: "plugin.yaml", Content: string(rawYAML)}})
+		if err != nil || m == nil || m.Plugin.Icon != tc.wantIcon {
+			t.Fatalf("%s icon = %v (err=%v), want %q", tc.slug, m, err, tc.wantIcon)
+		}
+	}
+}
+
+func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+
+	// 1. Clean security posture -> quiet_idle=true
+	idleRun := monitorRunRecord{
+		ID: "run_sec_idle", ScheduleID: "sch_sec_4h", ScheduleName: "安全态势监控（4小时）",
+		TriggerKind: "scheduled", TriggeredBy: "system", Status: "success",
+		Skills: []string{"security-posture-digest"}, TotalTargets: 1, TotalAssets: 1, PassedChecks: 5,
+		StartedAtMs: now.Add(-2 * time.Second).UnixMilli(), FinishedAtMs: now.UnixMilli(), DurationMs: 2000,
+	}
+	idleItems := []monitorRunItemRecord{
+		{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"security","has_meaningful_activity":false,"security_highlights":[]}`)},
+	}
+	cIdle, iIdle, idleData := buildInspectionRunWebhookPayload(idleRun, idleItems, now.UnixMilli())
+	if idleData["digest_kind"] != "security" || idleData["scenario"] != "auth_security" {
+		t.Fatalf("unexpected security idle metadata: digest_kind=%v scenario=%v", idleData["digest_kind"], idleData["scenario"])
+	}
+	idleEv, err := newPlatformEvent("inspection.run.finished", now, "system", cIdle, iIdle, idleRun.ID, idleData, "inspection:sec:idle")
+	if err != nil || !isQuietIdleInspectionEvent(idleEv) {
+		t.Fatalf("expected clean scheduled security run to be quiet_idle (err=%v)", err)
+	}
+
+	// 2. Warning security posture (routine baseline, no @all) -> distinct 🛡️ 安全态势监控 card
+	warnRun := monitorRunRecord{
+		ID: "run_sec_warn", ScheduleID: "sch_sec_4h", ScheduleName: "安全态势监控（4小时）",
+		TriggerKind: "scheduled", TriggeredBy: "system", Status: "warning",
+		Skills: []string{"security-posture-digest"}, TotalTargets: 1, TotalAssets: 1, WarningChecks: 1, PassedChecks: 4,
+		StartedAtMs: now.Add(-3 * time.Second).UnixMilli(), FinishedAtMs: now.UnixMilli(), DurationMs: 3000,
+	}
+	warnItems := []monitorRunItemRecord{{
+		Cluster: "zheyin", Instance: "admin", Status: "warning",
+		ArtifactJSON: json.RawMessage(`{
+			"digest_kind": "security",
+			"has_meaningful_activity": true,
+			"security_highlights": [
+				{"kind":"security_overview","severity":"info","target":"zheyin","detail":"集群 zheyin 启用 6 项安全能力。"},
+				{"kind":"pillar_runtime","severity":"warning","target":"主机与云原生运行态 · 主机网络安全巡检","detail":"Nginx02 (172.16.50.211) 待更新软件包 283 个"}
+			]
+		}`),
+	}}
+	cW, iW, warnData := buildInspectionRunWebhookPayload(warnRun, warnItems, now.UnixMilli())
+	warnEv, err := newPlatformEvent("inspection.run.finished", now, "system", cW, iW, warnRun.ID, warnData, "inspection:sec:warn")
+	if err != nil {
+		t.Fatalf("newPlatformEvent warn: %v", err)
+	}
+	rawCard, err := renderDingTalkMarkdownPayload(&webhookDeliveryJob{
+		EventID: warnEv.ID, EventType: warnEv.Type, OccurredAt: now.Format(time.RFC3339Nano), Body: warnEv.Body,
+		ProviderOptions: &WebhookProviderOptions{AtAllOnRisk: true, ConsoleURL: "https://doops.example.test"},
+	})
+	if err != nil {
+		t.Fatalf("renderDingTalkMarkdownPayload: %v", err)
+	}
+	var card dingtalkMarkdownPayload
+	if err := json.Unmarshal(rawCard, &card); err != nil {
+		t.Fatalf("unmarshal card: %v", err)
+	}
+	if card.At != nil && card.At.IsAtAll {
+		t.Fatalf("warning security digest must NOT @all: %+v", card.At)
+	}
+	for _, want := range []string{"🛡️ 安全态势监控", "Nginx02 (172.16.50.211)", "查看安全态势详情"} {
+		if !strings.Contains(card.Markdown.Text, want) {
+			t.Fatalf("security DingTalk card missing %q:\n%s", want, card.Markdown.Text)
+		}
+	}
+	for _, banned := range []string{"人员操作监控", "系统运维监控", "涉及 Agent"} {
+		if strings.Contains(card.Markdown.Text, banned) {
+			t.Fatalf("security DingTalk card should not contain %q:\n%s", banned, card.Markdown.Text)
+		}
+	}
+
+	// 3. Stage-2 AI digest & prompt include [item_security_highlights]
+	digest := buildMonitorBatchAnalysisDigest(warnRun, warnItems)
+	if !strings.Contains(digest, "[item_security_highlights]") || !strings.Contains(digest, "Nginx02") {
+		t.Fatalf("security AI digest missing highlights:\n%s", digest)
+	}
+	instr := buildMonitorBatchAnalysisInstruction(warnRun, digest)
+	if !strings.Contains(instr, "安全运营同事") || !strings.Contains(instr, "禁止僵化套模板") {
+		t.Fatalf("security AI instruction missing natural security briefing rules:\n%s", instr)
+	}
+}
+
+func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
+	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "test-only-synthetic-key-for-security-posture-digest-32b")
+	store := openTestGatewayStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	nowMs := now.UnixMilli()
+
+	// Seed an unresolved host-security run (category=security) and an ops K8s run (must be excluded from security_runs)
+	secRun := monitorRunRecord{
+		ID: "run_host_sec_1", ScheduleID: "sch_host_sec", ScheduleName: "全校主机安全巡检",
+		Status: "warning", Skills: []string{"host-security"},
+		TotalTargets: 1, TotalAssets: 1, WarningChecks: 1,
+		StartedAtMs: nowMs - 8*60*1000, FinishedAtMs: nowMs - 7*60*1000,
+	}
+	if err := store.CreateMonitorRun(ctx, secRun); err != nil {
+		t.Fatalf("CreateMonitorRun sec: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, secRun, []monitorRunItemRecord{{
+		RunID: secRun.ID, Cluster: "zheyin", Instance: "admin",
+		AssetID: "172.16.50.211", AssetName: "Nginx02 (172.16.50.211) · 主机网络安全与合规治理 Skill", Status: "warning",
+		Checks: []api.MonitorInspectCheck{{ID: "sec.patch", Name: "待更新补丁", Status: "warning", Detail: "待更新软件包 283 个"}},
+	}}, nil, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults sec: %v", err)
+	}
+
+	opsRun := monitorRunRecord{
+		ID: "run_ops_k8s_1", ScheduleID: "sch_ops_k8s", ScheduleName: "K8s 巡检",
+		Status: "warning", Skills: []string{"inspect-k8s-cluster"},
+		StartedAtMs: nowMs - 6*60*1000, FinishedAtMs: nowMs - 5*60*1000,
+	}
+	if err := store.CreateMonitorRun(ctx, opsRun); err != nil {
+		t.Fatalf("CreateMonitorRun ops: %v", err)
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, opsRun, []monitorRunItemRecord{{
+		RunID: opsRun.ID, Cluster: "zheyin", Instance: "admin", AssetID: "k8s", Status: "warning",
+	}}, nil, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults ops: %v", err)
+	}
+
+	// Seed auth login failed + forbidden events
+	for i := 0; i < 6; i++ {
+		if _, err := store.StartAudit(AuditEvent{
+			UserID: "usr_probe", Username: "ops-probe", ClientIP: "198.51.100.77",
+			Action: ActionAuthLoginFailed, Status: "failed", StartedAt: now.Add(-time.Minute),
+		}); err != nil {
+			t.Fatalf("StartAudit login failed %d: %v", i, err)
+		}
+	}
+
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	env := resolveSecurityPostureDigestEnv(ctx, hub, "zheyin", "admin")
+	raw := env["DOOPS_CATALOG_SECURITY_POSTURE_DIGEST"]
+	if raw == "" || len(raw) > maxPluginCatalogJSONBytes {
+		t.Fatalf("unexpected security digest env len: %d", len(raw))
+	}
+	var parsed securityPostureDigestPayload
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal security digest: %v", err)
+	}
+	if len(parsed.SecurityRuns) != 1 || parsed.SecurityRuns[0].RunID != "run_host_sec_1" || parsed.SecurityRuns[0].Pillar != "runtime" {
+		t.Fatalf("expected only host-security runtime run, got: %+v", parsed.SecurityRuns)
+	}
+	if len(parsed.SecurityRuns[0].TopIssues) == 0 || strings.Contains(parsed.SecurityRuns[0].TopIssues[0], "Skill") {
+		t.Fatalf("expected clean asset label without redundant Skill suffix, got: %+v", parsed.SecurityRuns[0].TopIssues)
+	}
+	if parsed.AuthEvents.LoginFailedCount != 6 || len(parsed.AuthEvents.TopSourceIPs) != 1 {
+		t.Fatalf("unexpected auth_events: %+v", parsed.AuthEvents)
+	}
+}

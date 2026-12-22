@@ -6,7 +6,7 @@ plugin:
   description: 选择仓库和分支，核验该分支最新提交的已有授权报告。未接入报告来源时不可用。此插件不执行代码检查或漏洞扫描。
   category: security
   pillar: code
-  icon: shield
+  icon: file-code
   opt_in: true
 capabilities:
   target_modes: [kubernetes, docker, linux]

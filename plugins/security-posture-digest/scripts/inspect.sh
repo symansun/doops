@@ -1,0 +1,449 @@
+#!/usr/bin/env sh
+set -eu
+
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 - <<'PY'
+import datetime
+import json
+import os
+import re
+
+CST = datetime.timezone(datetime.timedelta(hours=8))
+
+def env_int(name, default, lo=1, hi=1000):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(lo, min(hi, int(float(raw))))
+    except Exception:
+        return default
+
+def env_bool(name, default=False):
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+SECRET_RE = re.compile(
+    r"(?i)("
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+    r"|Bearer\s+[A-Za-z0-9._~+/-]{12,}"
+    r"|(?:access_token|token|password|passwd|secret|api_key|apikey|sign)\s*[=:]\s*['\"]?[^\s'\"&,;]{6,}['\"]?"
+    r"|SEC[0-9a-fA-F]{24,}"
+    r"|sk-[A-Za-z0-9]{16,}"
+    r")"
+)
+
+def redact(text):
+    if not text:
+        return ""
+    return SECRET_RE.sub("[REDACTED]", str(text))
+
+def short_text(text, limit=140):
+    s = re.sub(r"\s+", " ", redact(text)).strip()
+    if len(s) <= limit:
+        return s
+    return s[: limit - 1] + "…"
+
+def fmt_ms_cst(ms):
+    if not ms:
+        return ""
+    try:
+        dt = datetime.datetime.fromtimestamp(float(ms) / 1000.0, tz=datetime.timezone.utc).astimezone(CST)
+        return dt.strftime("%m-%d %H:%M")
+    except Exception:
+        return ""
+
+NOW_DT = datetime.datetime.now(datetime.timezone.utc)
+NOW_MS = int(NOW_DT.timestamp() * 1000)
+
+CLUSTER = os.environ.get("DOOPS_TARGET_CLUSTER", "").strip() or "default"
+INSTANCE = os.environ.get("DOOPS_TARGET_INSTANCE", "").strip() or "agent"
+AGENT_LABEL = f"{CLUSTER}/{INSTANCE}"
+
+LOOKBACK_HOURS = env_int("LOOKBACK_HOURS", 24, 1, 24)
+MIN_SEVERITY = (os.environ.get("MIN_SEVERITY", "warning").strip().lower() or "warning")
+if MIN_SEVERITY not in ("warning", "critical"):
+    MIN_SEVERITY = "warning"
+INCLUDE_AUTH_EVENTS = env_bool("INCLUDE_AUTH_EVENTS", True)
+AUTH_FAIL_THRESHOLD = env_int("AUTH_FAIL_THRESHOLD", 5, 1, 100)
+LOOKBACK_CUTOFF_MS = NOW_MS - LOOKBACK_HOURS * 3600 * 1000
+
+# Optional ignore allowlist
+ignore_schedules = []
+ignore_keywords = []
+raw_ignore_json = os.environ.get("DOOPS_PLUGIN_SECURITY_IGNORE_FINDINGS_JSON", "").strip()
+if raw_ignore_json:
+    try:
+        rows = json.loads(raw_ignore_json)
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                pat = str(row.get("pattern") or "").strip().lower()
+                sc = str(row.get("scope") or "keyword").strip().lower()
+                if not pat:
+                    continue
+                if sc == "schedule":
+                    ignore_schedules.append(pat)
+                else:
+                    ignore_keywords.append(pat)
+    except Exception:
+        pass
+else:
+    for tok in os.environ.get("DOOPS_PLUGIN_SECURITY_IGNORE_FINDINGS", "").strip().split(","):
+        p = tok.strip().lower()
+        if p:
+            ignore_keywords.append(p)
+
+def is_ignored_run(name, skills, text):
+    sched_hay = f"{name} {' '.join(skills or [])}".lower()
+    if any(p in sched_hay for p in ignore_schedules):
+        return True
+    full_hay = f"{sched_hay} {text}".lower()
+    return any(p in full_hay for p in ignore_keywords)
+
+raw_digest = os.environ.get("DOOPS_CATALOG_SECURITY_POSTURE_DIGEST", "").strip()
+digest = {}
+coverage_gaps = []
+if raw_digest:
+    try:
+        parsed = json.loads(raw_digest)
+        if isinstance(parsed, dict):
+            digest = parsed
+    except Exception as exc:
+        coverage_gaps.append(f"安全态势快照解析失败: {short_text(str(exc), 80)}")
+else:
+    coverage_gaps.append("未收到 Gateway 注入的安全态势快照（DOOPS_CATALOG_SECURITY_POSTURE_DIGEST）")
+
+fleet_cluster = str(digest.get("cluster") or CLUSTER)
+security_skills_total = int(digest.get("security_skills_total") or 0)
+raw_pillars = digest.get("pillars") if isinstance(digest.get("pillars"), list) else []
+raw_runs = digest.get("security_runs") if isinstance(digest.get("security_runs"), list) else []
+auth_events = digest.get("auth_events") if isinstance(digest.get("auth_events"), dict) else {}
+
+PILLAR_LABELS = {
+    "surface": "暴露面与关注漏洞",
+    "runtime": "主机与云原生运行态",
+    "code": "代码与供应链安全",
+    "defense": "边界防线与数据安全",
+}
+
+# Active threat indicators that justify immediate critical escalation (@all),
+# separating urgent compromises/vulns from routine patch/permission hygiene.
+ACTIVE_THREAT_RE = re.compile(
+    r"(?i)(挖矿|矿机|木马|后门|反弹\s*shell|恶意进程|违规外联|勒索|入侵|暴力破解|暴破|未授权访问|"
+    r"高危漏洞|严重漏洞|阻断级|rce|sql\s*注入|命令注入|凭据泄露|硬编码凭据|防火墙离线|webshell|cryptominer)"
+)
+ROUTINE_HYGIENE_RE = re.compile(
+    r"(?i)(待更新软件包|核心组件与待更新补丁|全局可写权限|0o?777|内核参数|基线偏离|密码策略|待更新包)"
+)
+
+def calibrate_security_severity(run_status, concise_text):
+    st = str(run_status or "warning").lower()
+    if st == "failed":
+        return "critical"
+    if ACTIVE_THREAT_RE.search(concise_text or ""):
+        return "critical"
+    if st == "critical":
+        # Routine patch/chmod hygiene should not trigger @all every few hours.
+        if ROUTINE_HYGIENE_RE.search(concise_text or ""):
+            return "warning"
+        return "critical"
+    return "warning"
+
+pillar_map = {}
+for p in raw_pillars:
+    if not isinstance(p, dict):
+        continue
+    pid = str(p.get("pillar") or "defense").lower()
+    pillar_map[pid] = {
+        "pillar": pid,
+        "label": str(p.get("label") or PILLAR_LABELS.get(pid, pid)),
+        "enabled_skills": int(p.get("enabled_skills") or 0),
+        "abnormal_runs": 0,
+        "critical_count": 0,
+        "warning_count": 0,
+        "issues": [],
+    }
+for pid, label in PILLAR_LABELS.items():
+    if pid not in pillar_map:
+        pillar_map[pid] = {
+            "pillar": pid,
+            "label": label,
+            "enabled_skills": 0,
+            "abnormal_runs": 0,
+            "critical_count": 0,
+            "warning_count": 0,
+            "issues": [],
+        }
+
+security_issues_out = []
+findings = []
+security_highlights = []
+critical_threats_total = 0
+warning_risks_total = 0
+
+for run in raw_runs:
+    if not isinstance(run, dict):
+        continue
+    fin_ms = int(run.get("finished_at_ms") or 0)
+    if fin_ms and fin_ms < LOOKBACK_CUTOFF_MS:
+        continue
+    sched_name = short_text(run.get("schedule_name") or "", 64)
+    skills = [str(s) for s in (run.get("skills") or []) if s]
+    top_issues = [short_text(x, 120) for x in (run.get("top_issues") or []) if str(x).strip()]
+    verdict = short_text(run.get("ai_verdict") or "", 130)
+    raw_sum = short_text(run.get("summary") or "", 120)
+    concise = "；".join(top_issues[:2]) if top_issues else (verdict or raw_sum or "发现安全巡检异常")
+
+    if is_ignored_run(sched_name, skills, concise):
+        continue
+
+    sev = calibrate_security_severity(run.get("status"), concise + " " + verdict)
+    if MIN_SEVERITY == "critical" and sev != "critical":
+        continue
+
+    pillar = str(run.get("pillar") or "defense").lower()
+    if pillar not in pillar_map:
+        pillar = "defense"
+    plabel = pillar_map[pillar]["label"]
+    pillar_map[pillar]["abnormal_runs"] += 1
+    if sev == "critical":
+        critical_threats_total += 1
+        pillar_map[pillar]["critical_count"] += 1
+    else:
+        warning_risks_total += 1
+        pillar_map[pillar]["warning_count"] += 1
+    pillar_map[pillar]["issues"].append(f"{sched_name or ','.join(skills)}：{concise}")
+
+    src_name = sched_name or ",".join(skills)
+    fin_str = fmt_ms_cst(fin_ms)
+    security_issues_out.append({
+        "pillar": pillar,
+        "pillar_label": plabel,
+        "source": src_name,
+        "severity": sev,
+        "summary": concise,
+        "updated_at": fin_str or "-",
+    })
+    findings.append({
+        "id": f"security.{pillar}.{run.get('run_id') or len(findings)}",
+        "title": f"[{plabel}] {src_name}",
+        "severity": sev,
+        "confidence": "confirmed",
+        "category": "security",
+        "detail": concise,
+        "recommendation": "高危威胁请优先核查并阻断；常规补丁与权限基线建议纳入近期维护窗口修补。",
+    })
+    security_highlights.append({
+        "kind": f"pillar_{pillar}",
+        "severity": sev,
+        "target": f"{plabel} · {src_name}",
+        "detail": concise,
+    })
+
+# Auth anomalies (login failures / rate limits / forbidden)
+login_failed = int(auth_events.get("login_failed_count") or 0)
+rate_limited = int(auth_events.get("rate_limited_count") or 0)
+forbidden_cnt = int(auth_events.get("forbidden_count") or 0)
+auth_anomalies_total = login_failed + rate_limited + forbidden_cnt
+auth_triggered = False
+
+if INCLUDE_AUTH_EVENTS and (rate_limited > 0 or auth_anomalies_total >= AUTH_FAIL_THRESHOLD):
+    auth_sev = "critical" if (rate_limited > 0 or login_failed >= max(10, AUTH_FAIL_THRESHOLD * 2)) else "warning"
+    if not (MIN_SEVERITY == "critical" and auth_sev != "critical"):
+        auth_triggered = True
+        parts = []
+        if login_failed > 0:
+            parts.append(f"登录失败 {login_failed} 次")
+        if rate_limited > 0:
+            parts.append(f"触发登录限流 {rate_limited} 次")
+        if forbidden_cnt > 0:
+            parts.append(f"越权拦截 {forbidden_cnt} 次")
+        top_ips = [short_text(x, 40) for x in (auth_events.get("top_source_ips") or [])[:3]]
+        top_actors = [short_text(x, 40) for x in (auth_events.get("top_actors") or [])[:3]]
+        extra = []
+        if top_ips:
+            extra.append("主要来源 IP：" + "、".join(top_ips))
+        if top_actors:
+            extra.append("涉及账号：" + "、".join(top_actors))
+        detail = "，".join(parts) + ("（" + "；".join(extra) + "）" if extra else "")
+        if auth_sev == "critical":
+            critical_threats_total += 1
+        else:
+            warning_risks_total += 1
+        security_issues_out.append({
+            "pillar": "defense",
+            "pillar_label": "平台鉴权防护",
+            "source": "Gateway 认证审计",
+            "severity": auth_sev,
+            "summary": detail,
+            "updated_at": f"近 {LOOKBACK_HOURS}h",
+        })
+        findings.append({
+            "id": "security.auth.anomalies",
+            "title": "平台登录失败/越权访问异常",
+            "severity": auth_sev,
+            "confidence": "confirmed",
+            "category": "auth_security",
+            "detail": detail,
+            "recommendation": "核实高频来源 IP 是否为异常爆破或过期脚本，必要时封禁来源或重置对应账号口令。",
+        })
+        security_highlights.append({
+            "kind": "auth_anomaly",
+            "severity": auth_sev,
+            "target": "平台登录与鉴权防护",
+            "detail": detail,
+        })
+
+pillar_summaries = []
+abnormal_pillars_total = 0
+for pid in ("surface", "runtime", "code", "defense"):
+    pm = pillar_map[pid]
+    if pm["abnormal_runs"] > 0:
+        abnormal_pillars_total += 1
+    st = "critical" if pm["critical_count"] > 0 else ("warning" if pm["warning_count"] > 0 else "pass")
+    pillar_summaries.append({
+        "pillar": pid,
+        "label": pm["label"],
+        "enabled_skills": pm["enabled_skills"],
+        "abnormal_runs": pm["abnormal_runs"],
+        "status": st,
+        "summary": "；".join(pm["issues"][:2]) if pm["issues"] else ("运行正常，未发现异常" if pm["enabled_skills"] > 0 else "暂未启用对应安全能力"),
+    })
+
+has_meaningful_activity = bool(critical_threats_total > 0 or warning_risks_total > 0)
+
+checks = []
+for ps in pillar_summaries:
+    checks.append({
+        "id": f"security.pillar.{ps['pillar']}",
+        "name": ps["label"],
+        "category": "security",
+        "status": ps["status"],
+        "value": f"{ps['abnormal_runs']} 项异常" if ps["abnormal_runs"] > 0 else (f"{ps['enabled_skills']} 项能力正常" if ps["enabled_skills"] > 0 else "未接入"),
+        "detail": ps["summary"],
+    })
+checks.append({
+    "id": "security.auth",
+    "name": "平台登录与越权防护",
+    "category": "security",
+    "status": ("critical" if auth_triggered and any(f["id"] == "security.auth.anomalies" and f["severity"] == "critical" for f in findings) else ("warning" if auth_triggered else "pass")),
+    "value": f"{auth_anomalies_total} 次异常" if auth_triggered else "无异常暴破",
+    "detail": next((f["detail"] for f in findings if f["id"] == "security.auth.anomalies"), f"近 {LOOKBACK_HOURS} 小时内未发现高频登录失败或越权访问拦截"),
+})
+
+if critical_threats_total > 0:
+    overall_status = "critical"
+    overall_summary = f"🚨 {fleet_cluster} 安全态势发现 {critical_threats_total} 项高危威胁" + (f"、{warning_risks_total} 项基线提醒" if warning_risks_total else "")
+elif warning_risks_total > 0:
+    overall_status = "warning"
+    overall_summary = f"🛡️ {fleet_cluster} 安全态势提醒：{warning_risks_total} 项安全基线或待修补风险（无活跃高危入侵线索）"
+else:
+    overall_status = "pass"
+    overall_summary = f"{fleet_cluster} 安全态势整体平稳（已启用 {security_skills_total} 项安全能力，近 {LOOKBACK_HOURS} 小时无未恢复安全异常）"
+
+if has_meaningful_activity:
+    sec_ctx = (
+        f"集群 {fleet_cluster} 当前启用 {security_skills_total} 项安全能力，覆盖四大安全支柱；"
+        f"近 {LOOKBACK_HOURS} 小时汇总到高危威胁 {critical_threats_total} 项、常规基线提醒 {warning_risks_total} 项。"
+    )
+    security_highlights.insert(0, {
+        "kind": "security_overview",
+        "severity": "info",
+        "target": fleet_cluster,
+        "detail": sec_ctx,
+    })
+
+metrics = [
+    {"key": "critical_threats_total", "label": "高危威胁项", "value": critical_threats_total, "unit": "项"},
+    {"key": "warning_risks_total", "label": "安全基线提醒", "value": warning_risks_total, "unit": "项"},
+    {"key": "abnormal_pillars_total", "label": "异常安全支柱", "value": abnormal_pillars_total, "unit": "个"},
+    {"key": "auth_anomalies_total", "label": "鉴权异常次数", "value": auth_anomalies_total, "unit": "次"},
+    {"key": "security_skills_total", "label": "已启用安全能力", "value": security_skills_total, "unit": "项"},
+]
+
+payload = {
+    "target": AGENT_LABEL,
+    "cluster": fleet_cluster,
+    "digest_kind": "security",
+    "status": overall_status,
+    "summary": overall_summary,
+    "collected_at": NOW_DT.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "has_meaningful_activity": has_meaningful_activity,
+    "applied_inputs": {
+        "lookback_hours": LOOKBACK_HOURS,
+        "min_severity": MIN_SEVERITY,
+        "include_auth_events": INCLUDE_AUTH_EVENTS,
+        "auth_fail_threshold": AUTH_FAIL_THRESHOLD,
+    },
+    "metrics": metrics,
+    "checks": checks,
+    "findings": findings[:20],
+    "pillar_summaries": pillar_summaries,
+    "security_issues": security_issues_out[:20],
+    "security_highlights": security_highlights[:16],
+    "coverage_gaps": coverage_gaps,
+}
+
+md_lines = [
+    f"### 安全态势监控简报 · `{fleet_cluster}`",
+    "",
+    f"- **总览**：{overall_summary}",
+]
+if security_issues_out:
+    md_lines.append("")
+    for it in security_issues_out[:6]:
+        md_lines.append(f"- [{it['pillar_label']}] {it['source']}：{it['summary']}")
+
+print("\n".join(md_lines))
+print("")
+print("```json")
+print(json.dumps(payload, ensure_ascii=False, indent=2))
+print("```")
+PY
+fi
+
+CLUSTER="${DOOPS_TARGET_CLUSTER:-unknown}"
+INSTANCE="${DOOPS_TARGET_INSTANCE:-agent}"
+TARGET="${CLUSTER}/${INSTANCE}"
+NOW_ISO="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
+cat <<EOF
+### 安全态势监控简报 · \`${CLUSTER}\`
+
+- **降级提示**：目标 Agent 缺少 \`python3\`，无法生成安全态势汇总。
+
+\`\`\`json
+{
+  "target": "${TARGET}",
+  "cluster": "${CLUSTER}",
+  "digest_kind": "security",
+  "status": "warning",
+  "summary": "${TARGET} 缺少 python3，安全态势监控已降级",
+  "collected_at": "${NOW_ISO}",
+  "has_meaningful_activity": false,
+  "metrics": [],
+  "checks": [
+    {
+      "id": "security.runtime",
+      "name": "采集运行时检查",
+      "category": "security",
+      "status": "warning",
+      "value": "python3_missing",
+      "detail": "目标 Agent 未安装 python3"
+    }
+  ],
+  "findings": [],
+  "pillar_summaries": [],
+  "security_issues": [],
+  "security_highlights": [],
+  "coverage_gaps": ["目标主机缺少 python3"]
+}
+\`\`\`
+EOF

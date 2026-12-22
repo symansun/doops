@@ -109,7 +109,7 @@ DISK_CRIT = min(95.0, DISK_WARN + 8.0)
 GPU_CRIT = min(99.0, GPU_WARN + 8.0)
 
 LOOKBACK_HOURS = env_int("LOOKBACK_HOURS", 6, 1, 24)
-INCLUDE_SECURITY_RUNS = env_bool("INCLUDE_SECURITY_RUNS", True)
+INCLUDE_SECURITY_RUNS = env_bool("INCLUDE_SECURITY_RUNS", False)
 INCLUDE_OFFLINE_HOSTS = env_bool("INCLUDE_OFFLINE_HOSTS", False)
 LOOKBACK_CUTOFF_MS = NOW_MS - LOOKBACK_HOURS * 3600 * 1000
 
@@ -353,8 +353,10 @@ for al in raw_alerts:
     })
 
 # Recent abnormal inspection runs
-SECURITY_KEYWORDS = ("security", "vuln", "cis", "baseline", "malware", "trivy", "cve", "安全")
-def classify_run_category(sched_name, skills):
+SECURITY_KEYWORDS = ("security", "vuln", "cis", "baseline", "malware", "trivy", "cve", "secgate", "nbm", "waf", "安全", "防火墙", "漏洞", "暴露面")
+def classify_run_category(sched_name, skills, run_cat=""):
+    if str(run_cat or "").strip().lower() == "security":
+        return "安全巡检", True
     joined = (sched_name + " " + " ".join(skills or [])).lower()
     if any(k in joined for k in SECURITY_KEYWORDS):
         return "安全巡检", True
@@ -377,7 +379,7 @@ for run in raw_runs:
     skills = [str(s) for s in (run.get("skills") or []) if s]
     if is_ignored_schedule(sched_name, skills):
         continue
-    cat_label, is_sec = classify_run_category(sched_name, skills)
+    cat_label, is_sec = classify_run_category(sched_name, skills, run.get("category"))
     if is_sec and not INCLUDE_SECURITY_RUNS:
         continue
     status = str(run.get("status") or "warning").lower()

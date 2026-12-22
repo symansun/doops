@@ -5,7 +5,7 @@ plugin:
   name: 邮件服务治理
   description: 独立按需插件：核查邮件域 A/MX/SPF/DKIM/DMARC/rDNS、SMTP/IMAPS 与 K8s 邮件健康，并自带零明文密码独立 MCP
   category: ops
-  icon: network
+  icon: mail
   opt_in: true
 capabilities:
   target_modes:

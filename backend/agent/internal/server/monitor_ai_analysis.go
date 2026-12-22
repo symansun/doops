@@ -142,6 +142,7 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 	var abnormalRows []string
 	var activityHighlights []string
 	var healthHighlights []string
+	var securityHighlights []string
 	executedDurations := 0
 	for _, it := range items {
 		if it.Status != "offline" && it.Status != "skipped" {
@@ -210,10 +211,22 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		if len(itemAbn) > 0 || it.Status == "critical" || it.Status == "error" || it.Status == "warning" {
 			abnormalRows = append(abnormalRows, fmt.Sprintf("- [%s] %s (%s): %s", it.Status, label, it.AssetID, strings.Join(itemAbn, "; ")))
 		}
-		if len(it.ArtifactJSON) > 0 && (len(activityHighlights) < 40 || len(healthHighlights) < 24) {
+		if len(it.ArtifactJSON) > 0 && (len(activityHighlights) < 40 || len(healthHighlights) < 24 || len(securityHighlights) < 24) {
 			var doc inspectionArtifactActivitySnippet
 			if json.Unmarshal(it.ArtifactJSON, &doc) == nil {
 				agentLabel := strings.Trim(it.Cluster+"/"+it.Instance, "/")
+				for _, sh := range doc.SecurityHighlights {
+					if len(securityHighlights) >= 24 {
+						break
+					}
+					kind := inspectionSnippetStr(sh, "kind", 32)
+					sev := inspectionSnippetStr(sh, "severity", 24)
+					target := inspectionSnippetStr(sh, "target", 80)
+					detail := inspectionSnippetStr(sh, "detail", 180)
+					if target != "" || detail != "" {
+						securityHighlights = append(securityHighlights, fmt.Sprintf("- [%s/%s] %s: %s", nonEmptyOr(sev, "info"), nonEmptyOr(kind, "security"), target, detail))
+					}
+				}
 				for _, hh := range doc.HealthHighlights {
 					if len(healthHighlights) >= 24 {
 						break
@@ -350,6 +363,13 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		}
 	}
 
+	if len(securityHighlights) > 0 {
+		b.WriteString("\n[item_security_highlights]\n")
+		for _, row := range securityHighlights {
+			fmt.Fprintf(&b, "%s\n", row)
+		}
+	}
+
 	return truncateUTF8Head(b.String(), monitorAIAnalysisMaxDigestBytes)
 }
 
@@ -357,9 +377,17 @@ func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) s
 	allHealthy := run.FailedChecks == 0 && run.WarningChecks == 0 && run.OfflineTargets == 0 && run.Status == "success"
 	hasActivityHighlights := strings.Contains(digest, "[item_activity_highlights]")
 	hasHealthHighlights := strings.Contains(digest, "[item_health_highlights]")
+	hasSecurityHighlights := strings.Contains(digest, "[item_security_highlights]")
 	var b strings.Builder
 	b.WriteString("你是 DoOps 巡检研判助手。请严格只读分析（不要执行写操作、不要修改任何主机配置、不要输出任何凭据或敏感载荷）。\n")
-	if hasHealthHighlights {
+	if hasSecurityHighlights {
+		b.WriteString("请像一位靠谱的安全运营同事给负责人做 30 秒口头同步一样，用自然、平实、分清轻重缓急的中文总结当前平台的安全态势（总字数控制在 360 字以内）：\n")
+		b.WriteString("写作原则：\n")
+		b.WriteString("1. 禁止僵化套模板：不要使用 # 标题或固定表单字段，直接用 2～4 条自然短句按优先级说明即可。\n")
+		b.WriteString("2. 区分紧急威胁与常规整改：如有活跃攻击/挖矿/暴破/高危漏洞/边界防线故障，优先点出具体主机、域名或来源 IP 与立即止损建议；如主要是待更新软件包、0777 文件权限或基线偏离，客观说明“无活跃入侵迹象，建议排期修补和收权”，避免制造不必要恐慌。\n")
+		b.WriteString("3. 精炼可读：正常无异常的安全支柱一句话带过即可，不要逐项报流水；严禁输出 run_id、毫秒耗时、通过/告警项计数、原始命令行或任何凭据原文。\n")
+		b.WriteString("4. 所有时间使用东八区 +08:00。\n")
+	} else if hasHealthHighlights {
 		b.WriteString("请像一位靠谱的系统运维同事给负责人做 30 秒口头同步一样，用自然、平实、重点清晰的中文总结当前集群的资源水位与系统异常（总字数控制在 360 字以内）：\n")
 		b.WriteString("写作原则：\n")
 		b.WriteString("1. 禁止僵化套模板：不要使用 # 标题，不要机械罗列固定表单字段；直接按轻重缓急用 2～4 条自然流畅的短句说明即可。\n")

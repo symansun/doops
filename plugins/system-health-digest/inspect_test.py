@@ -182,7 +182,8 @@ class SystemHealthDigestTests(unittest.TestCase):
                         "top_issues": ["发现弱口令 Bearer synthetic_tok_abc123456789"],
                     }
                 ],
-            }
+            },
+            extra_env={"INCLUDE_SECURITY_RUNS": "true"},
         )
         self.assertEqual(payload["status"], "critical")
         self.assertTrue(payload["has_meaningful_activity"])

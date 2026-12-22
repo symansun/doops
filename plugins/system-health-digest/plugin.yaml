@@ -6,7 +6,7 @@ plugin:
   description: 独立系统运维监控插件：定时汇总集群 Agent 在线状态、主机与 K8s 高水位资源热点（CPU/内存/磁盘/GPU）、阈值告警与近期异常巡检，以自然中文简报推送告警摘要，全绿静默
   category: observability
   access: platform_admin
-  icon: activity
+  icon: heart-pulse
   opt_in: true
 capabilities:
   target_modes:
@@ -125,10 +125,10 @@ ui:
       step: 1
       unit: "小时"
     - key: INCLUDE_SECURITY_RUNS
-      label: 纳入主机安全基线异常
-      description: 汇总近期主机安全巡检中发现的严重/高危安全问题（关闭后仅关注资源与服务可用性）
+      label: 兼收安全巡检异常
+      description: 默认关闭（安全类巡检已由独立的「安全态势监控」维度负责通知），仅聚焦资源与服务可用性；如需合并播报可开启
       type: boolean
-      default: true
+      default: false
     - key: INCLUDE_OFFLINE_HOSTS
       label: 纳入近 24 小时失联主机
       description: 默认仅对离线 DoOps Agent 强制告警，避免历史退役机器刷屏；开启后一并列出近 24 小时探测失联的远端主机
@@ -145,7 +145,7 @@ ui:
         DISK_WARN_PCT: 85
         GPU_WARN_PCT: 90
         LOOKBACK_HOURS: 6
-        INCLUDE_SECURITY_RUNS: true
+        INCLUDE_SECURITY_RUNS: false
         INCLUDE_OFFLINE_HOSTS: false
     - id: health-strict-24h
       title: 24 小时全面排查

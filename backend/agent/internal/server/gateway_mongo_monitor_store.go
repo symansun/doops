@@ -2116,6 +2116,8 @@ func queryMongoRecentAbnormalRunsForCluster(
 		return nil, err
 	}
 
+	skillMetaMap := loadMongoSkillCategoryPillarMap(ctx, s)
+
 	type groupedIssue struct {
 		rank         int
 		name         string
@@ -2136,11 +2138,14 @@ func queryMongoRecentAbnormalRunsForCluster(
 		}
 		groups := make(map[string]*groupedIssue)
 		for _, it := range runItems {
-			assetLabel := strings.TrimSpace(it.assetName)
+			assetLabel := cleanDigestAssetLabel(it.assetName)
 			if assetLabel == "" {
 				assetLabel = strings.TrimSpace(it.assetID)
 			}
 			if assetLabel == "" && it.instance != "" {
+				assetLabel = strings.Trim(it.cluster+"/"+it.instance, "/")
+			}
+			if strings.HasSuffix(assetLabel, " Skill") && it.instance != "" {
 				assetLabel = strings.Trim(it.cluster+"/"+it.instance, "/")
 			}
 			hasCheckIssue := false
@@ -2232,10 +2237,31 @@ func queryMongoRecentAbnormalRunsForCluster(
 		if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
 			verdict = truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.AIAnalysis.Verdict)), 140)
 		}
+		runCat := ""
+		runPillar := ""
+		for _, slug := range run.Skills {
+			if sm, ok := skillMetaMap[strings.ToLower(strings.TrimSpace(slug))]; ok {
+				if sm.Category == "security" {
+					runCat = "security"
+					if sm.Pillar != "" {
+						runPillar = sm.Pillar
+					}
+					break
+				}
+				if runCat == "" && sm.Category != "" {
+					runCat = sm.Category
+				}
+			}
+		}
+		if runCat == "security" && runPillar == "" {
+			runPillar = "defense"
+		}
 		out = append(out, fleetAbnormalRunDigest{
 			RunID:         run.ID,
 			ScheduleName:  truncateMonitorIssueText(strings.TrimSpace(redactSecretText(nonEmptyOr(run.ScheduleName, strings.Join(run.Skills, ",")))), 64),
 			Skills:        run.Skills,
+			Category:      runCat,
+			Pillar:        runPillar,
 			Status:        run.Status,
 			FinishedAtMs:  run.FinishedAtMs,
 			CriticalCount: run.FailedChecks,
@@ -2251,6 +2277,184 @@ func queryMongoRecentAbnormalRunsForCluster(
 		}
 	}
 	return out, nil
+}
+
+type skillCategoryPillarMeta struct {
+	Slug       string
+	Name       string
+	Category   string
+	Pillar     string
+	Enabled    bool
+	IsDigest   bool
+}
+
+func cleanDigestAssetLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.Index(s, " · "); idx > 0 {
+		suffix := strings.TrimSpace(s[idx+len(" · "):])
+		if strings.HasSuffix(suffix, "Skill") || strings.Contains(suffix, "巡检") || strings.Contains(suffix, "治理") {
+			s = strings.TrimSpace(s[:idx])
+		}
+	}
+	return s
+}
+
+func loadMongoSkillCategoryPillarMap(ctx context.Context, s *MongoGatewayStore) map[string]skillCategoryPillarMeta {
+	out := make(map[string]skillCategoryPillarMeta)
+	if s == nil || s.database == nil {
+		return out
+	}
+	cursor, err := s.Collection("skills").Find(
+		ctx,
+		bson.D{{Key: "kind", Value: "platform_skill"}},
+		options.Find().SetProjection(bson.D{
+			{Key: "skill.slug", Value: 1},
+			{Key: "skill.name", Value: 1},
+			{Key: "skill.category", Value: 1},
+			{Key: "skill.enabled", Value: 1},
+			{Key: "skill.ui_manifest_json", Value: 1},
+		}),
+	)
+	if err != nil {
+		return out
+	}
+	defer cursor.Close(ctx)
+	for cursor.Next(ctx) {
+		var doc mongoSkillsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			continue
+		}
+		slug := strings.ToLower(strings.TrimSpace(doc.Skill.Slug))
+		if slug == "" {
+			continue
+		}
+		cat := strings.ToLower(strings.TrimSpace(doc.Skill.Category))
+		pillar := ""
+		isDigest := false
+		if m := decodeStoredSkillUIManifest(doc.Skill.UIManifestJSON); m != nil {
+			if c := strings.ToLower(strings.TrimSpace(m.Plugin.Category)); c != "" {
+				cat = c
+			}
+			pillar = strings.ToLower(strings.TrimSpace(m.Plugin.Pillar))
+			for _, ci := range m.Capabilities.CatalogInputs {
+				switch strings.ToLower(strings.TrimSpace(ci)) {
+				case "target_audit_sessions", "fleet_health_digest", "security_posture_digest":
+					isDigest = true
+				}
+			}
+		}
+		out[slug] = skillCategoryPillarMeta{
+			Slug:     slug,
+			Name:     strings.TrimSpace(doc.Skill.Name),
+			Category: cat,
+			Pillar:   pillar,
+			Enabled:  doc.Skill.Enabled,
+			IsDigest: isDigest,
+		}
+	}
+	return out
+}
+
+func queryMongoRecentSecurityAuthEvents(ctx context.Context, s *MongoGatewayStore, window time.Duration) securityAuthEventSummary {
+	var out securityAuthEventSummary
+	if s == nil || s.database == nil {
+		return out
+	}
+	if window <= 0 {
+		window = 24 * time.Hour
+	}
+	cutoffMs := time.Now().UTC().Add(-window).UnixMilli()
+	cursor, err := s.Collection("audit_events").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.started_at_ms", Value: bson.D{{Key: "$gte", Value: cutoffMs}}},
+			{Key: "audit.action", Value: bson.D{{Key: "$in", Value: bson.A{
+				string(ActionAuthLoginFailed),
+				string(ActionAuthLoginRateLimited),
+				string(ActionAuthForbidden),
+			}}}},
+		},
+		options.Find().
+			SetSort(bson.D{{Key: "audit.id", Value: -1}}).
+			SetLimit(200),
+	)
+	if err != nil {
+		return out
+	}
+	defer cursor.Close(ctx)
+
+	type authAuditRow struct {
+		Audit struct {
+			Action   string `bson:"action"`
+			UserID   string `bson:"user_id"`
+			Username string `bson:"username"`
+			ClientIP string `bson:"client_ip"`
+		} `bson:"audit"`
+	}
+	ipCounts := map[string]int{}
+	actorCounts := map[string]int{}
+	userCache := map[string]string{}
+	for cursor.Next(ctx) {
+		var row authAuditRow
+		if err := cursor.Decode(&row); err != nil {
+			continue
+		}
+		switch row.Audit.Action {
+		case string(ActionAuthLoginFailed):
+			out.LoginFailedCount++
+		case string(ActionAuthLoginRateLimited):
+			out.RateLimitedCount++
+		case string(ActionAuthForbidden):
+			out.ForbiddenCount++
+		}
+		if ip := strings.TrimSpace(row.Audit.ClientIP); ip != "" {
+			ipCounts[ip]++
+		}
+		actor := strings.TrimSpace(row.Audit.Username)
+		uid := strings.TrimSpace(row.Audit.UserID)
+		if (actor == "" || actor == uid) && strings.HasPrefix(uid, "usr_") {
+			if cached, ok := userCache[uid]; ok {
+				actor = cached
+			} else if u, found, err := s.findUserByIDAny(ctx, uid); err == nil && found && strings.TrimSpace(u.Name) != "" {
+				actor = strings.TrimSpace(u.Name)
+				userCache[uid] = actor
+			}
+		}
+		if actor != "" && !strings.HasPrefix(actor, "usr_") {
+			actorCounts[actor]++
+		}
+	}
+	type kv struct {
+		k string
+		n int
+	}
+	topKeys := func(m map[string]int, maxN int) []string {
+		arr := make([]kv, 0, len(m))
+		for k, n := range m {
+			arr = append(arr, kv{k: k, n: n})
+		}
+		sort.Slice(arr, func(i, j int) bool {
+			if arr[i].n != arr[j].n {
+				return arr[i].n > arr[j].n
+			}
+			return arr[i].k < arr[j].k
+		})
+		res := make([]string, 0, min(len(arr), maxN))
+		for i, item := range arr {
+			if i >= maxN {
+				break
+			}
+			res = append(res, fmt.Sprintf("%s(%d次)", item.k, item.n))
+		}
+		return res
+	}
+	out.TopSourceIPs = topKeys(ipCounts, 5)
+	out.TopActors = topKeys(actorCounts, 5)
+	return out
 }
 
 var _ monitorPersistence = (*MongoGatewayStore)(nil)

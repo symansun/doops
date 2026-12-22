@@ -931,6 +931,7 @@ type inspectionArtifactActivitySnippet struct {
 	Activities            []map[string]any `json:"activities"`
 	UserSummaries         []map[string]any `json:"user_summaries"`
 	HealthHighlights      []map[string]any `json:"health_highlights"`
+	SecurityHighlights    []map[string]any `json:"security_highlights"`
 	Findings              []map[string]any `json:"findings"`
 }
 
@@ -959,6 +960,7 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	highlights := make([]map[string]string, 0, 8)
 	userSummaries := make([]map[string]string, 0, 8)
 	healthHighlights := make([]map[string]string, 0, 8)
+	securityHighlights := make([]map[string]string, 0, 8)
 	digestKind := ""
 	explicitActivityItems := 0
 	anyMeaningfulActivity := false
@@ -983,7 +985,7 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 			continue
 		}
 		itemHasActivity := false
-		if dk := strings.ToLower(strings.TrimSpace(doc.DigestKind)); dk == "health" || dk == "activity" {
+		if dk := strings.ToLower(strings.TrimSpace(doc.DigestKind)); dk == "health" || dk == "activity" || dk == "security" {
 			digestKind = dk
 		}
 		if doc.HasMeaningfulActivity != nil {
@@ -1068,7 +1070,25 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 				"detail":   detail,
 			})
 		}
-		if len(doc.Activities) == 0 && len(doc.HealthHighlights) == 0 {
+		for _, sh := range doc.SecurityHighlights {
+			if len(securityHighlights) >= 8 {
+				break
+			}
+			kind := inspectionSnippetStr(sh, "kind", 32)
+			sev := inspectionSnippetStr(sh, "severity", 24)
+			target := inspectionSnippetStr(sh, "target", 80)
+			detail := inspectionSnippetStr(sh, "detail", 180)
+			if target == "" && detail == "" {
+				continue
+			}
+			securityHighlights = append(securityHighlights, map[string]string{
+				"kind":     kind,
+				"severity": sev,
+				"target":   target,
+				"detail":   detail,
+			})
+		}
+		if len(doc.Activities) == 0 && len(doc.HealthHighlights) == 0 && len(doc.SecurityHighlights) == 0 {
 			for _, f := range doc.Findings {
 				if len(highlights) >= 8 {
 					break
@@ -1171,6 +1191,9 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	}
 	if len(healthHighlights) > 0 {
 		data["health_highlights"] = healthHighlights
+	}
+	if len(securityHighlights) > 0 {
+		data["security_highlights"] = securityHighlights
 	}
 	if len(highlights) > 0 {
 		data["highlights"] = highlights

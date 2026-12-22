@@ -6,6 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.289] — 2026-12-22
+
+### Added
+
+- **新增独立插件 `plugins/security-posture-digest/`（安全态势监控），正式形成「人员操作 × 系统运维 × 安全态势」三维度通知体系**：
+  - 新增通用只读安全聚合输入 `security_posture_digest`（`DOOPS_CATALOG_SECURITY_POSTURE_DIGEST`），按平台动态启用的 `category=security` 技能实时汇聚 DoSecurity 四大安全支柱（暴露面与漏洞、主机与云原生运行态、代码与供应链、边界防线与数据安全）未恢复异常及 Gateway 登录暴破/越权拦截，零硬编码 Skill 名称、零新增数据库集合。
+  - 区分高危活跃威胁与常规补丁/权限基线（仅活跃入侵、高危漏洞、边界设备故障或高频暴破触发红标 `@所有人`，常规待更新软件包与权限整改以温和提醒播报），全部安全支柱无异常时自动静默。
+  - `plugins/system-health-digest/` 默认关闭 `INCLUDE_SECURITY_RUNS`，并按 Skill 真实分类精准剥离安全类巡检，避免安全补丁混入系统运维告警，同时自动清理资产名中冗余的 `· ... Skill` 后缀。
+
+### Changed
+
+- **全面优化控制台插件图标配置与钉钉三维度卡片视觉识别**：
+  - 将声明式插件静态 Lucide 图标白名单（`pluginIconAllowlist` / `CONSOLE_NAV_ICONS`）扩展至 26 个，新增 `user-check`、`heart-pulse`、`shield-alert`、`bell`、`file-code`、`mail`，消除侧边栏与应用中心中 `eye` / `activity` / `shield` / `layers` 撞车问题（人员操作监控 `user-check`、系统运维监控 `heart-pulse`、安全态势监控 `shield-alert`、代码安全报告 `file-code`、邮件服务 `mail`、镜像发现 `box`）。
+  - 钉钉群通知卡片为三个监控维度与实时治理事件分配互斥主图标：`👤` 人员操作监控、`🖥️` 系统运维监控、`🛡️` 安全态势监控、`🔑` 凭据安全、`⚙️` 平台管理、`🔒` 认证安全、`🚨` 仅用于严重告警，同一群内一眼分辨通知维度。
+
 ## [0.3.288] — 2026-12-22
 
 ### Added

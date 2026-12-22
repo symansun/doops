@@ -225,6 +225,15 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 	case isAbnormal:
 		icon = "🔴"
 		shouldMention = true
+	case eventType == "credential.changed":
+		icon = "🔑"
+		shouldMention = isHighRisk
+	case eventType == "admin.mutation":
+		icon = "⚙️"
+		shouldMention = isHighRisk
+	case eventType == "auth.event":
+		icon = "🔒"
+		shouldMention = isHighRisk
 	case isHighRisk:
 		icon = "⚠️"
 		shouldMention = true
@@ -329,34 +338,46 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 		isDigestCard := scenario == "auth_security"
 		digestKind := strings.ToLower(strings.TrimSpace(strField("digest_kind")))
 		isHealthDigest := isDigestCard && digestKind == "health"
+		isSecurityDigest := isDigestCard && digestKind == "security"
 		defaultPlanLabel := "人员操作监控"
 		if isHealthDigest {
 			defaultPlanLabel = "系统运维监控"
+		} else if isSecurityDigest {
+			defaultPlanLabel = "安全态势监控"
 		}
 		planLabel := nonEmptyOr(schedName, defaultPlanLabel)
 		switch strings.ToLower(strings.TrimSpace(status)) {
 		case "critical", "failed":
 			icon = "🚨"
 			shouldMention = true
-			if isHealthDigest {
-				heading = fmt.Sprintf("### %s 系统运维监控告警 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 系统运维监控告警 · %s", icon, planLabel)
+			if isSecurityDigest {
+				heading = fmt.Sprintf("### %s 安全态势告警 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s【安全】%s", icon, planLabel)
+			} else if isHealthDigest {
+				heading = fmt.Sprintf("### %s 系统运维告警 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s【运维】%s", icon, planLabel)
 			} else if isDigestCard {
-				heading = fmt.Sprintf("### %s 人员操作监控告警 · %s", icon, dingtalkEscapeInline(planLabel))
-				title = fmt.Sprintf("[DoOps] %s 人员操作监控告警 · %s", icon, planLabel)
+				heading = fmt.Sprintf("### %s 人员操作告警 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s【人员】%s", icon, planLabel)
 			} else {
 				heading = fmt.Sprintf("### %s DoOps 巡检异常 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s %s · 严重异常", icon, planLabel)
 			}
 		case "warning", "partial":
-			icon = "📌"
-			if isHealthDigest {
+			if isSecurityDigest {
+				icon = "🛡️"
 				shouldMention = false
-				heading = fmt.Sprintf("### %s 系统运维监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				heading = fmt.Sprintf("### %s 安全态势监控（风险提醒）· %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 安全态势监控 · %s", icon, planLabel)
+			} else if isHealthDigest {
+				icon = "🖥️"
+				shouldMention = false
+				heading = fmt.Sprintf("### %s 系统运维监控（需关注）· %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s 系统运维监控 · %s", icon, planLabel)
 			} else if isDigestCard {
+				icon = "👤"
 				shouldMention = false
-				heading = fmt.Sprintf("### %s 人员操作监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				heading = fmt.Sprintf("### %s 人员操作监控（需关注）· %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s 人员操作监控 · %s", icon, planLabel)
 			} else {
 				icon = "⚠️"
@@ -365,12 +386,16 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 				title = fmt.Sprintf("[DoOps] %s %s · 告警提醒", icon, planLabel)
 			}
 		default:
-			if isHealthDigest {
-				icon = "📊"
+			if isSecurityDigest {
+				icon = "🛡️"
+				heading = fmt.Sprintf("### %s 安全态势监控 · %s", icon, dingtalkEscapeInline(planLabel))
+				title = fmt.Sprintf("[DoOps] %s 安全态势监控 · %s", icon, planLabel)
+			} else if isHealthDigest {
+				icon = "🖥️"
 				heading = fmt.Sprintf("### %s 系统运维监控 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s 系统运维监控 · %s", icon, planLabel)
 			} else if isDigestCard {
-				icon = "📋"
+				icon = "👤"
 				heading = fmt.Sprintf("### %s 人员操作监控 · %s", icon, dingtalkEscapeInline(planLabel))
 				title = fmt.Sprintf("[DoOps] %s 人员操作监控 · %s", icon, planLabel)
 			} else {
@@ -400,7 +425,46 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 			}
 		}
 
-		if isHealthDigest {
+		if isSecurityDigest {
+			// Security posture digest card: hero AI plain-Chinese briefing (or concise Chinese
+			// fallback highlights), zero raw check counters or collection-hub clutter.
+			if aiSummary := strField("ai_summary"); aiSummary != "" {
+				extraLines = append(extraLines, "", dingtalkTruncateRunes(aiSummary, 1100))
+			} else if rawSH, ok := data["security_highlights"].([]any); ok && len(rawSH) > 0 {
+				extraLines = append(extraLines, "")
+				for i, item := range rawSH {
+					if i >= 6 {
+						break
+					}
+					sm, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					sKind, _ := sm["kind"].(string)
+					sSev, _ := sm["severity"].(string)
+					sTarget, _ := sm["target"].(string)
+					sDetail, _ := sm["detail"].(string)
+					if sKind == "security_overview" {
+						extraLines = append(extraLines, "- "+dingtalkTruncateRunes(sDetail, 180))
+						continue
+					}
+					badge := "·"
+					if sSev == "critical" {
+						badge = "🚨"
+					} else if sSev == "warning" {
+						badge = "🛡️"
+					}
+					if sTarget != "" && sDetail != "" {
+						extraLines = append(extraLines, fmt.Sprintf("- %s **%s**：%s", badge, dingtalkEscapeInline(sTarget), dingtalkTruncateRunes(sDetail, 140)))
+					} else if sDetail != "" {
+						extraLines = append(extraLines, fmt.Sprintf("- %s %s", badge, dingtalkTruncateRunes(sDetail, 160)))
+					}
+				}
+			} else if summaryText := strField("summary"); summaryText != "" {
+				extraLines = append(extraLines, "", dingtalkTruncateRunes(summaryText, 240))
+			}
+			_ = runID
+		} else if isHealthDigest {
 			// System ops health digest card: hero AI plain-Chinese briefing (or concise Chinese
 			// fallback highlights), zero raw pass/check counters or collection-hub clutter.
 			if aiSummary := strField("ai_summary"); aiSummary != "" {
@@ -596,8 +660,11 @@ func renderDingTalkMarkdownPayload(job *webhookDeliveryJob) ([]byte, error) {
 				link += "&run=" + url.QueryEscape(runID)
 			}
 			linkLabel := "查看完整审计报告"
-			if strings.EqualFold(strField("digest_kind"), "health") {
+			switch strings.ToLower(strings.TrimSpace(strField("digest_kind"))) {
+			case "health":
 				linkLabel = "查看系统运维详情"
+			case "security":
+				linkLabel = "查看安全态势详情"
 			}
 			footer += fmt.Sprintf(" · [%s](%s)", linkLabel, link)
 		}
