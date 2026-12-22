@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
+import { Unicode11Addon } from "@xterm/addon-unicode11"
 import "@xterm/xterm/css/xterm.css"
 import type { Session } from "@/lib/client"
 import { randomSession } from "@/lib/gateway"
@@ -215,6 +216,7 @@ export function MachineSSHTerminalModal({
     termIdRef.current = ""
 
     const term = new Terminal({
+      allowProposedApi: true,
       convertEol: true,
       cursorBlink: true,
       fontSize: 13,
@@ -230,6 +232,13 @@ export function MachineSSHTerminalModal({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    try {
+      const unicode11 = new Unicode11Addon()
+      term.loadAddon(unicode11)
+      term.unicode.activeVersion = "11"
+    } catch {
+      /* fallback to default unicode version */
+    }
     term.open(host)
     try {
       fit.fit()

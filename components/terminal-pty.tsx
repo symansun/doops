@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Terminal } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
+import { Unicode11Addon } from "@xterm/addon-unicode11"
+import { WebglAddon } from "@xterm/addon-webgl"
 import "@xterm/xterm/css/xterm.css"
 import type { Session, Target } from "@/lib/client"
 import type { AgentExecutionEntry } from "@/lib/agent-execution-stream"
@@ -55,6 +57,11 @@ import {
   type TerminalAiDispatchMode,
 } from "@/lib/terminal-intent"
 import { installTerminalImeGuard, isImeKeyEvent } from "@/lib/terminal-ime"
+import {
+  connectTerminalWebSocket,
+  TerminalWsUnavailableError,
+  type TerminalWsConnection,
+} from "@/lib/terminal-ws"
 import {
   ShellIntegrationTracker,
   type TerminalBlock,
@@ -221,6 +228,8 @@ export function TerminalPty({
   const manualDisconnectRef = useRef(false)
   const lastDisconnectRecoverableRef = useRef(false)
   const streamAbortRef = useRef<AbortController | null>(null)
+  const wsConnRef = useRef<TerminalWsConnection | null>(null)
+  const wsDisabledRef = useRef(false)
   const aiAbortRef = useRef<AbortController | null>(null)
   const aiSeqRef = useRef(0)
   const longPollRef = useRef(false)
@@ -335,6 +344,10 @@ export function TerminalPty({
       streamAbortRef.current.abort()
       streamAbortRef.current = null
     }
+    if (wsConnRef.current) {
+      wsConnRef.current.close()
+      wsConnRef.current = null
+    }
     if (readTimerRef.current) {
       clearTimeout(readTimerRef.current)
       readTimerRef.current = null
@@ -374,6 +387,15 @@ export function TerminalPty({
     flushingRef.current = true
     const chunk = pendingRef.current.join("")
     pendingRef.current = []
+    if (wsConnRef.current) {
+      try {
+        wsConnRef.current.sendInput(chunk)
+      } finally {
+        flushingRef.current = false
+        if (aliveRef.current && pendingRef.current.length > 0) void flushInput()
+      }
+      return
+    }
     try {
       // Agent 按 base64 收字节：直接发字符串会把多字节字符按 Latin-1 打散。
       await terminalCall(ctxRef.current.session, ctxRef.current.target, sessionId, {
@@ -434,6 +456,10 @@ export function TerminalPty({
     resizeTimerRef.current = setTimeout(() => {
       const term = termRef.current
       if (!term || !termIdRef.current) return
+      if (wsConnRef.current) {
+        wsConnRef.current.sendResize(term.cols, term.rows)
+        return
+      }
       void terminalCall(ctxRef.current.session, ctxRef.current.target, sessionId, {
         op: "resize",
         term: termIdRef.current,
@@ -896,6 +922,114 @@ export function TerminalPty({
     featuresRef.current = {}
     setSupportsInputSource(false)
     const saved = sessionStorage.getItem(storageKey(ctxRef.current.target, sessionId))
+    let savedTerm = ""
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as { term?: string }
+        if (parsed.term) {
+          savedTerm = parsed.term
+        }
+      } catch {
+        /* noop */
+      }
+    }
+
+    // 优先通过原生二进制 WSS 直连 Gateway（绕过企业反代对 NDJSON 的缓冲）；
+    // 若 WSS 握手被防火墙拦截或旧版 Gateway 不支持，自动静默回退到原有 HTTP 通道。
+    if (!wsDisabledRef.current) {
+      const tryWs = async (resumeTerm: string): Promise<boolean> => {
+        const wsConn = await connectTerminalWebSocket(
+          {
+            target: ctxRef.current.target,
+            sessionId,
+            term: resumeTerm || undefined,
+            cursor: resumeTerm ? 0 : undefined,
+            cols: term.cols,
+            rows: term.rows,
+            replay: Boolean(resumeTerm),
+          },
+          {
+            onData: (bytes) => {
+              if (!aliveRef.current || runRef.current !== run) return
+              sniffPtyBytes(bytes)
+              termRef.current?.write(bytes, () => {
+                if (runRef.current === run) {
+                  trackerRef.current?.setSuppressCallbacks(false)
+                  scheduleInitialPromptReady()
+                }
+              })
+            },
+            onCursor: (nextCursor) => {
+              if (runRef.current === run) cursorRef.current = nextCursor
+            },
+            onTruncated: () => {
+              if (runRef.current === run) termRef.current?.write("\r\n[输出过快，较早的部分已被丢弃]\r\n")
+            },
+            onExit: (exitCode, nextCursor) => {
+              if (runRef.current !== run) return
+              cursorRef.current = nextCursor
+              stopLoops()
+              lastDisconnectRecoverableRef.current = false
+              setStatus("closed")
+              setDetail("退出码 " + exitCode)
+              termRef.current?.write("\r\n[进程已退出，退出码 " + exitCode + "]\r\n")
+              sessionStorage.removeItem(storageKey(ctxRef.current.target, sessionId))
+            },
+            onError: (msg) => {
+              if (runRef.current !== run || !aliveRef.current) return
+              handleDisconnectRef.current(run, new TerminalTransportError(msg))
+            },
+            onClose: (reason) => {
+              if (runRef.current !== run || !aliveRef.current || manualDisconnectRef.current) return
+              handleDisconnectRef.current(run, new TerminalTransportError(reason))
+            },
+          },
+        )
+        if (runRef.current !== run) {
+          wsConn.close()
+          return false
+        }
+        wsConnRef.current = wsConn
+        termIdRef.current = wsConn.term
+        cursorRef.current = wsConn.cursor
+        longPollRef.current = false
+        applyFeatures(wsConn.features)
+        setCwd(String(wsConn.cwd || ""))
+        sessionStorage.setItem(
+          storageKey(ctxRef.current.target, sessionId),
+          JSON.stringify({ term: wsConn.term, cursor: wsConn.cursor }),
+        )
+        if (!resumeTerm) trackerRef.current?.setSuppressCallbacks(false)
+        setStatus("ready")
+        return true
+      }
+
+      try {
+        if (savedTerm) {
+          trackerRef.current?.setSuppressCallbacks(true)
+          try {
+            return await tryWs(savedTerm)
+          } catch (wsResumeErr) {
+            if (wsResumeErr instanceof TerminalWsUnavailableError) {
+              throw wsResumeErr
+            }
+            const dec = classifyTerminalDisconnect(wsResumeErr)
+            if (dec.reason !== "session_gone") throw wsResumeErr
+            sessionStorage.removeItem(storageKey(ctxRef.current.target, sessionId))
+            trackerRef.current?.setSuppressCallbacks(false)
+          }
+        }
+        return await tryWs("")
+      } catch (wsErr) {
+        if (wsErr instanceof TerminalWsUnavailableError) {
+          wsDisabledRef.current = true
+          trackerRef.current?.setSuppressCallbacks(false)
+        } else {
+          throw wsErr
+        }
+      }
+    }
+
     if (saved) {
       // 刷新后先尝试接回同一会话：Agent 那边的 shell 还在，只是本页忘了 handle。
       try {
@@ -984,6 +1118,7 @@ export function TerminalPty({
   const startReader = useCallback(
     (run: number) => {
       if (!aliveRef.current || runRef.current !== run) return
+      if (wsConnRef.current) return
       if (longPollRef.current) {
         void streamLoop(run)
       } else {
@@ -1268,6 +1403,7 @@ export function TerminalPty({
     const host = hostRef.current
     if (!host) return
     const term = new Terminal({
+      allowProposedApi: true,
       convertEol: true,
       cursorBlink: true,
       fontSize: 13,
@@ -1283,7 +1419,30 @@ export function TerminalPty({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    try {
+      const unicode11 = new Unicode11Addon()
+      term.loadAddon(unicode11)
+      term.unicode.activeVersion = "11"
+    } catch {
+      /* fallback to default unicode version */
+    }
     term.open(host)
+    // 优先启用 WebGL 渲染器（60fps GPU 加速）；若浏览器无 WebGL 或上下文丢失，自动无缝回退 DOM 渲染器。
+    let webglAddon: WebglAddon | null = null
+    try {
+      webglAddon = new WebglAddon()
+      webglAddon.onContextLoss(() => {
+        try {
+          webglAddon?.dispose()
+        } catch {
+          /* noop */
+        }
+        webglAddon = null
+      })
+      term.loadAddon(webglAddon)
+    } catch {
+      webglAddon = null
+    }
     fit.fit()
     termRef.current = term
     fitRef.current = fit

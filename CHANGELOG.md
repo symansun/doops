@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.274] — 2026-12-22
+
+### Added
+
+- **Web 终端升级为原生二进制 WebSocket 全双工架构（对齐 Teleport / JumpServer / ttyd 最佳实践）**：
+  - **Gateway 原生二进制 WSS 终端通道（`POST /v1/terminal/ws-ticket` + `GET /v1/terminal/ws`）**：采用 30 秒一次性短期 Ticket 鉴权（防重放、同源校验、不在 URL 暴露长效 Token）与 1 字节帧头二进制协议（`0x00` 原始 UTF-8 字节流、`0x01` 窗口缩放、`0x02` 心跳、`0x03` 游标与 512 KiB 高水位流控背压、`0x04` 生命周期控制帧），彻底绕过企业反代对 `application/x-ndjson` 的攒包缓冲与 Next.js BFF 中转开销；禁 WS 防火墙或旧版 Gateway 下自动静默降级回 HTTP 通道；
+  - **终端渲染与宽字符升级**：`TerminalPty` 接入 `@xterm/addon-webgl`（60fps GPU 渲染，`onContextLoss` 自动无缝回退 DOM）与 `@xterm/addon-unicode11`（`activeVersion = "11"`，根治中文全角标点与宽字符光标错位）；Web SSH 弹窗同步启用 `Unicode11Addon`。
+
 ## [0.3.273] — 2026-12-22
 
 ### Security
