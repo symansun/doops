@@ -142,6 +142,10 @@ spec:
             - name: api
               containerPort: 42222
               protocol: TCP
+{{- with .Values.resources }}
+          resources:
+{{ toYaml . | nindent 12 }}
+{{- end }}
           {{- /* hostPID makes pgrep see every agent on the node, so the
                  single-process check would deadlock a rollout. The pod network
                  namespace still isolates 127.0.0.1. */}}

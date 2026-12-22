@@ -300,6 +300,12 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
 `rbac.namespaces` 非空时改用命名空间级 RoleBinding。收窄 RBAC 后要单独验证
 `doops upgrade` 所需权限。安装时优先固定 `image.digest`，不要依赖浮动标签。
 
+资源配额方面，Chart 默认设置 `resources.requests` 为 `cpu: 250m`、`memory: 512Mi`，
+`resources.limits` 为 `cpu: "2"`、`memory: 2Gi`，避免 Pod 落入 `BestEffort` 在节点内存紧张时被优先驱逐。
+承担高并发 AI 会话、定时巡检或容器构建的核心管理 Agent 建议在 values 中提高至
+`requests: 500m / 512Mi`、`limits: "4" / 4Gi`；同命名空间的 `doops-gateway` 与 `doops-web`
+建议配置 `requests: 200m / 256Mi`、`limits: "2" / 1Gi`，并配合命名空间 `LimitRange` 兜底。
+
 ## 空服务器 Docker 首装
 
 支持使用 systemd 的 Ubuntu/Debian，amd64/arm64（所选发布镜像必须包含对应架构）。

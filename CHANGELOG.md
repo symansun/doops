@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Changed
+
+- **`doops-agent` Helm Chart 默认启用容器资源配额并支持按节点规模覆写**：`backend/deploy/helm/doops-agent` 新增 `resources` 配置项（默认 `requests: 250m / 512Mi`、`limits: 2 / 2Gi`）及 JSON Schema 校验，避免新装 Agent 落入 `BestEffort` 驱逐风险；`adopt_agent.py` 收编存量 Deployment 时自动保留已有 `resources` 配额，并补充 `CLUSTER_INSTALL_GUIDE.md` 分级规格建议。
+
 ## [0.3.289] — 2026-12-22
 
 ### Added

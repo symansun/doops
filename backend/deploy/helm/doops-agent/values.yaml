@@ -95,6 +95,18 @@ dosql:
 
 nodeSelector: {}
 
+# Container resource requests and limits.
+# Defaults prevent BestEffort eviction on standard nodes; raise to e.g.
+# requests 500m/512Mi and limits 4/4Gi for heavy control-plane / admin Agents
+# running concurrent AI sessions, scheduled inspections, or image builds.
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
 tolerations: []
 
 hostAliases: []

@@ -156,6 +156,30 @@
     "nodeSelector": {
       "type": "object"
     },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": { "type": ["string", "number"] },
+            "memory": { "type": "string" },
+            "ephemeral-storage": { "type": "string" }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": { "type": ["string", "number"] },
+            "memory": { "type": "string" },
+            "ephemeral-storage": { "type": "string" }
+          }
+        }
+      }
+    },
     "hostAliases": {
       "type": "array",
       "items": {

@@ -277,7 +277,7 @@ def chart_values(deployment, workload, repository, digest):
     dropped.add("doagent-config")
     mounts = [m for m in container.get("volumeMounts") or [] if m["name"] not in dropped]
     kept = {m["name"] for m in mounts}
-    return {
+    values = {
         "image": {"repository": repository, "digest": digest, "pullPolicy": "IfNotPresent"},
         "workload": {"name": workload, "selectorLabels": spec["selector"]["matchLabels"]},
         "imagePullSecrets": [{"name": s["name"]} for s in pod.get("imagePullSecrets") or []],
@@ -296,6 +296,9 @@ def chart_values(deployment, workload, repository, digest):
         "volumeMounts": mounts,
         "volumes": [v for v in pod.get("volumes") or [] if v.get("name") in kept],
     }
+    if container.get("resources"):
+        values["resources"] = container["resources"]
+    return values
 
 
 def clean_object(obj):
