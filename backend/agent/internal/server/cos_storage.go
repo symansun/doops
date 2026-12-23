@@ -72,6 +72,7 @@ type cosSecret struct {
 	Endpoint        string
 	Region          string
 	Bucket          string
+	ForcePathStyle  bool
 }
 
 type cosClientParams struct {
@@ -79,6 +80,7 @@ type cosClientParams struct {
 	Region          string
 	AccessKeyID     string
 	SecretAccessKey string
+	ForcePathStyle  bool
 	HTTPClient      *http.Client
 }
 
@@ -107,7 +109,7 @@ func newCOSClient(ctx context.Context, p cosClientParams) (*s3.Client, error) {
 		if endpoint != "" {
 			o.BaseEndpoint = aws.String(endpoint)
 		}
-		o.UsePathStyle = false
+		o.UsePathStyle = p.ForcePathStyle
 		o.APIOptions = append(o.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	}), nil
@@ -140,6 +142,7 @@ func openCOSBucket(ctx context.Context, secret cosSecret) (cosBucket, error) {
 		Region:          secret.Region,
 		AccessKeyID:     secret.AccessKeyID,
 		SecretAccessKey: secret.SecretAccessKey,
+		ForcePathStyle:  secret.ForcePathStyle,
 	})
 	if err != nil {
 		return nil, err

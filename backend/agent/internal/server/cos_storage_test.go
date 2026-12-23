@@ -358,3 +358,61 @@ func fmtHeader(header http.Header) string {
 	_ = header.Write(&buf)
 	return buf.String()
 }
+
+func TestCOSClientForcePathStyleAndInternalHTTPPolicy(t *testing.T) {
+	t.Setenv("DOOPS_COS_ACCESS_KEY_ID", "AKIDMINIO")
+	t.Setenv("DOOPS_COS_SECRET_ACCESS_KEY", "synthetic-minio-secret")
+	t.Setenv("DOOPS_COS_BUCKET", "doops-artifacts")
+	t.Setenv("DOOPS_COS_REGION", "us-east-1")
+	t.Setenv("DOOPS_COS_FORCE_PATH_STYLE", "true")
+
+	// Cluster-internal HTTP requires explicit opt-in.
+	t.Setenv("DOOPS_COS_ENDPOINT", "http://minio.storage.svc.cluster.local:9000")
+	t.Setenv("DOOPS_COS_ALLOW_INSECURE_HTTP", "false")
+	if _, err := loadGatewayCOSConfig(); cosCategory(err) != cosErrCredentialInvalid {
+		t.Fatalf("expected internal HTTP rejected without opt-in, got %v", err)
+	}
+
+	// With opt-in, cluster-internal HTTP succeeds.
+	t.Setenv("DOOPS_COS_ALLOW_INSECURE_HTTP", "true")
+	secret, err := loadGatewayCOSConfig()
+	if err != nil {
+		t.Fatalf("expected internal HTTP accepted with opt-in, got %v", err)
+	}
+	if !secret.ForcePathStyle || secret.Bucket != "doops-artifacts" {
+		t.Fatalf("unexpected secret: %+v", secret)
+	}
+
+	// Public plain HTTP is STILL rejected even with opt-in.
+	t.Setenv("DOOPS_COS_ENDPOINT", "http://cos.ap-guangzhou.myqcloud.com")
+	if _, err := loadGatewayCOSConfig(); cosCategory(err) != cosErrCredentialInvalid {
+		t.Fatalf("expected public plain HTTP rejected even with opt-in, got %v", err)
+	}
+
+	// Verify Path-Style request URL places bucket in path instead of subdomain.
+	transport := &captureTransport{}
+	client, err := newCOSClient(context.Background(), cosClientParams{
+		Endpoint:        "http://minio.storage.svc.cluster.local:9000",
+		Region:          "us-east-1",
+		AccessKeyID:     "AKIDMINIO",
+		SecretAccessKey: "synthetic-minio-secret",
+		ForcePathStyle:  true,
+		HTTPClient:      &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := &s3COSBucket{client: client, bucket: "doops-artifacts"}
+	if err := bucket.PutObject(context.Background(), "backups/test.bin", "application/octet-stream", []byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	if transport.req == nil {
+		t.Fatal("expected captured request")
+	}
+	if transport.req.URL.Host != "minio.storage.svc.cluster.local:9000" {
+		t.Fatalf("expected path-style host, got %s", transport.req.URL.String())
+	}
+	if !strings.HasPrefix(transport.req.URL.Path, "/doops-artifacts/backups/test.bin") {
+		t.Fatalf("expected bucket in path, got %s", transport.req.URL.Path)
+	}
+}

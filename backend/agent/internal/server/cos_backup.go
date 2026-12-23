@@ -57,6 +57,7 @@ func openCOSBackupStore(ctx context.Context) (cosBackupStore, error) {
 		Region:          secret.Region,
 		AccessKeyID:     secret.AccessKeyID,
 		SecretAccessKey: secret.SecretAccessKey,
+		ForcePathStyle:  secret.ForcePathStyle,
 	})
 	if err != nil {
 		return nil, err

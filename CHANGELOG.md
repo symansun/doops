@@ -6,7 +6,11 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.296] — 2026-12-23
+
+### Added
+
+- **对象存储客户端支持自建 MinIO Path-Style 与集群内私网 HTTP 端点**：新增 `DOOPS_COS_FORCE_PATH_STYLE`（默认 `false` 保持腾讯云 COS Virtual-Host 兼容；设为 `true` 启用 Path-Style）与 `DOOPS_COS_ALLOW_INSECURE_HTTP`（默认 `false` 强制 HTTPS；显式开启时仅放行 `.svc` / `.svc.cluster.local` / 私网 IP / `localhost` 集群内部端点，公网明文 HTTP 仍严格拒绝）。
 
 ### Changed
 

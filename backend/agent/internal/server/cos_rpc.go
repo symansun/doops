@@ -4,12 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/user/doops/agent/api"
 )
+
+func parseCOSBoolEnv(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPrivateOrClusterInternalCOSEndpoint(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local") || strings.HasSuffix(host, ".cluster.local") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return addr.IsLoopback() || addr.IsPrivate()
+}
 
 // loadGatewayCOSConfig reads the object-store settings from the Gateway process.
 // Callers cannot choose the bucket, endpoint, or keys; a credential name on the
@@ -21,6 +51,7 @@ func loadGatewayCOSConfig() (cosSecret, error) {
 		Endpoint:        strings.TrimSpace(os.Getenv("DOOPS_COS_ENDPOINT")),
 		Region:          strings.TrimSpace(os.Getenv("DOOPS_COS_REGION")),
 		Bucket:          strings.TrimSpace(os.Getenv("DOOPS_COS_BUCKET")),
+		ForcePathStyle:  parseCOSBoolEnv("DOOPS_COS_FORCE_PATH_STYLE"),
 	}
 	if secret.Endpoint == "" {
 		secret.Endpoint = cosDefaultEndpoint
@@ -34,8 +65,11 @@ func loadGatewayCOSConfig() (cosSecret, error) {
 	if secret.AccessKeyID == "" || secret.SecretAccessKey == "" {
 		return cosSecret{}, cosFail(cosErrNotConfigured)
 	}
-	if !strings.HasPrefix(strings.ToLower(secret.Endpoint), "https://") {
-		return cosSecret{}, cosFail(cosErrCredentialInvalid)
+	lowerEndpoint := strings.ToLower(secret.Endpoint)
+	if !strings.HasPrefix(lowerEndpoint, "https://") {
+		if !(parseCOSBoolEnv("DOOPS_COS_ALLOW_INSECURE_HTTP") && isPrivateOrClusterInternalCOSEndpoint(secret.Endpoint)) {
+			return cosSecret{}, cosFail(cosErrCredentialInvalid)
+		}
 	}
 	return secret, nil
 }

@@ -66,6 +66,8 @@
 | `DOOPS_COS_BUCKET` | 启用 COS 时必填 | 空 | 存储桶名称，如 `doops-artifacts-example` | 工作区快照、审计归档与库备份写入的目标桶。 |
 | `DOOPS_COS_ACCESS_KEY_ID` | 启用 COS 时必填 | 空 | 最小权限访问密钥 ID | 仅授予目标桶读写/分片上传权限，禁止使用主账号根密钥。 |
 | `DOOPS_COS_SECRET_ACCESS_KEY` | 启用 COS 时必填 | 空 | 对应访问密钥 Secret | 仅留存在 `/etc/doops-gateway.env`（`0600`），严禁写入日志、代码或 Agent 环境。 |
+| `DOOPS_COS_FORCE_PATH_STYLE` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_rpc.go`。默认 `false`（Virtual-Host 模式，兼容腾讯云 COS / AWS S3）；对接自建 MinIO 等未配置 `MINIO_DOMAIN` 的 S3 兼容存储时设为 `true` 启用 Path-Style 寻址。 |
+| `DOOPS_COS_ALLOW_INSECURE_HTTP` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_rpc.go`。默认 `false` 强制 `https://`；仅当对接同集群内部 MinIO（`.svc` / `.svc.cluster.local` / 私网 IP / `localhost`）时可显式设为 `true`，公网明文 `http://` 端点始终拒绝。 |
 
 ### 2.5 Web 控制台联动与 WebSocket 安全
 
