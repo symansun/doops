@@ -373,7 +373,7 @@ export function SituationalDashboardPanel({
 
     const probedByUrl = new Map<
       string,
-      { status: "pass" | "warning" | "critical"; code: number; latencyMs: number; error: string; certDays?: number | null }
+      { status: "pass" | "warning" | "critical"; code: number; latencyMs: number; error: string; certDays?: number | null; internalUrl?: string }
     >()
     for (const it of webRunDetail?.items ?? []) {
       const aj = it.artifact_json as Record<string, unknown> | undefined
@@ -384,12 +384,20 @@ export function SituationalDashboardPanel({
         const stRaw = String(ep.status || "pass")
         const st: "pass" | "warning" | "critical" =
           stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
+        const internalUrl =
+          (typeof ep.internal_url === "string" && ep.internal_url.trim()) ||
+          (typeof ep.backend_url === "string" && ep.backend_url.trim()) ||
+          (typeof ep.upstream_url === "string" && ep.upstream_url.trim()) ||
+          (typeof ep.resolved_ip === "string" && ep.resolved_ip.trim()) ||
+          (typeof ep.dns_internal === "string" && ep.dns_internal.trim()) ||
+          ""
         probedByUrl.set(normalizeUrl(rawUrl), {
           status: st,
           code: Number(ep.status_code || 0),
           latencyMs: Number(ep.latency_ms || 0),
           error: String(ep.error || ""),
           certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
+          internalUrl: internalUrl || undefined,
         })
       }
     }
@@ -404,6 +412,7 @@ export function SituationalDashboardPanel({
     const abnormalSites: {
       name: string
       url: string
+      internalUrl?: string
       env: string
       isPublic: boolean
       status: "warning" | "critical"
@@ -427,10 +436,10 @@ export function SituationalDashboardPanel({
         if (isCertProblem) certIssueCount++
         if (p.status === "critical") {
           critCount++
-          abnormalSites.push({ ...site, status: "critical", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays })
+          abnormalSites.push({ ...site, status: "critical", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays, internalUrl: p.internalUrl })
         } else if (p.status === "warning") {
           warnCount++
-          abnormalSites.push({ ...site, status: "warning", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays })
+          abnormalSites.push({ ...site, status: "warning", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays, internalUrl: p.internalUrl })
         } else {
           okCount++
         }
@@ -1042,6 +1051,9 @@ export function SituationalDashboardPanel({
                             <TableCell>
                               <div className="text-xs font-medium text-foreground">{site.name}</div>
                               <div className="font-mono text-xs text-muted-foreground">{site.url}</div>
+                              {site.internalUrl && site.internalUrl !== site.url && (
+                                <div className="font-mono text-2xs text-foreground">内网：{site.internalUrl}</div>
+                              )}
                             </TableCell>
                             <TableCell>
                               <Badge variant={site.isPublic ? "primary" : "outline"}>

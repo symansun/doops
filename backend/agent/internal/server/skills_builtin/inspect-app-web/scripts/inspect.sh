@@ -210,6 +210,15 @@ def probe_endpoint(u):
     code, lat, err, cert_days = 0, 0.0, "", None
     clock_skew_sec = None
     sec_headers = []
+    resolved_ip = ""
+    parsed_init = urlparse(u)
+    if parsed_init.hostname:
+        try:
+            infos = socket.getaddrinfo(parsed_init.hostname, parsed_init.port or (443 if parsed_init.scheme == "https" else 80), socket.AF_INET, socket.SOCK_STREAM)
+            if infos:
+                resolved_ip = infos[0][4][0]
+        except Exception:
+            resolved_ip = ""
     try:
         req = urllib.request.Request(u, headers={"User-Agent": "DoOps-Inspect/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -241,7 +250,7 @@ def probe_endpoint(u):
         lat = round((time.time() - t0) * 1000.0, 1)
         err = redact_url(str(e))
     st = "critical" if (err or code >= 500) else ("warning" if (code >= 400 or (cert_days is not None and cert_days < 14)) else "pass")
-    return {"url": safe_u, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err}
+    return {"url": safe_u, "resolved_ip": resolved_ip, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err}
 
 # 探测全部声明 URL（不设前 N 个上限）；并发执行避免长列表串行超时，结果顺序保持不变。
 if urls:

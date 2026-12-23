@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.301] — 2026-12-23
+
+### Added
+
+- **网站巡检全链路透出内网地址（源站/回源/解析 IP）并支持按内网地址检索**：
+  - 「资产台账 → 业务系统与网站」新增「内网地址」列（自动解析巡检结果中的 `internal_url` / `backend_url` / `upstream_url` / `resolved_ip` 与 `dns_internal`），支持直接按内网 IP/端口搜索，并在站点详情弹窗与 CSV 导出同步展示。
+  - 「监控中心 → 业务态势」异常网站列表同步展示对应内网地址；「自动化 → 巡检记录」通用表格中文字段映射补齐 `internal_url` / `backend_url` / `upstream_url` / `resolved_ip` / `dns_internal` 等列标题。
+  - 内置 `inspect-app-web` 巡检脚本为每个探活站点补充 `resolved_ip` 解析 IP 字段。
+
 ## [0.3.300] — 2026-12-23
 
 ### Security

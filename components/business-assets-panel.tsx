@@ -109,6 +109,7 @@ type WebProbeInfo = {
   latencyMs: number
   certDays: number | null
   error: string
+  internalUrl?: string
   todayPv?: number | null
   todayUv?: number | null
   weekPv?: number | null
@@ -360,12 +361,19 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           rawDnsStatus === "ip_only"
             ? rawDnsStatus
             : undefined
+        const rawInternalUrl =
+          (typeof ep.internal_url === "string" && ep.internal_url.trim()) ||
+          (typeof ep.backend_url === "string" && ep.backend_url.trim()) ||
+          (typeof ep.upstream_url === "string" && ep.upstream_url.trim()) ||
+          (typeof ep.resolved_ip === "string" && ep.resolved_ip.trim()) ||
+          ""
         map.set(normalizeProbeUrl(rawUrl), {
           status,
           code: Number(ep.status_code || 0),
           latencyMs: Number(ep.latency_ms || 0),
           certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
           error: String(ep.error || ""),
+          internalUrl: rawInternalUrl || undefined,
           todayPv: typeof ep.today_pv === "number" ? ep.today_pv : (top?.todayPv ?? null),
           todayUv: typeof ep.today_uv === "number" ? ep.today_uv : (top?.todayUv ?? null),
           weekPv: typeof ep.week_pv === "number" ? ep.week_pv : (top?.weekPv ?? null),
@@ -654,6 +662,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         ownerLabel,
         closed ? "已停用" : "在用",
         ...systemTags,
+        probe?.internalUrl ?? "",
         probe?.dnsInternal ?? "",
         probe?.dnsPublic ?? "",
         probe?.dnsCname ?? "",
@@ -962,6 +971,23 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   { header: "名称", value: (s) => s.name },
                   { header: "在用状态", value: (s) => (isSystemInactive(s) ? "已停用" : "在用") },
                   { header: "主入口", value: (s) => { const p = (s.websites ?? [])[0]; return p ? formatBusinessWebsiteUrl(p) : "" } },
+                  {
+                    header: "内网地址",
+                    value: (s) => {
+                      const p = (s.websites ?? [])[0]
+                      if (!p) return ""
+                      const probe = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(p)))
+                      return probe?.internalUrl || probe?.dnsInternal || ""
+                    },
+                  },
+                  {
+                    header: "内网 DNS",
+                    value: (s) => {
+                      const p = (s.websites ?? [])[0]
+                      if (!p) return ""
+                      return probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(p)))?.dnsInternal || ""
+                    },
+                  },
                   { header: "归属部门", value: (s) => formatOwnerLabel(s.owner) },
                   { header: "暴露面", value: (s) => { const p = (s.websites ?? [])[0]; return p ? (isPublicWebsiteEnv(p.environment) ? "外网可见" : "仅内网") : "" } },
                   { header: "标签", value: (s) => collectSystemTags(s).join(" ") },
@@ -1022,6 +1048,58 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                                 </Badge>
                               ))}
                             </div>
+                          )}
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "internalUrl",
+                    accessorFn: (s) => {
+                      const primary = (s.websites ?? [])[0]
+                      if (!primary) return ""
+                      const probe = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primary)))
+                      return probe?.internalUrl || probe?.dnsInternal || ""
+                    },
+                    header: "内网地址",
+                    enableSorting: false,
+                    meta: {
+                      headerClassName: "max-w-44",
+                      cellClassName: "max-w-44",
+                    },
+                    cell: ({ row }) => {
+                      const primary = (row.original.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const internalAddr = probe?.internalUrl || probe?.dnsInternal || ""
+                      if (!internalAddr) {
+                        return <span className="text-xs text-muted-foreground">—</span>
+                      }
+                      const tooltip = [
+                        probe?.internalUrl ? `内网源站：${probe.internalUrl}` : "",
+                        probe?.dnsInternal && probe.dnsInternal !== probe.internalUrl ? `内网 DNS：${probe.dnsInternal}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("\n")
+                      return (
+                        <div className="min-w-0">
+                          <DataTableEllipsis
+                            maxWidth="sm"
+                            mono
+                            title={tooltip || internalAddr}
+                            className="text-xs text-foreground"
+                          >
+                            {internalAddr}
+                          </DataTableEllipsis>
+                          {probe?.dnsInternal && probe.internalUrl && probe.dnsInternal !== probe.internalUrl && (
+                            <DataTableEllipsis
+                              maxWidth="sm"
+                              mono
+                              title={`内网 DNS：${probe.dnsInternal}`}
+                              className="text-2xs text-muted-foreground"
+                            >
+                              DNS {probe.dnsInternal}
+                            </DataTableEllipsis>
                           )}
                         </div>
                       )
@@ -1341,10 +1419,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       cell: ({ row }) => {
                         const w = row.original
                         const url = formatBusinessWebsiteUrl(w)
+                        const p = probeByUrl.get(normalizeProbeUrl(url))
+                        const internalAddr = p?.internalUrl || p?.dnsInternal || ""
                         return (
                           <>
                             <div className="font-medium text-foreground">{w.name}</div>
                             <div className="font-mono text-muted-foreground">{url}</div>
+                            {internalAddr && internalAddr !== url && (
+                              <div className="font-mono text-foreground">内网：{internalAddr}</div>
+                            )}
                             <div className="mt-1 flex flex-wrap items-center gap-1">
                               <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
                                 {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
