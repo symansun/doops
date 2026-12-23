@@ -363,15 +363,21 @@ Kubernetes 或 kubeconfig。Agent 先执行模型探测，成功后才写入新�
 
 - `model` 必须是 `<provider>/<model>`，且该 provider 必须在 `provider` 中配置。
   `image_provider`、`image_model` 可选。
-- `provider.<id>` 使用 doagent `settings.json` 的 provider 结构，原样写入。
+- `provider.<id>` 使用 doagent `settings.json` 的 provider 结构。
   `apiKey` 必须是实值；`{file:...}`、`{env:...}` 等引用会被拒绝，因为 Gateway 是唯一密钥来源。
-  `baseURL` 规则同 Helm/Git URL。
+  `baseURL` 规则同 Helm/Git URL（省略时仅对内置标准厂商按官方 HTTPS 端点补全）。
 - verify 由目标 Agent 执行 `do-agent model probe`，payload 只走 stdin，真实调用一次模型。
   调用失败返回稳定类别（如 `model_auth_failed`、`model_unavailable`），不能 promote。
-- 物化时 Agent 把模型字段与 Agent 自带的 doops/dosql MCP 服务和权限合并写入配置文件，
-  权限 0600。doagent 每个新会话重新读配置，轮换后不用重启；进行中的会话不受影响。
-- Agent 重启时只保留由 Gateway 下发记录的模型字段，其他来源（如旧挂载复制来的 key）一律丢弃。
-  吊销 grant 或资源时，Agent 先从配置文件删掉该模型，再进入 revoked。
+- **真实模型密钥零落盘（本机回环内存代理）**：物化时真实上游 `apiKey` 仅保存在 `doops-agent`
+  进程内存的回环代理（`127.0.0.1:<随机端口>/_doops_model_vault/s/<slot>`）中，
+  `/root/.agent/settings.json`（权限 `0600`）只写入回环代理地址、按槽位隔离的随机不透明令牌
+  （`dvp_*`）以及 Agent 自带的 doops/dosql MCP 服务与权限。doagent 发起推理请求时，回环代理在内存
+  恒定时间校验槽位令牌并替换为真实密钥直连上游（支持 OpenAI `Bearer`、Anthropic `x-api-key`、
+  Gemini `x-goog-api-key`/`?key=` 与 SSE 流式透传）；doagent 每个新会话重新读配置，轮换后不用重启；
+  进行中的会话不受影响。
+- Agent 重启时自动丢弃旧进程失效的回环代理条目与未记录的旧配置（若存在历史明文文件则在启动时
+  立即迁入内存并清除磁盘明文），待重新连接 Gateway 后自动重新下发。吊销 grant 或资源时，Agent
+  同时清除内存槽位与配置文件条目，再进入 revoked。
 - 一个配置文件只放一个模型来源：同一 target 上第二个 `modelProvider` 绑定会被拒绝
   （`model_provider_already_bound`）。
 

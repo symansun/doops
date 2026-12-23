@@ -54,12 +54,14 @@ func TestCOSSnapshotLiteralDotsDoNotEscapeCallerPrefix(t *testing.T) {
 	}
 }
 
+const testCOSBucket = "doops-test-bucket"
+
 func TestGatewayCOSConfigRejectsInsecureEndpointWithoutEchoingSecret(t *testing.T) {
 	const secret = "synthetic-cos-secret"
 	t.Setenv("DOOPS_COS_ACCESS_KEY_ID", "AKID")
 	t.Setenv("DOOPS_COS_SECRET_ACCESS_KEY", secret)
 	t.Setenv("DOOPS_COS_ENDPOINT", "http://cos.ap-guangzhou.myqcloud.com")
-	t.Setenv("DOOPS_COS_BUCKET", "")
+	t.Setenv("DOOPS_COS_BUCKET", testCOSBucket)
 	_, err := loadGatewayCOSConfig()
 	if cosCategory(err) != cosErrCredentialInvalid {
 		t.Fatalf("insecure endpoint error = %v", err)
@@ -73,7 +75,7 @@ func TestCOSPutBoundaryUsesSinglePutOrPresign(t *testing.T) {
 	bucket := &fakeCOSBucket{}
 	service := cosService{
 		load: func(string, string, string, string) (cosSecret, error) {
-			return cosSecret{Bucket: cosBucketName, Endpoint: cosDefaultEndpoint, Region: cosDefaultRegion, AccessKeyID: "id", SecretAccessKey: "synthetic-cos-secret"}, nil
+			return cosSecret{Bucket: testCOSBucket, Endpoint: cosDefaultEndpoint, Region: cosDefaultRegion, AccessKeyID: "id", SecretAccessKey: "synthetic-cos-secret"}, nil
 		},
 		open: func(context.Context, cosSecret) (cosBucket, error) { return bucket, nil },
 	}
@@ -127,8 +129,12 @@ func TestGatewayCOSConfigIsAuthoritative(t *testing.T) {
 	t.Setenv("DOOPS_COS_ENDPOINT", "https://cos.ap-guangzhou.myqcloud.com")
 	t.Setenv("DOOPS_COS_REGION", "ap-guangzhou")
 	t.Setenv("DOOPS_COS_BUCKET", "")
+	if _, err := loadGatewayCOSConfig(); cosCategory(err) != cosErrNotConfigured {
+		t.Fatalf("missing DOOPS_COS_BUCKET must fail closed with cos_not_configured, got %v", err)
+	}
+	t.Setenv("DOOPS_COS_BUCKET", testCOSBucket)
 	secret, err := loadGatewayCOSConfig()
-	if err != nil || secret.Bucket != cosBucketName || secret.Endpoint != cosDefaultEndpoint {
+	if err != nil || secret.Bucket != testCOSBucket || secret.Endpoint != cosDefaultEndpoint {
 		t.Fatalf("gateway config = %#v, %v", secret, err)
 	}
 	if strings.Contains(fmt.Sprint(err), "synthetic-cos-secret") {
@@ -148,7 +154,7 @@ func TestGatewayCOSConfigIsAuthoritative(t *testing.T) {
 		ActorID: "usr_caller", Cluster: "dev", Instance: "local", SessionID: "sess_1",
 		Credential: "caller-picked", Operation: "probe",
 	})
-	if err != nil || result.Bucket != cosBucketName || result.Storage != "cos" {
+	if err != nil || result.Bucket != testCOSBucket || result.Storage != "cos" {
 		t.Fatalf("result = %#v, %v", result, err)
 	}
 }
@@ -157,7 +163,7 @@ func TestCOSHeadBucketFailureStaysOnCOS(t *testing.T) {
 	bucket := &fakeCOSBucket{headErr: cosFail(cosErrBucketUnavailable)}
 	service := cosService{
 		load: func(string, string, string, string) (cosSecret, error) {
-			return cosSecret{Bucket: cosBucketName, AccessKeyID: "id", SecretAccessKey: "synthetic-cos-secret"}, nil
+			return cosSecret{Bucket: testCOSBucket, AccessKeyID: "id", SecretAccessKey: "synthetic-cos-secret"}, nil
 		},
 		open: func(context.Context, cosSecret) (cosBucket, error) { return bucket, nil },
 	}
@@ -239,7 +245,7 @@ func TestCOSClientPutObjectUsesUnsignedPayloadAndContentLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte("payload-bytes")
-	bucket := &s3COSBucket{client: client, bucket: cosBucketName}
+	bucket := &s3COSBucket{client: client, bucket: testCOSBucket}
 	if err := bucket.PutObject(context.Background(), "sessions/usr_caller/sess_1/files/a.txt", "application/octet-stream", body); err != nil {
 		t.Fatal(err)
 	}
@@ -247,10 +253,10 @@ func TestCOSClientPutObjectUsesUnsignedPayloadAndContentLength(t *testing.T) {
 	if req == nil {
 		t.Fatal("no request captured")
 	}
-	if req.URL.Scheme != "https" || req.URL.Host != cosBucketName+".cos.ap-guangzhou.myqcloud.com" {
+	if req.URL.Scheme != "https" || req.URL.Host != testCOSBucket+".cos.ap-guangzhou.myqcloud.com" {
 		t.Fatalf("endpoint = %s", req.URL.String())
 	}
-	if strings.Contains(req.URL.Path, cosBucketName) {
+	if strings.Contains(req.URL.Path, testCOSBucket) {
 		t.Fatalf("path-style request = %s", req.URL.String())
 	}
 	if got := req.Header.Get("X-Amz-Content-Sha256"); got != "UNSIGNED-PAYLOAD" {

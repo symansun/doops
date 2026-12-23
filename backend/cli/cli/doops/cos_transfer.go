@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	cosBucketName               = "doops-1253657668"
 	cosGatewayPutMaxBytes       = int64(16 << 20)
 	cosSnapshotExecutableSchema = "doops.sh/cos-snapshot-executable/v1"
 )

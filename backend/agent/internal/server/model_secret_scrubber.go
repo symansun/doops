@@ -24,8 +24,28 @@ var activeModelSecretReplacer atomic.Pointer[strings.Replacer]
 // registered so even `cat`, `base64`, or `xxd` on settings.json cannot leak
 // raw provider API keys across shell, terminal, or audit outputs.
 func syncModelSecretScrubberFromSettings(settings map[string]any) {
-	keys := extractModelSettingsAPIKeys(settings)
-	setActiveModelSecrets(keys)
+	vaultKeys := defaultModelVaultProxy.activeSecrets()
+	diskKeys := extractModelSettingsAPIKeys(settings)
+	if len(vaultKeys) == 0 {
+		setActiveModelSecrets(diskKeys)
+		return
+	}
+	seen := make(map[string]struct{}, len(vaultKeys)+len(diskKeys))
+	merged := make([]string, 0, len(vaultKeys)+len(diskKeys))
+	for _, list := range [][]string{vaultKeys, diskKeys} {
+		for _, k := range list {
+			k = strings.TrimSpace(k)
+			if len(k) < minScrubbedModelSecretLen {
+				continue
+			}
+			if _, ok := seen[k]; ok {
+				continue
+			}
+			seen[k] = struct{}{}
+			merged = append(merged, k)
+		}
+	}
+	setActiveModelSecrets(merged)
 }
 
 // syncModelSecretScrubberFromDisk seeds the runtime scrubber from the current

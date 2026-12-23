@@ -87,6 +87,19 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 			return status
 		}
 		apiKey, baseURL := providerCredentials(providers, reqProvider)
+		displayBaseURL := strings.TrimSpace(baseURL)
+		if isModelVaultProxyURL(baseURL) {
+			upstream, live := defaultModelVaultProxy.upstreamBaseURLForProxy(baseURL)
+			if !live || !defaultModelVaultProxy.isLiveProxyEntry(reqProvider, baseURL, apiKey) {
+				status.status = "awaiting_model_provider"
+				status.channels[1] = agentModelChannelStatus{
+					Name: "api_key", Status: "pending",
+					Message: "waiting for the Gateway to deliver the caller's personal modelProvider credential",
+				}
+				return status
+			}
+			displayBaseURL = upstream
+		}
 		displayProvider := stripPersonalProviderPrefix(reqProvider)
 		displayModel := displayProvider + "/" + strings.TrimSpace(reqModelName)
 		status.provider = displayProvider
@@ -99,8 +112,8 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 			status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "error", Message: "API key is still a placeholder"}
 		default:
 			msg := "personal API key configured"
-			if strings.TrimSpace(baseURL) != "" {
-				msg = "personal API key configured; baseURL=" + strings.TrimSpace(baseURL)
+			if displayBaseURL != "" {
+				msg = "personal API key configured; baseURL=" + displayBaseURL
 			}
 			status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "ok", Message: msg}
 			status.status = "configured"
@@ -144,6 +157,19 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 	}
 
 	apiKey, baseURL := providerCredentials(providers, status.provider)
+	displayBaseURL := strings.TrimSpace(baseURL)
+	if isModelVaultProxyURL(baseURL) {
+		upstream, live := defaultModelVaultProxy.upstreamBaseURLForProxy(baseURL)
+		if !live || !defaultModelVaultProxy.isLiveProxyEntry(status.provider, baseURL, apiKey) {
+			status.status = "awaiting_model_provider"
+			status.channels[1] = agentModelChannelStatus{
+				Name: "api_key", Status: "pending",
+				Message: "waiting for the Gateway to deliver a modelProvider credential bound to this target",
+			}
+			return status
+		}
+		displayBaseURL = upstream
+	}
 	status.providerAPIKey = strings.TrimSpace(apiKey)
 	status.providerBaseURL = strings.TrimSpace(baseURL)
 	status.providerKind = providerKind(providers, status.provider)
@@ -154,8 +180,8 @@ func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntim
 		status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "error", Message: "API key is still a placeholder"}
 	default:
 		msg := "API key configured"
-		if strings.TrimSpace(baseURL) != "" {
-			msg = "API key configured; baseURL=" + strings.TrimSpace(baseURL)
+		if displayBaseURL != "" {
+			msg = "API key configured; baseURL=" + displayBaseURL
 		}
 		status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "ok", Message: msg}
 		status.status = "configured"

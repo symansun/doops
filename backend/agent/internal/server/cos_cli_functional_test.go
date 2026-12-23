@@ -25,7 +25,7 @@ func TestCOSCLIThroughGatewayAndRealAgent(t *testing.T) {
 	objects := map[string][]byte{}
 	var mu sync.Mutex
 	s3 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := strings.TrimPrefix(r.URL.Path, "/"+cosBucketName)
+		key := strings.TrimPrefix(r.URL.Path, "/"+testCOSBucket)
 		if key == "" || key == "/" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -65,7 +65,7 @@ func TestCOSCLIThroughGatewayAndRealAgent(t *testing.T) {
 	t.Setenv("DOOPS_COS_SECRET_ACCESS_KEY", "synthetic-key")
 	t.Setenv("DOOPS_COS_ENDPOINT", s3.URL)
 	t.Setenv("DOOPS_COS_REGION", "test")
-	t.Setenv("DOOPS_COS_BUCKET", cosBucketName)
+	t.Setenv("DOOPS_COS_BUCKET", testCOSBucket)
 	// Agent uses the normal HTTP download client; give it only this test CA.
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = s3.Client().Transport

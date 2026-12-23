@@ -127,7 +127,7 @@ func pushSnapshot(
 		return "", err
 	}
 	if mode == "cos" {
-		fmt.Printf("🚀 正在把隔离快照上传到 COS 桶 %s: %s (%s)\n", cosBucketName, workspacePath, server.Name)
+		fmt.Printf("🚀 正在把隔离快照上传到 COS: %s (%s)\n", workspacePath, server.Name)
 		status, err := uploadCOSSnapshot(tmpDir, stagedFiles, localCommit, transfer)
 		if err != nil {
 			return "", err

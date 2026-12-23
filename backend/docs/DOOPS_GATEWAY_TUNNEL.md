@@ -835,7 +835,7 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
   本机 `doops-gateway audit purge` 使用相同事务与保护规则，回执记录
   `local:uid:<有效 UID>`，不冒用 Gateway 用户或 token；HTTP 清理仍要求平台管理员身份。
 - `/v1/audit` 所需的 `audit.id` 唯一索引与 `(kind, audit.started_at_ms)` 倒序索引由 Gateway 启动时在 MongoDB `audit_events` 集合自动幂等维护，结果按 `id` 倒序返回。
-- gateway 模式只转发操作流量和 Git HTTP 流量，不保存仓库快照。`cos` 模式把对象字节交给腾讯云 COS 桶 `doops-1253657668`：16 MiB 及以下由 Gateway 用受管凭据单次 PutObject，更大的对象由客户端持预签名直接 PUT。字节不进 Gateway MongoDB，也不进 Git 对象库。Gateway 不把自己变成对象存储。
+- gateway 模式只转发操作流量和 Git HTTP 流量，不保存仓库快照。`cos` 模式把对象字节交给 Gateway 配置的 S3/COS 桶（`DOOPS_COS_BUCKET`）：16 MiB 及以下由 Gateway 用受管凭据单次 PutObject，更大的对象由客户端持预签名直接 PUT。字节不进 Gateway MongoDB，也不进 Git 对象库。Gateway 不把自己变成对象存储。
 
 ## Managed Target Naming Examples
 

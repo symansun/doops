@@ -131,10 +131,16 @@ func TestModelPolicySharedToggleAndBYOKIsolation(t *testing.T) {
 		t.Fatalf("admin resolution = %+v err=%v", gotAdmin, err)
 	}
 
-	// 8. Verify settings.json contains isolated providers for platform, userA, and userB simultaneously.
+	// 8. Verify settings.json contains isolated providers for platform, userA, and userB simultaneously,
+	//    and NEVER stores any real upstream API key on disk (loopback vault proxy only).
 	rawSettings, err := os.ReadFile(settingsPath)
 	if err != nil {
 		t.Fatalf("read settings.json: %v", err)
+	}
+	for _, secret := range []string{sharedCanary, userACanary, userBCanary} {
+		if strings.Contains(string(rawSettings), secret) {
+			t.Fatalf("real model API key leaked onto settings.json on disk")
+		}
 	}
 	var parsedSettings struct {
 		Model    string                    `json:"model"`
@@ -156,17 +162,33 @@ func TestModelPolicySharedToggleAndBYOKIsolation(t *testing.T) {
 		t.Fatalf("personal metadata inspection failed: %+v", metaA)
 	}
 
-	// 10. Revoking User A's BYOK removes ONLY User A's slot; platform & User B remain intact.
+	// 10. Revoking User A's BYOK removes ONLY User A's slot (from settings.json and in-memory vault);
+	//     platform & User B remain intact.
 	f.http(t, tokA, http.MethodPost, "/v1/credentials/"+resA.ID+"/revoke", `{}`, http.StatusOK)
 	rawAfterRevokeA, err := os.ReadFile(settingsPath)
 	if err != nil {
 		t.Fatalf("read settings.json after user-a revoke: %v", err)
 	}
-	if strings.Contains(string(rawAfterRevokeA), userACanary) {
-		t.Fatalf("user-a canary survived revocation in settings.json")
+	for _, secret := range []string{sharedCanary, userACanary, userBCanary} {
+		if strings.Contains(string(rawAfterRevokeA), secret) {
+			t.Fatalf("real model API key appeared in settings.json after user-a revoke")
+		}
 	}
-	if !strings.Contains(string(rawAfterRevokeA), sharedCanary) || !strings.Contains(string(rawAfterRevokeA), userBCanary) {
-		t.Fatalf("revoking user-a damaged platform or user-b provider slots")
+	var parsedAfterA struct {
+		Provider map[string]any `json:"provider"`
+	}
+	decodeJSON(rawAfterRevokeA, &parsedAfterA)
+	if parsedAfterA.Provider[prefixA+"openai"] != nil {
+		t.Fatalf("user-a provider slot survived revocation in settings.json")
+	}
+	if parsedAfterA.Provider["openai"] == nil || parsedAfterA.Provider[prefixB+"openai"] == nil {
+		t.Fatalf("revoking user-a damaged platform or user-b provider slots: %+v", parsedAfterA.Provider)
+	}
+	if metaAfterRevokeA := inspectDoagentModelChannelsForModel(prefixA + "openai/user-a-model"); metaAfterRevokeA.status != "awaiting_model_provider" {
+		t.Fatalf("expected user-a status awaiting_model_provider after revoke, got %+v", metaAfterRevokeA)
+	}
+	if metaBAfterRevokeA := inspectDoagentModelChannelsForModel(prefixB + "openai/user-b-model"); metaBAfterRevokeA.status != "configured" {
+		t.Fatalf("expected user-b status configured after user-a revoke, got %+v", metaBAfterRevokeA)
 	}
 
 	// 11. Verify /v1/targets exposes use_platform_model and reflects toggle cleanly.
@@ -193,11 +215,23 @@ func TestModelPolicySharedToggleAndBYOKIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read settings.json after platform revoke: %v", err)
 	}
-	if strings.Contains(string(rawAfterPlatRevoke), sharedCanary) {
-		t.Fatalf("platform canary survived revocation")
+	for _, secret := range []string{sharedCanary, userBCanary} {
+		if strings.Contains(string(rawAfterPlatRevoke), secret) {
+			t.Fatalf("real model API key appeared in settings.json after platform revoke")
+		}
 	}
-	if !strings.Contains(string(rawAfterPlatRevoke), userBCanary) {
+	var parsedAfterPlat struct {
+		Provider map[string]any `json:"provider"`
+	}
+	decodeJSON(rawAfterPlatRevoke, &parsedAfterPlat)
+	if parsedAfterPlat.Provider["openai"] != nil {
+		t.Fatalf("platform provider slot survived revocation")
+	}
+	if parsedAfterPlat.Provider[prefixB+"openai"] == nil {
 		t.Fatalf("revoking platform model damaged user-b BYOK slot")
+	}
+	if metaBAfterPlat := inspectDoagentModelChannelsForModel(prefixB + "openai/user-b-model"); metaBAfterPlat.status != "configured" {
+		t.Fatalf("expected user-b BYOK still configured after platform revoke, got %+v", metaBAfterPlat)
 	}
 	// Default target channel inspection now reports awaiting_model_provider (User C cannot ride on User B's BYOK!).
 	targetStatus := inspectDoagentModelChannels()

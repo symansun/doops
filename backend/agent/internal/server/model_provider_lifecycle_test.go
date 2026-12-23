@@ -20,9 +20,14 @@ func modelLifecycleSetup(t *testing.T, probeErr error) (*executionLifecycleFixtu
 	t.Helper()
 	settingsPath := filepath.Join(t.TempDir(), ".agent", "settings.json")
 	previousFile, previousProbe := doagentSettingsFile, probeModelProvider
+	defaultModelVaultProxy.clearAll()
 	doagentSettingsFile = settingsPath
 	probeModelProvider = func(context.Context, modelProviderPayload) error { return probeErr }
-	t.Cleanup(func() { doagentSettingsFile, probeModelProvider = previousFile, previousProbe })
+	t.Cleanup(func() {
+		defaultModelVaultProxy.clearAll()
+		doagentSettingsFile, probeModelProvider = previousFile, previousProbe
+		syncModelSecretScrubberFromSettings(nil)
+	})
 	f, _ := credentialImportFixture(t)
 	return f, settingsPath
 }
@@ -103,6 +108,9 @@ func TestModelProviderLifecycleDeliversAndRevokesThroughGateway(t *testing.T) {
 	}
 	if info, err := os.Stat(settingsPath); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("settings file mode = %v, %v; want 0600", info, err)
+	}
+	if rawSettings, err := os.ReadFile(settingsPath); err != nil || strings.Contains(string(rawSettings), modelLifecycleCanary) {
+		t.Fatalf("real model API key must never be written to settings.json on disk: err=%v", err)
 	}
 
 	// Reconnect delivery: the Gateway re-materializes the active version on its own.

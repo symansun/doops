@@ -23,14 +23,17 @@ func useModelProviderTestSettings(t *testing.T, probe func(context.Context, mode
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".agent", "settings.json")
 	previousPath, previousProbe := doagentSettingsFile, probeModelProvider
+	defaultModelVaultProxy.clearAll()
 	doagentSettingsFile = path
 	if probe == nil {
 		probe = func(context.Context, modelProviderPayload) error { return nil }
 	}
 	probeModelProvider = probe
 	t.Cleanup(func() {
+		defaultModelVaultProxy.clearAll()
 		doagentSettingsFile = previousPath
 		probeModelProvider = previousProbe
+		syncModelSecretScrubberFromSettings(nil)
 	})
 	return path
 }
@@ -117,6 +120,13 @@ func TestModelProviderMaterializeWritesFixedSettingsWithRuntimeServers(t *testin
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("settings mode = %v, %v; want 0600", info, err)
+	}
+	rawDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings bytes: %v", err)
+	}
+	if strings.Contains(string(rawDisk), modelProviderCanary) {
+		t.Fatalf("real model provider API key was written to settings.json on disk")
 	}
 }
 

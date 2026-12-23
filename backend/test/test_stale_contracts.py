@@ -29,6 +29,7 @@ PRIVATE_PUBLIC_REPO_PATTERNS = (
     ("private_regcred", re.compile(re.escape("-".join(("aie" + "dulab", "regcred"))), re.IGNORECASE)),
     ("campus_internal_domain", re.compile(re.escape(".".join(("zjcm", "edu", "cn"))), re.IGNORECASE)),
     ("private_cos_bucket", re.compile(re.escape("-".join(("zhiyong", "1253657668"))), re.IGNORECASE)),
+    ("private_default_cos_bucket", re.compile(re.escape("-".join(("doops", "1253657668"))), re.IGNORECASE)),
     ("private_ssh_alias", re.compile(re.escape("-".join(("sub2api", "49"))), re.IGNORECASE)),
     ("developer_workstation_path", re.compile(re.escape("/" + "Users" + "/" + "ww" + "yz"))),
 )

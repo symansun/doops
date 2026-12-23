@@ -84,7 +84,11 @@ func isReservedTestModelHost(rawURL string) bool {
 }
 
 func fetchUpstreamOpenAIModels(ctx context.Context, provider, baseURL, apiKey string) []string {
-	if isReservedTestModelHost(baseURL) {
+	if upstream, ok := defaultModelVaultProxy.upstreamBaseURLForProxy(baseURL); ok {
+		if isReservedTestModelHost(upstream) {
+			return nil
+		}
+	} else if isReservedTestModelHost(baseURL) {
 		return nil
 	}
 	endpoint := strings.TrimRight(baseURL, "/") + "/models"

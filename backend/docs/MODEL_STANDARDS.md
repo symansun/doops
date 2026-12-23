@@ -43,12 +43,15 @@ precedence order shared across AI Assistant (`doops_agent_prompt`) and Terminal 
    Agent stops shared-token delivery and cleans up the shared model slot on that
    Agent so it only runs with a target-dedicated or user-provided model.
 
-Delivery timing, the no-reprobe rule, and payload/verification/revocation rules
-are defined in [CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider).
-doagent reads `/root/.agent/settings.json` for every new session, so delivery,
-rotation, and policy toggles take effect without restarting it. No Kubernetes
-Secret, ConfigMap or host file holds the model configuration, and the Chart has
-no model settings values.
+Delivery timing, the no-reprobe rule, zero-on-disk loopback credential vault proxying,
+and payload/verification/revocation rules are defined in
+[CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider).
+Real upstream model API keys remain strictly inside `doops-agent` process memory;
+`/root/.agent/settings.json` stores only an ephemeral loopback vault URL and a
+per-slot opaque proxy token (`dvp_*`). doagent reads `/root/.agent/settings.json`
+for every new session, so delivery, rotation, and policy toggles take effect without
+restarting it. No Kubernetes Secret, ConfigMap or host file holds raw model keys,
+and the Chart has no model settings values.
 
 Model metadata reports the model selected in the current target settings. ACP initialization confirms the connection, while each new session loads the current binding, including a model delivered or rotated after startup.
 

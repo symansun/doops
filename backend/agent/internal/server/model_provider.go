@@ -161,6 +161,7 @@ func recoverPendingModelSettings() error {
 	} else if err != nil {
 		return err
 	}
+	defaultModelVaultProxy.clearAll()
 	if err := writeDoagentSettings(nil); err != nil {
 		return err
 	}
@@ -267,6 +268,7 @@ func EnsureDoagentBaseSettings() error {
 	}
 	reg := readModelProviderRegistry()
 	settings := map[string]any{}
+	regChanged := false
 	if reg.Target != nil || len(reg.Users) > 0 {
 		if data, err := os.ReadFile(doagentSettingsPath()); err == nil {
 			var existing map[string]any
@@ -281,22 +283,48 @@ func EnsureDoagentBaseSettings() error {
 						}
 					}
 				}
+				hasTargetProvider := false
+				survivingPrefixes := map[string]bool{}
 				if existingProviders, ok := existing["provider"].(map[string]any); ok {
 					kept := map[string]any{}
 					allowedPrefixes := make([]string, 0, len(reg.Users))
 					for ownerID := range reg.Users {
 						allowedPrefixes = append(allowedPrefixes, personalModelProviderPrefix(ownerID))
 					}
+					keepProvider := func(pid string, val any, matchedPrefix string) {
+						apiKey, baseURL := providerCredentials(existingProviders, pid)
+						if isModelVaultProxyURL(baseURL) {
+							if !defaultModelVaultProxy.isLiveProxyEntry(pid, baseURL, apiKey) {
+								return
+							}
+							kept[pid] = val
+						} else {
+							spec, obj, specErr := extractProviderSlotSpec(pid, val)
+							if specErr != nil {
+								return
+							}
+							vaultReg, regErr := defaultModelVaultProxy.registerSlot(spec)
+							if regErr != nil {
+								return
+							}
+							kept[pid] = applyModelVaultRegistrationToProvider(obj, vaultReg)
+						}
+						if matchedPrefix == "" {
+							hasTargetProvider = true
+						} else {
+							survivingPrefixes[matchedPrefix] = true
+						}
+					}
 					for pid, val := range existingProviders {
 						if !isPersonalModelProviderKey(pid) {
 							if reg.Target != nil {
-								kept[pid] = val
+								keepProvider(pid, val, "")
 							}
 							continue
 						}
 						for _, prefix := range allowedPrefixes {
 							if strings.HasPrefix(pid, prefix) {
-								kept[pid] = val
+								keepProvider(pid, val, prefix)
 								break
 							}
 						}
@@ -305,9 +333,28 @@ func EnsureDoagentBaseSettings() error {
 						settings["provider"] = kept
 					}
 				}
+				if reg.Target != nil && !hasTargetProvider {
+					for _, key := range modelSettingsKeys {
+						if key != "provider" {
+							delete(settings, key)
+						}
+					}
+					reg.Target = nil
+					regChanged = true
+				}
+				for ownerID := range reg.Users {
+					if !survivingPrefixes[personalModelProviderPrefix(ownerID)] {
+						delete(reg.Users, ownerID)
+						regChanged = true
+					}
+				}
 			}
 		}
+		if regChanged {
+			_ = writeModelProviderRegistry(reg)
+		}
 	} else {
+		defaultModelVaultProxy.clearAll()
 		_ = os.Remove(modelProviderRecordPath())
 		_ = os.Remove(modelProviderRegistryPath())
 	}
@@ -438,17 +485,38 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 		providers = map[string]any{}
 	}
 
+	prevVault := defaultModelVaultProxy.snapshotSlots()
+	rollbackVault := func() {
+		defaultModelVaultProxy.restoreSlots(prevVault)
+		syncModelSecretScrubberFromSettings(nil)
+	}
+
 	var rec modelProviderRecord
 	if ownerID == "" {
-		// Target/platform slot: replace non-personal providers and top-level model,
-		// preserving any isolated personal u_* providers.
+		// Target/platform slot: keep real API keys exclusively inside the
+		// in-process loopback vault proxy; write only loopback URL + opaque
+		// proxy token into settings.json while preserving personal u_* slots.
+		specs := make([]modelVaultSlotSpec, 0, len(payload.Provider))
+		providerObjs := make(map[string]map[string]any, len(payload.Provider))
+		for k, v := range payload.Provider {
+			spec, obj, specErr := extractProviderSlotSpec(k, v)
+			if specErr != nil {
+				return CredentialMaterialization{}, specErr
+			}
+			specs = append(specs, spec)
+			providerObjs[k] = obj
+		}
+		regs, vaultErr := defaultModelVaultProxy.replaceGroup("", specs)
+		if vaultErr != nil {
+			return CredentialMaterialization{}, vaultErr
+		}
 		for k := range providers {
 			if !isPersonalModelProviderKey(k) {
 				delete(providers, k)
 			}
 		}
-		for k, v := range payload.Provider {
-			providers[k] = v
+		for k, obj := range providerObjs {
+			providers[k] = applyModelVaultRegistrationToProvider(obj, regs[k])
 		}
 		model["model"] = payload.Model
 		model["provider"] = providers
@@ -479,19 +547,34 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 		reg.Target = &rec
 	} else {
 		// Personal BYOK slot: replace only this user's namespaced u_<hash>_* providers.
-		// Never touch top-level model or any other user's/target's providers.
+		// Real API keys remain strictly inside defaultModelVaultProxy memory; never
+		// touch top-level model or any other user's/target's providers.
 		prefix := personalModelProviderPrefix(ownerID)
 		namespacedModel, namespacedProviders, nsErr := namespacePersonalModelPayload(ownerID, payload)
 		if nsErr != nil {
 			return CredentialMaterialization{}, nsErr
+		}
+		specs := make([]modelVaultSlotSpec, 0, len(namespacedProviders))
+		providerObjs := make(map[string]map[string]any, len(namespacedProviders))
+		for k, v := range namespacedProviders {
+			spec, obj, specErr := extractProviderSlotSpec(k, v)
+			if specErr != nil {
+				return CredentialMaterialization{}, specErr
+			}
+			specs = append(specs, spec)
+			providerObjs[k] = obj
+		}
+		regs, vaultErr := defaultModelVaultProxy.replaceGroup(prefix, specs)
+		if vaultErr != nil {
+			return CredentialMaterialization{}, vaultErr
 		}
 		for k := range providers {
 			if strings.HasPrefix(k, prefix) {
 				delete(providers, k)
 			}
 		}
-		for k, v := range namespacedProviders {
-			providers[k] = v
+		for k, obj := range providerObjs {
+			providers[k] = applyModelVaultRegistrationToProvider(obj, regs[k])
 		}
 		model["provider"] = providers
 		rec = modelProviderRecord{
@@ -503,9 +586,11 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 
 	pendingBytes, _ := json.Marshal(rec)
 	if err := writeFileAtomic0600(modelProviderPendingPath(), pendingBytes); err != nil {
+		rollbackVault()
 		return CredentialMaterialization{}, errors.New("model_settings_write_failed")
 	}
 	if err := writeDoagentSettings(model); err != nil {
+		rollbackVault()
 		if removeErr := os.Remove(modelProviderPendingPath()); removeErr != nil {
 			return CredentialMaterialization{}, errors.New("credential_target_outcome_unknown")
 		}
@@ -583,6 +668,7 @@ func cleanupModelProviderCredential(req CredentialCleanupRequest) (bool, error) 
 			}
 		}
 		delete(reg.Users, ownerID)
+		defaultModelVaultProxy.removeByPrefix(prefix)
 		if err := writeDoagentSettings(model); err != nil {
 			return false, errors.New("credential_target_outcome_unknown")
 		}
@@ -617,6 +703,7 @@ func cleanupModelProviderCredential(req CredentialCleanupRequest) (bool, error) 
 		}
 	}
 	reg.Target = nil
+	defaultModelVaultProxy.removeNonPersonal()
 	if err := writeDoagentSettings(model); err != nil {
 		return false, errors.New("credential_target_outcome_unknown")
 	}

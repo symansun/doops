@@ -93,7 +93,7 @@ func (r *recordingTransfer) Put(kind, rel string, body []byte) (cosObjectResult,
 		r.objects = map[string][]byte{}
 	}
 	r.objects[kind+"/"+rel] = append([]byte(nil), body...)
-	return cosObjectResult{Storage: "cos", Bucket: cosBucketName, Key: kind + "/" + rel, URL: "https://example.invalid/" + rel}, nil
+	return cosObjectResult{Storage: "cos", Bucket: "doops-test-bucket", Key: kind + "/" + rel, URL: "https://example.invalid/" + rel}, nil
 }
 
 func (r *recordingTransfer) PutFile(kind, rel, _ string, size int64) (cosObjectResult, error) {

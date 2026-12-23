@@ -59,10 +59,7 @@ func loadGatewayCOSConfig() (cosSecret, error) {
 	if secret.Region == "" {
 		secret.Region = cosDefaultRegion
 	}
-	if secret.Bucket == "" {
-		secret.Bucket = cosBucketName
-	}
-	if secret.AccessKeyID == "" || secret.SecretAccessKey == "" {
+	if secret.AccessKeyID == "" || secret.SecretAccessKey == "" || secret.Bucket == "" {
 		return cosSecret{}, cosFail(cosErrNotConfigured)
 	}
 	lowerEndpoint := strings.ToLower(secret.Endpoint)

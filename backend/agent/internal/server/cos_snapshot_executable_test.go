@@ -25,7 +25,7 @@ func (b *cosSnapshotHTTPBucket) PresignGet(_ context.Context, key string, _ time
 
 func cosSnapshotService(bucket cosBucket) cosService {
 	return cosService{
-		load: func(string, string, string, string) (cosSecret, error) { return cosSecret{Bucket: cosBucketName}, nil },
+		load: func(string, string, string, string) (cosSecret, error) { return cosSecret{Bucket: testCOSBucket}, nil },
 		open: func(context.Context, cosSecret) (cosBucket, error) { return bucket, nil },
 	}
 }

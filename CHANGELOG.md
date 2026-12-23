@@ -6,7 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.300] — 2026-12-23
+
+### Security
+
+- **Agent 本机回环内存模型密钥代理（真实 API Key 零落盘）**：新增进程内 `modelVaultProxy`（仅绑定 `127.0.0.1` 临时端口），`modelProvider`（含平台默认与个人 BYOK `u_<hash>_*` 槽位）物化后真实上游 `apiKey` 仅驻留于 `doops-agent` 进程内存，`/root/.agent/settings.json` 仅写入回环代理地址与按槽位隔离的随机不透明令牌（`dvp_*`）；透明支持 OpenAI（`Bearer`）、Anthropic（`x-api-key`）、Gemini（`x-goog-api-key`/`?key=`）鉴权替换与 SSE 流式透传，支持跨槽位隔离、吊销即时失效、进程重启自动清理失效端口与旧版明文配置启动即迁入内存清除，运行期脱敏器同步覆盖内存真实密钥与落盘代理令牌。
+- **移除硬编码对象存储默认桶**：移除代码与文档中残留的特定账号默认 COS 桶名，`DOOPS_COS_BUCKET` 改为启用 COS 时的显式必填项（未配置即以 `cos_not_configured` 失败关闭），并在 `backend/test/test_stale_contracts.py` 新增防回归守卫。
 
 ### Fixed
 

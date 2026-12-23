@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	cosBucketName         = "doops-1253657668"
 	cosGatewayPutMaxBytes = int64(16 << 20)
 	cosControlMaxBytes    = int64(1 << 20)
 	cosPresignGetTTL      = 24 * time.Hour
