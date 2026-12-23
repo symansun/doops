@@ -67,7 +67,9 @@
 | `DOOPS_COS_ACCESS_KEY_ID` | 启用 COS 时必填 | 空 | 最小权限访问密钥 ID | 仅授予目标桶读写/分片上传权限，禁止使用主账号根密钥。 |
 | `DOOPS_COS_SECRET_ACCESS_KEY` | 启用 COS 时必填 | 空 | 对应访问密钥 Secret | 仅留存在 `/etc/doops-gateway.env`（`0600`），严禁写入日志、代码或 Agent 环境。 |
 | `DOOPS_COS_FORCE_PATH_STYLE` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_rpc.go`。默认 `false`（Virtual-Host 模式，兼容腾讯云 COS / AWS S3）；对接自建 MinIO 等未配置 `MINIO_DOMAIN` 的 S3 兼容存储时设为 `true` 启用 Path-Style 寻址。 |
-| `DOOPS_COS_ALLOW_INSECURE_HTTP` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_rpc.go`。默认 `false` 强制 `https://`；仅当对接同集群内部 MinIO（`.svc` / `.svc.cluster.local` / 私网 IP / `localhost`）时可显式设为 `true`，公网明文 `http://` 端点始终拒绝。 |
+| `DOOPS_COS_ALLOW_INSECURE_HTTP` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_rpc.go`。默认 `false` 强制 `https://`；仅当对接同集群内部 MinIO（`.svc` / `.svc.cluster.local` / 私网 IP / `localhost`）时可显式设为 `true`，公网明文 `http://` 端点始终拒绝。开启私网 `http://` 时，Gateway 会自动通过 `/v1/cos/object` HMAC 签名流式代理对外提供下载与大文件上传，无需单独暴露 MinIO Ingress。 |
+| `DOOPS_COS_RELAY_ALWAYS` | 否 | `false` | `true` \| `false`（或 `1` / `0`） | 读自 `backend/agent/internal/server/cos_relay_http.go`。默认仅在 `DOOPS_COS_ENDPOINT` 为私网 `http://` 时自动走 `/v1/cos/object` 代理；设为 `true` 时对 `https://` 对象存储也强制经 Gateway 流式代理（适用于外层 WAF 或内网隔离环境）。 |
+| `DOOPS_COS_RELAY_BASE_URL` | 否 | 自动从客户端请求头推导 | `https://<gateway-host>` | 读自 `backend/agent/internal/server/cos_relay_http.go`。显式覆盖 `/v1/cos/object` 签名代理 URL 的外部基础地址；省略时自动从客户端请求的 `X-Forwarded-Proto` / `X-Forwarded-Host`（或 `DOOPS_PUBLIC_URL`）推导。 |
 
 ### 2.5 Web 控制台联动与 WebSocket 安全
 

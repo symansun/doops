@@ -65,7 +65,7 @@ func (h *ClientService) HandleClientRPC(w http.ResponseWriter, r *http.Request) 
 		return writeJSON(json.RawMessage(raw))
 	}
 
-	connCtx, cancelConn := context.WithCancel(r.Context())
+	connCtx, cancelConn := context.WithCancel(contextWithCOSRelayBaseURL(r.Context(), gatewayRequestBaseURL(r)))
 	defer cancelConn()
 	messages := make(chan []byte, 16)
 	go func() {

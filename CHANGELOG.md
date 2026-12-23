@@ -6,7 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.299] — 2026-12-23
+
+### Added
+
+- **Gateway 内置 `/v1/cos/object` HMAC 签名流式对象代理与统一控制面 Helm Chart**：
+  - 当 `DOOPS_COS_ENDPOINT` 指向集群内私网 `http://` MinIO（或显式开启 `DOOPS_COS_RELAY_ALWAYS=true`）时，`doops_cos` 自动通过现有 `/v1/cos/object` 路由以短期 HMAC-SHA256 签名流式透传 `GET`/`PUT` 对象（绑定方法、key、精确长度与过期时间），无需再为 MinIO 单独暴露跨命名空间 Ingress 或配置 `hostAliases` 绕过外层 WAF；现有 CLI 与在线 Agent 零改造开箱即用。
+  - 新增平台中立的统一控制面 Helm Chart（`backend/deploy/helm/doops-control-plane/`），将 `doops-gateway`、`doops-web` 与 `Ingress` 收口为单份 `values.yaml` 声明式管理（全量凭据仅通过 `existingSecret` 引用）。
 
 ### Security
 

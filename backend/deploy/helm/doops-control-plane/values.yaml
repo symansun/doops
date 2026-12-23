@@ -1,0 +1,95 @@
+image:
+  repository: ghcr.io/example/doops-web
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nodeSelector:
+  kubernetes.io/arch: amd64
+tolerations: []
+
+gateway:
+  name: doops-gateway
+  replicas: 1
+  revisionHistoryLimit: 3
+  port: 42222
+  store: mongodb
+  dataDir: /var/lib/doops-gateway/mongo-data
+  dbPath: /var/lib/doops-gateway/gateway.db
+  podLabels: {}
+  securityContext:
+    fsGroup: 1000
+    runAsGroup: 1000
+    runAsUser: 1000
+  mongodb:
+    existingSecret: doops-gateway-mongodb
+    uriKey: DOOPS_GATEWAY_MONGODB_URI
+    databaseKey: DOOPS_GATEWAY_MONGODB_DATABASE
+    tlsSecretName: ""
+  mysql:
+    existingSecret: ""
+    dsnKey: DOOPS_GATEWAY_MYSQL_DSN
+  secretKey:
+    existingSecret: doops-gateway-secret
+    key: DOOPS_GATEWAY_SECRET_KEY
+  tunnelGatewayUrl: ""
+  modelAllowedHosts: ""
+  cos:
+    enabled: false
+    endpoint: ""
+    region: us-east-1
+    bucket: doops-artifacts
+    forcePathStyle: true
+    allowInsecureHTTP: false
+    relayAlways: false
+    relayBaseURL: ""
+    existingSecret: doops-gateway-cos
+    accessKeyIdKey: DOOPS_COS_ACCESS_KEY_ID
+    secretAccessKeyKey: DOOPS_COS_SECRET_ACCESS_KEY
+  extraEnv: []
+  persistence:
+    existingClaim: doops-gateway-data
+  extraVolumes: []
+  extraVolumeMounts: []
+  hostAliases: []
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+
+web:
+  name: doops-web
+  replicas: 1
+  revisionHistoryLimit: 3
+  port: 3000
+  consoleOrigin: ""
+  allowedGateways: ""
+  showGithubLinks: true
+  podLabels: {}
+  extraEnv: []
+  hostAliases: []
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+
+ingress:
+  enabled: true
+  name: doops
+  className: ""
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 2g
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "30"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  host: doops.example.invalid
+  tlsSecretName: ""

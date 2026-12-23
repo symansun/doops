@@ -301,6 +301,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/kb/", kbHandler.Handle)
 	flHandler := newFileLibraryHTTPHandler(h)
 	mux.HandleFunc("/v1/file-library/", flHandler.Handle)
+	cosRelayHandler := newCOSRelayHTTPHandler()
+	mux.HandleFunc(cosRelayObjectPath, cosRelayHandler.Handle)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)
 	mux.HandleFunc("/v1/background-tasks/", h.HandleBackgroundTask)

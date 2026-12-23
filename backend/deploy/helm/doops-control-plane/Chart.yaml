@@ -1,0 +1,6 @@
+apiVersion: v2
+name: doops-control-plane
+description: Helm-managed DoOps control plane (doops-gateway, doops-web, and Ingress)
+type: application
+version: 0.1.0
+appVersion: "v0.3"

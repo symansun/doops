@@ -1,0 +1,177 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.gateway.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  revisionHistoryLimit: {{ .Values.gateway.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      app: {{ .Values.gateway.name }}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.gateway.name }}
+        app.kubernetes.io/part-of: doops
+        {{- with .Values.gateway.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      containers:
+        - name: gateway
+          image: {{ include "doops-control-plane.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /usr/local/bin/doops-gateway
+            - serve
+            - -db
+            - {{ .Values.gateway.dbPath | quote }}
+            - -port
+            - {{ .Values.gateway.port | quote }}
+          env:
+            - name: DOOPS_GATEWAY_MONGODB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.mongodb.existingSecret }}
+                  key: {{ .Values.gateway.mongodb.uriKey }}
+            - name: DOOPS_GATEWAY_MONGODB_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.mongodb.existingSecret }}
+                  key: {{ .Values.gateway.mongodb.databaseKey }}
+            {{- if .Values.gateway.mysql.existingSecret }}
+            - name: DOOPS_GATEWAY_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.mysql.existingSecret }}
+                  key: {{ .Values.gateway.mysql.dsnKey }}
+            {{- end }}
+            - name: DOOPS_GATEWAY_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.secretKey.existingSecret }}
+                  key: {{ .Values.gateway.secretKey.key }}
+            - name: DOOPS_GATEWAY_STORE
+              value: {{ .Values.gateway.store | quote }}
+            - name: DOOPS_GATEWAY_DATA_DIR
+              value: {{ .Values.gateway.dataDir | quote }}
+            {{- if .Values.gateway.tunnelGatewayUrl }}
+            - name: DOOPS_TUNNEL_GATEWAY_URL
+              value: {{ .Values.gateway.tunnelGatewayUrl | quote }}
+            {{- end }}
+            {{- if .Values.gateway.modelAllowedHosts }}
+            - name: DOOPS_MODEL_ALLOWED_HOSTS
+              value: {{ .Values.gateway.modelAllowedHosts | quote }}
+            {{- end }}
+            {{- if .Values.gateway.cos.enabled }}
+            - name: DOOPS_COS_ENDPOINT
+              value: {{ .Values.gateway.cos.endpoint | quote }}
+            - name: DOOPS_COS_REGION
+              value: {{ .Values.gateway.cos.region | quote }}
+            - name: DOOPS_COS_BUCKET
+              value: {{ .Values.gateway.cos.bucket | quote }}
+            - name: DOOPS_COS_FORCE_PATH_STYLE
+              value: {{ .Values.gateway.cos.forcePathStyle | quote }}
+            - name: DOOPS_COS_ALLOW_INSECURE_HTTP
+              value: {{ .Values.gateway.cos.allowInsecureHTTP | quote }}
+            {{- if .Values.gateway.cos.relayAlways }}
+            - name: DOOPS_COS_RELAY_ALWAYS
+              value: "true"
+            {{- end }}
+            {{- if .Values.gateway.cos.relayBaseURL }}
+            - name: DOOPS_COS_RELAY_BASE_URL
+              value: {{ .Values.gateway.cos.relayBaseURL | quote }}
+            {{- end }}
+            - name: DOOPS_COS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.cos.existingSecret }}
+                  key: {{ .Values.gateway.cos.accessKeyIdKey }}
+            - name: DOOPS_COS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.cos.existingSecret }}
+                  key: {{ .Values.gateway.cos.secretAccessKeyKey }}
+            {{- end }}
+            {{- with .Values.gateway.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - containerPort: {{ .Values.gateway.port }}
+              name: http
+              protocol: TCP
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /health
+              port: http
+              scheme: HTTP
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          startupProbe:
+            failureThreshold: 60
+            httpGet:
+              path: /health
+              port: http
+              scheme: HTTP
+            periodSeconds: 5
+            successThreshold: 1
+            timeoutSeconds: 1
+          {{- with .Values.gateway.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - mountPath: /var/lib/doops-gateway
+              name: data
+            {{- if .Values.gateway.mongodb.tlsSecretName }}
+            - mountPath: /etc/doops-mongodb-tls
+              name: mongodb-tls
+              readOnly: true
+            {{- end }}
+            {{- with .Values.gateway.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      dnsPolicy: ClusterFirst
+      {{- with .Values.gateway.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      {{- with .Values.gateway.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.gateway.persistence.existingClaim }}
+        {{- if .Values.gateway.mongodb.tlsSecretName }}
+        - name: mongodb-tls
+          secret:
+            defaultMode: 420
+            secretName: {{ .Values.gateway.mongodb.tlsSecretName }}
+        {{- end }}
+        {{- with .Values.gateway.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

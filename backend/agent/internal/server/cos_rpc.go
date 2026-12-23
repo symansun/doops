@@ -115,11 +115,18 @@ func (h *ClientService) handleCOSToolCall(ctx context.Context, auth TokenAuth, c
 	if auditErr != nil {
 		return writeJSON(buildErrorResponse(req.ID, -32603, "audit_unavailable"))
 	}
+	relayBaseURL := cosRelayBaseURLFromContext(ctx)
 	service := cosService{
 		load: func(string, string, string, string) (cosSecret, error) {
 			return loadGatewayCOSConfig()
 		},
-		open: openCOSBucket,
+		open: func(ctx context.Context, secret cosSecret) (cosBucket, error) {
+			bucket, err := openCOSBucket(ctx, secret)
+			if err != nil {
+				return nil, err
+			}
+			return wrapCOSBucketForRelay(bucket, secret, relayBaseURL), nil
+		},
 		sync: func(ctx context.Context, cluster, instance, session string, files []cosSyncFile) (string, error) {
 			if h.registry.Get(cluster, instance) == nil {
 				return "", cosFail(cosErrWorkspaceNotSync)
