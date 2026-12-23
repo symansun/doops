@@ -6,14 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.290] — 2026-12-23
 
 ### Added
 
 - **安全中心新增「漏洞管理」与 AI 对话驱动的漏洞报告上传解析入库（Phase 2）**：
   - 零新增 SQL 表，复用 `inventory_resource_catalog` 新增标准 `vulnerability` 资源类型（按规范化 `fingerprint` 幂等去重、保留状态/等级/来源校验与处置时间线），并新增 `skills/agent/vuln-tracker/SKILL.md` 规范漏洞解析与资产对齐。
   - 安全中心新增「漏洞管理」分区，提供待处理高危/超期/待复测/已关闭 4 项 KPI、筛选主表、详情与生命周期流转抽屉（`待确认 → 待修复 → 修复中 → 待复测 → 已关闭 / 已豁免`）、CSV 导出及一键让 AI 核实与协助修复。
-  - 支持「上传报告（AI 解析入库）」：将 PDF/Word/Excel/HTML/Markdown/截图分片上传至在线 Agent 工作区 `.doops/vuln-reports/`，自动唤起 AI 对话解析报告、关联现有资产台账并输出 `doops-vuln-import` 清单，用户在对话中微调确认后可一键写入系统漏洞库；同时支持将「巡检风险发现」高危项一键转入漏洞管理台账。
+  - 支持「上传报告（AI 解析入库）」：将 PDF/Word/Excel/HTML/Markdown/截图分片上传至在线 Agent 工作区 `.doops/vuln-reports/`，自动唤起 AI 对话解析报告、关联现有资产台账并输出 `doops-vuln-import` 清单，用户在对话中微调确认后可一键写入系统漏洞库；同时支持将「巡检风险发现」及「巡检执行报告」异常项一键转入漏洞管理台账。
+  - 定时安全态势简报（`plugins/security-posture-digest`）自动聚合超期未关闭漏洞与高危超期统计，并在钉钉简报中分级预警。
 - **全站统一 AI 追问调度与无损回程闭环（Phase 1）**：
   - 巡检执行报告（`MonitorRunDetail`）新增「AI 批次研判」卡片内置追问输入框、按本轮结果动态生成的快捷追问胶囊及异常行「追问 AI」按钮；后端 `monitorRunAIAnalysis` 落盘 `session_id`、`target_cluster`、`target_instance`，支持一键直发并续聊原 `run-ai-<runId>` 研判会话，同时为会话过期或研判降级场景自动补齐精炼巡检事实与关联 Skill 提示。
   - 控制台收口全站通用的 `ReturnOrigin` 统一返回栏与 `openAiFollowUp` 调度入口，支持跨目标保留专用会话与直发/预填双模式，并打通执行报告、安全中心、场景插件、资源目录、概览页跳入 AI 助手后一键无损返回原现场（保留子 Tab 与报告 ID）。

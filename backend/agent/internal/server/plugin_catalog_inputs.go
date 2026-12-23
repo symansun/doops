@@ -205,12 +205,21 @@ type fleetAbnormalRunDigest struct {
 }
 
 type securityPostureDigestPayload struct {
-	Cluster             string                   `json:"cluster"`
-	CollectedAt         string                   `json:"collected_at"`
-	SecuritySkillsTotal int                      `json:"security_skills_total"`
-	Pillars             []securityPillarOverview `json:"pillars"`
-	SecurityRuns        []fleetAbnormalRunDigest `json:"security_runs,omitempty"`
-	AuthEvents          securityAuthEventSummary `json:"auth_events"`
+	Cluster             string                    `json:"cluster"`
+	CollectedAt         string                    `json:"collected_at"`
+	SecuritySkillsTotal int                       `json:"security_skills_total"`
+	Pillars             []securityPillarOverview  `json:"pillars"`
+	SecurityRuns        []fleetAbnormalRunDigest  `json:"security_runs,omitempty"`
+	AuthEvents          securityAuthEventSummary  `json:"auth_events"`
+	Vulnerabilities     *securityVulnLedgerDigest `json:"vulnerabilities,omitempty"`
+}
+
+type securityVulnLedgerDigest struct {
+	OpenTotal        int      `json:"open_total"`
+	OpenHighCount    int      `json:"open_high_count"`
+	OverdueTotal     int      `json:"overdue_total"`
+	OverdueHighCount int      `json:"overdue_high_count"`
+	TopOverdue       []string `json:"top_overdue,omitempty"`
 }
 
 type securityPillarOverview struct {
@@ -631,6 +640,47 @@ func buildSecurityPostureDigestPayload(ctx context.Context, h *GatewayHub, clust
 
 	// 3. Aggregate recent Gateway auth security events (login failures / rate limits / forbidden).
 	out.AuthEvents = queryMongoRecentSecurityAuthEvents(ctx, mongoStore, 24*time.Hour)
+
+	// 4. Aggregate open & overdue vulnerabilities from the unified resource catalog.
+	if cs := resolveResourceCatalogStore(h); cs != nil {
+		if rows, err := cs.ListCatalogRows(ctx, TokenAuth{UserID: "system"}, "vulnerability", nil); err == nil && len(rows) > 0 {
+			today := now.Format("2006-01-02")
+			summary := &securityVulnLedgerDigest{}
+			for _, r := range rows {
+				if clusterFilter != "" && clusterFilter != "all" && r.Cluster != "" && r.Cluster != clusterFilter {
+					continue
+				}
+				st := strings.TrimSpace(r.Details["status"])
+				if st == "closed" || st == "waived" {
+					continue
+				}
+				sev := strings.TrimSpace(r.Details["severity"])
+				due := strings.TrimSpace(r.Details["due_date"])
+				isHigh := sev == "critical" || sev == "high"
+				summary.OpenTotal++
+				if isHigh {
+					summary.OpenHighCount++
+				}
+				if due != "" && due < today {
+					summary.OverdueTotal++
+					if isHigh {
+						summary.OverdueHighCount++
+					}
+					if len(summary.TopOverdue) < 5 {
+						label := r.Name
+						if asset := strings.TrimSpace(r.Details["asset_name"]); asset != "" {
+							label = asset + ": " + label
+						}
+						summary.TopOverdue = append(summary.TopOverdue, label+" (截止 "+due+")")
+					}
+				}
+			}
+			if summary.OpenTotal > 0 {
+				out.Vulnerabilities = summary
+			}
+		}
+	}
+
 	out.Pillars = pillars
 	return out
 }

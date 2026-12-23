@@ -26,6 +26,7 @@ import {
   resolveMonitorRunSessionId,
   type AiFollowUpRequest,
 } from "@/lib/console-navigation"
+import { upsertVulnerability } from "@/lib/security/vulnerabilities"
 import { buildFindingContextFromCheck, type ControlPlaneFindingContext } from "@/lib/control-plane-ai"
 import type { PlatformSkillRecord } from "@/lib/skills-registry"
 import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
@@ -682,6 +683,33 @@ export function MonitorRunDetailView({
                             追问 AI
                           </Button>
                         )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            const sev = entry.severity === "critical" ? "high" : "medium"
+                            void upsertVulnerability(
+                              session,
+                              {
+                                title: `${entry.item.asset_name || entry.item.asset_id} · ${entry.title}`,
+                                severity: sev,
+                                status: "open",
+                                asset_name: entry.item.asset_name || entry.item.asset_id || `${entry.item.cluster}/${entry.item.instance}`,
+                                asset_kind: entry.item.asset_kind || "other",
+                                summary: entry.detail || entry.title,
+                                source_type: "internal_scan",
+                                source_report: `执行报告 #${runId}`,
+                                cluster: entry.item.cluster,
+                                instance: entry.item.instance,
+                              },
+                              { action: "promoted_from_run", note: `从执行报告 #${runId} 转入漏洞管理` },
+                            )
+                              .then(() => setNotice(`已将「${entry.title}」转入安全中心漏洞管理`))
+                              .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+                          }}
+                        >
+                          转入漏洞管理
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"

@@ -302,6 +302,49 @@ if INCLUDE_AUTH_EVENTS and (rate_limited > 0 or auth_anomalies_total >= AUTH_FAI
             "detail": detail,
         })
 
+# Overdue vulnerabilities from unified vulnerability ledger
+vuln_digest = digest.get("vulnerabilities") if isinstance(digest.get("vulnerabilities"), dict) else {}
+vuln_open_total = int(vuln_digest.get("open_total") or 0)
+vuln_open_high = int(vuln_digest.get("open_high_count") or 0)
+vuln_overdue_total = int(vuln_digest.get("overdue_total") or 0)
+vuln_overdue_high = int(vuln_digest.get("overdue_high_count") or 0)
+vuln_top_overdue = [short_text(x, 100) for x in (vuln_digest.get("top_overdue") or [])[:3]]
+vuln_triggered = False
+if vuln_overdue_total > 0:
+    vuln_sev = "critical" if vuln_overdue_high > 0 else "warning"
+    if not (MIN_SEVERITY == "critical" and vuln_sev != "critical"):
+        vuln_triggered = True
+        detail = f"超期未关闭漏洞 {vuln_overdue_total} 项（其中严重/高危 {vuln_overdue_high} 项，待处理高危共 {vuln_open_high} 项）"
+        if vuln_top_overdue:
+            detail += "：" + "；".join(vuln_top_overdue)
+        if vuln_sev == "critical":
+            critical_threats_total += 1
+        else:
+            warning_risks_total += 1
+        security_issues_out.append({
+            "pillar": "surface",
+            "pillar_label": "漏洞管理台账",
+            "source": "漏洞台账超期跟踪",
+            "severity": vuln_sev,
+            "summary": detail,
+            "updated_at": "实时",
+        })
+        findings.append({
+            "id": "security.vuln.overdue",
+            "title": "存在超期未关闭漏洞",
+            "severity": vuln_sev,
+            "confidence": "confirmed",
+            "category": "vulnerability_management",
+            "detail": detail,
+            "recommendation": "前往「安全中心 → 漏洞管理」推进超期高危漏洞整改并完成复测关闭，如确属误报请规范登记豁免理由。",
+        })
+        security_highlights.append({
+            "kind": "vuln_overdue",
+            "severity": vuln_sev,
+            "target": "漏洞管理台账",
+            "detail": detail,
+        })
+
 pillar_summaries = []
 abnormal_pillars_total = 0
 for pid in ("surface", "runtime", "code", "defense"):
@@ -337,6 +380,14 @@ checks.append({
     "status": ("critical" if auth_triggered and any(f["id"] == "security.auth.anomalies" and f["severity"] == "critical" for f in findings) else ("warning" if auth_triggered else "pass")),
     "value": f"{auth_anomalies_total} 次异常" if auth_triggered else "无异常暴破",
     "detail": next((f["detail"] for f in findings if f["id"] == "security.auth.anomalies"), f"近 {LOOKBACK_HOURS} 小时内未发现高频登录失败或越权访问拦截"),
+})
+checks.append({
+    "id": "security.vuln",
+    "name": "漏洞管理与超期跟踪",
+    "category": "security",
+    "status": ("critical" if vuln_triggered and vuln_overdue_high > 0 else ("warning" if vuln_triggered else "pass")),
+    "value": f"超期 {vuln_overdue_total} 项" if vuln_overdue_total > 0 else (f"待处理 {vuln_open_total} 项" if vuln_open_total > 0 else "无待处理漏洞"),
+    "detail": next((f["detail"] for f in findings if f["id"] == "security.vuln.overdue"), f"当前待处理漏洞 {vuln_open_total} 项（高危/严重 {vuln_open_high} 项），无超期未关闭项"),
 })
 
 if critical_threats_total > 0:
