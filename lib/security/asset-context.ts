@@ -210,3 +210,58 @@ export async function fetchSecurityAssetContext(signal?: AbortSignal): Promise<S
     repositoryCount: Array.isArray(reposRes.records) ? reposRes.records.length : 0,
   })
 }
+
+export interface VulnerabilityCMDBWebsiteRef {
+  name?: string
+  scheme?: string
+  domain: string
+  path?: string
+}
+
+export interface VulnerabilityCMDBSystemRef {
+  asset_id: string
+  name: string
+  owner?: string
+  active?: boolean
+  websites?: readonly VulnerabilityCMDBWebsiteRef[]
+}
+
+export interface VulnerabilityCMDBMachineRef {
+  asset_id: string
+  name: string
+  address?: string
+  tags?: readonly string[]
+}
+
+export interface VulnerabilityCMDBRepoRef {
+  id: string
+  name: string
+  details?: Record<string, string>
+}
+
+export interface VulnerabilityCMDBCatalog {
+  systems: readonly VulnerabilityCMDBSystemRef[]
+  machines?: readonly VulnerabilityCMDBMachineRef[]
+  repositories?: readonly VulnerabilityCMDBRepoRef[]
+}
+
+export async function fetchVulnerabilityCMDBCatalog(signal?: AbortSignal): Promise<VulnerabilityCMDBCatalog> {
+  const [systemsRes, machinesRes, reposRes] = await Promise.all([
+    assetGet<{ systems?: BusinessSystemRecord[] }>("systems", undefined, signal).catch(() => ({
+      systems: [] as BusinessSystemRecord[],
+    })),
+    assetGet<{ machines?: MachineAssetRecord[] }>("machines", undefined, signal).catch(() => ({
+      machines: [] as MachineAssetRecord[],
+    })),
+    assetGet<{ records?: VulnerabilityCMDBRepoRef[] }>(
+      "catalog",
+      new URLSearchParams({ kind: "repository" }),
+      signal,
+    ).catch(() => ({ records: [] as VulnerabilityCMDBRepoRef[] })),
+  ])
+  return {
+    systems: Array.isArray(systemsRes.systems) ? systemsRes.systems : [],
+    machines: Array.isArray(machinesRes.machines) ? machinesRes.machines : [],
+    repositories: Array.isArray(reposRes.records) ? reposRes.records : [],
+  }
+}

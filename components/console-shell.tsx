@@ -26,8 +26,11 @@ import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSu
 import { returnOriginLabel, type AiFollowUpRequest, type ReturnOrigin } from "@/lib/console-navigation"
 import {
   buildVulnerabilityFingerprint,
+  buildVulnerabilitySemanticKey,
   extractLatestVulnImportDraftsFromItems,
   fetchVulnerabilities,
+  fetchVulnerabilityCMDBCatalog,
+  resolveVulnerabilityDraftWithCMDB,
   upsertVulnerability,
 } from "@/lib/security/vulnerabilities"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
@@ -619,17 +622,47 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setVulnImportBusy(true)
     setError("")
     try {
-      const existingList = await fetchVulnerabilities(session)
+      const [existingList, cmdb] = await Promise.all([
+        fetchVulnerabilities(session),
+        fetchVulnerabilityCMDBCatalog(),
+      ])
       const byFp = new Map(existingList.map((r) => [r.fingerprint.toLowerCase(), r]))
+      const bySemantic = new Map(
+        existingList
+          .map((r) => [buildVulnerabilitySemanticKey(r), r] as const)
+          .filter(([k]) => Boolean(k)),
+      )
+      const seenBatchSemantic = new Set<string>()
       let created = 0
       let updated = 0
-      for (const draft of detectedVulnImport.drafts) {
+      let skippedDup = 0
+      let cmdbMatched = 0
+      let autoFixed = 0
+      let rejectedAggregate = 0
+      for (const rawDraft of detectedVulnImport.drafts) {
+        const resolved = resolveVulnerabilityDraftWithCMDB(rawDraft, cmdb)
+        const draft = resolved.draft
+        if (resolved.matchStatus === "matched_exact" || resolved.matchStatus === "matched_alias" || resolved.matchStatus === "matched_machine") {
+          cmdbMatched++
+        } else if (resolved.matchStatus === "rejected_aggregate") {
+          rejectedAggregate++
+        }
+        if (resolved.warnings.length > 0) autoFixed++
+
+        const semKey = buildVulnerabilitySemanticKey(draft)
+        if (semKey && seenBatchSemantic.has(semKey)) {
+          skippedDup++
+          continue
+        }
+        if (semKey) seenBatchSemantic.add(semKey)
+
         const fp = buildVulnerabilityFingerprint({
           title: draft.title,
           cve_id: draft.cve_id,
           asset_name: draft.asset_name,
+          endpoint_path: draft.endpoint_path,
         }).toLowerCase()
-        const existing = byFp.get(fp)
+        const existing = byFp.get(fp) ?? (semKey ? bySemantic.get(semKey) : undefined)
         const res = await upsertVulnerability(
           session,
           {
@@ -642,16 +675,23 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             existing,
             action: existing ? "ai_import_merged" : "ai_imported",
             note: draft.source_report
-              ? `由 AI 对话解析《${draft.source_report}》确认入库`
+              ? `由 AI 对话解析《${draft.source_report}》确认入库${resolved.matchReason ? `（${resolved.matchReason}）` : ""}`
               : "由 AI 对话解析确认入库",
           },
         )
         if (res.mode === "created") created++
         else updated++
       }
+      const extras = [
+        updated > 0 ? `合并更新 ${updated} 条` : "",
+        skippedDup > 0 ? `跳过批内重复 ${skippedDup} 条` : "",
+        cmdbMatched > 0 ? `CMDB 自动关联 ${cmdbMatched} 条` : "",
+        autoFixed > 0 ? `自动校验纠偏 ${autoFixed} 条` : "",
+        rejectedAggregate > 0 ? `拦截异常汇总名 ${rejectedAggregate} 条（请在漏洞管理页补充业务系统）` : "",
+      ].filter(Boolean)
       setVulnImportReceipt({
         signature: detectedVulnImport.signature,
-        message: `已成功写入漏洞管理库：新增 ${created} 条${updated > 0 ? `，合并更新 ${updated} 条` : ""}。`,
+        message: `已成功写入漏洞管理库：新增 ${created} 条${extras.length > 0 ? `（${extras.join("，")}）` : ""}。`,
       })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err))

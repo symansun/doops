@@ -1,7 +1,10 @@
 import { apiRequest } from "@/lib/api-client"
 import type { Session } from "@/lib/client"
+import { fetchVulnerabilityCMDBCatalog } from "./asset-context"
 import {
   buildVulnerabilityFingerprint,
+  extractVulnerabilityEndpointPath,
+  inferVulnerabilityAssetKind,
   normalizeVulnSeverity,
   normalizeVulnSource,
   normalizeVulnStatus,
@@ -12,6 +15,7 @@ import {
   type VulnerabilityTimelineEntry,
 } from "./vulnerabilities-core"
 
+export { fetchVulnerabilityCMDBCatalog }
 export * from "./vulnerabilities-core"
 
 export async function fetchVulnerabilities(_session: Session): Promise<VulnerabilityRecord[]> {
@@ -44,12 +48,34 @@ export async function upsertVulnerability(
   const status = normalizeVulnStatus(draft.status ?? opts?.existing?.status)
   const sourceType = normalizeVulnSource(draft.source_type ?? opts?.existing?.source_type)
   const assetName = trimAttr(draft.asset_name ?? opts?.existing?.asset_name ?? "", 200)
-  const assetKind = trimAttr(draft.asset_kind ?? opts?.existing?.asset_kind ?? "other", 40)
+  const summaryText = trimAttr(draft.summary ?? opts?.existing?.summary ?? "", 1200)
+  const endpointPath = trimAttr(
+    extractVulnerabilityEndpointPath({
+      endpoint_path: draft.endpoint_path ?? opts?.existing?.endpoint_path,
+      asset_name: assetName,
+      summary: summaryText,
+    }),
+    200,
+  )
+  const rawKind = draft.asset_kind ?? opts?.existing?.asset_kind
+  const assetKind = trimAttr(
+    rawKind && rawKind !== "other"
+      ? rawKind
+      : inferVulnerabilityAssetKind({
+          asset_kind: rawKind,
+          asset_name: assetName,
+          title,
+          summary: summaryText,
+          source_report: draft.source_report ?? opts?.existing?.source_report,
+        }),
+    40,
+  )
   const cveId = trimAttr(draft.cve_id ?? opts?.existing?.cve_id ?? "", 80)
   const owner = trimAttr(draft.owner ?? opts?.existing?.owner ?? "", 60)
   const dueDate = trimAttr(draft.due_date ?? opts?.existing?.due_date ?? "", 20)
   const fingerprint =
-    opts?.existing?.fingerprint || buildVulnerabilityFingerprint({ title, cve_id: cveId, asset_name: assetName })
+    opts?.existing?.fingerprint ||
+    buildVulnerabilityFingerprint({ title, cve_id: cveId, asset_name: assetName, endpoint_path: endpointPath })
 
   const prevTimeline = opts?.existing?.timeline ?? []
   const nextTimeline: VulnerabilityTimelineEntry[] = [
@@ -83,7 +109,11 @@ export async function upsertVulnerability(
     },
     attributes: {
       business_system: trimAttr(draft.business_system ?? opts?.existing?.business_system ?? "", 100),
-      summary: trimAttr(draft.summary ?? opts?.existing?.summary ?? "", 1200),
+      business_system_id: trimAttr(draft.business_system_id ?? opts?.existing?.business_system_id ?? "", 100),
+      endpoint_path: endpointPath,
+      machine_id: trimAttr(draft.machine_id ?? opts?.existing?.machine_id ?? "", 100),
+      machine_name: trimAttr(draft.machine_name ?? opts?.existing?.machine_name ?? "", 120),
+      summary: summaryText,
       remediation: trimAttr(draft.remediation ?? opts?.existing?.remediation ?? "", 1200),
       source_report: trimAttr(draft.source_report ?? opts?.existing?.source_report ?? "", 160),
       workspace_path: trimAttr(draft.workspace_path ?? opts?.existing?.workspace_path ?? "", 220),

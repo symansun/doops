@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.304] — 2026-12-23
+
+### Fixed
+
+- **彻底修复漏洞导入与 CMDB 业务系统关联、分类、等级与去重准确性**：
+  - 新增确定性 CMDB 资产解析引擎（`resolveVulnerabilityDraftWithCMDB`）：AI 导入与批量对齐时自动对照业务系统（域名 / 端口 / 路径前缀 / 规范别名）、机器台账（IP 与 `sys:` 标签）及代码仓库自动绑定规范 `business_system` 与 `business_system_id`，并主动拦截多系统汇总报告文件名（如「XX套业务系统」「XX等N系统」「及内网业务系统」）误入系统字段。
+  - 修复中英文严重等级解析与「标题括号等级 ≠ `severity`」静默冲突，编辑严重等级时自动同步标题中的风险标签，杜绝标题与等级徽章打架。
+  - 升级三分类判定逻辑（`inferVulnerabilityAssetKind`）：按漏洞本质与 HTTP/HTTPS 漏洞地址将内网 IP:Port 上的 SQL 注入、XSS、Swagger、Actuator、越权、文件上传等 Web 漏洞正确归入「网站漏洞（`website`）」，不再因目标是 IP 而错归「主机漏洞（`machine`）」。
+  - 引入接口路径提取（`endpoint_path`）与跨报告语义去重键（`buildVulnerabilitySemanticKey`），同主机同接口跨报告自动合并去重、同主机不同接口清晰区分。
+  - 控制台「安全中心 → 漏洞管理」新增按业务系统与「未对齐 CMDB」筛选、「一键对齐 CMDB 资产」按钮、列表接口路径与未对齐告警徽章，并在漏洞详情抽屉支持直接修改严重等级、关联资产及从 CMDB 台账下拉重新绑定业务系统；同步升级 `vuln-tracker` Skill 规范。
+
 ## [0.3.303] — 2026-12-23
 
 ### Added

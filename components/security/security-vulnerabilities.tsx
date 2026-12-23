@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Download, RefreshCw, Sparkles, Upload } from "lucide-react"
+import { Download, Link2, RefreshCw, Sparkles, Upload } from "lucide-react"
 import {
   Badge,
   Button,
@@ -43,10 +43,15 @@ import {
   buildVulnerabilityCsv,
   deleteVulnerability,
   fetchVulnerabilities,
+  fetchVulnerabilityCMDBCatalog,
+  isAggregateReportSystemName,
   isVulnerabilityOverdue,
   resolveVulnerabilityCategory,
+  resolveVulnerabilityDraftWithCMDB,
+  syncTitleSeverityTag,
   upsertVulnerability,
   vulnCategoryToAssetKind,
+  type VulnerabilityCMDBCatalog,
   type VulnerabilityCategory,
   type VulnerabilityRecord,
   type VulnerabilityStatus,
@@ -88,14 +93,17 @@ export function SecurityVulnerabilitiesView({
   onCountChange?: (openCount: number) => void
 }) {
   const [rows, setRows] = useState<VulnerabilityRecord[]>([])
+  const [cmdb, setCmdb] = useState<VulnerabilityCMDBCatalog>({ systems: [], machines: [], repositories: [] })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [alignBusy, setAlignBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
 
   const [categoryFilter, setCategoryFilter] = useState<"all" | VulnerabilityCategory>("all")
   const [statusFilter, setStatusFilter] = useState<string>("active")
   const [severityFilter, setSeverityFilter] = useState<string>("all")
+  const [systemFilter, setSystemFilter] = useState<string>("all")
   const [sourceFilter, setSourceFilter] = useState<string>("all")
   const [search, setSearch] = useState("")
 
@@ -112,6 +120,10 @@ export function SecurityVulnerabilitiesView({
   // Detail & status transition sheet state
   const [activeVuln, setActiveVuln] = useState<VulnerabilityRecord | null>(null)
   const [editCategory, setEditCategory] = useState<VulnerabilityCategory>("web")
+  const [editSeverity, setEditSeverity] = useState<FindingSeverity>("medium")
+  const [editAssetName, setEditAssetName] = useState("")
+  const [editSystemId, setEditSystemId] = useState("")
+  const [editSystemName, setEditSystemName] = useState("")
   const [editStatus, setEditStatus] = useState<VulnerabilityStatus>("open")
   const [editOwner, setEditOwner] = useState("")
   const [editDueDate, setEditDueDate] = useState("")
@@ -124,8 +136,12 @@ export function SecurityVulnerabilitiesView({
   const loadRows = useCallback(async () => {
     setError("")
     try {
-      const list = await fetchVulnerabilities(session)
+      const [list, catalog] = await Promise.all([
+        fetchVulnerabilities(session),
+        fetchVulnerabilityCMDBCatalog(),
+      ])
       setRows(list)
+      setCmdb(catalog)
       const activeCount = list.filter((r) => r.status !== "closed" && r.status !== "waived").length
       onCountChange?.(activeCount)
     } catch (err: unknown) {
@@ -148,16 +164,61 @@ export function SecurityVulnerabilitiesView({
     setUploadTargetKey((prev) => prev || preferred)
   }, [uploadOpen, selectedTarget, onlineTargets])
 
-  const openDetail = useCallback((record: VulnerabilityRecord) => {
-    setActiveVuln(record)
-    setEditCategory(resolveVulnerabilityCategory(record.asset_kind))
-    setEditStatus(record.status)
-    setEditOwner(record.owner)
-    setEditDueDate(record.due_date)
-    setEditVerifiedRunId(record.verified_run_id)
-    setEditWaiveReason(record.waive_reason)
-    setEditNote("")
-  }, [])
+  const cmdbSystemById = useMemo(
+    () => new Map(cmdb.systems.map((s) => [s.asset_id, s])),
+    [cmdb.systems],
+  )
+  const cmdbSystemByLowerName = useMemo(
+    () => new Map(cmdb.systems.map((s) => [s.name.trim().toLowerCase(), s])),
+    [cmdb.systems],
+  )
+  const sortedCmdbSystems = useMemo(
+    () => [...cmdb.systems].sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN")),
+    [cmdb.systems],
+  )
+
+  const isRowAlignedToCmdb = useCallback(
+    (r: VulnerabilityRecord) => {
+      if (r.business_system_id && cmdbSystemById.has(r.business_system_id)) return true
+      const name = r.business_system.trim().toLowerCase()
+      if (!name || isAggregateReportSystemName(r.business_system)) return false
+      return cmdbSystemByLowerName.has(name)
+    },
+    [cmdbSystemById, cmdbSystemByLowerName],
+  )
+
+  const systemFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    let unalignedCount = 0
+    for (const r of rows) {
+      if (!isRowAlignedToCmdb(r)) unalignedCount++
+      const label = r.business_system.trim()
+      if (label) counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    const items = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-Hans-CN"))
+    return { items, unalignedCount }
+  }, [rows, isRowAlignedToCmdb])
+
+  const openDetail = useCallback(
+    (record: VulnerabilityRecord) => {
+      setActiveVuln(record)
+      setEditCategory(resolveVulnerabilityCategory(record.asset_kind))
+      setEditSeverity(record.severity)
+      setEditAssetName(record.asset_name)
+      const matchedSys =
+        (record.business_system_id ? cmdbSystemById.get(record.business_system_id) : undefined) ??
+        cmdbSystemByLowerName.get(record.business_system.trim().toLowerCase())
+      setEditSystemId(matchedSys?.asset_id || "")
+      setEditSystemName(matchedSys?.name || record.business_system)
+      setEditStatus(record.status)
+      setEditOwner(record.owner)
+      setEditDueDate(record.due_date)
+      setEditVerifiedRunId(record.verified_run_id)
+      setEditWaiveReason(record.waive_reason)
+      setEditNote("")
+    },
+    [cmdbSystemById, cmdbSystemByLowerName],
+  )
 
   const categoryCounts = useMemo(() => {
     let host = 0
@@ -200,14 +261,18 @@ export function SecurityVulnerabilitiesView({
         return false
       }
       if (severityFilter !== "all" && r.severity !== severityFilter) return false
+      if (systemFilter === "__unaligned__" && isRowAlignedToCmdb(r)) return false
+      if (systemFilter !== "all" && systemFilter !== "__unaligned__" && r.business_system.trim() !== systemFilter) {
+        return false
+      }
       if (sourceFilter !== "all" && r.source_type !== sourceFilter) return false
       if (q) {
-        const hay = `${r.title} ${r.cve_id} ${r.asset_name} ${r.business_system} ${r.owner} ${r.source_report}`.toLowerCase()
+        const hay = `${r.title} ${r.cve_id} ${r.asset_name} ${r.endpoint_path} ${r.business_system} ${r.machine_name} ${r.owner} ${r.source_report}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [rows, categoryFilter, statusFilter, severityFilter, sourceFilter, search])
+  }, [rows, categoryFilter, statusFilter, severityFilter, systemFilter, sourceFilter, search, isRowAlignedToCmdb])
 
   const handleUploadAndAnalyze = useCallback(async () => {
     if (!uploadFile) {
@@ -262,6 +327,89 @@ export function SecurityVulnerabilitiesView({
     }
   }, [uploadFile, uploadTargetKey, uploadSubdir, onlineTargets, onAskAiFollowUp, session, uploadNote])
 
+  const handleAlignCmdbAssets = useCallback(async () => {
+    if (alignBusy || rows.length === 0) return
+    setAlignBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      const latestCatalog = cmdb.systems.length > 0 ? cmdb : await fetchVulnerabilityCMDBCatalog()
+      let updated = 0
+      let matched = 0
+      let fixedCategory = 0
+      let fixedSeverity = 0
+      let clearedAggregate = 0
+      for (const row of rows) {
+        const res = resolveVulnerabilityDraftWithCMDB(
+          {
+            title: row.title,
+            severity: row.severity,
+            status: row.status,
+            cve_id: row.cve_id,
+            asset_name: row.asset_name,
+            asset_kind: row.asset_kind,
+            endpoint_path: row.endpoint_path,
+            business_system: row.business_system,
+            business_system_id: row.business_system_id,
+            machine_id: row.machine_id,
+            machine_name: row.machine_name,
+            owner: row.owner,
+            due_date: row.due_date,
+            summary: row.summary,
+            remediation: row.remediation,
+            source_type: row.source_type,
+            source_report: row.source_report,
+            workspace_path: row.workspace_path,
+          },
+          latestCatalog,
+        )
+        const d = res.draft
+        const nextTitle = syncTitleSeverityTag(row.title, (d.severity as FindingSeverity) || row.severity)
+        const changed =
+          (d.business_system ?? "") !== row.business_system ||
+          (d.business_system_id ?? "") !== row.business_system_id ||
+          (d.asset_kind ?? row.asset_kind) !== row.asset_kind ||
+          (d.severity ?? row.severity) !== row.severity ||
+          (d.asset_name ?? row.asset_name) !== row.asset_name ||
+          (d.endpoint_path ?? "") !== row.endpoint_path ||
+          (d.machine_id ?? "") !== row.machine_id ||
+          nextTitle !== row.title
+        if (!changed) continue
+        if (d.business_system_id && d.business_system_id !== row.business_system_id) matched++
+        if ((d.asset_kind ?? row.asset_kind) !== row.asset_kind) fixedCategory++
+        if ((d.severity ?? row.severity) !== row.severity) fixedSeverity++
+        if (res.matchStatus === "rejected_aggregate") clearedAggregate++
+        await upsertVulnerability(
+          session,
+          { ...d, title: nextTitle },
+          {
+            existing: row,
+            action: "cmdb_aligned",
+            note: res.matchReason || res.warnings.join("；") || "自动对齐 CMDB 资产台账",
+          },
+        )
+        updated++
+      }
+      if (updated === 0) {
+        setNotice("全部漏洞记录已与当前 CMDB 台账、分类及等级保持一致，无需更新。")
+      } else {
+        const parts = [
+          `更新 ${updated} 条`,
+          matched > 0 ? `CMDB 系统关联 ${matched} 条` : "",
+          fixedCategory > 0 ? `校正分类 ${fixedCategory} 条` : "",
+          fixedSeverity > 0 ? `校正等级 ${fixedSeverity} 条` : "",
+          clearedAggregate > 0 ? `清理汇总报告名 ${clearedAggregate} 条` : "",
+        ].filter(Boolean)
+        setNotice(`批量对齐完成：${parts.join("，")}。`)
+      }
+      await loadRows()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setAlignBusy(false)
+    }
+  }, [alignBusy, rows, cmdb, session, loadRows])
+
   const handleSaveTransition = useCallback(async () => {
     if (!activeVuln) return
     if (editStatus === "waived" && !editWaiveReason.trim()) {
@@ -271,11 +419,18 @@ export function SecurityVulnerabilitiesView({
     setBusy(true)
     setError("")
     try {
+      const selectedSys = editSystemId ? cmdbSystemById.get(editSystemId) : undefined
+      const nextBusinessSystem = selectedSys ? selectedSys.name : editSystemName.trim()
+      const nextTitle = syncTitleSeverityTag(activeVuln.title, editSeverity)
       await upsertVulnerability(
         session,
         {
-          title: activeVuln.title,
+          title: nextTitle,
+          severity: editSeverity,
+          asset_name: editAssetName.trim(),
           asset_kind: vulnCategoryToAssetKind(editCategory),
+          business_system_id: selectedSys ? selectedSys.asset_id : "",
+          business_system: nextBusinessSystem,
           status: editStatus,
           owner: editOwner,
           due_date: editDueDate,
@@ -288,7 +443,7 @@ export function SecurityVulnerabilitiesView({
           note: editNote || (editStatus === "waived" ? editWaiveReason : undefined),
         },
       )
-      setNotice(`漏洞「${activeVuln.title}」已更新为「${VULN_STATUS_META[editStatus].label}」`)
+      setNotice(`漏洞「${nextTitle}」已更新为「${VULN_STATUS_META[editStatus].label}」`)
       setActiveVuln(null)
       await loadRows()
     } catch (err: unknown) {
@@ -296,7 +451,23 @@ export function SecurityVulnerabilitiesView({
     } finally {
       setBusy(false)
     }
-  }, [activeVuln, editCategory, editStatus, editOwner, editDueDate, editVerifiedRunId, editWaiveReason, editNote, session, loadRows])
+  }, [
+    activeVuln,
+    cmdbSystemById,
+    editAssetName,
+    editCategory,
+    editSeverity,
+    editSystemId,
+    editSystemName,
+    editStatus,
+    editOwner,
+    editDueDate,
+    editVerifiedRunId,
+    editWaiveReason,
+    editNote,
+    session,
+    loadRows,
+  ])
 
   const handleDelete = useCallback(
     async (record: VulnerabilityRecord) => {
@@ -402,13 +573,24 @@ export function SecurityVulnerabilitiesView({
       },
       {
         id: "asset",
-        header: "关联资产",
+        header: "关联资产 / 业务系统",
         cell: ({ row }) => {
           const r = row.original
+          const aligned = isRowAlignedToCmdb(r)
           return (
             <div className="space-y-0.5 text-xs">
               <div className="font-mono text-foreground">{r.asset_name || "未关联资产"}</div>
-              {r.business_system && <div className="text-2xs text-muted-foreground">{r.business_system}</div>}
+              {r.endpoint_path && (
+                <div className="truncate font-mono text-2xs text-muted-foreground" title={r.endpoint_path}>
+                  {r.endpoint_path}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
+                <span>{r.business_system || (r.machine_name ? `主机：${r.machine_name}` : "未关联业务系统")}</span>
+                {!aligned && cmdb.systems.length > 0 && (
+                  <Badge variant="warning">未对齐台账</Badge>
+                )}
+              </div>
             </div>
           )
         },
@@ -452,7 +634,7 @@ export function SecurityVulnerabilitiesView({
         },
       },
     ],
-    [openDetail, onAskAiFollowUp, askAiForVuln, busy, handleDelete],
+    [openDetail, onAskAiFollowUp, askAiForVuln, busy, handleDelete, isRowAlignedToCmdb, cmdb.systems.length],
   )
 
   return (
@@ -472,8 +654,19 @@ export function SecurityVulnerabilitiesView({
             onClick={() => setUploadOpen(true)}
           >
             <Upload className="size-3.5" aria-hidden="true" />
-            上传报告至知识库（AI 分析）
+            上传报告至文件库（AI 分析）
           </Button>
+          {cmdb.systems.length > 0 && rows.length > 0 && (
+            <Button
+              size="sm"
+              variant="default"
+              disabled={alignBusy || loading}
+              onClick={() => void handleAlignCmdbAssets()}
+            >
+              <Link2 className="size-3.5" aria-hidden="true" />
+              {alignBusy ? "对齐中…" : "对齐 CMDB 资产"}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="default"
@@ -562,6 +755,17 @@ export function SecurityVulnerabilitiesView({
           <option value="medium">中危</option>
           <option value="low">低危</option>
           <option value="info">提示</option>
+        </Select>
+        <Select scale="sm" className="w-44" value={systemFilter} onChange={(e) => setSystemFilter(e.target.value)}>
+          <option value="all">全部业务系统</option>
+          {systemFilterOptions.unalignedCount > 0 && (
+            <option value="__unaligned__">未对齐 CMDB（{systemFilterOptions.unalignedCount}）</option>
+          )}
+          {systemFilterOptions.items.map(([name, count]) => (
+            <option key={name} value={name}>
+              {name}（{count}）
+            </option>
+          ))}
         </Select>
         <Select scale="sm" className="w-40" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
           <option value="all">全部来源</option>
@@ -772,7 +976,7 @@ export function SecurityVulnerabilitiesView({
               )}
 
               <div className="space-y-3 border-t pt-3">
-                <div className="text-xs font-semibold text-foreground">生命周期流转与责任分配</div>
+                <div className="text-xs font-semibold text-foreground">资产关联与生命周期流转</div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="text-2xs text-muted-foreground">漏洞分类</label>
@@ -784,6 +988,50 @@ export function SecurityVulnerabilitiesView({
                       <option value="host">主机漏洞</option>
                       <option value="code">代码漏洞</option>
                       <option value="web">网站漏洞</option>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-2xs text-muted-foreground">严重等级</label>
+                    <Select
+                      scale="sm"
+                      value={editSeverity}
+                      onChange={(e) => setEditSeverity(e.target.value as FindingSeverity)}
+                    >
+                      <option value="critical">严重</option>
+                      <option value="high">高危</option>
+                      <option value="medium">中危</option>
+                      <option value="low">低危</option>
+                      <option value="info">提示</option>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-2xs text-muted-foreground">关联资产（域名 / IP:端口 / 仓库）</label>
+                    <Input
+                      scale="sm"
+                      value={editAssetName}
+                      onChange={(e) => setEditAssetName(e.target.value)}
+                      placeholder="例如：portal.example.edu 或 192.0.2.10:8443"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-2xs text-muted-foreground">关联业务系统（CMDB 台账）</label>
+                    <Select
+                      scale="sm"
+                      value={editSystemId}
+                      onChange={(e) => {
+                        const nextId = e.target.value
+                        setEditSystemId(nextId)
+                        const matched = nextId ? cmdbSystemById.get(nextId) : undefined
+                        setEditSystemName(matched ? matched.name : "")
+                      }}
+                    >
+                      <option value="">暂不关联 CMDB 系统</option>
+                      {sortedCmdbSystems.map((s) => (
+                        <option key={s.asset_id} value={s.asset_id}>
+                          {s.name}
+                          {s.owner ? `（${s.owner}）` : ""}
+                        </option>
+                      ))}
                     </Select>
                   </div>
                   <div className="space-y-1">
