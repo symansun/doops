@@ -209,7 +209,7 @@ export function SituationalDashboardPanel({
 
   // Report export modal state
   const [reportOpen, setReportOpen] = useState(false)
-  const [reportTitle, setReportTitle] = useState("信息中心运维态势与安全巡检报告")
+  const [reportTitle, setReportTitle] = useState("平台运维态势与安全巡检报告")
   const [reportSections, setReportSections] = useState<ReportSectionKey[]>(REPORT_SECTIONS.map((s) => s.key))
 
   const {
@@ -660,7 +660,7 @@ export function SituationalDashboardPanel({
   }
 
   function exportReport(format: "html" | "md") {
-    const title = reportTitle.trim() || "信息中心运维态势与安全巡检报告"
+    const title = reportTitle.trim() || "平台运维态势与安全巡检报告"
     const md = buildCustomReportMarkdown(
       {
         title,
@@ -684,7 +684,7 @@ export function SituationalDashboardPanel({
     <Stack gap={5}>
       <PageHeader
         title="业务态势"
-        description="面向信息中心运维值守的实时运行态总览：网络安全防线、全校网站可用性与证书、高水位机器与今日待处置故障。"
+        description="面向运维值守的实时运行态总览：网络安全防线、站点可用性与证书、高水位机器与今日待处置故障。"
         actions={
           <Inline gap={2}>
             {onOpenResourceMonitor && (
@@ -771,7 +771,7 @@ export function SituationalDashboardPanel({
             <Card>
               <CardContent className="space-y-1.5 py-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">全校网站可用性</span>
+                  <span className="text-xs text-muted-foreground">站点可用性</span>
                   {(() => {
                     const badge = formatWebsiteKpiBadge(websiteStats)
                     return <Badge variant={badge.variant}>{badge.label}</Badge>

@@ -21,7 +21,7 @@ const (
 type Config struct {
 	ListenAddr          string        // Public preview + agent WS listen address (default ":8095")
 	ControlListenAddr   string        // Optional separate internal-only Control API addr; empty mounts on ListenAddr
-	PublicOrigin        string        // e.g. "https://preview-tiantian.zjcm.edu.cn"
+	PublicOrigin        string        // e.g. "https://preview.example.com"
 	PublicHost          string        // parsed host from PublicOrigin
 	PublicHTTPS         bool          // true when PublicOrigin uses https://
 	RoutingMode         RoutingMode   // "path" | "subdomain" | "both" (default "path")

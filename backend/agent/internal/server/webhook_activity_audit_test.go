@@ -94,12 +94,12 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 		DurationMs:   5000,
 	}
 	idleItems := []monitorRunItemRecord{
-		{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"has_meaningful_activity":false,"activities":[]}`)},
-		{Cluster: "zheyin", Instance: "ryjx", ArtifactJSON: json.RawMessage(`{"has_meaningful_activity":false,"activities":[]}`)},
+		{Cluster: "prod-east", Instance: "admin", ArtifactJSON: json.RawMessage(`{"has_meaningful_activity":false,"activities":[]}`)},
+		{Cluster: "prod-east", Instance: "worker-01", ArtifactJSON: json.RawMessage(`{"has_meaningful_activity":false,"activities":[]}`)},
 	}
 	cluster, instance, idleData := buildInspectionRunWebhookPayload(idleRun, idleItems, now.UnixMilli())
-	if cluster != "zheyin" || instance != "" {
-		t.Fatalf("idle cluster/instance = (%q,%q), want (zheyin, '')", cluster, instance)
+	if cluster != "prod-east" || instance != "" {
+		t.Fatalf("idle cluster/instance = (%q,%q), want (prod-east, '')", cluster, instance)
 	}
 	idleEv, err := newPlatformEvent("inspection.run.finished", now, "system", cluster, instance, idleRun.ID, idleData, "inspection:idle")
 	if err != nil {
@@ -123,40 +123,40 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 		PassedChecks:  2,
 		WarningChecks: 1,
 		FailedChecks:  1,
-		Summary:       "zheyin/ryjx 检出 1 项疑似非法操作",
+		Summary:       "prod-east/worker-01 检出 1 项疑似非法操作",
 		StartedAtMs:   now.Add(-8 * time.Second).UnixMilli(),
 		FinishedAtMs:  now.UnixMilli(),
 		DurationMs:    8000,
 		AIAnalysis: &monitorRunAIAnalysis{
 			Status:  "completed",
 			Verdict: "检测到疑似非法审计日志删除行为",
-			Summary: "1. 总体定性：检测到 1 起高危非法操作。\n2. 用户行为：zhangsan 在 zheyin/ryjx 对 file:/etc/shadow 执行读取。",
+			Summary: "1. 总体定性：检测到 1 起高危非法操作。\n2. 用户行为：zhangsan 在 prod-east/worker-01 对 file:/etc/shadow 执行读取。",
 		},
 	}
 	activeItems := []monitorRunItemRecord{
 		{
-			Cluster:  "zheyin",
-			Instance: "ryjx",
+			Cluster:  "prod-east",
+			Instance: "worker-01",
 			ArtifactJSON: json.RawMessage(`{
 				"has_meaningful_activity": true,
 				"activities": [
-					{"actor":"zhangsan","agent":"zheyin/ryjx","channel":"交互终端","resource":"file:/etc/shadow","operation":"cat /etc/shadow","risk":"critical"}
+					{"actor":"zhangsan","agent":"prod-east/worker-01","channel":"交互终端","resource":"file:/etc/shadow","operation":"cat /etc/shadow","risk":"critical"}
 				],
 				"user_summaries": [
-					{"actor":"zhangsan","agent":"zheyin/ryjx","resources":"file:/etc/shadow","summary":"cat /etc/shadow"}
+					{"actor":"zhangsan","agent":"prod-east/worker-01","resources":"file:/etc/shadow","summary":"cat /etc/shadow"}
 				]
 			}`),
 		},
 	}
 	c2, i2, activeData := buildInspectionRunWebhookPayload(activeRun, activeItems, now.UnixMilli())
-	if c2 != "zheyin" || i2 != "ryjx" {
-		t.Fatalf("active cluster/instance = (%q,%q), want (zheyin, ryjx)", c2, i2)
+	if c2 != "prod-east" || i2 != "worker-01" {
+		t.Fatalf("active cluster/instance = (%q,%q), want (prod-east, worker-01)", c2, i2)
 	}
 	if activeData["scenario"] != "auth_security" {
 		t.Fatalf("activity audit scenario = %v, want auth_security (isolated from infra observability schedules)", activeData["scenario"])
 	}
 	// Regular infra inspection without has_meaningful_activity stays observability
-	_, _, infraData := buildInspectionRunWebhookPayload(monitorRunRecord{ID: "run_infra", Status: "success"}, []monitorRunItemRecord{{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"status":"pass"}`)}}, now.UnixMilli())
+	_, _, infraData := buildInspectionRunWebhookPayload(monitorRunRecord{ID: "run_infra", Status: "success"}, []monitorRunItemRecord{{Cluster: "prod-east", Instance: "admin", ArtifactJSON: json.RawMessage(`{"status":"pass"}`)}}, now.UnixMilli())
 	if infraData["scenario"] != "observability" {
 		t.Fatalf("infra inspection scenario = %v, want observability", infraData["scenario"])
 	}
@@ -188,7 +188,7 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 	if payload.At == nil || !payload.At.IsAtAll {
 		t.Fatalf("critical illegal finding should trigger @all when AtAllOnRisk=true: %+v", payload.At)
 	}
-	for _, want := range []string{"zhangsan", "zheyin/ryjx", "file:/etc/shadow", "检测到 1 起高危非法操作", "https://doops.example.test/console?view=console&tab=tasks&sub=runs&run=run_alert_002"} {
+	for _, want := range []string{"zhangsan", "prod-east/worker-01", "file:/etc/shadow", "检测到 1 起高危非法操作", "https://doops.example.test/console?view=console&tab=tasks&sub=runs&run=run_alert_002"} {
 		if !strings.Contains(payload.Markdown.Text, want) {
 			t.Fatalf("DingTalk inspection card missing %q:\n%s", want, payload.Markdown.Text)
 		}
@@ -201,7 +201,7 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 
 	// 3. Stage-2 AI digest includes [item_activity_highlights]
 	digest := buildMonitorBatchAnalysisDigest(activeRun, activeItems)
-	for _, want := range []string{"[item_activity_highlights]", "actor=zhangsan", "agent=zheyin/ryjx", "resource=file:/etc/shadow"} {
+	for _, want := range []string{"[item_activity_highlights]", "actor=zhangsan", "agent=prod-east/worker-01", "resource=file:/etc/shadow"} {
 		if !strings.Contains(digest, want) {
 			t.Fatalf("AI digest missing %q:\n%s", want, digest)
 		}
@@ -233,7 +233,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}
 
 	// 1. Enqueue event that accidentally passed raw usr_* in actor_username -> must resolve to ops-zhangsan
-	execEv, err := newPlatformEvent("execution.finished", time.Now().UTC(), user.ID, "zheyin", "ryjx", "", map[string]any{
+	execEv, err := newPlatformEvent("execution.finished", time.Now().UTC(), user.ID, "prod-east", "worker-01", "", map[string]any{
 		"audit_id":        "9001",
 		"execution_id":    "op-test9001",
 		"scenario":        "workspace",
@@ -242,8 +242,8 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 		"target_resource": "/etc/nginx/conf.d/app.conf",
 		"risk_level":      "mutate",
 		"status":          "success",
-		"cluster":         "zheyin",
-		"instance":        "ryjx",
+		"cluster":         "prod-east",
+		"instance":        "worker-01",
 		"actor_user_id":   user.ID,
 		"actor_username":  user.ID,
 	}, "exec:9001:enrich")
@@ -271,7 +271,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	if strings.Contains(card.Markdown.Text, user.ID) {
 		t.Fatalf("DingTalk card must NOT display raw user ID %q:\n%s", user.ID, card.Markdown.Text)
 	}
-	for _, want := range []string{"ops-zhangsan", "目标 Agent", "`zheyin` / `ryjx`", "操作资源", "/etc/nginx/conf.d/app.conf"} {
+	for _, want := range []string{"ops-zhangsan", "目标 Agent", "`prod-east` / `worker-01`", "操作资源", "/etc/nginx/conf.d/app.conf"} {
 		if !strings.Contains(card.Markdown.Text, want) {
 			t.Fatalf("DingTalk card missing %q:\n%s", want, card.Markdown.Text)
 		}
@@ -281,7 +281,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}
 
 	// 2. Enqueue scheduled quiet_idle inspection run -> must create ZERO webhook deliveries
-	idleEv, err := newPlatformEvent("inspection.run.finished", time.Now().UTC(), "system", "zheyin", "ryjx", "run_quiet_1", map[string]any{
+	idleEv, err := newPlatformEvent("inspection.run.finished", time.Now().UTC(), "system", "prod-east", "worker-01", "run_quiet_1", map[string]any{
 		"run_id":                  "run_quiet_1",
 		"schedule_name":           "Agent 操作行为定时审计（30分钟）",
 		"trigger_kind":            "scheduled",
@@ -306,8 +306,8 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	// 3. queryMongoTargetAuditSessionsForTarget resolves username and excludes high-volume schedule noise at DB query time
 	if _, err := store.StartAudit(AuditEvent{
 		UserID:         user.ID,
-		Cluster:        "zheyin",
-		Instance:       "ryjx",
+		Cluster:        "prod-east",
+		Instance:       "worker-01",
 		Action:         ActionWrite,
 		Session:        "sess-real-1",
 		CommandSummary: "doops_file_write /etc/nginx/app.conf",
@@ -319,8 +319,8 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	for i := 0; i < 60; i++ {
 		if _, err := store.StartAudit(AuditEvent{
 			UserID:         user.ID,
-			Cluster:        "zheyin",
-			Instance:       "ryjx",
+			Cluster:        "prod-east",
+			Instance:       "worker-01",
 			Action:         ActionExec,
 			Session:        "skill-inspect-run_noise-host-security",
 			CommandSummary: "doops_skill_exec skill=host-security",
@@ -331,8 +331,8 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}
 	if _, err := store.StartAudit(AuditEvent{
 		UserID:         user.ID,
-		Cluster:        "zheyin",
-		Instance:       "ryjx",
+		Cluster:        "prod-east",
+		Instance:       "worker-01",
 		Action:         ActionInfo,
 		Session:        "sess-real-1",
 		CommandSummary: "doops_terminal op=read term=t1",
@@ -340,7 +340,7 @@ func TestMongoWebhookEnrichesRawUserIDAndSuppressesQuietIdleInspection(t *testin
 	}); err != nil {
 		t.Fatalf("StartAudit noise: %v", err)
 	}
-	rows, err := queryMongoTargetAuditSessionsForTarget(ctx, store.MongoGatewayStore, "zheyin", "ryjx", time.Hour, 10)
+	rows, err := queryMongoTargetAuditSessionsForTarget(ctx, store.MongoGatewayStore, "prod-east", "worker-01", time.Hour, 10)
 	if err != nil {
 		t.Fatalf("queryMongoTargetAuditSessionsForTarget: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 		DurationMs:   2000,
 	}
 	idleItems := []monitorRunItemRecord{
-		{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"health","has_meaningful_activity":false,"health_highlights":[]}`)},
+		{Cluster: "prod-east", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"health","has_meaningful_activity":false,"health_highlights":[]}`)},
 	}
 	cIdle, iIdle, idleData := buildInspectionRunWebhookPayload(idleRun, idleItems, now.UnixMilli())
 	if idleData["digest_kind"] != "health" || idleData["scenario"] != "auth_security" {
@@ -443,14 +443,14 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 	}
 	warnItems := []monitorRunItemRecord{
 		{
-			Cluster:  "zheyin",
+			Cluster:  "prod-east",
 			Instance: "admin",
 			Status:   "warning",
 			ArtifactJSON: json.RawMessage(`{
 				"digest_kind": "health",
 				"has_meaningful_activity": true,
 				"health_highlights": [
-					{"kind":"fleet_overview","severity":"info","target":"zheyin","detail":"集群 zheyin 当前 7 个 Agent 在线（全部在线），纳管资产 404 台。"},
+					{"kind":"fleet_overview","severity":"info","target":"prod-east","detail":"集群 prod-east 当前 7 个 Agent 在线（全部在线），纳管资产 404 台。"},
 					{"kind":"resource_hot","severity":"warning","target":"新网办 (172.16.99.140)","detail":"内存 94.7%"},
 					{"kind":"abnormal_inspection","severity":"warning","target":"K8s 集群 · K8s日常巡检","detail":"Pod 重启频繁：ns/app-web 重启 6 次"}
 				]
@@ -513,10 +513,10 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	now := time.Now().UTC()
 	nowMs := now.UnixMilli()
 
-	// Seed one offline Agent in zheyin (registered in store but not live in hub)
+	// Seed one offline Agent in prod-east (registered in store but not live in hub)
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:  "zheyin",
-		Instance: "yingong",
+		Cluster:  "prod-east",
+		Instance: "app-node",
 		Status:   "offline",
 		LastSeen: now.Add(-20 * time.Minute),
 	}); err != nil {
@@ -544,17 +544,17 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	}
 	k8sItems := []monitorRunItemRecord{{
 		RunID:     k8sRun.ID,
-		Cluster:   "zheyin",
+		Cluster:   "prod-east",
 		Instance:  "admin",
 		AssetID:   "k8s-cluster",
-		AssetName: "zheyin-k8s",
+		AssetName: "prod-east-k8s",
 		Status:    "warning",
 		Checks: []api.MonitorInspectCheck{{
 			ID: "k8s.pods", Name: "Pod 健康检查", Status: "warning", Value: "1 abnormal", Detail: "doops/web-0 CrashLoopBackOff",
 		}},
 	}}
 	snaps := []monitorResourceSnapshot{{
-		Cluster:         "zheyin",
+		Cluster:         "prod-east",
 		Instance:        "admin",
 		AssetKind:       "vm",
 		AssetID:         "172.16.99.140",
@@ -582,7 +582,7 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	if err := store.CreateMonitorRun(ctx, oldFail); err != nil {
 		t.Fatalf("CreateMonitorRun oldFail: %v", err)
 	}
-	if _, err := store.PersistMonitorRunResults(ctx, oldFail, []monitorRunItemRecord{{RunID: oldFail.ID, Cluster: "zheyin", Instance: "admin", AssetID: "web1", Status: "critical"}}, nil, nil); err != nil {
+	if _, err := store.PersistMonitorRunResults(ctx, oldFail, []monitorRunItemRecord{{RunID: oldFail.ID, Cluster: "prod-east", Instance: "admin", AssetID: "web1", Status: "critical"}}, nil, nil); err != nil {
 		t.Fatalf("PersistMonitorRunResults oldFail: %v", err)
 	}
 	newOK := monitorRunRecord{
@@ -593,7 +593,7 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	if err := store.CreateMonitorRun(ctx, newOK); err != nil {
 		t.Fatalf("CreateMonitorRun newOK: %v", err)
 	}
-	if _, err := store.PersistMonitorRunResults(ctx, newOK, []monitorRunItemRecord{{RunID: newOK.ID, Cluster: "zheyin", Instance: "admin", AssetID: "web1", Status: "pass"}}, nil, nil); err != nil {
+	if _, err := store.PersistMonitorRunResults(ctx, newOK, []monitorRunItemRecord{{RunID: newOK.ID, Cluster: "prod-east", Instance: "admin", AssetID: "web1", Status: "pass"}}, nil, nil); err != nil {
 		t.Fatalf("PersistMonitorRunResults newOK: %v", err)
 	}
 
@@ -607,14 +607,14 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 		t.Fatalf("CreateMonitorRun digestRun: %v", err)
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, digestRun, []monitorRunItemRecord{{
-		RunID: digestRun.ID, Cluster: "zheyin", Instance: "admin", AssetID: "act", Status: "warning",
+		RunID: digestRun.ID, Cluster: "prod-east", Instance: "admin", AssetID: "act", Status: "warning",
 		ArtifactJSON: json.RawMessage(`{"digest_kind":"activity","has_meaningful_activity":true}`),
 	}}, nil, nil); err != nil {
 		t.Fatalf("PersistMonitorRunResults digestRun: %v", err)
 	}
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
-	env := resolveFleetHealthDigestEnv(ctx, hub, "zheyin", "admin")
+	env := resolveFleetHealthDigestEnv(ctx, hub, "prod-east", "admin")
 	raw := env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"]
 	if raw == "" || len(raw) > maxPluginCatalogJSONBytes {
 		t.Fatalf("unexpected digest env length: %d", len(raw))
@@ -623,7 +623,7 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		t.Fatalf("unmarshal fleet health digest: %v\nraw=%s", err, raw)
 	}
-	if parsed.Agents.Offline != 1 || len(parsed.Agents.OfflineList) != 1 || parsed.Agents.OfflineList[0].Instance != "yingong" {
+	if parsed.Agents.Offline != 1 || len(parsed.Agents.OfflineList) != 1 || parsed.Agents.OfflineList[0].Instance != "app-node" {
 		t.Fatalf("unexpected offline agents: %+v", parsed.Agents)
 	}
 	if len(parsed.HotResources) != 1 || parsed.HotResources[0].AssetName != "新网办 (172.16.99.140)" {
@@ -709,7 +709,7 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 		StartedAtMs: now.Add(-2 * time.Second).UnixMilli(), FinishedAtMs: now.UnixMilli(), DurationMs: 2000,
 	}
 	idleItems := []monitorRunItemRecord{
-		{Cluster: "zheyin", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"security","has_meaningful_activity":false,"security_highlights":[]}`)},
+		{Cluster: "prod-east", Instance: "admin", ArtifactJSON: json.RawMessage(`{"digest_kind":"security","has_meaningful_activity":false,"security_highlights":[]}`)},
 	}
 	cIdle, iIdle, idleData := buildInspectionRunWebhookPayload(idleRun, idleItems, now.UnixMilli())
 	if idleData["digest_kind"] != "security" || idleData["scenario"] != "auth_security" {
@@ -728,12 +728,12 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 		StartedAtMs: now.Add(-3 * time.Second).UnixMilli(), FinishedAtMs: now.UnixMilli(), DurationMs: 3000,
 	}
 	warnItems := []monitorRunItemRecord{{
-		Cluster: "zheyin", Instance: "admin", Status: "warning",
+		Cluster: "prod-east", Instance: "admin", Status: "warning",
 		ArtifactJSON: json.RawMessage(`{
 			"digest_kind": "security",
 			"has_meaningful_activity": true,
 			"security_highlights": [
-				{"kind":"security_overview","severity":"info","target":"zheyin","detail":"集群 zheyin 启用 6 项安全能力。"},
+				{"kind":"security_overview","severity":"info","target":"prod-east","detail":"集群 prod-east 启用 6 项安全能力。"},
 				{"kind":"pillar_runtime","severity":"warning","target":"主机与云原生运行态 · 主机网络安全巡检","detail":"Nginx02 (172.16.50.211) 待更新软件包 283 个"}
 			]
 		}`),
@@ -797,7 +797,7 @@ func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
 		t.Fatalf("CreateMonitorRun sec: %v", err)
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, secRun, []monitorRunItemRecord{{
-		RunID: secRun.ID, Cluster: "zheyin", Instance: "admin",
+		RunID: secRun.ID, Cluster: "prod-east", Instance: "admin",
 		AssetID: "172.16.50.211", AssetName: "Nginx02 (172.16.50.211) · 主机网络安全与合规治理 Skill", Status: "warning",
 		Checks: []api.MonitorInspectCheck{{ID: "sec.patch", Name: "待更新补丁", Status: "warning", Detail: "待更新软件包 283 个"}},
 	}}, nil, nil); err != nil {
@@ -813,7 +813,7 @@ func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
 		t.Fatalf("CreateMonitorRun ops: %v", err)
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, opsRun, []monitorRunItemRecord{{
-		RunID: opsRun.ID, Cluster: "zheyin", Instance: "admin", AssetID: "k8s", Status: "warning",
+		RunID: opsRun.ID, Cluster: "prod-east", Instance: "admin", AssetID: "k8s", Status: "warning",
 	}}, nil, nil); err != nil {
 		t.Fatalf("PersistMonitorRunResults ops: %v", err)
 	}
@@ -829,7 +829,7 @@ func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
 	}
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
-	env := resolveSecurityPostureDigestEnv(ctx, hub, "zheyin", "admin")
+	env := resolveSecurityPostureDigestEnv(ctx, hub, "prod-east", "admin")
 	raw := env["DOOPS_CATALOG_SECURITY_POSTURE_DIGEST"]
 	if raw == "" || len(raw) > maxPluginCatalogJSONBytes {
 		t.Fatalf("unexpected security digest env len: %d", len(raw))

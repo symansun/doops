@@ -68,7 +68,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 		t.Fatalf("SetUserAdmin: %v", err)
 	}
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Generation:  5,
 		ConnectedAt: now,
@@ -80,7 +80,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 
 	if err := store.MutateClusterProfile(ctx, adminAuth, "create", clusterProfile{
 		ID:          "k-zy",
-		Name:        "ZJCM Cluster",
+		Name:        "ProdEast Cluster",
 		Environment: "prod",
 		Contact:     "ops@example.edu",
 	}, "", "", ""); err != nil {
@@ -88,19 +88,19 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 	}
 	if err := store.AuthorizeClusterImport(ctx, adminAuth, inventoryRequest{
 		Action:   "import",
-		Cluster:  "zheyin",
+		Cluster:  "prod-east",
 		Instance: "admin",
 		AssetID:  "k-zy",
-		Name:     "ZJCM Cluster",
+		Name:     "ProdEast Cluster",
 	}); err != nil {
 		t.Fatalf("AuthorizeClusterImport: %v", err)
 	}
 	if _, err := store.CommitClusterImport(ctx, adminAuth, inventoryRequest{
 		Action:   "import",
-		Cluster:  "zheyin",
+		Cluster:  "prod-east",
 		Instance: "admin",
 		AssetID:  "k-zy",
-		Name:     "ZJCM Cluster",
+		Name:     "ProdEast Cluster",
 	}, 5, []inventoryNamespace{
 		{Name: "doops", UID: "uid-doops"},
 	}, 0); err != nil {
@@ -116,7 +116,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 			Owner:   "Team",
 			Active:  &activeTrue,
 			Deployments: []inventoryBusinessDeployment{{
-				Cluster:     "zheyin",
+				Cluster:     "prod-east",
 				Instance:    "admin",
 				Namespace:   "doops",
 				Application: "portal-web",
@@ -132,7 +132,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 			Name:     "node-1",
 			Kind:     "physical",
 			Address:  "10.0.0.11",
-			Cluster:  "zheyin",
+			Cluster:  "prod-east",
 			Instance: "admin",
 		},
 	}, nil); err != nil {
@@ -142,7 +142,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 		Action: "bind",
 		nodeLinkKey: nodeLinkKey{
 			AssetID:   "k-zy",
-			Cluster:   "zheyin",
+			Cluster:   "prod-east",
 			Instance:  "admin",
 			NodeName:  "node-1",
 			MachineID: "h-node-1",
@@ -159,7 +159,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 		t.Fatalf("unexpected dashboard: %+v", dash)
 	}
 
-	rKey := runtimeKey{AssetID: "k-zy", Cluster: "zheyin", Instance: "admin", Namespace: "doops"}
+	rKey := runtimeKey{AssetID: "k-zy", Cluster: "prod-east", Instance: "admin", Namespace: "doops"}
 	stamp, err := store.CurrentRuntimeStamp(ctx, adminAuth, rKey)
 	if err != nil {
 		t.Fatalf("CurrentRuntimeStamp: %v", err)
@@ -218,7 +218,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 		Register: &coverageRegister{
 			Document: "doc-1",
 			Entries: []coverageEntry{
-				{Kind: "machines", AssetID: "h-node-1", Name: "node-1", Source: coverageTarget{Cluster: "zheyin", Instance: "admin"}},
+				{Kind: "machines", AssetID: "h-node-1", Name: "node-1", Source: coverageTarget{Cluster: "prod-east", Instance: "admin"}},
 			},
 		},
 	}, 0, nil)

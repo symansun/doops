@@ -1808,8 +1808,8 @@ esac
 	cmd.Env = append(os.Environ(),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"POD_NAMESPACE=demo-ns",
-		"DOOPS_TARGET_CLUSTER=zheyin",
-		"DOOPS_TARGET_INSTANCE=yingong",
+		"DOOPS_TARGET_CLUSTER=prod-east",
+		"DOOPS_TARGET_INSTANCE=app-node",
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -23,22 +23,22 @@ func TestGatewayMongoAssetCatalogAndResourceSyncFailClosed(t *testing.T) {
 	if err := nilStore.MutateCatalogRow(ctx, TokenAuth{UserID: "usr_1"}, "create", catalogRow{ID: "cat_1", Kind: "database"}, catalogStoredValues{}, "k1"); err == nil {
 		t.Fatal("nil MongoGatewayStore MutateCatalogRow must fail closed")
 	}
-	if got, err := nilStore.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"database"}); err != nil || got != nil {
+	if got, err := nilStore.QueryCatalogDetailsForTarget(ctx, "prod-east", "admin", []string{"database"}); err != nil || got != nil {
 		t.Fatalf("nil MongoGatewayStore QueryCatalogDetailsForTarget = (%v, %v), want (nil, nil)", got, err)
 	}
 	if nilStore.AgentResourceSyncReady(ctx) {
 		t.Fatal("nil MongoGatewayStore AgentResourceSyncReady must return false")
 	}
-	if _, err := nilStore.ReconcileAgentResources(ctx, &GatewayAgent{Cluster: "zheyin", Instance: "admin"}, nil, ""); !errors.Is(err, errResourceSyncMigration) {
+	if _, err := nilStore.ReconcileAgentResources(ctx, &GatewayAgent{Cluster: "prod-east", Instance: "admin"}, nil, ""); !errors.Is(err, errResourceSyncMigration) {
 		t.Fatalf("nil MongoGatewayStore ReconcileAgentResources = %v, want %v", err, errResourceSyncMigration)
 	}
-	if err := nilStore.SaveAgentResourceApplied(ctx, &GatewayAgent{Cluster: "zheyin", Instance: "admin"}, 1); !errors.Is(err, errResourceSyncMigration) {
+	if err := nilStore.SaveAgentResourceApplied(ctx, &GatewayAgent{Cluster: "prod-east", Instance: "admin"}, 1); !errors.Is(err, errResourceSyncMigration) {
 		t.Fatalf("nil MongoGatewayStore SaveAgentResourceApplied = %v, want %v", err, errResourceSyncMigration)
 	}
-	if err := nilStore.RegisterObservedResource(ctx, TokenAuth{UserID: "usr_1"}, "zheyin", "admin", "cluster/current"); !errors.Is(err, errResourceSyncMigration) {
+	if err := nilStore.RegisterObservedResource(ctx, TokenAuth{UserID: "usr_1"}, "prod-east", "admin", "cluster/current"); !errors.Is(err, errResourceSyncMigration) {
 		t.Fatalf("nil MongoGatewayStore RegisterObservedResource = %v, want %v", err, errResourceSyncMigration)
 	}
-	if _, err := nilStore.ReadTargetManifest(ctx, "zheyin", "admin"); !errors.Is(err, errResourceSyncMigration) {
+	if _, err := nilStore.ReadTargetManifest(ctx, "prod-east", "admin"); !errors.Is(err, errResourceSyncMigration) {
 		t.Fatalf("nil MongoGatewayStore ReadTargetManifest = %v, want %v", err, errResourceSyncMigration)
 	}
 
@@ -49,7 +49,7 @@ func TestGatewayMongoAssetCatalogAndResourceSyncFailClosed(t *testing.T) {
 	if emptyStore.AgentResourceSyncReady(ctx) {
 		t.Fatal("empty MongoGatewayStore AgentResourceSyncReady must return false")
 	}
-	if err := emptyStore.SaveAgentResourceApplied(ctx, &GatewayAgent{Cluster: "zheyin", Instance: "admin"}, 1); !errors.Is(err, errResourceSyncMigration) {
+	if err := emptyStore.SaveAgentResourceApplied(ctx, &GatewayAgent{Cluster: "prod-east", Instance: "admin"}, 1); !errors.Is(err, errResourceSyncMigration) {
 		t.Fatalf("empty MongoGatewayStore SaveAgentResourceApplied = %v, want %v", err, errResourceSyncMigration)
 	}
 }
@@ -81,12 +81,12 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser op: %v", err)
 	}
-	if err := store.GrantUser(op.ID, ScopeGrant{Cluster: "zheyin", Instance: "admin"}); err != nil {
+	if err := store.GrantUser(op.ID, ScopeGrant{Cluster: "prod-east", Instance: "admin"}); err != nil {
 		t.Fatalf("GrantUser op: %v", err)
 	}
 
 	agent := &GatewayAgent{
-		Cluster:           "zheyin",
+		Cluster:           "prod-east",
 		Instance:          "admin",
 		Generation:        7,
 		ConnectedAt:       now,
@@ -140,9 +140,9 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 	dupPending.ID = "db_op_dup"
 	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "create", dupPending, storedDB, dbIDKey), http.StatusConflict, "asset_identity_exists")
 
-	// Bind db_op_1 to zheyin/admin and verify QueryCatalogDetailsForTarget.
+	// Bind db_op_1 to prod-east/admin and verify QueryCatalogDetailsForTarget.
 	boundDB := dbRow
-	boundDB.Cluster = "zheyin"
+	boundDB.Cluster = "prod-east"
 	boundDB.Instance = "admin"
 	boundDB.Revision = 1
 	if err := store.MutateCatalogRow(ctx, opAuth, "update", boundDB, storedDB, dbIDKey); err != nil {
@@ -156,7 +156,7 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 	// Stale revision fails with 409 record_conflict.
 	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "delete", boundDB, catalogStoredValues{}, ""), http.StatusConflict, "record_conflict")
 
-	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"database"})
+	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, "prod-east", "admin", []string{"database"})
 	if err != nil || len(detailsByKind["database"]) != 1 || detailsByKind["database"][0]["database"] != "orders" {
 		t.Fatalf("QueryCatalogDetailsForTarget = (%+v, %v)", detailsByKind, err)
 	}
@@ -173,7 +173,7 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 			Owner:   "ops",
 			Active:  &activeTrue,
 			Websites: []inventoryBusinessWebsite{
-				{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/", Cluster: "zheyin", Instance: "admin"},
+				{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/", Cluster: "prod-east", Instance: "admin"},
 			},
 		},
 	}, nil); err != nil {
@@ -186,7 +186,7 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 		KubernetesAvailable: true,
 		Complete:            []string{"cluster", "namespace", "site"},
 		Resources: []agentResourceObservation{
-			{Kind: "cluster", Key: "current", Name: "zheyin", Identity: "uid-cluster-1"},
+			{Kind: "cluster", Key: "current", Name: "prod-east", Identity: "uid-cluster-1"},
 			{Kind: "namespace", Key: "doops", Name: "doops", Identity: "uid-ns-doops"},
 			{Kind: "site", Key: "portal-example-edu", Name: "portal.example.edu", Identity: siteObservationIdentity("portal.example.edu")},
 		},
@@ -208,18 +208,18 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 		t.Fatalf("idempotent SaveAgentResourceApplied: %v", err)
 	}
 
-	if err := store.RegisterObservedResource(ctx, adminAuth, "zheyin", "admin", "cluster/current"); err != nil {
+	if err := store.RegisterObservedResource(ctx, adminAuth, "prod-east", "admin", "cluster/current"); err != nil {
 		t.Fatalf("RegisterObservedResource cluster: %v", err)
 	}
 	// Idempotent cluster register succeeds.
-	if err := store.RegisterObservedResource(ctx, adminAuth, "zheyin", "admin", "cluster/current"); err != nil {
+	if err := store.RegisterObservedResource(ctx, adminAuth, "prod-east", "admin", "cluster/current"); err != nil {
 		t.Fatalf("idempotent RegisterObservedResource cluster: %v", err)
 	}
-	if err := store.RegisterObservedResource(ctx, adminAuth, "zheyin", "admin", "namespace/zheyin/doops"); err != nil {
+	if err := store.RegisterObservedResource(ctx, adminAuth, "prod-east", "admin", "namespace/prod-east/doops"); err != nil {
 		t.Fatalf("RegisterObservedResource namespace: %v", err)
 	}
 
-	readBack, err := store.ReadTargetManifest(ctx, "zheyin", "admin")
+	readBack, err := store.ReadTargetManifest(ctx, "prod-east", "admin")
 	if err != nil {
 		t.Fatalf("ReadTargetManifest: %v", err)
 	}

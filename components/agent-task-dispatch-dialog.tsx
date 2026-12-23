@@ -523,7 +523,7 @@ export function AgentTaskDispatchDialog({
               setIntent(e.target.value)
               setSubmitError("")
             }}
-            placeholder="例如：核查所有对外站点的 TLS 证书与安全头风险；或排查教务系统关联的集群和数据库异常（只读）。"
+            placeholder="例如：核查所有对外站点的 TLS 证书与安全头风险；或排查核心业务系统关联的集群和数据库异常（只读）。"
           />
 
           <div className="flex flex-wrap items-center gap-1.5">

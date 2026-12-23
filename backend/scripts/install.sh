@@ -18,7 +18,7 @@ Doops CLI / Skill 安装脚本（不部署或升级 Agent）
     --target-gateway https://gateway.example.com \
     --target-cluster doops-demo \
     --target-instance demo-228 \
-    --target-aliases jy,oilan \
+    --target-aliases prod,staging \
     --use 'DEMO via gateway'
 
 安装结果:

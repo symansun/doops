@@ -32,12 +32,12 @@ func TestMonitorScheduleYAMLApplyExportAndRoundTrip(t *testing.T) {
 			Name:            "保持不变的巡检",
 			Description:     "unchanged schedule",
 			ScopeMode:       "targets",
-			Targets:         []cliMonitorTargetRef{{Cluster: "zheyin", Instance: "admin"}},
+			Targets:         []cliMonitorTargetRef{{Cluster: "prod-east", Instance: "admin"}},
 			Tags:            []string{},
 			Enabled:         true,
 			IntervalSeconds: 900,
 			Skills:          []string{"qianxin-secgate-fw"},
-			Inputs:          map[string]any{"FW_CREDENTIAL": "zjcm-qianxin-secgate-fw", "CPU_WARN": float64(75)},
+			Inputs:          map[string]any{"FW_CREDENTIAL": "edge-secgate-fw", "CPU_WARN": float64(75)},
 			Thresholds:      defaults,
 		},
 		{
@@ -45,12 +45,12 @@ func TestMonitorScheduleYAMLApplyExportAndRoundTrip(t *testing.T) {
 			Name:            "待更新的巡检",
 			Description:     "old description",
 			ScopeMode:       "targets",
-			Targets:         []cliMonitorTargetRef{{Cluster: "zheyin", Instance: "admin"}},
+			Targets:         []cliMonitorTargetRef{{Cluster: "prod-east", Instance: "admin"}},
 			Tags:            []string{},
 			Enabled:         true,
 			IntervalSeconds: 600,
-			Skills:          []string{"wangruida-reverse-proxy"},
-			Inputs:          map[string]any{"WRD_CREDENTIAL": "zjcm-wangruida-proxy"},
+			Skills:          []string{"ingress-reverse-proxy"},
+			Inputs:          map[string]any{"WRD_CREDENTIAL": "edge-ingress-proxy"},
 			Thresholds:      defaults,
 		},
 		{
@@ -145,11 +145,11 @@ spec:
   scope:
     mode: targets
     targets:
-      - zheyin/admin
+      - prod-east/admin
   skills:
     - qianxin-secgate-fw
   inputs:
-    FW_CREDENTIAL: zjcm-qianxin-secgate-fw
+    FW_CREDENTIAL: edge-secgate-fw
     CPU_WARN: 75
 ---
 apiVersion: doops.sh/v1alpha1
@@ -164,12 +164,12 @@ spec:
   scope:
     mode: targets
     targets:
-      - cluster: zheyin
+      - cluster: prod-east
         instance: admin
   skills:
-    - wangruida-reverse-proxy
+    - ingress-reverse-proxy
   inputs:
-    WRD_CREDENTIAL: zjcm-wangruida-proxy
+    WRD_CREDENTIAL: edge-ingress-proxy
     EXTERNAL_SITE_WARN: 60
 ---
 apiVersion: doops.sh/v1alpha1
@@ -199,11 +199,11 @@ spec:
   scope:
     mode: targets
     targets:
-      - zheyin/admin
+      - prod-east/admin
   skills:
     - qianxin-nbm-audit
   inputs:
-    NBM_CREDENTIAL: zjcm-qianxin-nbm
+    NBM_CREDENTIAL: edge-nbm-audit
 `
 	if err := os.WriteFile(yamlFile, []byte(yamlContent), 0o644); err != nil {
 		t.Fatalf("write yaml: %v", err)
@@ -267,7 +267,7 @@ spec:
 		t.Fatalf("export failed: %v", err)
 	}
 	exportedYAML := exported.String()
-	if !strings.Contains(exportedYAML, "kind: MonitorSchedule") || !strings.Contains(exportedYAML, "FW_CREDENTIAL: zjcm-qianxin-secgate-fw") {
+	if !strings.Contains(exportedYAML, "kind: MonitorSchedule") || !strings.Contains(exportedYAML, "FW_CREDENTIAL: edge-secgate-fw") {
 		t.Fatalf("unexpected exported YAML:\n%s", exportedYAML)
 	}
 	if strings.Contains(exportedYAML, "cpu_warn_percent") {

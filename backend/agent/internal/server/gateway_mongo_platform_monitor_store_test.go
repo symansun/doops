@@ -16,7 +16,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditFailClosed(t *testing.T) {
 	var nilStore *MongoGatewayStore
 	now := time.Now().UTC()
 
-	if ok, err := nilStore.RecordAgentResourceAudit(ctx, 1, "zjcm", "admin", 1, now, 2, []string{"deployment:doops/web"}); err == nil || ok {
+	if ok, err := nilStore.RecordAgentResourceAudit(ctx, 1, "edge-a", "admin", 1, now, 2, []string{"deployment:doops/web"}); err == nil || ok {
 		t.Fatalf("nil MongoGatewayStore RecordAgentResourceAudit = (%v, %v), want false + error", ok, err)
 	}
 	if _, err := nilStore.LoadPlatformMonitorData(ctx, platformMonitorQuery{FromMs: now.Add(-time.Hour).UnixMilli(), ToMs: now.UnixMilli(), IsAdmin: true}); err == nil {
@@ -24,7 +24,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditFailClosed(t *testing.T) {
 	}
 
 	emptyStore := &MongoGatewayStore{}
-	if ok, err := emptyStore.RecordAgentResourceAudit(ctx, 1, "zjcm", "admin", 1, now, 2, nil); err == nil || ok {
+	if ok, err := emptyStore.RecordAgentResourceAudit(ctx, 1, "edge-a", "admin", 1, now, 2, nil); err == nil || ok {
 		t.Fatalf("empty MongoGatewayStore RecordAgentResourceAudit = (%v, %v), want false + error", ok, err)
 	}
 	if _, err := emptyStore.LoadPlatformMonitorData(ctx, platformMonitorQuery{FromMs: now.Add(-time.Hour).UnixMilli(), ToMs: now.UnixMilli(), IsAdmin: true}); err == nil {
@@ -50,7 +50,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 	}
 
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Generation:  9,
 		ConnectedAt: now,
@@ -69,7 +69,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 	auditID, err := store.StartAudit(AuditEvent{
 		UserID:         admin.ID,
 		Username:       admin.Name,
-		Cluster:        "zheyin",
+		Cluster:        "prod-east",
 		Instance:       "admin",
 		Action:         ActionExec,
 		CommandSummary: "kubectl get pods",
@@ -78,11 +78,11 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartAudit: %v", err)
 	}
-	recorded, err := store.RecordAgentResourceAudit(ctx, auditID, "zheyin", "admin", 9, now, 42, []string{"pod:doops/web"})
+	recorded, err := store.RecordAgentResourceAudit(ctx, auditID, "prod-east", "admin", 9, now, 42, []string{"pod:doops/web"})
 	if err != nil || !recorded {
 		t.Fatalf("RecordAgentResourceAudit = (%v, %v), want (true, nil)", recorded, err)
 	}
-	mismatch, err := store.RecordAgentResourceAudit(ctx, auditID, "zheyin", "admin", 10, now, 42, []string{"pod:doops/web"})
+	mismatch, err := store.RecordAgentResourceAudit(ctx, auditID, "prod-east", "admin", 10, now, 42, []string{"pod:doops/web"})
 	if err != nil || mismatch {
 		t.Fatalf("RecordAgentResourceAudit stale generation = (%v, %v), want (false, nil)", mismatch, err)
 	}
@@ -137,7 +137,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 	// Immutable agent:upgrade admission/polling receipts must not pollute RunningOps,
 	// while real running exec calls and terminal upgrade failures remain visible.
 	acceptedUpgradeID, err := store.StartAudit(AuditEvent{
-		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		UserID: admin.ID, Username: admin.Name, Cluster: "prod-east", Instance: "admin",
 		Action: ActionAgentUpgrade, Session: "upg-acc", CorrelationID: "upgrade_acc_1",
 		Status: "accepted", CommandSummary: "doops_agent_upgrade phase=preflight", StartedAt: now,
 	})
@@ -145,7 +145,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 		t.Fatalf("StartAudit accepted upgrade: %v", err)
 	}
 	observingUpgradeID, err := store.StartAudit(AuditEvent{
-		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		UserID: admin.ID, Username: admin.Name, Cluster: "prod-east", Instance: "admin",
 		Action: ActionAgentUpgrade, Session: "upg-obs", CorrelationID: "upgrade_acc_1",
 		Status: "observing", CommandSummary: "doops_agent_upgrade phase=observe", StartedAt: now,
 	})
@@ -153,7 +153,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 		t.Fatalf("StartAudit observing upgrade: %v", err)
 	}
 	failedUpgradeID, err := store.StartAudit(AuditEvent{
-		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		UserID: admin.ID, Username: admin.Name, Cluster: "prod-east", Instance: "admin",
 		Action: ActionAgentUpgrade, Session: "upg-err", CorrelationID: "upgrade_err_1",
 		CommandSummary: "doops_agent_upgrade phase=apply", StartedAt: now,
 	})
@@ -164,7 +164,7 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 		t.Fatalf("FinishAudit failed upgrade: %v", err)
 	}
 	liveExecID, err := store.StartAudit(AuditEvent{
-		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		UserID: admin.ID, Username: admin.Name, Cluster: "prod-east", Instance: "admin",
 		Action: ActionExec, Session: "live-1", CommandSummary: "kubectl get pods", StartedAt: now,
 	})
 	if err != nil {

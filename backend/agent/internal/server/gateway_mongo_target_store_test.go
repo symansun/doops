@@ -65,8 +65,8 @@ func TestGatewayMongoTargetDocBuilders(t *testing.T) {
 	k8s := true
 
 	statusDoc := buildMongoAgentStatusDoc(AgentStatus{
-		Cluster:             "zheyin",
-		Instance:            "yingong",
+		Cluster:             "prod-east",
+		Instance:            "app-node",
 		TokenID:             "tok_1",
 		Remote:              "10.0.0.10:443",
 		ReleaseCommit:       "deadbeef",
@@ -82,13 +82,13 @@ func TestGatewayMongoTargetDocBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal agent status doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"agent_status"`, `"status":"online"`, `"cluster":"zheyin"`, `"instance":"yingong"`, `"generation":7`, `"kubernetes_available":true`} {
+	for _, want := range []string{`"kind":"agent_status"`, `"status":"online"`, `"cluster":"prod-east"`, `"instance":"app-node"`, `"generation":7`, `"kubernetes_available":true`} {
 		if !strings.Contains(string(rawStatus), want) {
 			t.Fatalf("agent status doc missing %s: %s", want, rawStatus)
 		}
 	}
 
-	eventDoc := buildMongoAgentConnectionEventDoc("zheyin", "yingong", 7, "online", "deadbeef", "10.0.0.10:443", true, now)
+	eventDoc := buildMongoAgentConnectionEventDoc("prod-east", "app-node", 7, "online", "deadbeef", "10.0.0.10:443", true, now)
 	rawEvent, err := bson.MarshalExtJSON(eventDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal agent connection event doc: %v", err)
@@ -99,12 +99,12 @@ func TestGatewayMongoTargetDocBuilders(t *testing.T) {
 		}
 	}
 
-	grantDoc := buildMongoTargetGrantDoc("usr_alice", "zheyin", "*", now)
+	grantDoc := buildMongoTargetGrantDoc("usr_alice", "prod-east", "*", now)
 	rawGrant, err := bson.MarshalExtJSON(grantDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal target grant doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"grant"`, `"user_id":"usr_alice"`, `"cluster":"zheyin"`, `"instance":"*"`} {
+	for _, want := range []string{`"kind":"grant"`, `"user_id":"usr_alice"`, `"cluster":"prod-east"`, `"instance":"*"`} {
 		if !strings.Contains(string(rawGrant), want) {
 			t.Fatalf("target grant doc missing %s: %s", want, rawGrant)
 		}

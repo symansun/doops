@@ -18,10 +18,10 @@ func TestGatewayMongoImageLedgerStoreFailClosedWhenUninitialized(t *testing.T) {
 	if nilStore.imageLedgerTablesReady(ctx) {
 		t.Fatal("nil MongoGatewayStore imageLedgerTablesReady must return false")
 	}
-	if _, _, err := nilStore.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_1", &ImageDiscoveryPayload{}); err == nil {
+	if _, _, err := nilStore.IngestImageDiscoveryResult(ctx, "prod-east", "edge-a", "run_1", &ImageDiscoveryPayload{}); err == nil {
 		t.Fatal("nil MongoGatewayStore IngestImageDiscoveryResult must fail closed")
 	}
-	if env := nilStore.ResolveImageDiscoveryEnvForTarget(ctx, "zheyin", "zjcm"); env != nil {
+	if env := nilStore.ResolveImageDiscoveryEnvForTarget(ctx, "prod-east", "edge-a"); env != nil {
 		t.Fatal("nil MongoGatewayStore ResolveImageDiscoveryEnvForTarget must return nil")
 	}
 	if _, err := nilStore.QueryImageLedger(ctx, auth, imageLedgerFilter{}); err == nil {
@@ -30,7 +30,7 @@ func TestGatewayMongoImageLedgerStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.GetImageRepositoryDetail(ctx, auth, "imgp_1"); err == nil {
 		t.Fatal("nil MongoGatewayStore GetImageRepositoryDetail must fail closed")
 	}
-	if _, err := nilStore.UpsertImageRegistry(ctx, auth, imageRegistryUpsertInput{Cluster: "zheyin", Instance: "zjcm"}); err == nil {
+	if _, err := nilStore.UpsertImageRegistry(ctx, auth, imageRegistryUpsertInput{Cluster: "prod-east", Instance: "edge-a"}); err == nil {
 		t.Fatal("nil MongoGatewayStore UpsertImageRegistry must fail closed")
 	}
 	if err := nilStore.DeleteImageRegistry(ctx, auth, "imgr_1", true); err == nil {
@@ -53,12 +53,12 @@ func TestGatewayMongoImageLedgerDocBuilders(t *testing.T) {
 	nowText := "2026-12-08T04:00:00Z"
 	regDoc := buildMongoImageRegistryDoc(mongoImageRegistryRecord{
 		ID:          "imgr_1",
-		IdentityKey: imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
-		Cluster:     "zheyin",
-		Instance:    "zjcm",
-		Registry:    "harbor.zheyin.invalid",
-		Name:        "Zheyin Harbor",
-		EndpointURL: "https://harbor.zheyin.invalid",
+		IdentityKey: imageRegistryIdentityKey("prod-east", "edge-a", "harbor.prod-east.invalid"),
+		Cluster:     "prod-east",
+		Instance:    "edge-a",
+		Registry:    "harbor.prod-east.invalid",
+		Name:        "ProdEast Harbor",
+		EndpointURL: "https://harbor.prod-east.invalid",
 		Provider:    "harbor",
 		Enabled:     true,
 		UpdatedAt:   nowText,
@@ -68,7 +68,7 @@ func TestGatewayMongoImageLedgerDocBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal registry doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"inventory_image_registry"`, `"status":"enabled"`, `"harbor.zheyin.invalid"`} {
+	for _, want := range []string{`"kind":"inventory_image_registry"`, `"status":"enabled"`, `"harbor.prod-east.invalid"`} {
 		if !strings.Contains(string(rawReg), want) {
 			t.Fatalf("registry doc missing %s: %s", want, rawReg)
 		}
@@ -76,10 +76,10 @@ func TestGatewayMongoImageLedgerDocBuilders(t *testing.T) {
 
 	repoDoc := buildMongoImageRepositoryDoc(mongoImageRepositoryRecord{
 		ID:          "imgp_1",
-		IdentityKey: imageRepoIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid", "doops/gateway"),
-		Cluster:     "zheyin",
-		Instance:    "zjcm",
-		Registry:    "harbor.zheyin.invalid",
+		IdentityKey: imageRepoIdentityKey("prod-east", "edge-a", "harbor.prod-east.invalid", "doops/gateway"),
+		Cluster:     "prod-east",
+		Instance:    "edge-a",
+		Registry:    "harbor.prod-east.invalid",
 		Project:     "doops",
 		Repository:  "doops/gateway",
 		ImageName:   "gateway",
@@ -109,7 +109,7 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "zheyin", "zjcm", now)); err != nil {
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "prod-east", "edge-a", now)); err != nil {
 		t.Fatalf("seed target grant: %v", err)
 	}
 
@@ -117,12 +117,12 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	opAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_op"}
 
 	regID, err := store.UpsertImageRegistry(ctx, adminAuth, imageRegistryUpsertInput{
-		IdentityKey: imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
-		Cluster:     "zheyin",
-		Instance:    "zjcm",
-		Registry:    "harbor.zheyin.invalid",
+		IdentityKey: imageRegistryIdentityKey("prod-east", "edge-a", "harbor.prod-east.invalid"),
+		Cluster:     "prod-east",
+		Instance:    "edge-a",
+		Registry:    "harbor.prod-east.invalid",
 		Name:        "Primary Harbor",
-		EndpointURL: "https://harbor.zheyin.invalid",
+		EndpointURL: "https://harbor.prod-east.invalid",
 		Provider:    "harbor",
 		Enabled:     true,
 		ActorID:     "usr_admin",
@@ -136,12 +136,12 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	if _, err := store.UpsertImageRegistry(ctx, adminAuth, imageRegistryUpsertInput{
 		ID:               regID,
 		ExpectedRevision: 99,
-		IdentityKey:      imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
-		Cluster:          "zheyin",
-		Instance:         "zjcm",
-		Registry:         "harbor.zheyin.invalid",
+		IdentityKey:      imageRegistryIdentityKey("prod-east", "edge-a", "harbor.prod-east.invalid"),
+		Cluster:          "prod-east",
+		Instance:         "edge-a",
+		Registry:         "harbor.prod-east.invalid",
 		Name:             "Conflict",
-		EndpointURL:      "https://harbor.zheyin.invalid",
+		EndpointURL:      "https://harbor.prod-east.invalid",
 		Provider:         "harbor",
 		Enabled:          true,
 		ActorID:          "usr_admin",
@@ -151,11 +151,11 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	}
 
 	// Ingest discovery keeps custom registry name and ingests repos.
-	regCount, repoCount, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_1", &ImageDiscoveryPayload{
+	regCount, repoCount, err := store.IngestImageDiscoveryResult(ctx, "prod-east", "edge-a", "run_1", &ImageDiscoveryPayload{
 		ScannedAt: nowText,
 		Registries: []imageDiscoveredRegistry{{
-			Registry:        "harbor.zheyin.invalid",
-			EndpointURL:     "https://harbor.zheyin.invalid",
+			Registry:        "harbor.prod-east.invalid",
+			EndpointURL:     "https://harbor.prod-east.invalid",
 			Name:            "Auto Overwrite Attempt",
 			Provider:        "harbor",
 			ScanStatus:      "ok",
@@ -163,7 +163,7 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 		}},
 		Repositories: []imageDiscoveredRepoEntry{
 			{
-				Registry:     "harbor.zheyin.invalid",
+				Registry:     "harbor.prod-east.invalid",
 				Project:      "doops",
 				Repository:   "doops/gateway",
 				ImageName:    "gateway",
@@ -174,7 +174,7 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 				Tags:         []ImageTagEntry{{Name: "v1"}},
 			},
 			{
-				Registry:   "harbor.zheyin.invalid",
+				Registry:   "harbor.prod-east.invalid",
 				Project:    "doops",
 				Repository: "doops/agent",
 				ImageName:  "agent",
@@ -188,12 +188,12 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 		t.Fatalf("IngestImageDiscoveryResult = (%d, %d, %v), want (1, 2, nil)", regCount, repoCount, err)
 	}
 
-	env := store.ResolveImageDiscoveryEnvForTarget(ctx, "zheyin", "zjcm")
-	if env == nil || !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "harbor.zheyin.invalid") {
+	env := store.ResolveImageDiscoveryEnvForTarget(ctx, "prod-east", "edge-a")
+	if env == nil || !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "harbor.prod-east.invalid") {
 		t.Fatalf("unexpected ResolveImageDiscoveryEnvForTarget = %+v", env)
 	}
 
-	ledger, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeTags: true})
+	ledger, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "edge-a", IncludeTags: true})
 	if err != nil {
 		t.Fatalf("QueryImageLedger: %v", err)
 	}
@@ -207,10 +207,10 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	}
 
 	// Second scan omitting doops/agent marks it stale.
-	if _, _, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_2", &ImageDiscoveryPayload{
+	if _, _, err := store.IngestImageDiscoveryResult(ctx, "prod-east", "edge-a", "run_2", &ImageDiscoveryPayload{
 		ScannedAt: now.Add(time.Minute).Format(time.RFC3339),
 		Repositories: []imageDiscoveredRepoEntry{{
-			Registry:     "harbor.zheyin.invalid",
+			Registry:     "harbor.prod-east.invalid",
 			Project:      "doops",
 			Repository:   "doops/gateway",
 			ImageName:    "gateway",
@@ -223,11 +223,11 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 		t.Fatalf("IngestImageDiscoveryResult run_2: %v", err)
 	}
 
-	activeOnly, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm"})
+	activeOnly, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "edge-a"})
 	if err != nil || len(activeOnly.Repositories) != 1 || activeOnly.Repositories[0].Repository != "doops/gateway" {
 		t.Fatalf("expected 1 active repo, got %+v (err=%v)", activeOnly, err)
 	}
-	withStale, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeStale: true})
+	withStale, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "edge-a", IncludeStale: true})
 	if err != nil || len(withStale.Repositories) != 2 || withStale.Summary.StaleReposTotal != 1 {
 		t.Fatalf("expected 1 active & 1 stale repo, got %+v (err=%v)", withStale, err)
 	}
@@ -235,7 +235,7 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	if err := store.DeleteImageRegistry(ctx, adminAuth, regID, true); err != nil {
 		t.Fatalf("DeleteImageRegistry: %v", err)
 	}
-	afterDel, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeStale: true})
+	afterDel, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "edge-a", IncludeStale: true})
 	if err != nil || len(afterDel.Registries) != 0 || len(afterDel.Repositories) != 0 {
 		t.Fatalf("expected empty ledger after delete, got %+v (err=%v)", afterDel, err)
 	}
@@ -259,7 +259,7 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 	for i := 0; i < totalRepos; i++ {
 		name := fmt.Sprintf("svc/app-%03d", i)
 		repos = append(repos, imageDiscoveredRepoEntry{
-			Registry:   "harbor.zheyin.invalid",
+			Registry:   "harbor.prod-east.invalid",
 			Project:    "svc",
 			Repository: name,
 			ImageName:  fmt.Sprintf("app-%03d", i),
@@ -270,7 +270,7 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 	}
 	// Include a duplicate identity key in the same payload to ensure BulkWrite deduplicates cleanly.
 	repos = append(repos, imageDiscoveredRepoEntry{
-		Registry:   "harbor.zheyin.invalid",
+		Registry:   "harbor.prod-east.invalid",
 		Project:    "svc",
 		Repository: "svc/app-000",
 		ImageName:  "app-000",
@@ -279,11 +279,11 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 		TagCount:   2,
 	})
 
-	regN, repoN, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "bulk", "run_bulk_1", &ImageDiscoveryPayload{
+	regN, repoN, err := store.IngestImageDiscoveryResult(ctx, "prod-east", "bulk", "run_bulk_1", &ImageDiscoveryPayload{
 		ScannedAt: nowText,
 		Registries: []imageDiscoveredRegistry{{
-			Registry:        "harbor.zheyin.invalid",
-			EndpointURL:     "https://harbor.zheyin.invalid",
+			Registry:        "harbor.prod-east.invalid",
+			EndpointURL:     "https://harbor.prod-east.invalid",
 			Provider:        "harbor",
 			ScanStatus:      "ok",
 			RepositoryCount: totalRepos,
@@ -294,7 +294,7 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 		t.Fatalf("IngestImageDiscoveryResult bulk1 = (%d, %d, %v), want (1, %d, nil)", regN, repoN, err, totalRepos+1)
 	}
 
-	ledger, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk"})
+	ledger, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "bulk"})
 	if err != nil || len(ledger.Repositories) != totalRepos {
 		t.Fatalf("expected %d unique repos, got %d (err=%v)", totalRepos, len(ledger.Repositories), err)
 	}
@@ -302,18 +302,18 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 	// Second bulk pass removes svc/app-001 and updates the rest across chunk boundary.
 	repos2 := repos[:totalRepos]
 	repos2 = append(repos2[:1], repos2[2:]...)
-	if _, _, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "bulk", "run_bulk_2", &ImageDiscoveryPayload{
+	if _, _, err := store.IngestImageDiscoveryResult(ctx, "prod-east", "bulk", "run_bulk_2", &ImageDiscoveryPayload{
 		ScannedAt:    now.Add(time.Minute).Format(time.RFC3339),
 		Repositories: repos2,
 	}); err != nil {
 		t.Fatalf("IngestImageDiscoveryResult bulk2: %v", err)
 	}
 
-	active, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk"})
+	active, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "bulk"})
 	if err != nil || len(active.Repositories) != totalRepos-1 {
 		t.Fatalf("expected %d active repos, got active=%d summary=%+v err=%v", totalRepos-1, len(active.Repositories), active.Summary, err)
 	}
-	withStale, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk", IncludeStale: true})
+	withStale, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "prod-east", Instance: "bulk", IncludeStale: true})
 	if err != nil || len(withStale.Repositories) != totalRepos || withStale.Summary.StaleReposTotal != 1 {
 		t.Fatalf("expected %d total & 1 stale, got total=%d summary=%+v err=%v", totalRepos, len(withStale.Repositories), withStale.Summary, err)
 	}

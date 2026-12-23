@@ -1598,7 +1598,7 @@ export function SecurityCenterHub({
                 <Input
                   scale="sm"
                   className="w-full sm:w-56 sm:shrink-0"
-                  placeholder="出具单位（默认：信息中心）"
+                  placeholder="出具单位（默认：运维与安全团队）"
                   value={reportOrg}
                   onChange={(e) => setReportOrg(e.target.value)}
                 />
@@ -1680,7 +1680,7 @@ export function SecurityCenterHub({
                         (reportTrack === "notice" ? "安全风险脱敏整改通报" : "DoSecurity 内部安全技术复核报告")}
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      出具单位：{reportOrg.trim() || "信息中心"} · 轨道：
+                      出具单位：{reportOrg.trim() || "运维与安全团队"} · 轨道：
                       {reportTrack === "notice" ? "对外脱敏通报版" : "内部技术复核版"} · 文件名：
                       {reportDepartmentUnselected ? "待选定对象后生成" : renderedReport.filename}
                     </p>

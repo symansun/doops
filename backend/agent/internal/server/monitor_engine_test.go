@@ -218,12 +218,12 @@ func TestBuildSkillEntrypointCommandUsesSyncedTargetSkillAndInputs(t *testing.T)
 	command := buildSkillEntrypointCommand(
 		platformSkillRecord{Slug: "inspect-k8s-cluster"},
 		"scripts/inspect.sh",
-		monitorTargetRef{Cluster: "doops-zheyin", Instance: "node-239"},
+		monitorTargetRef{Cluster: "doops-prod-east", Instance: "node-239"},
 		"run_1234",
 		map[string]string{"NAMESPACE": "kube-system"},
 	)
 	for _, want := range []string{
-		`DOOPS_TARGET_CLUSTER='doops-zheyin'`,
+		`DOOPS_TARGET_CLUSTER='doops-prod-east'`,
 		`DOOPS_TARGET_INSTANCE='node-239'`,
 		`DOOPS_RUN_ID='run_1234'`,
 		`DOOPS_INPUT_NAMESPACE='kube-system'`,

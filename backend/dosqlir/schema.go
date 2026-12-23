@@ -143,7 +143,7 @@ func (s *SchemaIR) ComputeHash() string {
 }
 
 // ComputeStructuralHash produces a database-name-independent canonical structural
-// hash so identical schemas under different DB names (e.g. zhiyong_prod vs zhiyong_oilan)
+// hash so identical schemas under different DB names (e.g. app_prod vs app_staging)
 // produce the exact same fingerprint.
 func (s *SchemaIR) ComputeStructuralHash() string {
 	clone := s.canonicalClone(false)

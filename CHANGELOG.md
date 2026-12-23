@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Changed
+
+- **开源卫生清理与平台中立文档完善**：
+  - 移除交付验收专用的 `backend/docs/DOOPS_ACCEPTANCE_USER_MANUAL.md`，全面清理代码注释、控制台文案、演示数据、插件默认配置、文档与测试夹具中的特定客户机构名、内部域名及厂商命名，并在 `backend/test/test_stale_contracts.py` 扩展扫描范围（含 `backend/tunnel-gateway` 与 `backend/dosqlir`）及客户品牌防回归守卫。
+  - 在 `backend/docs/MODEL_STANDARDS.md` 补充通过外部模型网关（如 LiteLLM / OneAPI / AgentCloud ModelGateway 等 OpenAI/Anthropic 兼容网关）实现统一 Token 计量与配额治理的标准说明；在 `backend/docs/DOOPS_API_GUIDE.md` 补充外部 AI 平台与 IM 机器人通过标准 REST API、WebSocket JSON-RPC（`doops_agent_prompt`）与签名 Webhook 集成的平台中立指南。
+
 ## [0.3.295] — 2026-12-23
 
 ### Changed

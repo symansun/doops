@@ -75,6 +75,28 @@ document or a deployment value. Configure or rotate the model through the
 doops -session <session> credential list --target <target>
 ```
 
+## Token Metering & Quota Governance (External Model Gateways)
+
+DoOps Gateway records per-call model identifiers and token counts (`input_tokens`,
+`output_tokens`, `total_tokens`) in audit and platform monitoring views for
+observability, while intentionally staying **gateway-open and quota-agnostic**
+(DoOps does not impose per-action quotas or embed a billing ledger).
+
+When an organization requires unified token budgets, team or application quotas,
+cost attribution, rate limiting, or real-time budget circuit breaking (HTTP `429`),
+connect DoOps to any external OpenAI-compatible or Anthropic-compatible model
+gateway (such as LiteLLM, OneAPI/NewAPI, Portkey, or AgentCloud ModelGateway)
+through the standard `modelProvider` credential lifecycle:
+
+1. Issue a scoped gateway API key on your external model gateway with the desired
+   model allowlist and token/spend budget.
+2. Register or rotate a `platform` (shared or target-dedicated) or `personal`
+   `modelProvider` credential in DoOps whose `baseURL` points to the external
+   model gateway endpoint and whose `apiKey` is that scoped key.
+3. Verify and promote the credential; because `doagent` reads
+   `/root/.agent/settings.json` on each new session, the cutover takes effect
+   immediately with no Agent restart and zero DoOps code changes.
+
 ## Troubleshooting
 
 If `doops ask` fails:

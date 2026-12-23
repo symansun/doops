@@ -13,7 +13,7 @@ SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"
 
 def run_plugin(digest_obj, extra_env=None):
     env = os.environ.copy()
-    env["DOOPS_TARGET_CLUSTER"] = "zheyin"
+    env["DOOPS_TARGET_CLUSTER"] = "prod-east"
     env["DOOPS_TARGET_INSTANCE"] = "admin"
     env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"] = json.dumps(digest_obj, ensure_ascii=False)
     for key in (
@@ -51,8 +51,8 @@ class SystemHealthDigestTests(unittest.TestCase):
     def test_all_healthy_is_quiet_idle(self):
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
-                "agents": {"online": 7, "offline": 0, "online_names": ["admin", "ryjx"]},
+                "cluster": "prod-east",
+                "agents": {"online": 7, "offline": 0, "online_names": ["admin", "worker-01"]},
                 "overview": {
                     "total_assets": 120,
                     "healthy_assets": 120,
@@ -88,7 +88,7 @@ class SystemHealthDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "agents": {"online": 7, "offline": 0},
                 "overview": {
                     "total_assets": 404,
@@ -112,7 +112,7 @@ class SystemHealthDigestTests(unittest.TestCase):
                     {
                         "asset_name": "附中新校区琴房服务器 (172.16.99.184)",
                         "asset_id": "172.16.99.184",
-                        "instance": "fuzhong-qinfang",
+                        "instance": "branch-node-02",
                         "cpu_pct": 15.0,
                         "mem_pct": 60.0,
                         "disk_pct": 86.2,
@@ -127,7 +127,7 @@ class SystemHealthDigestTests(unittest.TestCase):
                         "status": "warning",
                         "finished_at_ms": now_ms - 1800 * 1000,
                         "warning_count": 3,
-                        "top_issues": ["zheyin/admin · Pod 重启频繁：ns/app-web 近 1h 重启 6 次"],
+                        "top_issues": ["prod-east/admin · Pod 重启频繁：ns/app-web 近 1h 重启 6 次"],
                     },
                     {
                         "run_id": "run_old_1",
@@ -153,12 +153,12 @@ class SystemHealthDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, raw_out = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "agents": {
                     "online": 6,
                     "offline": 1,
                     "offline_list": [
-                        {"cluster": "zheyin", "instance": "yingong", "last_seen": "2026-12-22T07:00:00Z"}
+                        {"cluster": "prod-east", "instance": "app-node", "last_seen": "2026-12-22T07:00:00Z"}
                     ],
                 },
                 "overview": {"total_assets": 40, "max_mem_pct": 96.2},
@@ -195,7 +195,7 @@ class SystemHealthDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "agents": {"online": 7, "offline": 0},
                 "overview": {"total_assets": 50},
                 "hot_resources": [

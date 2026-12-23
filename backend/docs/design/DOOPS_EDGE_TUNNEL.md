@@ -715,7 +715,7 @@ doops edge status --dry-run-host grafana.demo.example.com   # 只报路由判定
 上线前置检查：
 
 1. 枚举 DEMO 集群所有 Ingress host，划分"对外"与"仅运维"两类。
-2. `zhiyong-ingress` 的 TLS secret 名改为 `example-org-wildcard-tls`，
+2. `app-ingress` 的 TLS secret 名改为 `example-org-wildcard-tls`，
    否则 passthrough 过来的握手会拿到错误证书。这一项独立于 Edge，需并行修复。
 3. 确认 DEMO Ingress 未启用 HTTP/3、未发送 `Alt-Svc`（§4.11）。
 

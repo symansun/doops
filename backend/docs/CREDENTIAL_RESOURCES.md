@@ -170,7 +170,7 @@ workload kind 仅支持 `Deployment`、`StatefulSet`、`DaemonSet`。不支持 w
 | :--- | :--- | :--- |
 | `imagePull` | `registry` | 可选 image repository 和 64 位 `sha256:` digest，用于运行时镜像校验 |
 | `tls` | `tls` | 无 |
-| `opaqueSecret` | `opaque` | 可选 `required_keys`；填写时验证要求 payload key 集合与之完全相等，省略时按版本 payload 的 key 推断；支持经内部私有通道 `RuntimeEnvOnly` 物化至 Agent 工作区外一次性 `0600` JSON 文件（`DOOPS_CRED_FILE_<KEY>`）并在 Skill/命令执行结束后覆写清零粉碎（同时覆盖巡检任务、交互式 AI 会话内置 MCP `mcp_doops_skill_exec` 以及确定性入口 `POST /v1/targets/{cluster}/{instance}/skills/{slug}/run` / `doops skill run`，适用于 SSH、`sudo` 提权、网瑞达/防火墙/AliDNS 等受管凭据，无 shell 解析且对输出做值级+规则双层强脱敏，绝不进入命令行、提示词、工作区或审计） |
+| `opaqueSecret` | `opaque` | 可选 `required_keys`；填写时验证要求 payload key 集合与之完全相等，省略时按版本 payload 的 key 推断；支持经内部私有通道 `RuntimeEnvOnly` 物化至 Agent 工作区外一次性 `0600` JSON 文件（`DOOPS_CRED_FILE_<KEY>`）并在 Skill/命令执行结束后覆写清零粉碎（同时覆盖巡检任务、交互式 AI 会话内置 MCP `mcp_doops_skill_exec` 以及确定性入口 `POST /v1/targets/{cluster}/{instance}/skills/{slug}/run` / `doops skill run`，适用于 SSH、`sudo` 提权、反向代理/防火墙/云 DNS 等受管凭据，无 shell 解析且对输出做值级+规则双层强脱敏，绝不进入命令行、提示词、工作区或审计） |
 | `database` | `opaque` | 目标 `cluster/instance`、物化 `namespace` 和 `use=database`；数据库资产、环境、引擎、数据库名由 DoSql/Agent 校验 |
 | `helmPull` | `helmRepository` | target 上可用的 Helm 仓库凭据；实际 Chart 由任务和仓库来源决定 |
 | `gitCheckout` | `gitToken` | 无；当前 scope 不包含 branch/ref |
@@ -461,7 +461,7 @@ doops -session db-setup credential configure \
 数据库凭据激活后，`doops -session <s> sql --target <t> ...` 自动使用当前 target 上全部 active database 绑定。
 `--database <name>` 优先按真实数据库名选择；也接受当前 target 上唯一的数据库 credentialRef、
 Secret 名，或 credentialRef 中的完整名称片段（例如 `dataservice` 匹配
-`zheyin-dataservice-mysql`），解析后仍以受管凭据声明的真实数据库名执行。多个 active
+`prod-dataservice-mysql`），解析后仍以受管凭据声明的真实数据库名执行。多个 active
 绑定同时匹配时失败并列出候选，不静默选择。其他 use 仍通过 `--credential <name>` 引用。
 旧的分步命令保留给轮换、权限维护和故障诊断；Web 的版本/授权管理仍使用相同底层 API。
 Secret 导入需要 Gateway 和目标 Agent 都发布此能力；旧端报错时应升级，不绕过到 shell 取密。

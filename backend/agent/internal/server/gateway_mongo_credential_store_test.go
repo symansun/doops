@@ -198,7 +198,7 @@ func TestGatewayMongoCredentialDocBuilders(t *testing.T) {
 		State:        CredentialStateActive,
 		CreatedBy:    "usr_alice",
 		CreatedAt:    now,
-	}, `{"cluster":"zheyin","instance":"zjcm","use":"opaqueSecret"}`)
+	}, `{"cluster":"prod-east","instance":"edge-a","use":"opaqueSecret"}`)
 	rawGrant, err := bson.MarshalExtJSON(grantDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal credential grant doc: %v", err)
@@ -215,10 +215,10 @@ func TestGatewayMongoCredentialDocBuilders(t *testing.T) {
 		VersionID:    "credver_456",
 		GrantID:      "credgrant_1",
 		Use:          CredentialUseOpaqueSecret,
-		Request:      CredentialMaterializeRequest{Cluster: "zheyin", Instance: "zjcm", Scope: CredentialGrantScope{Cluster: "zheyin", Instance: "zjcm", Namespace: "default", Use: CredentialUseOpaqueSecret}},
+		Request:      CredentialMaterializeRequest{Cluster: "prod-east", Instance: "edge-a", Scope: CredentialGrantScope{Cluster: "prod-east", Instance: "edge-a", Namespace: "default", Use: CredentialUseOpaqueSecret}},
 		Status:       "verified",
 		VerifiedAt:   now,
-	}, `{"cluster":"zheyin","instance":"zjcm"}`, `{"status":"verified"}`)
+	}, `{"cluster":"prod-east","instance":"edge-a"}`, `{"status":"verified"}`)
 	rawVerify, err := bson.MarshalExtJSON(verifyDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal credential verification doc: %v", err)
@@ -239,7 +239,7 @@ func TestGatewayMongoCredentialDocBuilders(t *testing.T) {
 		Status:       "pending",
 		CreatedAt:    now,
 		UpdatedAt:    now,
-	}, `{"cluster":"zheyin","instance":"zjcm"}`, `{}`)
+	}, `{"cluster":"prod-east","instance":"edge-a"}`, `{}`)
 	rawMat, err := bson.MarshalExtJSON(matDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal credential materialization doc: %v", err)
@@ -424,12 +424,12 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "zheyin", "zjcm", now)); err != nil {
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "prod-east", "edge-a", now)); err != nil {
 		t.Fatalf("seed target grant: %v", err)
 	}
 
 	cred, err := store.CreateCredentialAudited(CredentialCreateRequest{
-		Name:      "zheyin-opaque-canary",
+		Name:      "prod-east-opaque-canary",
 		Scope:     CredentialScopePlatform,
 		Type:      CredentialTypeOpaque,
 		CreatedBy: "usr_admin",
@@ -439,8 +439,8 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 	}
 
 	scope := CredentialGrantScope{
-		Cluster:   "zheyin",
-		Instance:  "zjcm",
+		Cluster:   "prod-east",
+		Instance:  "edge-a",
 		Namespace: "default",
 		Use:       CredentialUseOpaqueSecret,
 	}
@@ -464,8 +464,8 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 	}
 
 	verifyReq := CredentialMaterializeRequest{
-		Cluster:        "zheyin",
-		Instance:       "zjcm",
+		Cluster:        "prod-east",
+		Instance:       "edge-a",
 		CredentialID:   cred.ID,
 		GrantID:        grant.ID,
 		VersionID:      staged.ID,
@@ -501,7 +501,7 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 		t.Fatalf("AuthorizeCredentialUse = (%+v, %v)", authUse, err)
 	}
 
-	access, err := store.ListCredentialAccess("usr_op", "zheyin", "zjcm")
+	access, err := store.ListCredentialAccess("usr_op", "prod-east", "edge-a")
 	if err != nil || len(access) != 1 {
 		t.Fatalf("ListCredentialAccess = (%+v, %v), want 1", access, err)
 	}
@@ -536,7 +536,7 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 
 	// Bundle create and resolve.
 	bundle, err := store.CreateCredentialBundleAudited(CredentialBundleCreateRequest{
-		Name:      "zheyin-bundle",
+		Name:      "prod-east-bundle",
 		Scope:     CredentialScopePlatform,
 		CreatedBy: "usr_admin",
 		Items:     []CredentialBundleItem{{CredentialID: cred.ID}},
@@ -570,8 +570,8 @@ func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
 		t.Fatalf("FinalizeCredentialRevocationAudited err = %v, want ErrCredentialCleanupPending", err)
 	}
 	abandoned, err := store.ForceFinalizeOfflineCredentialRevocation(cred.ID, "target retired", 0)
-	if err != nil || len(abandoned) != 1 || abandoned[0] != "zheyin/zjcm" {
-		t.Fatalf("ForceFinalizeOfflineCredentialRevocation = (%v, %v), want [zheyin/zjcm]", abandoned, err)
+	if err != nil || len(abandoned) != 1 || abandoned[0] != "prod-east/edge-a" {
+		t.Fatalf("ForceFinalizeOfflineCredentialRevocation = (%v, %v), want [prod-east/edge-a]", abandoned, err)
 	}
 	reloadedCred, err := store.CredentialByID(cred.ID)
 	if err != nil || reloadedCred.State != CredentialStateRevoked {

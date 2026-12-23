@@ -33,6 +33,19 @@ PRIVATE_PUBLIC_REPO_PATTERNS = (
     ("developer_workstation_path", re.compile(re.escape("/" + "Users" + "/" + "ww" + "yz"))),
 )
 
+# Customer-specific brand, tenant, and vendor identifiers must never leak into the open-source tree.
+# Constructed programmatically so literals do not appear in this test file either.
+CUSTOMER_BRAND_LEAK_PATTERNS = (
+    ("customer_cluster_slug", re.compile(re.escape("zhe" + "yin"), re.IGNORECASE)),
+    ("customer_org_abbrev", re.compile(re.escape("zj" + "cm"), re.IGNORECASE)),
+    ("customer_portal_slug", re.compile(re.escape("tian" + "tian"), re.IGNORECASE)),
+    ("customer_org_short_zh", re.compile(re.escape("\u6d59" + "\u97f3"))),
+    ("customer_org_full_zh", re.compile(re.escape("\u6d59\u6c5f" + "\u97f3\u4e50"))),
+    ("customer_model_prefix", re.compile(re.escape("zy" + "cm/"), re.IGNORECASE)),
+    ("customer_proxy_vendor_zh", re.compile(re.escape("\u7f51\u745e" + "\u8fbe"))),
+    ("customer_proxy_vendor_en", re.compile(re.escape("wang" + "ruida"), re.IGNORECASE)),
+)
+
 # Internal dev-process ledgers, scratch reviews, and site-specific deployment cutover records
 # must never be tracked in the public repository.
 FORBIDDEN_TRACKED_PREFIXES = (
@@ -53,6 +66,7 @@ FORBIDDEN_TRACKED_PREFIXES = (
 FORBIDDEN_TRACKED_EXACT = {
     "HELM_GATE_CLEANUP.md",
     "docs/README.md",
+    "backend/docs/DOOPS_ACCEPTANCE_USER_MANUAL.md",
 }
 
 # Retired deployment roots and tools. None may reappear in code, CI, Charts, or docs.
@@ -150,7 +164,7 @@ def _hits(paths, needles):
 def _public_sanitize_files():
     yield from _files(ROOT / ".github" / "workflows", {".yml", ".yaml"})
     yield ROOT / ".cnb.yml"
-    for name in ("agent", "cli", "deploy", "gateway", "scripts"):
+    for name in ("agent", "cli", "deploy", "dosqlir", "gateway", "scripts", "tunnel-gateway"):
         yield from _files(BACKEND / name, SOURCE_SUFFIXES | {".txt"})
     for name in ("app", "components", "lib", "plugins", "skills"):
         yield from _files(ROOT / name)
@@ -191,6 +205,22 @@ def test_public_repo_does_not_leak_private_deploy_endpoints():
         scanned += 1
         text = path.read_text(encoding="utf-8", errors="replace")
         for label, pattern in PRIVATE_PUBLIC_REPO_PATTERNS:
+            if pattern.search(text):
+                hits.append(f"{path.relative_to(ROOT)}: {label}")
+    assert scanned > 50, f"unexpectedly small scan surface: {scanned}"
+    assert hits == []
+
+
+def test_public_repo_does_not_leak_customer_brand_names():
+    hits = []
+    scanned = 0
+    changelog = ROOT / "CHANGELOG.md"
+    for path in _public_sanitize_files():
+        if not path.is_file() or path == changelog:
+            continue
+        scanned += 1
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for label, pattern in CUSTOMER_BRAND_LEAK_PATTERNS:
             if pattern.search(text):
                 hits.append(f"{path.relative_to(ROOT)}: {label}")
     assert scanned > 50, f"unexpectedly small scan surface: {scanned}"

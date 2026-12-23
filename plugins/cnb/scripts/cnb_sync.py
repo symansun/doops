@@ -223,7 +223,7 @@ def discover_cnb_orgs(
                 "category": "config",
                 "status": "warning",
                 "value": f"0 已启用（共 {len(org_configs)} 条）",
-                "detail": "尚未启用任何 CNB 同步组织，请在插件工作台「CNB 同步组织配置」中登记组织路径（如 zjcm）。",
+                "detail": "尚未启用任何 CNB 同步组织，请在插件工作台「CNB 同步组织配置」中登记组织路径（如 example-org）。",
             }
         )
         coverage_gaps.append(

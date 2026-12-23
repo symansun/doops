@@ -80,7 +80,7 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 		t.Fatalf("enable skill.cnb = %d (%s)", enRec.Code, enRec.Body.String())
 	}
 
-	target := monitorTargetRef{Cluster: "zheyin", Instance: "admin"}
+	target := monitorTargetRef{Cluster: "prod-east", Instance: "admin"}
 	if err := store.MarkAgentOnline(AgentStatus{Cluster: target.Cluster, Instance: target.Instance}); err != nil {
 		t.Fatalf("seed agent_status: %v", err)
 	}
@@ -88,12 +88,12 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 	createOrg := doPluginRequest(t, mux, http.MethodPost, "/v1/assets/catalog", adminTok, map[string]any{
 		"op":          "create",
 		"kind":        "plugin:cnb:org",
-		"name":        "浙江音乐学院",
+		"name":        "示例组织",
 		"environment": "生产",
 		"cluster":     target.Cluster,
 		"instance":    target.Instance,
 		"details": map[string]string{
-			"org_slug":         "zjcm",
+			"org_slug":         "example-org",
 			"base_url":         "cnb.cool",
 			"include_sub_orgs": "true",
 			"include_archived": "true",
@@ -109,7 +109,7 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 		t.Fatalf("get cnb skill: %v", err)
 	}
 	envMap, counts := hub.resolveSkillCatalogInputs(ctx, cnbSkill, target)
-	if envMap["DOOPS_PLUGIN_CNB_ORGS"] != "zjcm" || counts["plugin_catalog_org_count"] != 1 || !strings.Contains(envMap["DOOPS_PLUGIN_CNB_ORGS_JSON"], `"org_slug":"zjcm"`) {
+	if envMap["DOOPS_PLUGIN_CNB_ORGS"] != "example-org" || counts["plugin_catalog_org_count"] != 1 || !strings.Contains(envMap["DOOPS_PLUGIN_CNB_ORGS_JSON"], `"org_slug":"example-org"`) {
 		t.Fatalf("cnb org catalog env mismatch: env=%v counts=%v", envMap, counts)
 	}
 
@@ -146,11 +146,11 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 				ExternalID:    "cnb:cnb.cool:2001",
 				RepoID:        "2001",
 				Provider:      "CNB",
-				URL:           "https://cnb.cool/zjcm/security/skill",
+				URL:           "https://cnb.cool/example-org/security/skill",
 				DefaultBranch: "main",
 				CredentialRef: "git-cnb",
-				OrgSlug:       "zjcm",
-				RepoPath:      "zjcm/security/skill",
+				OrgSlug:       "example-org",
+				RepoPath:      "example-org/security/skill",
 				RepoStatus:    "active",
 				Visibility:    "private",
 				Language:      "Shell",
@@ -159,10 +159,10 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 				ExternalID:    "cnb:cnb.cool:2002",
 				RepoID:        "2002",
 				Provider:      "CNB",
-				URL:           "https://cnb.cool/zjcm/qsdz/skill",
+				URL:           "https://cnb.cool/example-org/qsdz/skill",
 				DefaultBranch: "main",
-				OrgSlug:       "zjcm",
-				RepoPath:      "zjcm/qsdz/skill",
+				OrgSlug:       "example-org",
+				RepoPath:      "example-org/qsdz/skill",
 				RepoStatus:    "active",
 				Visibility:    "private",
 				Language:      "Go",
@@ -233,11 +233,11 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 				ExternalID:    "cnb:cnb.cool:2001",
 				RepoID:        "2001",
 				Provider:      "CNB",
-				URL:           "https://cnb.cool/zjcm/security/skill-v2",
+				URL:           "https://cnb.cool/example-org/security/skill-v2",
 				DefaultBranch: "main",
 				CredentialRef: "git-cnb",
-				OrgSlug:       "zjcm",
-				RepoPath:      "zjcm/security/skill-v2",
+				OrgSlug:       "example-org",
+				RepoPath:      "example-org/security/skill-v2",
 				RepoStatus:    "archived",
 				Visibility:    "private",
 				Language:      "Shell",
@@ -264,7 +264,7 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 		updated2001.Details["default_branch"] != "release" || updated2001.Details["credential_ref"] != "manual-git-cred" {
 		t.Fatalf("manual fields overwritten on sync: %+v", updated2001)
 	}
-	if updated2001.Details["url"] != "https://cnb.cool/zjcm/security/skill-v2" || updated2001.Attributes["repo_status"] != "archived" {
+	if updated2001.Details["url"] != "https://cnb.cool/example-org/security/skill-v2" || updated2001.Attributes["repo_status"] != "archived" {
 		t.Fatalf("rename/archive not synced: %+v", updated2001)
 	}
 

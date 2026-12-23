@@ -74,10 +74,10 @@ func TestSanitizeRouteNameKeepsAStableTargetName(t *testing.T) {
 func TestSyncGatewaySeedsSelectsOneGatewayOrEveryGateway(t *testing.T) {
 	servers := []Server{
 		{Name: "demo", Gateway: "https://doops.example.com", Cluster: "doops-demo", Instance: "demo-228"},
-		{Name: "zy", Aliases: []string{"zheyin"}, Gateway: "https://doops.example.com/", Cluster: "doops-zheyin", Instance: "node-239"},
+		{Name: "zy", Aliases: []string{"prod-east"}, Gateway: "https://doops.example.com/", Cluster: "doops-prod-east", Instance: "node-239"},
 		{Name: "oilan", Gateway: "https://oilan.example.com", Cluster: "oilan", Instance: "oilan"},
 	}
-	one, err := syncGatewaySeeds(servers, "zheyin")
+	one, err := syncGatewaySeeds(servers, "prod-east")
 	if err != nil || len(one) != 1 || one[0].Name != "zy" {
 		t.Fatalf("alias seed = %#v, %v", one, err)
 	}

@@ -89,7 +89,7 @@ export function detectMachineOsRisk(name: string, osInfo?: string, tags?: readon
   if (/centos\s*[-_]?7(?:\.\d+)?\b/.test(haystack)) {
     return {
       label: "CentOS 7 已停服 (EOL)",
-      detail: "CentOS 7 官方已于 2024-06 停止安全更新，建议纳入信息中心系统替代或安全加固计划。",
+      detail: "CentOS 7 官方已于 2024-06 停止安全更新，建议纳入系统替代或安全加固计划。",
     }
   }
   if (/centos\s*[-_]?6(?:\.\d+)?\b/.test(haystack)) {

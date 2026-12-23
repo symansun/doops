@@ -23,4 +23,4 @@ exec_mode: script
 
 - **严格只读**：不修改目标主机、容器、K8s 资源或数据库，不输出任何凭据原文。
 - **全绿静默**：当集群 Agent 全部在线、无超阈值高水位资源、无打开告警且无近期巡检异常时，声明 `has_meaningful_activity: false`，定时调度自动静默不发空报。
-- **单点汇总**：本插件通过通用只读目录输入 `fleet_health_digest` 消费集群级健康摘要，定时计划只需绑定集群内任意一个在线 Hub Agent（例如 `zheyin/admin`）即可覆盖全集群。
+- **单点汇总**：本插件通过通用只读目录输入 `fleet_health_digest` 消费集群级健康摘要，定时计划只需绑定集群内任意一个在线 Hub Agent（例如 `prod-east/hub`）即可覆盖全集群。

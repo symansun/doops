@@ -10,10 +10,10 @@ import (
 )
 
 func TestDoopsTunnelID(t *testing.T) {
-	if got := doopsTunnelID("zheyin", "admin"); got != "doops-zheyin-admin" {
+	if got := doopsTunnelID("prod-east", "admin"); got != "doops-prod-east-admin" {
 		t.Fatalf("got %q", got)
 	}
-	if got := doopsTunnelID("Zheyin_Prod", "node.01"); got != "doops-zheyin-prod-node-01" {
+	if got := doopsTunnelID("Alpha_Prod", "node.01"); got != "doops-alpha-prod-node-01" {
 		t.Fatalf("got %q", got)
 	}
 	long := doopsTunnelID(strings.Repeat("a", 40), strings.Repeat("b", 40))
@@ -31,15 +31,15 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok","routingMode":"subdomain","publicOrigin":"https://apps.example.test"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/tunnels/doops-zheyin-admin/status":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/tunnels/doops-prod-east-admin/status":
 			gotAuthHeader = r.Header.Get("Authorization")
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"tunnelId":"doops-zheyin-admin","connected":true,"sessionCount":1,"activeStreams":2,"ports":[{"port":8080,"process":"nginx"},{"port":3000,"process":"node"}]}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tunnels/doops-zheyin-admin/preview-grant":
+			_, _ = w.Write([]byte(`{"tunnelId":"doops-prod-east-admin","connected":true,"sessionCount":1,"activeStreams":2,"ports":[{"port":8080,"process":"nginx"},{"port":3000,"process":"node"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tunnels/doops-prod-east-admin/preview-grant":
 			gotAuthHeader = r.Header.Get("Authorization")
 			_ = json.NewDecoder(r.Body).Decode(&gotGrantReq)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"tunnelId":"doops-zheyin-admin","port":8080,"path":"/","routingMode":"subdomain","previewUrl":"https://doops-zheyin-admin-8080.apps.example.test/__bootstrap?token=synthetic","expiresAt":"2026-12-13T10:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"tunnelId":"doops-prod-east-admin","port":8080,"path":"/","routingMode":"subdomain","previewUrl":"https://doops-prod-east-admin-8080.apps.example.test/__bootstrap?token=synthetic","expiresAt":"2026-12-13T10:00:00Z"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/edge/routes":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"version":1,"routes":[]}`))
@@ -87,7 +87,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	opsTok := opsTokRec.Plaintext
-	if err := store.GrantUser(opsUser.ID, ScopeGrant{Cluster: "zheyin", Instance: "admin"}); err != nil {
+	if err := store.GrantUser(opsUser.ID, ScopeGrant{Cluster: "prod-east", Instance: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +99,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 	t.Setenv("DOOPS_TUNNEL_GATEWAY_URL", "")
 	t.Setenv("DOOPS_TUNNEL_GATEWAY_SECRET", "")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/tunnels/status?cluster=zheyin&instance=admin", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/tunnels/status?cluster=prod-east&instance=admin", nil)
 	req.Header.Set("Authorization", "Bearer "+opsTok)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -107,7 +107,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 	}
 	var unconf map[string]interface{}
 	_ = json.Unmarshal(rec.Body.Bytes(), &unconf)
-	if unconf["configured"] != false || unconf["tunnelId"] != "doops-zheyin-admin" {
+	if unconf["configured"] != false || unconf["tunnelId"] != "doops-prod-east-admin" {
 		t.Fatalf("unexpected unconfigured payload: %#v", unconf)
 	}
 
@@ -116,7 +116,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 	t.Setenv("DOOPS_TUNNEL_GATEWAY_SECRET", controlSecret)
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/v1/tunnels/status?cluster=zheyin&instance=admin", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1/tunnels/status?cluster=prod-east&instance=admin", nil)
 	req.Header.Set("Authorization", "Bearer "+opsTok)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -145,7 +145,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 
 	// 4. Preview grant issues URL for granted target
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/preview-grant", bytes.NewBufferString(`{"cluster":"zheyin","instance":"admin","port":8080}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/preview-grant", bytes.NewBufferString(`{"cluster":"prod-east","instance":"admin","port":8080}`))
 	req.Header.Set("Authorization", "Bearer "+opsTok)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -174,14 +174,14 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 
 	// 6. Tunnel agent-token (both cluster/instance and custom tunnelId) and upstream integration APIs are admin-only
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"zheyin","instance":"admin"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"prod-east","instance":"admin"}`))
 	req.Header.Set("Authorization", "Bearer "+opsTok)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin cluster/instance agent-token even with target grant, got %d: %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"zheyin","instance":"admin"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"prod-east","instance":"admin"}`))
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

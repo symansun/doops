@@ -18,7 +18,7 @@ func TestGatewayMongoRuntimeStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.ListAuditFiltered(AuditFilter{}); err == nil {
 		t.Fatal("nil MongoGatewayStore ListAuditFiltered must fail closed")
 	}
-	if _, err := nilStore.ActiveRegistryBindings("zheyin", "zjcm"); err == nil {
+	if _, err := nilStore.ActiveRegistryBindings("prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore ActiveRegistryBindings must fail closed")
 	}
 	if _, err := nilStore.resolveMachineLogin(auth, "mach-1", "root"); err == nil {
@@ -30,7 +30,7 @@ func TestGatewayMongoRuntimeStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.ListProxyRoutes(); err == nil {
 		t.Fatal("nil MongoGatewayStore ListProxyRoutes must fail closed")
 	}
-	if _, err := nilStore.UpsertProxyRoute(ProxyRouteInput{Host: "app.zheyin.invalid", Cluster: "zheyin", Instance: "zjcm", Upstream: "http://127.0.0.1:8080"}); err == nil {
+	if _, err := nilStore.UpsertProxyRoute(ProxyRouteInput{Host: "app.prod-east.invalid", Cluster: "prod-east", Instance: "edge-a", Upstream: "http://127.0.0.1:8080"}); err == nil {
 		t.Fatal("nil MongoGatewayStore UpsertProxyRoute must fail closed")
 	}
 	if err := nilStore.DeleteProxyRoute("route_1"); err == nil {
@@ -72,9 +72,9 @@ func TestGatewayMongoRuntimeDocBuilders(t *testing.T) {
 
 	routeDoc := buildMongoProxyRouteDoc(ProxyRoute{
 		ID:        "route_1",
-		Host:      "console.zheyin.invalid",
-		Cluster:   "zheyin",
-		Instance:  "zjcm",
+		Host:      "console.prod-east.invalid",
+		Cluster:   "prod-east",
+		Instance:  "edge-a",
 		Upstream:  "http://127.0.0.1:8080",
 		Enabled:   true,
 		CreatedAt: now,
@@ -84,7 +84,7 @@ func TestGatewayMongoRuntimeDocBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal proxy route doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"proxy_route"`, `"host":"console.zheyin.invalid"`, `"status":"enabled"`} {
+	for _, want := range []string{`"kind":"proxy_route"`, `"host":"console.prod-east.invalid"`, `"status":"enabled"`} {
 		if !strings.Contains(string(rawRoute), want) {
 			t.Fatalf("proxy route doc missing %s: %s", want, rawRoute)
 		}
@@ -102,8 +102,8 @@ func TestGatewayMongoRuntimeDocBuilders(t *testing.T) {
 		}},
 		Whitelist: []SensitiveWhitelistEntry{{
 			Kind:      "target",
-			Cluster:   "zheyin",
-			Instance:  "zjcm",
+			Cluster:   "prod-east",
+			Instance:  "edge-a",
 			CreatedAt: now,
 		}},
 	}, now)
@@ -135,21 +135,21 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	auditID, err := store.StartAudit(AuditEvent{
 		UserID:   "usr_admin",
 		Username: "rt-admin",
-		Cluster:  "zheyin",
-		Instance: "zjcm",
+		Cluster:  "prod-east",
+		Instance: "edge-a",
 		Action:   ActionExec,
 	})
 	if err != nil {
 		t.Fatalf("StartAudit: %v", err)
 	}
-	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "zheyin", Instance: "zjcm"})
+	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "prod-east", Instance: "edge-a"})
 	if err != nil || len(events) != 1 || events[0].ID != auditID {
 		t.Fatalf("ListAuditFiltered = (%+v, %v), want audit %d", events, err, auditID)
 	}
 
 	// ActiveRegistryBindings.
 	regCred, err := store.CreateCredentialAudited(CredentialCreateRequest{
-		Name:      "zheyin-harbor-cred",
+		Name:      "prod-east-harbor-cred",
 		Scope:     CredentialScopePlatform,
 		Type:      CredentialTypeRegistry,
 		CreatedBy: "usr_admin",
@@ -159,21 +159,21 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	}
 	if _, err := store.CreateCredentialGrantAudited(CredentialGrantCreateRequest{
 		CredentialID: regCred.ID,
-		Scope:        CredentialGrantScope{Cluster: "zheyin", Instance: "zjcm", Namespace: "default", Use: CredentialUseImagePull},
+		Scope:        CredentialGrantScope{Cluster: "prod-east", Instance: "edge-a", Namespace: "default", Use: CredentialUseImagePull},
 		CreatedBy:    "usr_admin",
 	}, 0); err != nil {
 		t.Fatalf("CreateCredentialGrantAudited registry: %v", err)
 	}
-	bindings, err := store.ActiveRegistryBindings("zheyin", "zjcm")
+	bindings, err := store.ActiveRegistryBindings("prod-east", "edge-a")
 	if err != nil || len(bindings) != 1 || bindings[0].Resource.ID != regCred.ID {
 		t.Fatalf("ActiveRegistryBindings = (%+v, %v)", bindings, err)
 	}
 
 	// Proxy routes CRUD + duplicate + stale OCC + delete.
 	route, err := store.UpsertProxyRoute(ProxyRouteInput{
-		Host:     "app.zheyin.invalid",
-		Cluster:  "zheyin",
-		Instance: "zjcm",
+		Host:     "app.prod-east.invalid",
+		Cluster:  "prod-east",
+		Instance: "edge-a",
 		Upstream: "http://127.0.0.1:8080",
 		Enabled:  true,
 	})
@@ -181,9 +181,9 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 		t.Fatalf("UpsertProxyRoute create = (%+v, %v)", route, err)
 	}
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
-		Host:     "app.zheyin.invalid",
-		Cluster:  "zheyin",
-		Instance: "zjcm",
+		Host:     "app.prod-east.invalid",
+		Cluster:  "prod-east",
+		Instance: "edge-a",
 		Upstream: "http://127.0.0.1:9090",
 		Enabled:  true,
 	}); !errors.Is(err, ErrProxyRouteHostInUse) {
@@ -192,9 +192,9 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	staleTs := route.UpdatedAt.Add(-time.Minute)
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		ID:              route.ID,
-		Host:            "app.zheyin.invalid",
-		Cluster:         "zheyin",
-		Instance:        "zjcm",
+		Host:            "app.prod-east.invalid",
+		Cluster:         "prod-east",
+		Instance:        "edge-a",
 		Upstream:        "http://127.0.0.1:9090",
 		Enabled:         true,
 		ExpectUpdatedAt: &staleTs,
@@ -217,7 +217,7 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	if err != nil || len(created) != 1 {
 		t.Fatalf("AddSensitiveRules = (%+v, %v)", created, err)
 	}
-	if _, err := store.AddSensitiveWhitelist(SensitiveWhitelistInput{Kind: "target", Cluster: "zheyin", Instance: "zjcm"}); err != nil {
+	if _, err := store.AddSensitiveWhitelist(SensitiveWhitelistInput{Kind: "target", Cluster: "prod-east", Instance: "edge-a"}); err != nil {
 		t.Fatalf("AddSensitiveWhitelist: %v", err)
 	}
 	view, err := store.ListSensitiveFilter()
@@ -227,7 +227,7 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	if err := store.DeleteSensitiveRule(created[0].ID); err != nil {
 		t.Fatalf("DeleteSensitiveRule: %v", err)
 	}
-	if err := store.DeleteSensitiveWhitelist(SensitiveWhitelistInput{Kind: "target", Cluster: "zheyin", Instance: "zjcm"}); err != nil {
+	if err := store.DeleteSensitiveWhitelist(SensitiveWhitelistInput{Kind: "target", Cluster: "prod-east", Instance: "edge-a"}); err != nil {
 		t.Fatalf("DeleteSensitiveWhitelist: %v", err)
 	}
 

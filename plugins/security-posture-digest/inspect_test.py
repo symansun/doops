@@ -13,7 +13,7 @@ SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"
 
 def run_plugin(digest_obj, extra_env=None):
     env = os.environ.copy()
-    env["DOOPS_TARGET_CLUSTER"] = "zheyin"
+    env["DOOPS_TARGET_CLUSTER"] = "prod-east"
     env["DOOPS_TARGET_INSTANCE"] = "admin"
     env["DOOPS_CATALOG_SECURITY_POSTURE_DIGEST"] = json.dumps(digest_obj, ensure_ascii=False)
     for key in (
@@ -48,7 +48,7 @@ class SecurityPostureDigestTests(unittest.TestCase):
     def test_clean_posture_is_quiet_idle(self):
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "security_skills_total": 6,
                 "pillars": [
                     {"pillar": "surface", "label": "暴露面与关注漏洞", "enabled_skills": 1},
@@ -69,7 +69,7 @@ class SecurityPostureDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "security_skills_total": 6,
                 "pillars": [],
                 "security_runs": [
@@ -101,7 +101,7 @@ class SecurityPostureDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, raw_out = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "security_skills_total": 6,
                 "pillars": [],
                 "security_runs": [
@@ -135,7 +135,7 @@ class SecurityPostureDigestTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         payload, _ = run_plugin(
             {
-                "cluster": "zheyin",
+                "cluster": "prod-east",
                 "security_skills_total": 4,
                 "pillars": [],
                 "security_runs": [

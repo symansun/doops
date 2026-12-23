@@ -75,13 +75,13 @@ func TestK8sRBACSpecValidationAndManifestRendering(t *testing.T) {
 
 func TestK8sRBACNaturalLanguageAndRiskEvaluation(t *testing.T) {
 	inspected := k8sRBACInspectResponse{
-		Target:              k8sRBACTargetInfo{Cluster: "zheyin", Instance: "xct", Online: true, Mode: "kubernetes"},
+		Target:              k8sRBACTargetInfo{Cluster: "prod-east", Instance: "xct", Online: true, Mode: "kubernetes"},
 		Identity:            k8sRBACIdentity{Namespace: "xct", ServiceAccount: "doops-agent"},
 		ScopeSummary:        k8sRBACScopeSummary{Level: "cluster_admin", IsClusterAdmin: true, CanReadSecrets: true, CanWriteWorkloads: true},
-		AvailableNamespaces: []string{"default", "xct", "xct-test", "yingong"},
+		AvailableNamespaces: []string{"default", "xct", "xct-test", "app-node"},
 		ClusterRoleBindings: []k8sRBACBindingRef{{Kind: "ClusterRoleBinding", Name: "xct-cluster-admin", RoleKind: "ClusterRole", RoleName: "cluster-admin"}},
 		RoleBindings:        []k8sRBACBindingRef{{Kind: "RoleBinding", Namespace: "xct", Name: "xct-doops-agent-edit", RoleKind: "ClusterRole", RoleName: "edit"}},
-		AuthorizedUsers:     []k8sRBACAuthorizedUser{{UserID: "u1", Username: "xct-op", IsAdmin: false, GrantScope: "zheyin/xct"}},
+		AuthorizedUsers:     []k8sRBACAuthorizedUser{{UserID: "u1", Username: "xct-op", IsAdmin: false, GrantScope: "prod-east/xct"}},
 	}
 
 	risks := evaluateK8sRBACRisks(inspected.ScopeSummary, inspected.AuthorizedUsers)
@@ -116,13 +116,13 @@ func TestK8sRBACNaturalLanguageAndRiskEvaluation(t *testing.T) {
 
 func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 	f := monitorEngineFixture(t)
-	nonAdmin := f.user(t, "xct-op", ScopeGrant{Cluster: "zheyin", Instance: "xct"})
+	nonAdmin := f.user(t, "xct-op", ScopeGrant{Cluster: "prod-east", Instance: "xct"})
 
-	// Register two online K8s agents in cluster "zheyin": admin (controller) & xct (target).
+	// Register two online K8s agents in cluster "prod-east": admin (controller) & xct (target).
 	k8sTrue := true
 	f.hub.registry.mu.Lock()
-	f.hub.registry.sessions["zheyin/admin"] = &GatewayAgent{Cluster: "zheyin", Instance: "admin", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
-	f.hub.registry.sessions["zheyin/xct"] = &GatewayAgent{Cluster: "zheyin", Instance: "xct", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.sessions["prod-east/admin"] = &GatewayAgent{Cluster: "prod-east", Instance: "admin", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.sessions["prod-east/xct"] = &GatewayAgent{Cluster: "prod-east", Instance: "xct", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
 	f.hub.registry.mu.Unlock()
 
 	var appliedYAMLCount int
@@ -224,18 +224,18 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 	}
 
 	// 1. Non-admin is strictly denied (403) across inspect, plan, and apply.
-	if rec := doReq(nonAdmin, http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=zheyin&instance=xct", ""); rec.Code != http.StatusForbidden {
+	if rec := doReq(nonAdmin, http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=prod-east&instance=xct", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin inspect want 403, got %d", rec.Code)
 	}
-	if rec := doReq(nonAdmin, http.MethodPost, "/v1/admin/k8s-rbac/plan", `{"mode":"natural_language","cluster":"zheyin","instance":"xct","message":"收窄为只读"}`); rec.Code != http.StatusForbidden {
+	if rec := doReq(nonAdmin, http.MethodPost, "/v1/admin/k8s-rbac/plan", `{"mode":"natural_language","cluster":"prod-east","instance":"xct","message":"收窄为只读"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin plan want 403, got %d", rec.Code)
 	}
 	if rec := doReq(nonAdmin, http.MethodPost, "/v1/admin/k8s-rbac/apply", `{"confirm":true}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin apply want 403, got %d", rec.Code)
 	}
 
-	// 2. Admin inspect discovers SA identity, auto-picks controller zheyin/admin, lists xct-op user & Secret risk.
-	rec := doReq(f.admin, http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=zheyin&instance=xct", "")
+	// 2. Admin inspect discovers SA identity, auto-picks controller prod-east/admin, lists xct-op user & Secret risk.
+	rec := doReq(f.admin, http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=prod-east&instance=xct", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin inspect want 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -247,7 +247,7 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 		t.Fatalf("unexpected identity: %+v", insp.Identity)
 	}
 	if insp.Controller == nil || insp.Controller.Instance != "admin" || !insp.Controller.CanManageRBAC {
-		t.Fatalf("expected auto-selected controller zheyin/admin, got %+v", insp.Controller)
+		t.Fatalf("expected auto-selected controller prod-east/admin, got %+v", insp.Controller)
 	}
 	if len(insp.AuthorizedUsers) == 0 || insp.AuthorizedUsers[0].Username != "xct-op" {
 		t.Fatalf("expected xct-op in authorized_users, got %+v", insp.AuthorizedUsers)
@@ -256,18 +256,18 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 	// 3. Anti-self-lockout blocks admin controller from stripping its own bindings.
 	selfPlanRec := doReq(f.admin, http.MethodPost, "/v1/admin/k8s-rbac/plan", `{
 		"mode": "structured",
-		"cluster": "zheyin", "instance": "admin",
-		"controller_cluster": "zheyin", "controller_instance": "admin",
+		"cluster": "prod-east", "instance": "admin",
+		"controller_cluster": "prod-east", "controller_instance": "admin",
 		"spec": {"preset": "readonly", "namespaces": ["doops"], "prune_managed_bindings": true}
 	}`)
 	if selfPlanRec.Code != http.StatusBadRequest || !strings.Contains(selfPlanRec.Body.String(), "rbac_self_mutation_blocked") {
 		t.Fatalf("expected 400 rbac_self_mutation_blocked, got %d: %s", selfPlanRec.Code, selfPlanRec.Body.String())
 	}
 
-	// 4. Natural-language plan for zheyin/xct produces valid dry-run plan + digest.
+	// 4. Natural-language plan for prod-east/xct produces valid dry-run plan + digest.
 	nlPlanRec := doReq(f.admin, http.MethodPost, "/v1/admin/k8s-rbac/plan", `{
 		"mode": "natural_language",
-		"cluster": "zheyin", "instance": "xct",
+		"cluster": "prod-east", "instance": "xct",
 		"message": "把 xct 收窄为应用运维权限，仅覆盖 xct 和 xct-test 命名空间，禁止查看 Secret"
 	}`)
 	if nlPlanRec.Code != http.StatusOK {
@@ -286,16 +286,16 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 
 	// 5. Apply fails closed on missing confirm or mismatched plan_digest.
 	badConfirmBody, _ := json.Marshal(k8sRBACApplyRequest{
-		Cluster: "zheyin", Instance: "xct",
-		ControllerCluster: "zheyin", ControllerInstance: "admin",
+		Cluster: "prod-east", Instance: "xct",
+		ControllerCluster: "prod-east", ControllerInstance: "admin",
 		Spec: *plan.Spec, PlanDigest: plan.PlanDigest, Confirm: false,
 	})
 	if r := doReq(f.admin, http.MethodPost, "/v1/admin/k8s-rbac/apply", string(badConfirmBody)); r.Code != http.StatusBadRequest {
 		t.Fatalf("apply without confirm want 400, got %d", r.Code)
 	}
 	badDigestBody, _ := json.Marshal(k8sRBACApplyRequest{
-		Cluster: "zheyin", Instance: "xct",
-		ControllerCluster: "zheyin", ControllerInstance: "admin",
+		Cluster: "prod-east", Instance: "xct",
+		ControllerCluster: "prod-east", ControllerInstance: "admin",
 		Spec: *plan.Spec, PlanDigest: "0000000000000000", Confirm: true,
 	})
 	if r := doReq(f.admin, http.MethodPost, "/v1/admin/k8s-rbac/apply", string(badDigestBody)); r.Code != http.StatusConflict {
@@ -304,8 +304,8 @@ func TestK8sRBACGovernanceEndToEndHTTP(t *testing.T) {
 
 	// 6. Valid apply executes YAML + prunes legacy binding + verifies with kubectl auth can-i.
 	goodApplyBody, _ := json.Marshal(k8sRBACApplyRequest{
-		Cluster: "zheyin", Instance: "xct",
-		ControllerCluster: "zheyin", ControllerInstance: "admin",
+		Cluster: "prod-east", Instance: "xct",
+		ControllerCluster: "prod-east", ControllerInstance: "admin",
 		Spec: *plan.Spec, PlanDigest: plan.PlanDigest, Confirm: true,
 	})
 	applyRec := doReq(f.admin, http.MethodPost, "/v1/admin/k8s-rbac/apply", string(goodApplyBody))
@@ -328,8 +328,8 @@ func TestK8sRBACControllerBusyRetryAndNoFalseSelfLockout(t *testing.T) {
 	f := monitorEngineFixture(t)
 	k8sTrue := true
 	f.hub.registry.mu.Lock()
-	f.hub.registry.sessions["zheyin/admin"] = &GatewayAgent{Cluster: "zheyin", Instance: "admin", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
-	f.hub.registry.sessions["zheyin/xct"] = &GatewayAgent{Cluster: "zheyin", Instance: "xct", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.sessions["prod-east/admin"] = &GatewayAgent{Cluster: "prod-east", Instance: "admin", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
+	f.hub.registry.sessions["prod-east/xct"] = &GatewayAgent{Cluster: "prod-east", Instance: "xct", Mode: "kubernetes", KubernetesAvailable: &k8sTrue}
 	f.hub.registry.mu.Unlock()
 
 	targetProbeJSON, _ := json.Marshal(targetProbeResult{
@@ -382,7 +382,7 @@ func TestK8sRBACControllerBusyRetryAndNoFalseSelfLockout(t *testing.T) {
 		return rec
 	}
 
-	planBody := `{"mode":"natural_language","cluster":"zheyin","instance":"xct","message":"把 xct 收窄为应用运维权限，禁止查看 Secret"}`
+	planBody := `{"mode":"natural_language","cluster":"prod-east","instance":"xct","message":"把 xct 收窄为应用运维权限，禁止查看 Secret"}`
 	rec := doPlan(handler, planBody)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("transient busy should recover with 200, got %d: %s", rec.Code, rec.Body.String())
@@ -417,7 +417,7 @@ func TestK8sRBACControllerBusyRetryAndNoFalseSelfLockout(t *testing.T) {
 	}
 
 	// Inspect should still preserve non-self controller identity and report probe_error + warning.
-	inspReq := httptest.NewRequest(http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=zheyin&instance=xct", nil)
+	inspReq := httptest.NewRequest(http.MethodGet, "/v1/admin/k8s-rbac/inspect?cluster=prod-east&instance=xct", nil)
 	inspReq.Header.Set("Authorization", "Bearer "+f.admin.Plaintext)
 	inspRec := httptest.NewRecorder()
 	busyHandler.Handle(inspRec, inspReq)

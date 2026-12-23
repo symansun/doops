@@ -82,7 +82,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 		t.Fatalf("SetUserAdmin: %v", err)
 	}
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Generation:  3,
 		ConnectedAt: now,
@@ -95,7 +95,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 	// Create a cluster profile, commit cluster import, and verify listing + update.
 	if err := store.MutateClusterProfile(ctx, adminAuth, "create", clusterProfile{
 		ID:          "k-zy",
-		Name:        "ZJCM Cluster",
+		Name:        "ProdEast Cluster",
 		Environment: "prod",
 		Contact:     "ops@example.edu",
 	}, "", "", ""); err != nil {
@@ -109,7 +109,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 	auditID, err := store.StartAudit(AuditEvent{
 		UserID:   admin.ID,
 		Username: admin.Name,
-		Cluster:  "zheyin",
+		Cluster:  "prod-east",
 		Instance: "admin",
 		Action:   GatewayAction("cluster_inventory:import"),
 	})
@@ -118,10 +118,10 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 	}
 	imported, err := store.CommitClusterImport(ctx, adminAuth, inventoryRequest{
 		Action:   "import",
-		Cluster:  "zheyin",
+		Cluster:  "prod-east",
 		Instance: "admin",
 		AssetID:  "k-zy",
-		Name:     "ZJCM Cluster",
+		Name:     "ProdEast Cluster",
 	}, 3, []inventoryNamespace{
 		{Name: "kube-system", UID: "uid-ks"},
 		{Name: "doops", UID: "uid-doops"},
@@ -142,7 +142,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 			Name:     "Node 239",
 			Kind:     "physical",
 			Address:  "10.0.0.239",
-			Cluster:  "zheyin",
+			Cluster:  "prod-east",
 			Instance: "admin",
 		},
 	}, nil); err != nil {
@@ -152,7 +152,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 		Action: "bind",
 		nodeLinkKey: nodeLinkKey{
 			AssetID:   "k-zy",
-			Cluster:   "zheyin",
+			Cluster:   "prod-east",
 			Instance:  "admin",
 			NodeName:  "node-239",
 			MachineID: "node-239",
@@ -165,7 +165,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 		t.Fatalf("ListNodeLinks = (%+v, %v)", links, err)
 	}
 
-	// Create a business system with a deployment on zheyin/admin.
+	// Create a business system with a deployment on prod-east/admin.
 	activeTrue := true
 	if _, err := store.PostBusinessInventory(ctx, adminAuth, businessInventoryRequest{
 		Action: "create",
@@ -175,7 +175,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 			Owner:   "Team",
 			Active:  &activeTrue,
 			Deployments: []inventoryBusinessDeployment{{
-				Cluster:     "zheyin",
+				Cluster:     "prod-east",
 				Instance:    "admin",
 				Namespace:   "doops",
 				Application: "portal-web",
@@ -193,7 +193,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 	// Diagnostic read with missing binding returns binding_missing cleanly.
 	diagRes, err := store.ReadMachineDiagnostic(ctx, adminAuth, url.Values{
 		"asset_id": {"node-239"},
-		"cluster":  {"zheyin"},
+		"cluster":  {"prod-east"},
 		"instance": {"admin"},
 		"range":    {"1h"},
 	})
@@ -209,7 +209,7 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 		Action: "unbind",
 		nodeLinkKey: nodeLinkKey{
 			AssetID:   "k-zy",
-			Cluster:   "zheyin",
+			Cluster:   "prod-east",
 			Instance:  "admin",
 			NodeName:  "node-239",
 			MachineID: "node-239",

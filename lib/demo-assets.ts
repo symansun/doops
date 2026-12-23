@@ -59,7 +59,7 @@ const demoMachines: DemoMachine[] = [
   },
   {
     asset_id: "vm-web-01",
-    name: "教务门户节点 01",
+    name: "核心门户节点 01",
     kind: "vm",
     address: "10.0.1.11",
     cpu_count: 8,
@@ -110,7 +110,7 @@ const demoMachines: DemoMachine[] = [
   },
   {
     asset_id: "ssh-legacy-01",
-    name: "教务老旧业务机 (SSH)",
+    name: "存量业务主机 (SSH)",
     kind: "vm",
     address: "10.0.3.41",
     cpu_count: 4,
@@ -222,7 +222,7 @@ type DemoSystem = {
 const demoSystems: DemoSystem[] = [
   {
     asset_id: "sys-edu-portal",
-    name: "全校教务管理系统",
+    name: "核心业务管理系统",
     owner: "张敏",
     active: true,
     revision: 3,
@@ -231,7 +231,7 @@ const demoSystems: DemoSystem[] = [
       { cluster: "prod-cn", instance: "web-01", namespace: "apps", application: "nginx-gateway", database: "", verified_at: isoAgo(20) },
     ],
     websites: [
-      { name: "教务门户官网", environment: "生产", scheme: "https", domain: "portal.edu.example", path: "/", cluster: "prod-cn", instance: "web-01" },
+      { name: "核心门户官网", environment: "生产", scheme: "https", domain: "portal.app.example", path: "/", cluster: "prod-cn", instance: "web-01" },
       { name: "统一数据开放网关", environment: "生产", scheme: "https", domain: "api.edu.example", path: "/healthz", cluster: "prod-cn", instance: "web-01" },
     ],
   },
@@ -299,7 +299,7 @@ const demoCatalogRows = [
   {
     id: "db-mysql-edu",
     kind: "database" as const,
-    name: "MySQL 教务选课库",
+    name: "MySQL 核心业务库",
     environment: "生产",
     cluster: "prod-cn",
     instance: "web-01",
@@ -319,7 +319,7 @@ const demoCatalogRows = [
   {
     id: "img-doops-app",
     kind: "image" as const,
-    name: "教务核心服务镜像",
+    name: "核心服务镜像",
     environment: "生产",
     cluster: "prod-cn",
     instance: "web-02",
@@ -349,7 +349,7 @@ const demoCatalogRows = [
   {
     id: "repo-edu-portal",
     kind: "repository" as const,
-    name: "教务门户源码仓库",
+    name: "核心门户源码仓库",
     environment: "生产",
     cluster: "prod-cn",
     instance: "web-01",
@@ -390,7 +390,7 @@ const demoCatalogRows = [
 function buildDemoTopology() {
   const verified = isoAgo(15)
   const nodes = [
-    { id: "sys:sys-edu-portal", kind: "system", ref: "sys-edu-portal", name: "全校教务管理系统" },
+    { id: "sys:sys-edu-portal", kind: "system", ref: "sys-edu-portal", name: "核心业务管理系统" },
     { id: "sys:sys-sso-auth", kind: "system", ref: "sys-sso-auth", name: "统一身份认证平台 (SSO)" },
     { id: "sys:sys-music-room", kind: "system", ref: "sys-music-room", name: "智慧琴房与音视频平台" },
     { id: "sys:sys-ai-compute", kind: "system", ref: "sys-ai-compute", name: "科研算力与 AI 作曲平台" },
@@ -401,7 +401,7 @@ function buildDemoTopology() {
     { id: "app:gpu-trainer", kind: "application", ref: "gpu-trainer", name: "gpu-trainer", namespace: "batch" },
     { id: "app:fin-api", kind: "application", ref: "fin-api", name: "fin-api", namespace: "staging-apps" },
     { id: "db:pg-main-01", kind: "database", ref: "pg-main-01", name: "PostgreSQL 核心主库" },
-    { id: "db:mysql-edu-01", kind: "database", ref: "mysql-edu-01", name: "MySQL 教务选课库" },
+    { id: "db:mysql-edu-01", kind: "database", ref: "mysql-edu-01", name: "MySQL 核心业务库" },
     { id: "wl:edu-portal", kind: "workload", ref: "Deployment/edu-portal", name: "Deployment/edu-portal", namespace: "apps" },
     { id: "wl:gpu-trainer", kind: "workload", ref: "StatefulSet/gpu-trainer", name: "StatefulSet/gpu-trainer", namespace: "batch" },
     { id: "pod:edu-portal-7c9d", kind: "pod", ref: "edu-portal-7c9d8f-2kp1x", name: "edu-portal-7c9d8f-2kp1x", namespace: "apps" },
@@ -567,7 +567,7 @@ function buildDemoDiagnostics(query?: URLSearchParams) {
     },
     application: {
       system_id: "sys-edu-portal",
-      system_name: "全校教务门户系统",
+      system_name: "核心业务门户系统",
       namespace: "apps",
       application: "edu-portal",
       verified_at: isoAgo(15),

@@ -43,7 +43,7 @@ func TestGatewayMongoMonitorStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, _, err := nilStore.GetMonitorRunDetail(ctx, auth, "run_1"); err == nil {
 		t.Fatal("nil MongoGatewayStore GetMonitorRunDetail must fail closed")
 	}
-	if _, err := nilStore.ListInspectionMetricSeries(ctx, "zheyin", "zjcm", "sk", 0, 1); err == nil {
+	if _, err := nilStore.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "sk", 0, 1); err == nil {
 		t.Fatal("nil MongoGatewayStore ListInspectionMetricSeries must fail closed")
 	}
 	if _, err := nilStore.ListLatestInspectionMetricPairs(ctx, []monitorLatestMetricPair{{Skill: "sk", Key: "k"}}, nil); err == nil {
@@ -61,7 +61,7 @@ func TestGatewayMongoMonitorStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.CountMonitorRuns(ctx, auth, true); err == nil {
 		t.Fatal("nil MongoGatewayStore CountMonitorRuns must fail closed")
 	}
-	if _, err := nilStore.ListMonitorResourceHistory(ctx, "zheyin", "zjcm", "vm", "host-1", 0, 1); err == nil {
+	if _, err := nilStore.ListMonitorResourceHistory(ctx, "prod-east", "edge-a", "vm", "host-1", 0, 1); err == nil {
 		t.Fatal("nil MongoGatewayStore ListMonitorResourceHistory must fail closed")
 	}
 
@@ -82,7 +82,7 @@ func TestGatewayMongoMonitorDocBuilders(t *testing.T) {
 		Name:            "Daily Health",
 		Enabled:         true,
 		ScopeMode:       "targets",
-		Targets:         []monitorTargetRef{{Cluster: "zheyin", Instance: "zjcm"}},
+		Targets:         []monitorTargetRef{{Cluster: "prod-east", Instance: "edge-a"}},
 		Skills:          []string{"health-check"},
 		IntervalSeconds: 300,
 		CreatedAt:       formatTime(now),
@@ -96,16 +96,16 @@ func TestGatewayMongoMonitorDocBuilders(t *testing.T) {
 		StartedAtMs: now.UnixMilli(),
 	}, now)
 	itemDoc := buildMongoMonitorRunItemDoc("run_1", 1, monitorRunItemRecord{
-		Cluster:  "zheyin",
-		Instance: "zjcm",
-		AssetID:  "zjcm",
+		Cluster:  "prod-east",
+		Instance: "edge-a",
+		AssetID:  "edge-a",
 		Status:   "success",
 	}, "{}", "", now)
 	cpu := 12.5
 	snapDoc := buildMongoMonitorSnapshotDoc("run_1", 1, monitorResourceSnapshot{
-		Cluster:       "zheyin",
-		Instance:      "zjcm",
-		AssetID:       "zjcm",
+		Cluster:       "prod-east",
+		Instance:      "edge-a",
+		AssetID:       "edge-a",
 		AssetKind:     "k8s",
 		CollectedAtMs: now.UnixMilli(),
 		Status:        "success",
@@ -115,8 +115,8 @@ func TestGatewayMongoMonitorDocBuilders(t *testing.T) {
 		Seq:           1,
 		Skill:         "health-check",
 		Key:           "cpu_percent",
-		Cluster:       "zheyin",
-		Instance:      "zjcm",
+		Cluster:       "prod-east",
+		Instance:      "edge-a",
 		CollectedAtMs: now.UnixMilli(),
 		Value:         12.5,
 		Status:        "ok",
@@ -156,7 +156,7 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "zheyin", "zjcm", now)); err != nil {
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "prod-east", "edge-a", now)); err != nil {
 		t.Fatalf("seed target grant: %v", err)
 	}
 
@@ -165,12 +165,12 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 
 	// Seed Skill for RecordPlatformSkillRun check.
 	if _, err := store.UpsertPlatformSkill(ctx, platformSkillRecord{
-		Slug:      "zjcm-mon-skill",
-		Name:      "ZJCM Mon",
+		Slug:      "edge-a-mon-skill",
+		Name:      "ProdEast Mon",
 		Scope:     "custom",
 		Category:  "ops",
 		Enabled:   true,
-		SkillMD:   "---\nname: ZJCM Mon\ndescription: check\n---\n",
+		SkillMD:   "---\nname: ProdEast Mon\ndescription: check\n---\n",
 		OwnerID:   "usr_admin",
 		OwnerName: "mon-admin",
 	}); err != nil {
@@ -179,11 +179,11 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 
 	dueAt := now.Add(-time.Minute).UnixMilli()
 	sched, err := store.SaveMonitorSchedule(ctx, monitorScheduleRecord{
-		Name:            "ZJCM Schedule",
+		Name:            "ACME Schedule",
 		Enabled:         true,
 		ScopeMode:       "targets",
-		Targets:         []monitorTargetRef{{Cluster: "zheyin", Instance: "zjcm"}},
-		Skills:          []string{"zjcm-mon-skill"},
+		Targets:         []monitorTargetRef{{Cluster: "prod-east", Instance: "edge-a"}},
+		Skills:          []string{"edge-a-mon-skill"},
 		IntervalSeconds: 300,
 		NextRunAtMs:     dueAt,
 		CreatedBy:       "usr_admin",
@@ -198,13 +198,13 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	}
 
 	run := monitorRunRecord{
-		ID:           "run_zjcm_1",
+		ID:           "run_edge-a_1",
 		ScheduleID:   sched.ID,
 		ScheduleName: sched.Name,
 		TriggerKind:  "scheduled",
 		TriggeredBy:  "usr_admin",
 		Status:       "running",
-		Skills:       []string{"zjcm-mon-skill"},
+		Skills:       []string{"edge-a-mon-skill"},
 		StartedAtMs:  now.UnixMilli(),
 	}
 	if err := store.CreateMonitorRun(ctx, run); err != nil {
@@ -227,12 +227,12 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		[]monitorRunItemRecord{
 			{
 				RunID:        run.ID,
-				Cluster:      "zheyin",
-				Instance:     "zjcm",
-				AssetID:      "zjcm",
-				AssetName:    "zjcm",
+				Cluster:      "prod-east",
+				Instance:     "edge-a",
+				AssetID:      "edge-a",
+				AssetName:    "edge-a",
 				AssetKind:    "k8s",
-				Strategy:     "skill:zjcm-mon-skill",
+				Strategy:     "skill:edge-a-mon-skill",
 				Status:       "ok",
 				StartedAtMs:  now.UnixMilli(),
 				FinishedAtMs: now.Add(time.Second).UnixMilli(),
@@ -245,7 +245,7 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 				Instance:     "priv",
 				AssetID:      "priv",
 				AssetKind:    "k8s",
-				Strategy:     "skill:zjcm-mon-skill",
+				Strategy:     "skill:edge-a-mon-skill",
 				Status:       "critical",
 				StartedAtMs:  now.UnixMilli(),
 				FinishedAtMs: now.Add(time.Second).UnixMilli(),
@@ -253,10 +253,10 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 			},
 		},
 		[]monitorResourceSnapshot{{
-			Cluster:       "zheyin",
-			Instance:      "zjcm",
-			AssetID:       "zjcm",
-			AssetName:     "zjcm",
+			Cluster:       "prod-east",
+			Instance:      "edge-a",
+			AssetID:       "edge-a",
+			AssetName:     "edge-a",
 			AssetKind:     "k8s",
 			CollectedAtMs: now.UnixMilli(),
 			Status:        "ok",
@@ -268,13 +268,13 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		t.Fatalf("PersistMonitorRunResults = (%d, %v), want >=3", written, err)
 	}
 
-	// Non-admin operator sees only zheyin/zjcm item and projected status "success".
+	// Non-admin operator sees only prod-east/edge-a item and projected status "success".
 	opRuns, err := store.ListMonitorRunsFiltered(ctx, opAuth, monitorRunListFilter{})
 	if err != nil || len(opRuns) != 1 || opRuns[0].TotalTargets != 1 || opRuns[0].Status != "success" {
 		t.Fatalf("op ListMonitorRunsFiltered = (%+v, %v)", opRuns, err)
 	}
 	_, opItems, err := store.GetMonitorRunDetail(ctx, opAuth, run.ID)
-	if err != nil || len(opItems) != 1 || opItems[0].Cluster != "zheyin" {
+	if err != nil || len(opItems) != 1 || opItems[0].Cluster != "prod-east" {
 		t.Fatalf("op GetMonitorRunDetail = (%+v, %v)", opItems, err)
 	}
 
@@ -287,29 +287,29 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		t.Fatalf("op CountMonitorRuns = (%d, %v)", opCount, err)
 	}
 
-	series, err := store.ListInspectionMetricSeries(ctx, "zheyin", "zjcm", "zjcm-mon-skill", 0, now.Add(time.Minute).UnixMilli())
+	series, err := store.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "edge-a-mon-skill", 0, now.Add(time.Minute).UnixMilli())
 	if err != nil || len(series) != 2 {
 		t.Fatalf("ListInspectionMetricSeries = (%+v, %v), want 2 series", series, err)
 	}
 
-	latest, err := store.ListLatestInspectionMetrics(ctx, []string{"zjcm-mon-skill"}, []string{"cpu_usage"}, func(c, i string) bool {
-		return c == "zheyin" && i == "zjcm"
+	latest, err := store.ListLatestInspectionMetrics(ctx, []string{"edge-a-mon-skill"}, []string{"cpu_usage"}, func(c, i string) bool {
+		return c == "prod-east" && i == "edge-a"
 	})
 	if err != nil || len(latest) != 1 || latest[0].Latest != 27.5 {
 		t.Fatalf("ListLatestInspectionMetrics = (%+v, %v)", latest, err)
 	}
 
-	snaps, err := store.ListLatestMonitorResourceSnapshots(ctx, opAuth, false, "zheyin", "k8s")
+	snaps, err := store.ListLatestMonitorResourceSnapshots(ctx, opAuth, false, "prod-east", "k8s")
 	if err != nil || len(snaps) != 1 || snaps[0].CPUPercent == nil || *snaps[0].CPUPercent != 27.5 {
 		t.Fatalf("ListLatestMonitorResourceSnapshots = (%+v, %v)", snaps, err)
 	}
-	hist, err := store.ListMonitorResourceHistory(ctx, "zheyin", "zjcm", "k8s", "zjcm", 0, now.Add(time.Minute).UnixMilli())
+	hist, err := store.ListMonitorResourceHistory(ctx, "prod-east", "edge-a", "k8s", "edge-a", 0, now.Add(time.Minute).UnixMilli())
 	if err != nil || len(hist) != 1 {
 		t.Fatalf("ListMonitorResourceHistory = (%+v, %v)", hist, err)
 	}
 
-	store.RecordPlatformSkillRun(ctx, []string{"zjcm-mon-skill"}, now.UnixMilli())
-	sk, err := store.GetPlatformSkill(ctx, adminAuth, "zjcm-mon-skill")
+	store.RecordPlatformSkillRun(ctx, []string{"edge-a-mon-skill"}, now.UnixMilli())
+	sk, err := store.GetPlatformSkill(ctx, adminAuth, "edge-a-mon-skill")
 	if err != nil || sk.RunCount != 1 {
 		t.Fatalf("expected skill run_count=1, got (%+v, %v)", sk, err)
 	}
@@ -326,11 +326,11 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	store.webhookWake = func() { woken = true }
 	run2Now := time.Now().UTC()
 	run2 := monitorRunRecord{
-		ID:          "run_zjcm_2",
+		ID:          "run_edge-a_2",
 		TriggerKind: "manual",
 		TriggeredBy: "usr_admin",
 		Status:      "running",
-		Skills:      []string{"zjcm-mon-skill"},
+		Skills:      []string{"edge-a-mon-skill"},
 		StartedAtMs: run2Now.Add(-2 * time.Second).UnixMilli(),
 	}
 	if err := store.CreateMonitorRun(ctx, run2); err != nil {
@@ -349,12 +349,12 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		run2,
 		[]monitorRunItemRecord{{
 			RunID:        run2.ID,
-			Cluster:      "zheyin",
-			Instance:     "zjcm",
-			AssetID:      "zjcm",
-			AssetName:    "zjcm",
+			Cluster:      "prod-east",
+			Instance:     "edge-a",
+			AssetID:      "edge-a",
+			AssetName:    "edge-a",
 			AssetKind:    "skill",
-			Strategy:     "skill:zjcm-mon-skill",
+			Strategy:     "skill:edge-a-mon-skill",
 			Status:       "ok",
 			StartedAtMs:  run2.StartedAtMs,
 			FinishedAtMs: run2.FinishedAtMs,
@@ -363,12 +363,12 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		}},
 		nil,
 		[]monitorSeriesBridgeEntry{{
-			Cluster:  "zheyin",
-			Instance: "zjcm",
+			Cluster:  "prod-east",
+			Instance: "edge-a",
 			Point: api.MonitorInspectSeriesPoint{
 				Origin:  "agent_host",
 				Type:    "machine",
-				AssetID: "zjcm",
+				AssetID: "edge-a",
 				Metric:  "cpu",
 				Unit:    "cores",
 				AtMs:    run2.FinishedAtMs,
@@ -383,7 +383,7 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	if !woken {
 		t.Fatal("expected webhookWake to fire after PersistMonitorRunResults")
 	}
-	hist2, err := store.ListMonitorResourceHistory(ctx, "zheyin", "zjcm", "skill", "zjcm", 0, now.Add(5*time.Minute).UnixMilli())
+	hist2, err := store.ListMonitorResourceHistory(ctx, "prod-east", "edge-a", "skill", "edge-a", 0, now.Add(5*time.Minute).UnixMilli())
 	if err != nil || len(hist2) != 1 || hist2[0].CPUPercent == nil || *hist2[0].CPUPercent != 33.2 {
 		t.Fatalf("expected derived snapshot in ListMonitorResourceHistory, got (%+v, %v)", hist2, err)
 	}
@@ -405,7 +405,7 @@ func TestBuildInspectionMetricSnapshot(t *testing.T) {
 	nowMs := time.Now().UTC().UnixMilli()
 	run := monitorRunRecord{ID: "run_snap_1"}
 	item := monitorRunItemRecord{
-		Cluster:      "zheyin",
+		Cluster:      "prod-east",
 		Instance:     "admin",
 		AssetID:      "admin",
 		AssetName:    "admin",

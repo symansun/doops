@@ -806,8 +806,8 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 		Manifest: targetManifest{
 			Revision: 2,
 			Target: targetManifestTarget{
-				Cluster:             "zheyin",
-				Instance:            "yingong",
+				Cluster:             "prod-east",
+				Instance:            "app-node",
 				Mode:                "kubernetes",
 				KubernetesAvailable: &k8sTrue,
 			},
@@ -828,7 +828,7 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 		Manifest: targetManifest{
 			Revision: 2,
 			Target: targetManifestTarget{
-				Cluster:             "zheyin",
+				Cluster:             "prod-east",
 				Instance:            "host-1",
 				Mode:                "linux",
 				KubernetesAvailable: &k8sFalse,

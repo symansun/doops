@@ -246,7 +246,7 @@ export function renderSecurityReport(
   const dayStamp = formatReportDayStamp(generatedAt)
   const trackBadge = track === "notice" ? "对外脱敏通报版" : "内部技术复核版"
   const rawTitle = options.title?.trim() || (track === "notice" ? "信息系统网络安全风险整改通报" : "DoSecurity 多维安全态势与暴露面技术复核报告")
-  const rawOrg = options.organization?.trim() || "信息中心 / 安全运维团队"
+  const rawOrg = options.organization?.trim() || "平台运维 / 安全团队"
   const rawScope = options.scopeLabel?.trim() || "全量已授权资产与四大安全支柱"
 
   let redactionCount = 0

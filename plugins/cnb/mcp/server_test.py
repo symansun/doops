@@ -20,7 +20,7 @@ class CNBMCPServerTest(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
-                "params": {"name": "org_info", "arguments": {"org_slug": "zjcm", "token": "canary-secret"}},
+                "params": {"name": "org_info", "arguments": {"org_slug": "example-org", "token": "canary-secret"}},
             },
         ]
         stdin_data = "\n".join(json.dumps(r) for r in reqs) + "\n"

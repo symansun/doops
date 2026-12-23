@@ -60,7 +60,7 @@ func TestGatewayMongoAdminStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.ListTokens(TokenKindUser); err == nil {
 		t.Fatal("nil MongoGatewayStore ListTokens must fail closed")
 	}
-	if err := nilStore.GrantUser("usr_1", ScopeGrant{Cluster: "zjcm", Instance: "gateway"}); err == nil {
+	if err := nilStore.GrantUser("usr_1", ScopeGrant{Cluster: "edge-a", Instance: "gateway"}); err == nil {
 		t.Fatal("nil MongoGatewayStore GrantUser must fail closed")
 	}
 	if _, err := nilStore.ListGrants(""); err == nil {
@@ -69,13 +69,13 @@ func TestGatewayMongoAdminStoreFailClosedWhenUninitialized(t *testing.T) {
 	if err := nilStore.DeleteGrant(1); err == nil {
 		t.Fatal("nil MongoGatewayStore DeleteGrant must fail closed")
 	}
-	if _, err := nilStore.ArchiveAgentStatus("zjcm", "gateway", "adm_1", time.Now()); err == nil {
+	if _, err := nilStore.ArchiveAgentStatus("edge-a", "gateway", "adm_1", time.Now()); err == nil {
 		t.Fatal("nil MongoGatewayStore ArchiveAgentStatus must fail closed")
 	}
-	if _, err := nilStore.UnarchiveAgentStatus("zjcm", "gateway"); err == nil {
+	if _, err := nilStore.UnarchiveAgentStatus("edge-a", "gateway"); err == nil {
 		t.Fatal("nil MongoGatewayStore UnarchiveAgentStatus must fail closed")
 	}
-	if _, err := nilStore.DeleteOfflineAgentStatus("zjcm", "gateway"); err == nil {
+	if _, err := nilStore.DeleteOfflineAgentStatus("edge-a", "gateway"); err == nil {
 		t.Fatal("nil MongoGatewayStore DeleteOfflineAgentStatus must fail closed")
 	}
 	if _, err := nilStore.CreateAgentInstance(ctx, AgentInstanceCreateRequest{}); err == nil {
@@ -135,12 +135,12 @@ func TestGatewayMongoAdminStoreFailClosedWhenUninitialized(t *testing.T) {
 
 func TestGatewayMongoAdminDocBuilders(t *testing.T) {
 	now := time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)
-	grantDoc := buildMongoTargetGrantDocWithID(42, "usr_canary", "zjcm", "gateway", now)
+	grantDoc := buildMongoTargetGrantDocWithID(42, "usr_canary", "edge-a", "gateway", now)
 	rawGrant, err := bson.MarshalExtJSON(grantDoc, false, false)
 	if err != nil {
 		t.Fatalf("marshal grant doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"grant"`, `"id":42`, `"user_id":"usr_canary"`, `"cluster":"zjcm"`, `"instance":"gateway"`} {
+	for _, want := range []string{`"kind":"grant"`, `"id":42`, `"user_id":"usr_canary"`, `"cluster":"edge-a"`, `"instance":"gateway"`} {
 		if !strings.Contains(string(rawGrant), want) {
 			t.Fatalf("grant doc missing %s: %s", want, rawGrant)
 		}
@@ -149,9 +149,9 @@ func TestGatewayMongoAdminDocBuilders(t *testing.T) {
 	aiDoc := buildMongoAgentInstanceDoc(AgentInstance{
 		ID:              "ai-1",
 		RequestID:       "req-1",
-		Name:            "zjcm-agent",
-		TenantID:        "zjcm",
-		Cluster:         "zjcm",
+		Name:            "edge-a-agent",
+		TenantID:        "edge-a",
+		Cluster:         "edge-a",
 		Instance:        "gateway",
 		Namespace:       "doops-agents",
 		GatewayURL:      "https://gateway.example.invalid",
@@ -169,7 +169,7 @@ func TestGatewayMongoAdminDocBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal agent instance doc: %v", err)
 	}
-	for _, want := range []string{`"kind":"agent_instance"`, `"id":"ai-1"`, `"cluster":"zjcm"`, `"instance":"gateway"`} {
+	for _, want := range []string{`"kind":"agent_instance"`, `"id":"ai-1"`, `"cluster":"edge-a"`, `"instance":"gateway"`} {
 		if !strings.Contains(string(rawAI), want) {
 			t.Fatalf("agent instance doc missing %s: %s", want, rawAI)
 		}
@@ -233,11 +233,11 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 		t.Fatalf("expected password change to delete tokens, got (%+v, %v)", tokensAfterPass, err)
 	}
 
-	if err := store.GrantUser(opUser.ID, ScopeGrant{Cluster: "zjcm", Instance: "gateway"}); err != nil {
+	if err := store.GrantUser(opUser.ID, ScopeGrant{Cluster: "edge-a", Instance: "gateway"}); err != nil {
 		t.Fatalf("GrantUser: %v", err)
 	}
 	// Repeating grant must stay idempotent.
-	if err := store.GrantUser(opUser.ID, ScopeGrant{Cluster: "zjcm", Instance: "gateway"}); err != nil {
+	if err := store.GrantUser(opUser.ID, ScopeGrant{Cluster: "edge-a", Instance: "gateway"}); err != nil {
 		t.Fatalf("GrantUser repeat: %v", err)
 	}
 	grants, err := store.ListGrants(opUser.ID)
@@ -250,7 +250,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 		UserID:   adminUser.ID,
 		Username: adminUser.Name,
 		Action:   ActionAdmin,
-		Cluster:  "zjcm",
+		Cluster:  "edge-a",
 		Instance: "gateway",
 	})
 	if err != nil || auditID <= 0 {
@@ -268,7 +268,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert agent_resource_audit: %v", err)
 	}
-	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "zjcm", Limit: 10})
+	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "edge-a", Limit: 10})
 	if err != nil || len(events) != 1 || events[0].Status != "running" {
 		t.Fatalf("ListAuditFiltered = (%+v, %v)", events, err)
 	}
@@ -281,7 +281,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 
 	// Agent status archive / unarchive / decommission.
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:       "zjcm",
+		Cluster:       "edge-a",
 		Instance:      "gateway",
 		TokenID:       "tok_agent_canary",
 		Remote:        "10.0.0.1",
@@ -291,21 +291,21 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("MarkAgentOnline: %v", err)
 	}
-	if _, err := store.ArchiveAgentStatus("zjcm", "gateway", adminUser.ID, time.Now()); !errors.Is(err, ErrAgentStatusOnline) {
+	if _, err := store.ArchiveAgentStatus("edge-a", "gateway", adminUser.ID, time.Now()); !errors.Is(err, ErrAgentStatusOnline) {
 		t.Fatalf("expected ErrAgentStatusOnline, got %v", err)
 	}
-	if err := store.MarkAgentOffline("zjcm", "gateway", 1, time.Now().UTC()); err != nil {
+	if err := store.MarkAgentOffline("edge-a", "gateway", 1, time.Now().UTC()); err != nil {
 		t.Fatalf("MarkAgentOffline: %v", err)
 	}
-	archived, err := store.ArchiveAgentStatus("zjcm", "gateway", adminUser.ID, time.Now().UTC())
+	archived, err := store.ArchiveAgentStatus("edge-a", "gateway", adminUser.ID, time.Now().UTC())
 	if err != nil || archived.ArchivedAt.IsZero() {
 		t.Fatalf("ArchiveAgentStatus = (%+v, %v)", archived, err)
 	}
-	unarchived, err := store.UnarchiveAgentStatus("zjcm", "gateway")
+	unarchived, err := store.UnarchiveAgentStatus("edge-a", "gateway")
 	if err != nil || !unarchived.ArchivedAt.IsZero() {
 		t.Fatalf("UnarchiveAgentStatus = (%+v, %v)", unarchived, err)
 	}
-	decomm, err := store.DeleteOfflineAgentStatus("zjcm", "gateway")
+	decomm, err := store.DeleteOfflineAgentStatus("edge-a", "gateway")
 	if err != nil || !decomm.Deleted || decomm.Remaining.UserGrants != 1 {
 		t.Fatalf("DeleteOfflineAgentStatus = (%+v, %v)", decomm, err)
 	}
@@ -316,9 +316,9 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	// Agent orchestration lifecycle.
 	req := AgentInstanceCreateRequest{
 		RequestID:       "req-mongo-admin-1",
-		Name:            "zjcm-gw",
-		TenantID:        "zjcm",
-		Cluster:         "zjcm",
+		Name:            "edge-a-gw",
+		TenantID:        "edge-a",
+		Cluster:         "edge-a",
 		Instance:        "gateway",
 		Namespace:       "doops-agents",
 		GatewayURL:      "https://gateway.example.invalid",
@@ -348,7 +348,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	if err != nil || !assignment.GrantCreated {
 		t.Fatalf("AssignAgentInstanceWithGrant = (%+v, %v)", assignment, err)
 	}
-	if !store.UserCanUseTarget(opUser.ID, "zjcm", "gateway") {
+	if !store.UserCanUseTarget(opUser.ID, "edge-a", "gateway") {
 		t.Fatal("assigned user must be granted target access")
 	}
 	if err := store.RevokeAgentInstanceAssignment(ctx, inst.ID, opUser.ID); err != nil {
@@ -357,7 +357,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	if err := store.RevokeAgentInstanceAssignment(ctx, inst.ID, opUser.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected sql.ErrNoRows on second revoke, got %v", err)
 	}
-	if store.UserCanUseTarget(opUser.ID, "zjcm", "gateway") {
+	if store.UserCanUseTarget(opUser.ID, "edge-a", "gateway") {
 		t.Fatal("revoking assignment must remove assignment-created grant")
 	}
 	delInst, err := store.RequestDeleteAgentInstance(ctx, inst.ID, "cleanup")
@@ -384,9 +384,9 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 	woken := false
 	store.webhookWake = func() { woken = true }
 	ep, secret, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
-		Name:         "zjcm-alerts",
+		Name:         "edge-a-alerts",
 		URL:          "https://93.184.216.34/doops",
-		ScopeCluster: "zjcm",
+		ScopeCluster: "edge-a",
 		EventTypes:   []string{"agent.connected", "execution.finished"},
 		CreatedBy:    adminUser.ID,
 	})

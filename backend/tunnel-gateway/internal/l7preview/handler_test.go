@@ -10,15 +10,15 @@ import (
 func TestAppLiveAndSandboxPreviewRouteSeparation(t *testing.T) {
 	// 1. same-origin-sandbox mode separates /sandbox-preview (dev) and /app-live (published)
 	cfgSameOrigin := config.Config{
-		PublicOrigin: "https://tiantian.zjcm.edu.cn",
+		PublicOrigin: "https://app.example.com",
 		RoutingMode:  config.RoutingModeSameOriginSandbox,
 	}
 	devURL, _, err := BuildPreviewBootstrapURLWithMount(cfgSameOrigin, "wrk_1", 5173, "/", "tok-dev", "sandbox-preview")
-	if err != nil || !strings.HasPrefix(devURL, "https://tiantian.zjcm.edu.cn/sandbox-preview/__bootstrap?") {
+	if err != nil || !strings.HasPrefix(devURL, "https://app.example.com/sandbox-preview/__bootstrap?") {
 		t.Fatalf("unexpected dev preview URL: %s err=%v", devURL, err)
 	}
 	liveURL, _, err := BuildPreviewBootstrapURLWithMount(cfgSameOrigin, "app-42", 3000, "/", "tok-live", "app-live")
-	if err != nil || !strings.HasPrefix(liveURL, "https://tiantian.zjcm.edu.cn/app-live/__bootstrap?") {
+	if err != nil || !strings.HasPrefix(liveURL, "https://app.example.com/app-live/__bootstrap?") {
 		t.Fatalf("unexpected app-live URL: %s err=%v", liveURL, err)
 	}
 
@@ -33,11 +33,11 @@ func TestAppLiveAndSandboxPreviewRouteSeparation(t *testing.T) {
 
 	// 2. path mode separates /p/ (dev) and /app-live/p/ (published)
 	cfgPath := config.Config{
-		PublicOrigin: "https://preview-tiantian.zjcm.edu.cn",
+		PublicOrigin: "https://preview.example.com",
 		RoutingMode:  config.RoutingModePath,
 	}
 	livePathURL, _, err := BuildPreviewBootstrapURLWithMount(cfgPath, "app-42", 3000, "/", "tok-live", "app-live")
-	if err != nil || !strings.HasPrefix(livePathURL, "https://preview-tiantian.zjcm.edu.cn/app-live/p/app-42/3000/__bootstrap?") {
+	if err != nil || !strings.HasPrefix(livePathURL, "https://preview.example.com/app-live/p/app-42/3000/__bootstrap?") {
 		t.Fatalf("unexpected app-live path URL: %s err=%v", livePathURL, err)
 	}
 	rtPath, ok := parsePathRoute("/app-live/p/app-42/3000/hello")

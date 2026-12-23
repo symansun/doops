@@ -58,13 +58,13 @@ func TestGatewayMongoSkillsStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, _, err := nilStore.GetSkillTargetPolicy(ctx, "sk-1", "custom"); err == nil {
 		t.Fatal("nil MongoGatewayStore GetSkillTargetPolicy must fail closed")
 	}
-	if _, err := nilStore.SkillAllowedOnTarget(ctx, platformSkillRecord{Slug: "sk-1", Scope: "custom"}, "zheyin", "zjcm"); err == nil {
+	if _, err := nilStore.SkillAllowedOnTarget(ctx, platformSkillRecord{Slug: "sk-1", Scope: "custom"}, "prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore SkillAllowedOnTarget must fail closed")
 	}
 	if err := nilStore.SetSkillTargetPolicy(ctx, "sk-1", skillTargetModeAll, nil, "usr_admin"); err == nil {
 		t.Fatal("nil MongoGatewayStore SetSkillTargetPolicy must fail closed")
 	}
-	if _, _, err := nilStore.ListAgentReconcileSkills(ctx, "zheyin", "zjcm"); err == nil {
+	if _, _, err := nilStore.ListAgentReconcileSkills(ctx, "prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore ListAgentReconcileSkills must fail closed")
 	}
 	if _, _, err := nilStore.GetPluginConfig(ctx); err == nil {
@@ -76,16 +76,16 @@ func TestGatewayMongoSkillsStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, _, err := nilStore.SetPlatformSharedModel("cred_1", "usr_admin"); err == nil {
 		t.Fatal("nil MongoGatewayStore SetPlatformSharedModel must fail closed")
 	}
-	if _, err := nilStore.TargetUsesPlatformModel("zheyin", "zjcm"); err == nil {
+	if _, err := nilStore.TargetUsesPlatformModel("prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore TargetUsesPlatformModel must fail closed")
 	}
 	if _, err := nilStore.ListTargetModelPolicies(); err == nil {
 		t.Fatal("nil MongoGatewayStore ListTargetModelPolicies must fail closed")
 	}
-	if err := nilStore.SetTargetUsePlatformModel("zheyin", "zjcm", false, "usr_admin"); err == nil {
+	if err := nilStore.SetTargetUsePlatformModel("prod-east", "edge-a", false, "usr_admin"); err == nil {
 		t.Fatal("nil MongoGatewayStore SetTargetUsePlatformModel must fail closed")
 	}
-	if _, err := nilStore.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm"); err == nil {
+	if _, err := nilStore.ResolveEffectiveModelProvider("usr_admin", "prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore ResolveEffectiveModelProvider must fail closed")
 	}
 
@@ -93,7 +93,7 @@ func TestGatewayMongoSkillsStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := emptyStore.ListPlatformSkills(ctx, auth, "", "", false); err == nil {
 		t.Fatal("uninitialized MongoGatewayStore ListPlatformSkills must fail closed")
 	}
-	if _, err := emptyStore.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm"); err == nil {
+	if _, err := emptyStore.ResolveEffectiveModelProvider("usr_admin", "prod-east", "edge-a"); err == nil {
 		t.Fatal("uninitialized MongoGatewayStore ResolveEffectiveModelProvider must fail closed")
 	}
 }
@@ -151,11 +151,11 @@ func TestGatewayMongoSkillsDocBuilders(t *testing.T) {
 	}
 
 	policyDoc := buildMongoSkillPolicyDoc("custom-check", skillTargetModeTargets, "usr_admin", now.UnixMilli(), now)
-	bindingDoc := buildMongoSkillTargetBindingDoc("custom-check", monitorTargetRef{Cluster: "zheyin", Instance: "zjcm"}, "usr_admin", now.UnixMilli(), now)
+	bindingDoc := buildMongoSkillTargetBindingDoc("custom-check", monitorTargetRef{Cluster: "prod-east", Instance: "edge-a"}, "usr_admin", now.UnixMilli(), now)
 	cfgDoc := buildMongoPluginConfigDoc(defaultPluginScenarioID, 1, "usr_admin", now.UnixMilli(), now)
 	ovrDoc := buildMongoPluginOverrideDoc("builtin.plugin", true, "usr_admin", now.UnixMilli(), now)
 	platModelDoc := buildMongoPlatformModelPolicyDoc("cred_model_1", "usr_admin", now)
-	targetModelDoc := buildMongoTargetModelPolicyDoc("zheyin", "zjcm", false, "usr_admin", now)
+	targetModelDoc := buildMongoTargetModelPolicyDoc("prod-east", "edge-a", false, "usr_admin", now)
 
 	checks := []struct {
 		name string
@@ -207,11 +207,11 @@ func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
 	// MCP lifecycle with encrypted env and headers.
 	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
 	mcpRec, err := store.UpsertPlatformMCPServer(ctx, platformMCPServerRecord{
-		Slug:            "zheyin-mcp",
-		Name:            "Zheyin MCP",
+		Slug:            "prod-east-mcp",
+		Name:            "ProdEast MCP",
 		Description:     "Test MCP",
 		Transport:       "http",
-		URL:             "https://mcp.zheyin.invalid/mcp",
+		URL:             "https://mcp.prod-east.invalid/mcp",
 		Env:             map[string]string{"API_TOKEN": "SYNTHETIC_MCP_ENV_CANARY"},
 		Headers:         map[string]string{"Authorization": "Bearer SYNTHETIC_MCP_HEADER"},
 		Enabled:         true,
@@ -223,49 +223,49 @@ func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
 	if err != nil || len(mcpRec.EnvKeys) != 1 || mcpRec.EnvKeys[0] != "API_TOKEN" {
 		t.Fatalf("UpsertPlatformMCPServer = (%+v, %v)", mcpRec, err)
 	}
-	loadedMCP, err := store.GetPlatformMCPServer(ctx, adminAuth, "zheyin-mcp")
+	loadedMCP, err := store.GetPlatformMCPServer(ctx, adminAuth, "prod-east-mcp")
 	if err != nil || loadedMCP.Env["API_TOKEN"] != "SYNTHETIC_MCP_ENV_CANARY" {
 		t.Fatalf("GetPlatformMCPServer = (%+v, %v)", loadedMCP, err)
 	}
 	store.SavePlatformMCPProbeResult(ctx, mcpInspectServerResult{
-		Name:      "zheyin-mcp",
+		Name:      "prod-east-mcp",
 		Status:    "ok",
 		LatencyMs: 12,
 		Tools:     []mcpToolMeta{{Name: "ping"}},
 	})
-	if err := store.TogglePlatformMCPServer(ctx, "zheyin-mcp", false); err != nil {
+	if err := store.TogglePlatformMCPServer(ctx, "prod-east-mcp", false); err != nil {
 		t.Fatalf("TogglePlatformMCPServer: %v", err)
 	}
 
 	// Skill lifecycle + target policy + agent reconcile.
 	skillRec, err := store.UpsertPlatformSkill(ctx, platformSkillRecord{
-		Slug:        "zjcm-ops-check",
-		Name:        "ZJCM Ops Check",
-		Description: "Inspect zjcm health",
+		Slug:        "edge-a-ops-check",
+		Name:        "ACME Ops Check",
+		Description: "Inspect edge-a health",
 		Scope:       "custom",
 		Category:    "ops",
 		Enabled:     true,
-		SkillMD:     "---\nname: ZJCM Ops Check\ndescription: Inspect zjcm health\n---\n# Body\n",
+		SkillMD:     "---\nname: ACME Ops Check\ndescription: Inspect edge-a health\n---\n# Body\n",
 		Files:       []platformSkillFile{{Path: "scripts/inspect.sh", Content: "#!/bin/sh\necho ok\n"}},
 		OwnerID:     "usr_admin",
 		OwnerName:   "skills-admin",
 	})
-	if err != nil || skillRec.Slug != "zjcm-ops-check" {
+	if err != nil || skillRec.Slug != "edge-a-ops-check" {
 		t.Fatalf("UpsertPlatformSkill = (%+v, %v)", skillRec, err)
 	}
-	if err := store.SetSkillTargetPolicy(ctx, "zjcm-ops-check", skillTargetModeTargets, []monitorTargetRef{{Cluster: "zheyin", Instance: "zjcm"}}, "usr_admin"); err != nil {
+	if err := store.SetSkillTargetPolicy(ctx, "edge-a-ops-check", skillTargetModeTargets, []monitorTargetRef{{Cluster: "prod-east", Instance: "edge-a"}}, "usr_admin"); err != nil {
 		t.Fatalf("SetSkillTargetPolicy: %v", err)
 	}
-	allowed, err := store.SkillAllowedOnTarget(ctx, skillRec, "zheyin", "zjcm")
+	allowed, err := store.SkillAllowedOnTarget(ctx, skillRec, "prod-east", "edge-a")
 	if err != nil || !allowed {
-		t.Fatalf("SkillAllowedOnTarget zheyin/zjcm = (%v, %v), want true", allowed, err)
+		t.Fatalf("SkillAllowedOnTarget prod-east/edge-a = (%v, %v), want true", allowed, err)
 	}
 	denied, err := store.SkillAllowedOnTarget(ctx, skillRec, "other", "inst")
 	if err != nil || denied {
 		t.Fatalf("SkillAllowedOnTarget other/inst = (%v, %v), want false", denied, err)
 	}
-	toMount, restricted, err := store.ListAgentReconcileSkills(ctx, "zheyin", "zjcm")
-	if err != nil || len(toMount) != 1 || toMount[0].Slug != "zjcm-ops-check" || restricted["zjcm-ops-check"] {
+	toMount, restricted, err := store.ListAgentReconcileSkills(ctx, "prod-east", "edge-a")
+	if err != nil || len(toMount) != 1 || toMount[0].Slug != "edge-a-ops-check" || restricted["edge-a-ops-check"] {
 		t.Fatalf("ListAgentReconcileSkills = (%+v, %+v, %v)", toMount, restricted, err)
 	}
 
@@ -311,23 +311,23 @@ func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
 	if err != nil || !policy.SharedModelConfigured {
 		t.Fatalf("SetPlatformSharedModel = (%+v, %v)", policy, err)
 	}
-	resolved, err := store.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm")
+	resolved, err := store.ResolveEffectiveModelProvider("usr_admin", "prod-east", "edge-a")
 	if err != nil || resolved == nil || resolved.Source != modelSourcePlatform || resolved.Resource.ID != modelCred.ID {
 		t.Fatalf("ResolveEffectiveModelProvider = (%+v, %v)", resolved, err)
 	}
-	if err := store.SetTargetUsePlatformModel("zheyin", "zjcm", false, "usr_admin"); err != nil {
+	if err := store.SetTargetUsePlatformModel("prod-east", "edge-a", false, "usr_admin"); err != nil {
 		t.Fatalf("SetTargetUsePlatformModel: %v", err)
 	}
-	resolvedDisabled, err := store.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm")
+	resolvedDisabled, err := store.ResolveEffectiveModelProvider("usr_admin", "prod-east", "edge-a")
 	if err != nil || resolvedDisabled != nil {
 		t.Fatalf("expected nil model provider when target disables platform model, got (%+v, %v)", resolvedDisabled, err)
 	}
 
 	// Clean up skill & MCP.
-	if err := store.DeletePlatformSkill(ctx, "zjcm-ops-check"); err != nil {
+	if err := store.DeletePlatformSkill(ctx, "edge-a-ops-check"); err != nil {
 		t.Fatalf("DeletePlatformSkill: %v", err)
 	}
-	if err := store.DeletePlatformMCPServer(ctx, "zheyin-mcp"); err != nil {
+	if err := store.DeletePlatformMCPServer(ctx, "prod-east-mcp"); err != nil {
 		t.Fatalf("DeletePlatformMCPServer: %v", err)
 	}
 }

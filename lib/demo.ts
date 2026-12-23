@@ -654,8 +654,8 @@ ${refLines.map((line) => `- \`${line}\``).join("\n")}
 - **下一步建议**：如需跨节点批量排查或沉淀定时巡检，可点击顶部「派任务」输入运维意图，由 Agent 自动圈选资源并并行执行。`
   }
   const p = prompt.toLowerCase()
-  if (/漏洞|根因|异常诊断|浙音|mcp|态势|风险|排序|分析/.test(p)) {
-    return `## 浙音大模型 · 多源巡检智能分析报告（\`zycm/zhejiang-conservatory-llm-72b\`）
+  if (/漏洞|根因|异常诊断|大模型|mcp|态势|风险|排序|分析/.test(p)) {
+    return `## AI 运维大模型 · 多源巡检智能分析报告（\`example/ops-llm-72b\`）
 
 已自动调用 **5 个安全巡检 MCP 智能服务**（\`mcp-host-compliance\`、\`mcp-vuln-patch\`、\`mcp-app-websec\`、\`mcp-db-audit\`、\`mcp-auth-anomaly\`）并关联机器、K8s、漏洞、应用与数据库多源巡检数据：
 
@@ -663,21 +663,21 @@ ${refLines.map((line) => `- \`${line}\``).join("\n")}
 
 | 优先级 | 风险项 | 影响业务系统 | 问题根因智能分析 | 智能修复建议 |
 | --- | --- | --- | --- | --- |
-| **P1 高危** | \`k8s-prod-cn\` 节点 \`node-web-02\` 内存压力 & \`report-worker\` 重启 | 全校教务管理系统 | 定时报表任务峰值导致 \`vm-web-02\` 内存达 \`83.8%\`（触发超阈值告警），与 \`report-worker\` 未配置独立内存上限直接相关 | 为 \`report-worker\` 配置 \`resources.limits.memory: 1Gi\` 并调整并发批处理窗口 |
+| **P1 高危** | \`k8s-prod-cn\` 节点 \`node-web-02\` 内存压力 & \`report-worker\` 重启 | 核心业务管理系统 | 定时报表任务峰值导致 \`vm-web-02\` 内存达 \`83.8%\`（触发超阈值告警），与 \`report-worker\` 未配置独立内存上限直接相关 | 为 \`report-worker\` 配置 \`resources.limits.memory: 1Gi\` 并调整并发批处理窗口 |
 | **P2 中危** | \`ssh-archive-02\` 根分区占用 \`87.6%\` | 财务网上报销系统 | 历史财务归档日志未自动轮转，近 7 天日均增长 \`4.2 GiB\` | 启用 \`logrotate\` 归档 30 天前压缩包并迁移至冷存储卷 |
-| **P2 中危** | OpenSSL / Nginx 安全补丁待更新（\`CVE-2026-24811\`） | 教务门户 / 统一认证 | 漏洞巡检服务比对基准库发现 \`nginx 1.26.1\` 存在中危 HTTP/2 补丁更新；上期 \`CVE-2026-21409\` 已复验修复通过 | 建议在周末维护窗口执行 \`apt-get install --only-upgrade openssl nginx\` 并自动复验 |
+| **P2 中危** | OpenSSL / Nginx 安全补丁待更新（\`CVE-2026-24811\`） | 核心门户 / 统一认证 | 漏洞巡检服务比对基准库发现 \`nginx 1.26.1\` 存在中危 HTTP/2 补丁更新；上期 \`CVE-2026-21409\` 已复验修复通过 | 建议在周末维护窗口执行 \`apt-get install --only-upgrade openssl nginx\` 并自动复验 |
 | **P3 低危** | \`vm-db-01\` 磁盘写延迟短时峰值 \`18.6ms\` | 核心数据库层 | PostgreSQL 定时全量备份与选课写入并发叠加；当前活跃连接 \`64/300\`、\`428 TPS\`、锁等待 \`1\` 次 | 将 \`pg_dump\` 调度移至凌晨 \`02:30\` 低峰窗口并开启 \`--jobs=2\` 限速 |
 
 > 以上为演示模式智能体关联分析结果，不改动真实生产节点。`
   }
   if (/状态|检查|巡检|status|健康|检查一下/.test(p)) {
-    return `## 浙音大模型 · 全维度巡检结果 ✅
+    return `## AI 运维大模型 · 全维度巡检结果 ✅
 
 已通过 **5 个安全巡检 MCP 服务** 完成机器（M1–M5）、漏洞补丁、应用/Web/API 与数据库巡检（演示数据，未连接真实节点）：
 
 | 巡检维度 | 检查项 | 结果 | 关键指标 / 说明 |
 | --- | --- | --- | --- |
-| **机器巡检** | 运行状态、CPU/内存/GPU、进程、合规与异常登录 (M1–M5) | 通过 / 1 告警 | 全校 8/8 探针在线（覆盖率 **100%**）；\`phy-gpu-01\` 双 A100 负载 74%/62%；近 24h 拦截 3 次异常登录 |
+| **机器巡检** | 运行状态、CPU/内存/GPU、进程、合规与异常登录 (M1–M5) | 通过 / 1 告警 | 全部 8/8 探针在线（覆盖率 **100%**）；\`phy-gpu-01\` 双 A100 负载 74%/62%；近 24h 拦截 3 次异常登录 |
 | **漏洞巡检** | 应用漏洞检测、修复验证、补丁管理 | 1 待更新 | 上期 \`CVE-2026-21409\` 修复复验通过；安全补丁覆盖率 96.4%，1 项 Nginx 中危补丁待窗升级 |
 | **应用巡检** | 可用性、流量异常、Web 安全、API 接口 | 通过 | 门户 HTTP 200（\`42.6ms\`、\`186.4 req/s\`、\`128\` 并发、错误率 \`0.18%\`），TLS1.3 证书剩余 68 天 |
 | **数据库巡检** | 连接数、查询性能、事务处理、锁等待 | 正常 | PostgreSQL 主库 \`64/300\` 连接、查询均耗 \`4.2ms\`、\`428 TPS\`、锁等待 \`0\` 次 |
@@ -1646,8 +1646,8 @@ export async function demoPlatformMonitor(
       { action: "write", total: Math.max(1, totalCalls - Math.round(totalCalls * 0.88)), success: Math.max(1, totalCalls - Math.round(totalCalls * 0.88)), failed: 0, running: 0, avg_duration_ms: 610, bytes_in: Math.round(bytesIn * 0.18), bytes_out: Math.round(bytesOut * 0.1), total_tokens: 0 },
     ],
     by_model: [
-      { model: "zycm/zhejiang-conservatory-llm-72b", total: Math.max(1, Math.round(totalCalls * 0.28)), input_tokens: Math.round(inputTokens * 0.72), output_tokens: Math.round(outputTokens * 0.74), total_tokens: Math.round(totalTokens * 0.73) },
-      { model: "zycm/zhejiang-conservatory-coder-32b", total: Math.max(1, Math.round(totalCalls * 0.14)), input_tokens: Math.round(inputTokens * 0.28), output_tokens: Math.round(outputTokens * 0.26), total_tokens: Math.max(0, totalTokens - Math.round(totalTokens * 0.73)) },
+      { model: "example/ops-llm-72b", total: Math.max(1, Math.round(totalCalls * 0.28)), input_tokens: Math.round(inputTokens * 0.72), output_tokens: Math.round(outputTokens * 0.74), total_tokens: Math.round(totalTokens * 0.73) },
+      { model: "example/ops-coder-32b", total: Math.max(1, Math.round(totalCalls * 0.14)), input_tokens: Math.round(inputTokens * 0.28), output_tokens: Math.round(outputTokens * 0.26), total_tokens: Math.max(0, totalTokens - Math.round(totalTokens * 0.73)) },
     ],
     by_target: agents.map((a) => ({
       cluster: a.cluster, instance: a.instance, key: a.key,
@@ -1674,7 +1674,7 @@ export async function demoPlatformMonitor(
         ],
     running_ops: (!cluster || cluster === "prod-cn")
       ? [
-          { id: 1098, user_id: "usr_ops01", user_name: "ops-zhang", cluster: "prod-cn", instance: "web-02", action: "ask", session: "deploy-zz99", command_summary: "调用浙音大模型分析全校巡检异常与修复建议", status: "executing", correlation_id: "op-helm-prod-1098", model: "zycm/zhejiang-conservatory-llm-72b", total_tokens: 8420, bytes_in: 512, bytes_out: 4096, started_at: new Date(now - 42_000).toISOString(), duration_ms: 42_000 },
+          { id: 1098, user_id: "usr_ops01", user_name: "ops-zhang", cluster: "prod-cn", instance: "web-02", action: "ask", session: "deploy-zz99", command_summary: "调用AI 运维大模型分析全集群巡检异常与修复建议", status: "executing", correlation_id: "op-helm-prod-1098", model: "example/ops-llm-72b", total_tokens: 8420, bytes_in: 512, bytes_out: 4096, started_at: new Date(now - 42_000).toISOString(), duration_ms: 42_000 },
           { id: 1097, user_id: "usr_admin01", user_name: "admin", cluster: "prod-cn", instance: "web-01", action: "exec", session: "console-a1b2c3d4", command_summary: "kubectl top pods -n apps", status: "running", bytes_in: 48, bytes_out: 312, started_at: new Date(now - 9_000).toISOString(), duration_ms: 9_000 },
         ]
       : [],
@@ -1912,7 +1912,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
 
   const allResources = [
     {
-      id: 1, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "教务门户节点 01", asset_kind: "vm",
+      id: 1, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "核心门户节点 01", asset_kind: "vm",
       strategy: "inspect-host", collector_method: "agent_local", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, cpu_cores: Number((1.85 + Math.sin(demoInspectionWave) * 0.25).toFixed(2)), cpu_total_cores: 8, cpu_percent: jitter(23.1, 3.2, 0.2),
       memory_used_bytes: 5.4 * 1073741824, memory_total_bytes: 16 * 1073741824, memory_percent: jitter(33.8, 1.8, 0.5),
@@ -1989,7 +1989,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       },
     },
     {
-      id: 5, cluster: "prod-cn", instance: "web-01", asset_id: "ssh-legacy-01", asset_name: "教务老旧业务机 (SSH)", asset_kind: "vm",
+      id: 5, cluster: "prod-cn", instance: "web-01", asset_id: "ssh-legacy-01", asset_name: "存量业务主机 (SSH)", asset_kind: "vm",
       strategy: "inspect-host", collector_method: "ssh", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, cpu_cores: 1.1, cpu_total_cores: 4, cpu_percent: jitter(27.5, 2.4, 2.6),
       memory_used_bytes: 4.9 * 1073741824, memory_total_bytes: 8 * 1073741824, memory_percent: jitter(61.3, 1.5, 2.1),
@@ -2007,7 +2007,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       details: { mounts: [{ mount: "/", total_bytes: 500 * 1073741824, used_bytes: 438 * 1073741824, avail_bytes: 62 * 1073741824, used_pct: 87.6 }] },
     },
     {
-      id: 7, cluster: "prod-cn", instance: "web-01", asset_id: "portal.edu.example", asset_name: "教务门户与统一 API 网关 (HTTPS)", asset_kind: "app",
+      id: 7, cluster: "prod-cn", instance: "web-01", asset_id: "portal.app.example", asset_name: "核心门户与统一 API 网关 (HTTPS)", asset_kind: "app",
       strategy: "app_service", collector_method: "http_probe", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, response_time_ms: jitter(42.6, 5.2, 0.9), error_rate: 0.18, active_connections: Math.round(128 + Math.sin(demoInspectionWave) * 18), requests_per_sec: jitter(186.4, 24.0, 1.3),
       tags: ["env=prod", "dept=edu", "proto=https"],
@@ -2081,7 +2081,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
 
   const seedSchedules = [
     {
-      id: "sched_demo01", name: "全校核心基础设施 5 分钟自动巡检",
+      id: "sched_demo01", name: "核心基础设施 5 分钟自动巡检",
       description: "由系统内置巡检 Skill 驱动，覆盖主机资源与安全基线、K8s、容器、漏洞补丁、Web/API 与数据库全维度巡检",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
       skills: [...demoInfraSkills, "host-security"],
@@ -2090,7 +2090,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       created_by: "admin", created_at: new Date(now - 7 * 86400_000).toISOString(), updated_at: new Date(now - 60_000).toISOString(),
     },
     {
-      id: "sched_demo04", name: "全校每周安全漏洞与合规自动化巡检",
+      id: "sched_demo04", name: "每周安全漏洞与合规自动化巡检",
       description: "满足每周至少一次全维度自动化巡检要求：驱动系统安全 Skill 完成应用漏洞、补丁基线及 M4/M5 合规检查并输出报告",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
       skills: ["inspect-host", ...demoCatalogProbeSkills, "host-security"],
@@ -2175,7 +2175,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     }
     return [
     {
-      id: 1, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "教务门户节点 01（机器巡检）", asset_kind: "vm",
+      id: 1, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "核心门户节点 01（机器巡检）", asset_kind: "vm",
       strategy: "inspect-host", collector_method: "agent_local", status: "pass", started_at_ms: baseMs, finished_at_ms: baseMs + 420, duration_ms: 420,
       metrics: { cpu_percent: vmCpu, memory_percent: vmMem, disk_percent: vmDisk, load_1m: 1.24, process_count: 142, disk_io_latency_ms: 3.4, memory_used_bytes: 5.4 * 1073741824, os_info: "Ubuntu 24.04 LTS" },
       artifact_format: "markdown+json",
@@ -2240,7 +2240,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       evidence: { collector: "ssh_batch_readonly", root_used_pct: 87.6 },
     },
     {
-      id: 6, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "portal.edu.example", asset_name: "教务门户与统一 API（应用 & 漏洞巡检）", asset_kind: "app",
+      id: 6, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "portal.app.example", asset_name: "核心门户与统一 API（应用 & 漏洞巡检）", asset_kind: "app",
       strategy: "app_service", collector_method: "http_probe", status: "warning", started_at_ms: baseMs + 500, finished_at_ms: baseMs + 890, duration_ms: 390,
       metrics: { response_time_ms: jitter(42.6, 5.2, 0.9), error_rate: 0.18, active_connections: Math.round(128 + Math.sin(demoInspectionWave) * 18), requests_per_sec: jitter(186.4, 24.0, 1.3) },
       checks: [
@@ -2266,7 +2266,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       evidence: { mcp_service: "mcp-database-inspect", host: "10.0.2.21", port: 5432, connections: 64, max_connections: 300, tps: 428, lock_waits: demoInspectionWave % 2 },
     },
     {
-      id: 8, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "fw-campus-edge-01", asset_name: "校园出口边界防火墙 NGFW-01（防火墙 MCP）", asset_kind: "firewall",
+      id: 8, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "fw-edge-01", asset_name: "出口边界防火墙 NGFW-01（防火墙 MCP）", asset_kind: "firewall",
       strategy: "firewall", collector_method: "mcp_service", status: "warning", started_at_ms: baseMs + 650, finished_at_ms: baseMs + 990, duration_ms: 340,
       metrics: { cpu_percent: jitter(31.4, 3.0, 0.6), memory_percent: jitter(46.2, 2.0, 0.9), active_connections: Math.round(48200 + Math.sin(demoInspectionWave) * 3200) },
       checks: [
@@ -2278,7 +2278,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       evidence: { mcp_service: "mcp-firewall-inspect", ha_state: "active-standby", flagged_rules: ["RULE-TEMP-3389"], ips_blocks_24h: 412 },
     },
     {
-      id: 9, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "ac-behavior-01", asset_name: "全校上网行为管理 AC-01（行为审计 MCP）", asset_kind: "internet_behavior",
+      id: 9, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "ac-behavior-01", asset_name: "上网行为管理 AC-01（行为审计 MCP）", asset_kind: "internet_behavior",
       strategy: "internet_behavior", collector_method: "mcp_service", status: "pass", started_at_ms: baseMs + 700, finished_at_ms: baseMs + 980, duration_ms: 280,
       metrics: { cpu_percent: jitter(28.6, 2.5, 1.3), memory_percent: jitter(51.8, 1.8, 1.1), net_bytes_per_sec: Math.round(425_000_000 * (1 + Math.sin(demoInspectionWave) * 0.1)) },
       checks: [
@@ -2289,7 +2289,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       evidence: { mcp_service: "mcp-internet-behavior-inspect", retention_days: 192, blocked_domains_24h: 17, egress_gbps: 3.4 },
     },
     {
-      id: 10, run_id: runId, cluster: "prod-cn", instance: "web-02", asset_id: "evasion-guard-campus", asset_name: "全校违规翻墙与代理穿透监测（翻墙巡检 MCP）", asset_kind: "proxy_evasion",
+      id: 10, run_id: runId, cluster: "prod-cn", instance: "web-02", asset_id: "evasion-guard-edge", asset_name: "违规代理穿透监测（代理巡检 MCP）", asset_kind: "proxy_evasion",
       strategy: "proxy_evasion", collector_method: "mcp_service", status: "warning", started_at_ms: baseMs + 750, finished_at_ms: baseMs + 1160, duration_ms: 410,
       metrics: { active_connections: 5 },
       checks: [
@@ -2320,14 +2320,14 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
   if (demoMonitorRunsStore.length === 0) {
     const seedRuns = [
       {
-        id: "run_demo04", schedule_id: "sched_demo01", schedule_name: "全校 7 大安全巡检 MCP 联合自动巡检", trigger_kind: "scheduled",
+        id: "run_demo04", schedule_id: "sched_demo01", schedule_name: "7 大安全巡检 MCP 联合自动巡检", trigger_kind: "scheduled",
         triggered_by: "system", status: "warning", total_targets: 3, total_assets: 10, passed_checks: 30, warning_checks: 6,
         failed_checks: 0, skipped_checks: 0, offline_targets: 0, metrics_written: 176,
         started_at_ms: now - 65_000, finished_at_ms: now - 60_000, duration_ms: 5000,
         summary: "7 大安全巡检能力（主机/K8s/防火墙/上网行为/穿透检测/数据库/漏洞应用）巡检完成：通过 30，告警 6（含防火墙临时规则 RULE-TEMP-3389、未备案 frpc 穿透进程、K8s 内存压力）",
       },
       {
-        id: "run_demo03", schedule_id: "sched_demo04", schedule_name: "全校每周安全漏洞与合规自动化巡检", trigger_kind: "scheduled",
+        id: "run_demo03", schedule_id: "sched_demo04", schedule_name: "每周安全漏洞与合规自动化巡检", trigger_kind: "scheduled",
         triggered_by: "system", status: "partial", total_targets: 4, total_assets: 8, passed_checks: 22, warning_checks: 4,
         failed_checks: 0, skipped_checks: 0, offline_targets: 1, metrics_written: 148,
         started_at_ms: now - 25 * 60_000, finished_at_ms: now - 25 * 60_000 + 5400, duration_ms: 5400,
@@ -2341,11 +2341,11 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
         summary: "站点与数据库拨测完成：HTTPS 42.6ms、API 6/6 通过、PostgreSQL 428 TPS 零慢查询",
       },
       {
-        id: "run_demo01", schedule_id: "sched_demo01", schedule_name: "全校核心基础设施 5 分钟自动巡检", trigger_kind: "scheduled",
+        id: "run_demo01", schedule_id: "sched_demo01", schedule_name: "核心基础设施 5 分钟自动巡检", trigger_kind: "scheduled",
         triggered_by: "system", status: "critical", total_targets: 3, total_assets: 7, passed_checks: 21, warning_checks: 3,
         failed_checks: 1, skipped_checks: 0, offline_targets: 0, metrics_written: 142,
         started_at_ms: now - 90 * 60_000, finished_at_ms: now - 90 * 60_000 + 5800, duration_ms: 5800,
-        summary: "发现 1 项严重异常（K8s batch/etl-sync-9x2k CrashLoopBackOff），浙音大模型已生成 P1 修复建议",
+        summary: "发现 1 项严重异常（K8s batch/etl-sync-9x2k CrashLoopBackOff），AI 运维大模型已生成 P1 修复建议",
       },
     ]
     demoMonitorRunsStore.push(...seedRuns)

@@ -35,8 +35,8 @@ func TestGatewayMongoAuditPrepareStartAndFinishSanitization(t *testing.T) {
 		UserID:         "usr_1",
 		Username:       "alice",
 		Action:         ActionExec,
-		Cluster:        "zheyin",
-		Instance:       "yingong",
+		Cluster:        "prod-east",
+		Instance:       "app-node",
 		Session:        "sess-1",
 		CommandSummary: "kubectl get pods",
 		StartedAt:      started,
@@ -52,7 +52,7 @@ func TestGatewayMongoAuditPrepareStartAndFinishSanitization(t *testing.T) {
 		t.Fatalf("marshal start doc: %v", err)
 	}
 	text := string(raw)
-	for _, want := range []string{`"kind":"audit_event"`, `"status":"running"`, `"id":42`, `"cluster":"zheyin"`, `"instance":"yingong"`} {
+	for _, want := range []string{`"kind":"audit_event"`, `"status":"running"`, `"id":42`, `"cluster":"prod-east"`, `"instance":"app-node"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("start doc missing %s: %s", want, text)
 		}

@@ -62,7 +62,7 @@ func TestGatewayMongoMaintenanceOperations(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 	if _, err := gov.CreateSilence(alertSilenceRecord{
 		ID:          "sil-mongo-1",
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Reason:      "maintenance",
 		CreatedBy:   "maint-admin",

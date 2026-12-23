@@ -58,7 +58,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("SetUserAdmin: %v", err)
 	}
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Generation:  9,
 		ConnectedAt: now,
@@ -72,7 +72,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	vLow := 1.0
 	ingestReq := monitorRequest{
 		Action:   "ingest",
-		Cluster:  "zheyin",
+		Cluster:  "prod-east",
 		Instance: "admin",
 	}
 	out, hasEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
@@ -90,7 +90,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	thresh := 2.0
 	ruleReq := monitorRequest{
 		Action:       "rule",
-		Cluster:      "zheyin",
+		Cluster:      "prod-east",
 		Instance:     "admin",
 		monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1", Origin: "exporter"},
 		Metric:       "cpu",
@@ -116,7 +116,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("ingest breach open = (%v, %v), want openedEvents=true", openedEvents, err)
 	}
 
-	openAlerts := store.ReadOpenThresholdAlerts(ctx, adminAuth, true, "zheyin")
+	openAlerts := store.ReadOpenThresholdAlerts(ctx, adminAuth, true, "prod-east")
 	if len(openAlerts) != 1 || openAlerts[0].AssetID != "h-1" {
 		t.Fatalf("ReadOpenThresholdAlerts = %+v", openAlerts)
 	}
@@ -136,13 +136,13 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	if err != nil || !resolvedEvents {
 		t.Fatalf("ingest recovery = (%v, %v), want resolvedEvents=true", resolvedEvents, err)
 	}
-	if after := store.ReadOpenThresholdAlerts(ctx, adminAuth, true, "zheyin"); len(after) != 0 {
+	if after := store.ReadOpenThresholdAlerts(ctx, adminAuth, true, "prod-east"); len(after) != 0 {
 		t.Fatalf("expected 0 open alerts after recovery, got %+v", after)
 	}
 
 	t4 := afterRule.Add(15 * time.Second).UnixMilli()
 	if err := store.insertMongoResourceSnapshot(ctx, monitorResourceSnapshot{
-		Cluster:         "zheyin",
+		Cluster:         "prod-east",
 		Instance:        "admin",
 		AssetID:         "inspect-host",
 		AssetName:       "admin (inspect-host)",
@@ -157,11 +157,11 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	}, now); err != nil {
 		t.Fatalf("insertMongoResourceSnapshot: %v", err)
 	}
-	snaps, err := store.ListLatestMonitorResourceSnapshots(ctx, adminAuth, true, "zheyin", "")
+	snaps, err := store.ListLatestMonitorResourceSnapshots(ctx, adminAuth, true, "prod-east", "")
 	if err != nil || len(snaps) == 0 {
 		t.Fatalf("ListLatestMonitorResourceSnapshots = (%+v, %v)", snaps, err)
 	}
-	if buckets, err := store.ReadMonitorTrendBuckets(ctx, adminAuth, true, now.Add(-time.Minute).UnixMilli(), t4+1000, 4, "zheyin", ""); err != nil || len(buckets) != 4 {
+	if buckets, err := store.ReadMonitorTrendBuckets(ctx, adminAuth, true, now.Add(-time.Minute).UnixMilli(), t4+1000, 4, "prod-east", ""); err != nil || len(buckets) != 4 {
 		t.Fatalf("ReadMonitorTrendBuckets = (%+v, %v)", buckets, err)
 	}
 }

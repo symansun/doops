@@ -66,7 +66,6 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | [宿主机采样与机器详情](MACHINE_SAMPLING.md) | 只读宿主采样服务部署、`machine-id` 指纹核验与机器详情绑定 | 运维手册 |
 | [机器详情的宿主试采](MACHINE_DIAGNOSTICS.md) | 宿主诊断绑定、区间 CPU/内存计算口径与只读挂载兼容说明 | 运维手册 |
 | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) | CLI、Gateway、Agent 与 Web 的不可变镜像构建、发布与回滚流程 | 强制 SOP |
-| [综合感知运营与巡检用户手册](DOOPS_ACCEPTANCE_USER_MANUAL.md) | 特定项目历史验收演示参考（菜单已演进，日常通用操作请见 [DoOps 用户手册](USER_MANUAL.md)） | 历史验收参考 |
 
 ### 五、草案与演进中设计
 

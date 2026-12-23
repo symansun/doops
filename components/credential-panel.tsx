@@ -1646,7 +1646,7 @@ function DescriptionDialog({
               if (formError) setFormError("")
             }}
             maxLength={MAX_CREDENTIAL_DESCRIPTION_LENGTH}
-            placeholder="例如：浙音网瑞达反代访问凭据、教务主库只读账号（请勿填写密码明文）"
+            placeholder="例如：入口反向代理访问凭据、业务主库只读账号（请勿填写密码明文）"
           />
         </label>
         <p className="text-muted-foreground">

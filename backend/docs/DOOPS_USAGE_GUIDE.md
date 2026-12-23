@@ -97,7 +97,7 @@ Gateway 直接解析保存的 target/database 绑定和 active version，不让�
 未指定时返回 `dosql_database_required` 并列出各绑定指向的 `engine/database`。
 `--database` 的值优先取列表里的 **database 部分**（例如 `lab_management`）；
 也接受当前 target 上唯一的 credentialRef、Secret 名，或 credentialRef 中的完整名称片段
-（例如 `dataservice` 匹配 `zheyin-dataservice-mysql`），并解析到受管凭据声明的真实 database。
+（例如 `dataservice` 匹配 `prod-dataservice-mysql`），并解析到受管凭据声明的真实 database。
 多个 active 绑定同时匹配时返回 `dosql_credential_ambiguous` 并列出候选，不静默选择。
 同一数据库绑了多个账号时用 `--credential <name>` 选择账号。
 
@@ -470,8 +470,8 @@ Content-Type: application/json
 
 {
   "user_id": "usr_xxx",
-  "cluster": "doops-oilan",
-  "instance": "oilan-node"
+  "cluster": "prod-east",
+  "instance": "node-01"
 }
 ```
 
@@ -619,9 +619,9 @@ doops -session ops k8s --target <t> get networkpolicy worker -n apps -o yaml
 doops -session ops k8s --target <t> get deploy -n apps -o 'jsonpath={.items[*].spec.template.spec.containers[0].image}'
 doops -session ops k8s --target <t> logs pod/api-0 -n apps --previous --since 10m
 doops -session ops k8s --target <t> helm list -A
-doops -session ops k8s --target <t> helm history zhiyong -n zyj
-doops -session ops k8s --target <t> helm status zhiyong -n zyj
-doops -session ops k8s --target <t> helm values zhiyong -n zyj   # 只返回 key 路径
+doops -session ops k8s --target <t> helm history web-app -n apps
+doops -session ops k8s --target <t> helm status web-app -n apps
+doops -session ops k8s --target <t> helm values web-app -n apps   # 只返回 key 路径
 # 以下子命令直接执行指定变更
 doops -session ops k8s --target <t> rollout restart deployment/api --namespace apps
 doops -session ops k8s --target <t> scale deployment/api --replicas 3 --namespace apps

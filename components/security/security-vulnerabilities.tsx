@@ -807,7 +807,7 @@ export function SecurityVulnerabilitiesView({
                       scale="sm"
                       value={editOwner}
                       onChange={(e) => setEditOwner(e.target.value)}
-                      placeholder="例如：张工 / 教务系统运维"
+                      placeholder="例如：张工 / 业务运维"
                     />
                   </div>
                   <div className="space-y-1">

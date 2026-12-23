@@ -1,6 +1,6 @@
 # Harbor 镜像同步配置规范（草案）
 
-状态：草案。V1 到 V7 已在 `gw-edu-coder` 实测（见第 5 节实测记录），其余标注"未验证"的条目还没有实测，不得当作已实现行为引用。
+状态：草案。V1 到 V7 已在示例测试集群 `cluster-a` 实测（见第 5 节实测记录），其余标注"未验证"的条目还没有实测，不得当作已实现行为引用。
 
 ## 1. 目标与边界
 
@@ -11,8 +11,8 @@
 
 | 集群 | DoOps target | Registry | Harbor namespace |
 |---|---|---|---|
-| Oilan / Test | `gw-edu-coder` | `repo.l8ai.cn:8443` | `harbor-system` |
-| 腾讯 ZYJ | `gw-zyj` | `repo.example.com` | `harbor` |
+| Staging / Test | `cluster-a` | `harbor.example.com:8443` | `harbor-system` |
+| Prod / Cluster B | `cluster-b` | `repo.example.com` | `harbor` |
 
 ## 2. Harbor 对象
 
@@ -55,8 +55,8 @@
   tag 从 `GET /projects/{p}/repositories/{r}/artifacts` 的每个 artifact 的 `tags[]` 里读。
 - admin 密码只用于一次性建机器人账号，之后轮换。
 - 机器人账号和上游 token 都注册为 DoOps 受管凭据，走 `credential configure`（创建、写入、授权、验证、提升）。载荷只经 stdin 或 `--from-secret`，不出现在命令行、对话和 Git。
-- 现有受管凭据 `harbor-edu-admin` 绑定在 `gw-edu-coder` 的 `harbor-system`。配置同步策略应通过它，不应在 Pod 内直接读取 Harbor 的 admin 环境变量。
-- 受管凭据现状：`harbor-edu-admin`（admin 口令）、`upstream-registry-dev`（上游只读令牌）、
+- 现有受管凭据 `harbor-admin` 绑定在 `cluster-a` 的 `harbor-system`。配置同步策略应通过它，不应在 Pod 内直接读取 Harbor 的 admin 环境变量。
+- 受管凭据现状：`harbor-admin`（admin 口令）、`upstream-registry-dev`（上游只读令牌）、
   `harbor-sync-robot`（机器人名与密钥）。三者都已绑定到 `harbor-system` 并物化，
   自动化脚本从物化 Secret 读取，不从命令行取。
 
@@ -108,7 +108,7 @@ range 请求秒回，1 MiB 需要 3 到 4 秒，几 MiB 的 range 会在 45 秒�
 
 V2 的结果决定方案是否成立：若集群出网到上游 registry 不通，改用经已有出网节点的代理，或保留 Job 内 `skopeo copy --all --preserve-digests`（zhiyong 已有此模式）。
 
-### 实测记录（gw-edu-coder，Harbor v2.14.3，2026-10-29）
+### 实测记录（示例集群 `cluster-a`，Harbor v2.14.3，2026-10-29）
 
 第一批（临时测试资源 `upstream-test` / `mirror-pull-test` / `sync-test`，已按 V7 删除）：
 
@@ -199,9 +199,9 @@ V2 的结果决定方案是否成立：若集群出网到上游 registry 不通�
 ```bash
 doops -session <s> exec --target <t> --cmd 'python3 /root/harbor-replication.py plan \
   --harbor-url http://harbor-core.harbor-system.svc \
-  --harbor-credential cred_17c0dfc7da9f76dd73b4c260 \
+  --harbor-credential <harbor-credential-id> \
   --upstream-url https://registry.example.com \
-  --upstream-credential cred_8d9021b5db3c41f2b3ae7029 \
+  --upstream-credential <upstream-credential-id> \
   --credential-namespace harbor-system \
   --project agentcloud --repository l8ai/agentcloud/backend --tag-pattern "git-*"'
 ```
@@ -421,10 +421,8 @@ cron 一致时才判定为 reuse。这是幂等性的边界——同一个命令
 
 ## 7. 未验证与待决项
 
-- 另一个集群（腾讯 ZYJ）到上游 registry 的出网连通性。
+- 另一个集群（`cluster-b`）到上游 registry 的出网连通性。
 - 机器人账号替代 admin 的权限范围。机器人已能列规则、列端点、列仓库和 artifact，
   但"用机器人创建端点和规则"这条路径还没有完整跑过一遍，当前配置是用 admin 建的。
-- Oilan 的 `values.yaml` 仍指向 `repo.example.com:8443`，与矩阵中的 `repo.l8ai.cn:8443` 不一致，需先修正再切换。
-  已确认 `repo.l8ai.cn:8443` 是本集群 Harbor 的外部入口（证书 `CN=*.l8ai.cn`，`/api/v2.0/systeminfo` 返回 200），
-  `repo.example.com` 从本机不可达。
+- 业务集群 `values.yaml` 的镜像仓库域名需与目标 Harbor 的外部入口（例如 `harbor.example.com:8443`，确保 TLS 证书覆盖且 `/api/v2.0/systeminfo` 返回 200）保持一致。
 - 保留策略的 N 值。上游侧已有自己的 tag 清理策略，Harbor 侧的 N 值要与它协调，避免两边都留全量历史。

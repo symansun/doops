@@ -428,8 +428,8 @@ Content-Type: application/json
 
 {
   "user_id": "usr_xxx",
-  "cluster": "doops-oilan",
-  "instance": "oilan-node"
+  "cluster": "prod-east",
+  "instance": "node-01"
 }
 ```
 
@@ -662,9 +662,9 @@ Authorization: Bearer <USER_TOKEN>
 {
   "targets": [
     {
-      "cluster": "doops-oilan",
-      "instance": "oilan-node",
-      "key": "doops-oilan/oilan-node",
+      "cluster": "prod-east",
+      "instance": "node-01",
+      "key": "prod-east/node-01",
       "token_id": "enrollment-token-id",
       "release_commit": "0123456789abcdef0123456789abcdef01234567",
       "mode": "kubernetes",
@@ -692,9 +692,9 @@ Authorization: Bearer <USER_TOKEN>
 {
   "targets": [
     {
-      "cluster": "doops-oilan",
-      "instance": "oilan-node",
-      "key": "doops-oilan/oilan-node",
+      "cluster": "prod-east",
+      "instance": "node-01",
+      "key": "prod-east/node-01",
       "connected_at": "2026-05-14T12:00:00Z",
       "last_seen": "2026-05-14T12:00:10Z",
       "busy": false,
@@ -741,7 +741,7 @@ workspace/resource 正在执行，但其他 session 仍可使用同一 Agent。`
 ### 平台监控汇总
 
 ```http
-GET /v1/platform-monitor?range=24h&cluster=doops-oilan
+GET /v1/platform-monitor?range=24h&cluster=prod-east
 Authorization: Bearer <USER_TOKEN>
 ```
 
@@ -833,17 +833,17 @@ Gateway 按用户对该 `cluster/instance` 的授权检查 Git 请求。`git-rec
 典型 API 路径：
 
 ```text
-GET  /v1/git/doops-oilan/oilan-node/deploy_20260514.git/info/refs?service=git-upload-pack
-POST /v1/git/doops-oilan/oilan-node/deploy_20260514.git/git-upload-pack
-GET  /v1/git/doops-oilan/oilan-node/deploy_20260514.git/info/refs?service=git-receive-pack
-POST /v1/git/doops-oilan/oilan-node/deploy_20260514.git/git-receive-pack
+GET  /v1/git/prod-east/node-01/deploy_20260514.git/info/refs?service=git-upload-pack
+POST /v1/git/prod-east/node-01/deploy_20260514.git/git-upload-pack
+GET  /v1/git/prod-east/node-01/deploy_20260514.git/info/refs?service=git-receive-pack
+POST /v1/git/prod-east/node-01/deploy_20260514.git/git-receive-pack
 ```
 
 外部系统通常不需要手写 Git HTTP 报文，直接调用 CLI 更安全：
 
 ```bash
-doops -session deploy_20260514 push --storage gateway --target oilan --src .
-doops -session deploy_20260514 pull --storage gateway --target oilan --dest ./deploy-output
+doops -session deploy_20260514 push --storage gateway --target prod-east --src .
+doops -session deploy_20260514 pull --storage gateway --target prod-east --dest ./deploy-output
 ```
 
 ## 执行操作
@@ -860,7 +860,7 @@ Authorization: Bearer <USER_TOKEN>
 ```bash
 websocat \
   -H "Authorization: Bearer ${DOOPS_GATEWAY_USER_TOKEN}" \
-  "wss://gateway.example.com/v1/rpc?cluster=doops-oilan&instance=oilan-node"
+  "wss://gateway.example.com/v1/rpc?cluster=prod-east&instance=node-01"
 ```
 
 初始化：
@@ -1458,7 +1458,7 @@ Doops 有三层进展数据：
 已登录用户通过 Gateway API 查询审计：
 
 ```http
-GET /v1/audit?cluster=doops-oilan&instance=oilan-node&session=deploy_20260514&limit=50
+GET /v1/audit?cluster=prod-east&instance=node-01&session=deploy_20260514&limit=50
 Authorization: Bearer <USER_TOKEN>
 ```
 
@@ -1488,13 +1488,13 @@ Authorization: Bearer <USER_TOKEN>
       "token_name": "ci deploy token",
       "client_ip": "198.51.100.7",
       "user_agent": "doops-cli/0.3.98",
-      "cluster": "doops-oilan",
-      "instance": "oilan-node",
+      "cluster": "prod-east",
+      "instance": "node-01",
       "action": "ask",
       "session": "deploy_20260514",
       "manifest_revision": 7,
-      "resource_refs": ["namespace/doops-oilan/default"],
-      "command_summary": "检查 namespace/doops-oilan/default 内的工作负载",
+      "resource_refs": ["namespace/prod-east/default"],
+      "command_summary": "检查 namespace/prod-east/default 内的工作负载",
       "status": "success",
       "tail": "已读取工作负载状态\n",
       "bytes_in": 268,
@@ -1607,7 +1607,7 @@ POST /v1/admin/instances/archive
 Authorization: Bearer <ADMIN_USER_TOKEN>
 Content-Type: application/json
 
-{"cluster":"doops-oilan","instance":"oilan-node"}
+{"cluster":"prod-east","instance":"node-01"}
 ```
 
 恢复使用相同请求体：
@@ -1617,15 +1617,15 @@ POST /v1/admin/instances/unarchive
 Authorization: Bearer <ADMIN_USER_TOKEN>
 Content-Type: application/json
 
-{"cluster":"doops-oilan","instance":"oilan-node"}
+{"cluster":"prod-east","instance":"node-01"}
 ```
 
 成功响应为实例元数据，例如：
 
 ```json
 {
-  "cluster":"doops-oilan",
-  "instance":"oilan-node",
+  "cluster":"prod-east",
+  "instance":"node-01",
   "status":"offline",
   "busy":false,
   "active_ops":0,
@@ -1669,6 +1669,21 @@ Job 的后续成功或失败终态证据才可删除。未知结果的保留规�
 - `GET /v1/monitor/resources/history?cluster=<c>&instance=<i>&asset_kind=<k>&asset_id=<a>&range=1h|6h|24h|7d`：返回单个资产的时序监控点及最新设备/K8s/容器结构化明细。
 - `GET /v1/monitor/schedules` / `POST /v1/monitor/schedules`：查询或维护定时采集与巡检计划（`action`: `create` / `update` / `toggle` / `delete`，写操作仅平台管理员可用；Gateway 进程通过 `-monitor-tick` 默认每 15 秒认领到期计划并推进 `next_run_at_ms`）。
 - `GET /v1/monitor/runs` / `GET /v1/monitor/runs/<run_id>` / `POST /v1/monitor/runs`：查看按目标授权过滤的定时任务与巡检执行历史与明细，或立即触发手动执行（`schedule_id`、指定 `targets`、`skills`（Skill slug 列表）或 `retest_run_id` 仅复检异常/离线项）。`GET /v1/monitor/runs` 支持可选筛选参数 `schedule_id`、`status`、`limit`（最大 200）以及成对的 `cluster` 与 `instance`（按 `monitor_run_items` 精确筛选命中该目标的运行批次并在响应附带 `"target_filtered": true`；仅传其一或格式无效返回 `400 invalid_monitor_target`，无该目标授权返回 `403 monitor_target_forbidden`）。巡检能力只由 Skill 包提供：请求中仍携带 `strategies` 时返回 400（`strategies_removed`），不再静默忽略；请求体使用严格字段校验，未知字段直接返回 `400 invalid_monitor_run_json`；`skills` 里出现未注册或已停用的 slug 时返回 400（`unknown_skill`，消息按请求顺序列出这些 slug），计划创建/更新同样校验；历史 run 的 `strategy` 字段只读展示，重测时按映射表转成 Skill 包执行。离线目标记录为 `status=offline`（`reason=target_offline`）并使整次运行标为 `partial` 或 `failed`；在线目标一个巡检项都没执行时运行标为 `failed`，`summary` 以「未执行任何巡检项」开头并说明原因。
+
+## 外部 AI 平台与 IM 机器人集成（标准 API / ACP / Webhook）
+
+DoOps 保持控制面开放与平台中立，不耦合特定外部 AI 平台或 IM 渠道。任何外部 AI 编排平台、多智能体系统或 IM 机器人（如 Slack、钉钉、飞书、企业微信、Dify、AgentCloud 或自研 Agent）均可通过以下三层标准接口无侵入集成：
+
+1. **最小权限身份与目标发现（REST API）**：
+   - 管理员为外部集成创建专用 DoOps 账号并仅授予所需 `cluster/instance` target grant，签发长期 API Token（`Authorization: Bearer <USER_TOKEN>`）。
+   - 外部平台调用 `GET /v1/auth/me` 校验令牌身份，调用 `GET /v1/targets` 发现当前令牌已授权且在线的 Agent 实例列表；每个已授权目标天然可映射为一个独立的远端运维伙伴或执行节点。
+2. **自然语言运维与流式回传（WebSocket JSON-RPC / ACP）**：
+   - 连接 `wss://<gateway>/v1/rpc?cluster=<cluster>&instance=<instance>`，完成 `initialize` 后调用 `tools/call`（`name: "doops_agent_prompt"`）派发运维任务，并监听 `notifications/message` 实时消费流式文本与工具执行进展。
+   - 默认以只读诊断为安全边界；涉及集群或主机变更时由上层平台明确确认后再触发，全部执行均受 Gateway 目标授权与完整审计记录约束（细节见上文 [`doops_agent_prompt`](#doops_agent_prompt) 与 [执行生命周期](#执行生命周期)）。
+3. **事件与巡检主动通知（签名 Webhook）**：
+   - 通过 `POST /v1/admin/webhooks` 订阅执行、巡检、凭据变更或安全告警事件，支持标准 `generic`（HMAC-SHA256 签名）与 `dingtalk`（加签）渠道，便于外部系统或值班群实时感知运维动态。
+
+借助上述边界，外部平台负责对话路由、IM 交互与组织级 Token 配额治理（配合 [MODEL_STANDARDS.md](MODEL_STANDARDS.md) 中的外部模型网关接入），DoOps 专注安全通道、目标授权、凭据隔离与全链路审计。
 
 ## 错误码
 

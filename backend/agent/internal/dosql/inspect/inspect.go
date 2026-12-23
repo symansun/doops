@@ -296,7 +296,7 @@ func loadMySQLViews(ctx context.Context, db *sql.DB, database string, filter map
 			continue
 		}
 		// Strip schema-name qualifier in MySQL's rewritten VIEW_DEFINITION so identical
-		// views across different DB names (e.g. `zhiyong_prod`.`users` vs `zhiyong_oilan`.`users`) match.
+		// views across different DB names (e.g. `app_prod`.`users` vs `app_staging`.`users`) match.
 		cleanDef := strings.ReplaceAll(def, "`"+database+"`.", "")
 		out = append(out, ViewIR{Name: name, Definition: cleanDef})
 	}

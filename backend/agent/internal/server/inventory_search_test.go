@@ -70,7 +70,7 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 		return c
 	}
 
-	credA := seedCred("proxy-wangruida-a", "A区网瑞达反向代理管理凭据", CredentialScopePlatform, "", "cluster-a", "node-a", canaryA)
+	credA := seedCred("proxy-gateway-a", "A区入口反向代理管理凭据", CredentialScopePlatform, "", "cluster-a", "node-a", canaryA)
 	_ = seedCred("secret-b-only", "B区财务核心库凭据", CredentialScopePlatform, "", "cluster-b", "node-b", canaryB)
 	_ = seedCred("alice-personal-key", "爱丽丝个人测试凭据", CredentialScopePersonal, alice.ID, "", "", canaryPersonal)
 	_ = seedCred("bob-personal-key", "鲍勃个人私有凭据", CredentialScopePersonal, bob.ID, "", "", canaryPersonal)
@@ -180,8 +180,8 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 	}
 
 	// 1. Admin searches credential by remark AND by bound machine IP.
-	code, adminRemark, _ := doSearch(adminTok, "q=网瑞达&kinds=credential")
-	if code != http.StatusOK || adminRemark.Total != 1 || adminRemark.Items[0].Name != "proxy-wangruida-a" {
+	code, adminRemark, _ := doSearch(adminTok, "q=反向代理&kinds=credential")
+	if code != http.StatusOK || adminRemark.Total != 1 || adminRemark.Items[0].Name != "proxy-gateway-a" {
 		t.Fatalf("admin remark search = %d %+v", code, adminRemark)
 	}
 	code, adminByIP, _ := doSearch(adminTok, "q=172.16.50.169&kinds=credential,machine")
@@ -203,7 +203,7 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 			t.Fatalf("alice search leaked unauthorized resource %q: %s", forbidden, aliceRaw)
 		}
 	}
-	for _, expected := range []string{"proxy-wangruida-a", "alice-personal-key", "mach-a", "jw-a.example.edu"} {
+	for _, expected := range []string{"proxy-gateway-a", "alice-personal-key", "mach-a", "jw-a.example.edu"} {
 		if !strings.Contains(aliceRaw, expected) {
 			t.Fatalf("alice search missing authorized resource %q: %s", expected, aliceRaw)
 		}
@@ -220,7 +220,7 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("bob search failed: %d", code)
 	}
-	for _, forbidden := range []string{"proxy-wangruida-a", "alice-personal-key", "mach-a", "jw-a.example.edu"} {
+	for _, forbidden := range []string{"proxy-gateway-a", "alice-personal-key", "mach-a", "jw-a.example.edu"} {
 		if strings.Contains(bobRaw, forbidden) {
 			t.Fatalf("bob search leaked unauthorized resource %q: %s", forbidden, bobRaw)
 		}

@@ -387,12 +387,12 @@ export function parseUploadedSchemaBundle(rawText: string): ParsedBundleResult |
 }
 
 export function buildDemoCompareReport(req: SqlCompareRequest): CompareReport {
-  const srcCluster = req.source.bundle?.source.cluster || req.source.cluster || "oilan"
-  const srcInstance = req.source.bundle?.source.instance || req.source.instance || "oilan"
-  const srcDb = req.source.bundle?.source.database || req.source.database || "zhiyong_oilan"
-  const dstCluster = req.target.bundle?.source.cluster || req.target.cluster || "zyj"
-  const dstInstance = req.target.bundle?.source.instance || req.target.instance || "zyj"
-  const dstDb = req.target.bundle?.source.database || req.target.database || "zhiyong_zyj"
+  const srcCluster = req.source.bundle?.source.cluster || req.source.cluster || "prod-a"
+  const srcInstance = req.source.bundle?.source.instance || req.source.instance || "node-a"
+  const srcDb = req.source.bundle?.source.database || req.source.database || "app_prod"
+  const dstCluster = req.target.bundle?.source.cluster || req.target.cluster || "staging-b"
+  const dstInstance = req.target.bundle?.source.instance || req.target.instance || "node-b"
+  const dstDb = req.target.bundle?.source.database || req.target.database || "app_staging"
 
   const dataDiffs: TableDataDiff[] = (req.options?.data_tables || []).map((dt) => ({
     engine: "mysql",

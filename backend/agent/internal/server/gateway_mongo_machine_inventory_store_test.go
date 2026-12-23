@@ -71,7 +71,7 @@ func TestGatewayMongoMachineInventoryAndWorkspaceIntegration(t *testing.T) {
 		t.Fatalf("SetUserAdmin: %v", err)
 	}
 	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Generation:  1,
 		ConnectedAt: now,
@@ -89,7 +89,7 @@ func TestGatewayMongoMachineInventoryAndWorkspaceIntegration(t *testing.T) {
 			Kind:     "physical",
 			Address:  "10.0.0.239",
 			Tags:     []string{"prod", "edge"},
-			Cluster:  "zheyin",
+			Cluster:  "prod-east",
 			Instance: "admin",
 		},
 	}
@@ -113,7 +113,7 @@ func TestGatewayMongoMachineInventoryAndWorkspaceIntegration(t *testing.T) {
 			Name:     "Updated Node",
 			Kind:     "physical",
 			Address:  "10.0.0.239",
-			Cluster:  "zheyin",
+			Cluster:  "prod-east",
 			Instance: "admin",
 		},
 	}
@@ -172,7 +172,7 @@ func TestGatewayMongoMachineInventoryAndWorkspaceIntegration(t *testing.T) {
 	// Workspace assign + read + unassign.
 	assignTrue := true
 	body, _ := json.Marshal(scopeChange{
-		workspaceTarget: workspaceTarget{Cluster: "zheyin", Instance: "admin"},
+		workspaceTarget: workspaceTarget{Cluster: "prod-east", Instance: "admin"},
 		Kind:            "machine",
 		ID:              "node-239",
 		Assigned:        &assignTrue,
@@ -180,7 +180,7 @@ func TestGatewayMongoMachineInventoryAndWorkspaceIntegration(t *testing.T) {
 	if _, err := store.ChangeWorkspaceAsset(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/assets/workspace", bytes.NewReader(body)), adminAuth); err != nil {
 		t.Fatalf("ChangeWorkspaceAsset assign: %v", err)
 	}
-	wsRes, err := store.ReadWorkspaceAssets(httptest.NewRequest(http.MethodGet, "/v1/assets/workspace?cluster=zheyin&instance=admin", nil), adminAuth)
+	wsRes, err := store.ReadWorkspaceAssets(httptest.NewRequest(http.MethodGet, "/v1/assets/workspace?cluster=prod-east&instance=admin", nil), adminAuth)
 	if err != nil {
 		t.Fatalf("ReadWorkspaceAssets: %v", err)
 	}

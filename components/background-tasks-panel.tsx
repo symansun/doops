@@ -520,7 +520,7 @@ export function BackgroundTasksPanel({
                   <span className="text-muted-foreground">任务名称（可选，展示在列表主标题）</span>
                   <Input
                     scale="sm"
-                    placeholder="例如：全校考试 1000 并发压测 / Nginx 日志归档"
+                    placeholder="例如：核心接口 1000 并发压测 / Nginx 日志归档"
                     value={taskTitle}
                     disabled={targetOffline || !bgSupported || submitting}
                     onChange={(e) => setTaskTitle(e.target.value)}

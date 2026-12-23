@@ -8,7 +8,7 @@ gateway；`doops` CLI 和 skill 再连接 gateway，通过 `cluster/instance` �
 ```mermaid
 flowchart LR
     CLI["doops CLI / Skill"] -->|"WS /v1/rpc\nGit HTTP /v1/git\nuser token"| GW["doops-gateway"]
-    AG1["doops-agent\ndoops-oilan/oilan-node"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
+    AG1["doops-agent\nprod-east/node-01"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
     AG2["doops-agent\ndoops-edu/edu-coder"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
     AG3["doops-agent\ndoops-demo/demo-228"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
     DB["MongoDB 副本集\nusers / targets / credentials / audit / assets"] <--> GW
@@ -837,21 +837,15 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
 - `/v1/audit` 所需的 `audit.id` 唯一索引与 `(kind, audit.started_at_ms)` 倒序索引由 Gateway 启动时在 MongoDB `audit_events` 集合自动幂等维护，结果按 `id` 倒序返回。
 - gateway 模式只转发操作流量和 Git HTTP 流量，不保存仓库快照。`cos` 模式把对象字节交给腾讯云 COS 桶 `doops-1253657668`：16 MiB 及以下由 Gateway 用受管凭据单次 PutObject，更大的对象由客户端持预签名直接 PUT。字节不进 Gateway MongoDB，也不进 Git 对象库。Gateway 不把自己变成对象存储。
 
-## Current Managed Targets
+## Managed Target Naming Examples
 
-当前文档维护口径只使用 Gateway 的 `cluster/instance` 身份，不维护推断或示例 IP：
+文档与运维口径只使用 Gateway 的 `cluster/instance` 逻辑身份，不在公开仓库中维护真实客户集群清单或推断 IP：
 
-- `doops-oilan / oilan-node`，oilan 集群，标准 k3s 部署
-- `doops-edu / edu-coder`，edu-coder 集群
-- `doops-demo / demo-228` -> DEMO 集群
-- `doops-zheyin / node-239` -> 浙音集群
-- `doops-114 / vm-114` -> 114 集群
-- `doops-235 / hdu-235` -> 杭电节点
+- `prod-east / node-01` -> 生产集群 A（Kubernetes / k3s）
+- `prod-west / node-02` -> 生产集群 B
+- `staging / vm-01` -> 预发主机节点
 
-注意：
-
-- `oilan` 和 `edu-coder` 是两套不同集群，不能混写成同一个 cluster
-- 历史上的 `doops-89/master-node` 是旧链路名，不再作为当前标准纳管名称
+注意：不同物理或逻辑集群必须使用独立的 `cluster` 名称，避免共享目标授权边界。
 
 ## Cloud Firewall Note
 

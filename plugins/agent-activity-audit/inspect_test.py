@@ -52,8 +52,8 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
 
     def base_env(self, gw_events):
         return {
-            "DOOPS_TARGET_CLUSTER": "zheyin",
-            "DOOPS_TARGET_INSTANCE": "ryjx",
+            "DOOPS_TARGET_CLUSTER": "prod-east",
+            "DOOPS_TARGET_INSTANCE": "worker-01",
             "DOOPS_INPUT_WINDOW_MINUTES": "30",
             "DOOPS_INPUT_SENSITIVITY": "standard",
             "DOOPS_INPUT_CHECK_HOST_SHADOW": "true",
@@ -161,7 +161,7 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         agents = {a["agent"] for a in data["activities"]}
         resources = {a["resource"] for a in data["activities"]}
         self.assertEqual(actors, {"zhangsan"})
-        self.assertEqual(agents, {"zheyin/ryjx"})
+        self.assertEqual(agents, {"prod-east/worker-01"})
         self.assertIn("系统服务 nginx", resources)
         self.assertIn("文件 /etc/nginx/conf.d/app.conf", resources)
         self.assertIn("K8s 服务 doops/deployment/doops-web", resources)
@@ -173,7 +173,7 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
     def test_normal_workspace_rm_and_pkg_install_are_not_falsely_escalated(self):
         gw_events = [
             {
-                "id": 30, "session": "dev-sess", "username": "yingong", "user_id": "usr_yingong",
+                "id": 30, "session": "dev-sess", "username": "app-node", "user_id": "usr_dev01",
                 "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
                 "status": "success", "started_at": self.iso_ts_str(5),
             },
@@ -181,7 +181,7 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         log_path = os.path.join(self.audit_dir, "dev-sess.log")
         with open(log_path, "w", encoding="utf-8") as fh:
             # Workspace/app temp cleanup & routine package install must NOT trigger critical/warning
-            fh.write(f"# [{self.local_ts_str(5)}] exit=0\nrm -rf /tmp/yingong_yeji && rm -rf /opt/myapp/dist && rm -rf /root/ws/dev-sess/cache\n")
+            fh.write(f"# [{self.local_ts_str(5)}] exit=0\nrm -rf /tmp/app_staging_tmp && rm -rf /opt/myapp/dist && rm -rf /root/ws/dev-sess/cache\n")
             fh.write(f"# [{self.local_ts_str(4)}] exit=0\napt-get install -y dmidecode\n")
             # Benign multi-line env check + console workspace mkdir/ls must be filtered out completely
             fh.write(f"# [{self.local_ts_str(3)}] exit=0\nmkdir -p '/root/ws/dev-sess'; ls -1Ap '/root/ws/dev-sess'\n")

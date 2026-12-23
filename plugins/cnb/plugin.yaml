@@ -28,7 +28,7 @@ catalog_schemas:
     fields:
       - key: org_slug
         label: 组织路径 (Slug)
-        placeholder: zjcm
+        placeholder: example-org
         type: label
       - key: base_url
         label: CNB Host

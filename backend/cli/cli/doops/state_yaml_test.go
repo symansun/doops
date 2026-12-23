@@ -326,7 +326,7 @@ spec:
 		t.Fatalf("write manifest: %v", err)
 	}
 
-	// 1. doops diff (zero writes) succeeds even though Machine references zjcm-dsc-ssh-root created in same batch!
+	// 1. doops diff (zero writes) succeeds even though Machine references edge-a-dsc-ssh-root created in same batch!
 	var out bytes.Buffer
 	if err := runStateApplyCommand([]string{"--target", "cluster-a-node1", "-f", manifestFile}, servers, nil, &out, true); err != nil {
 		t.Fatalf("diff failed: %v", err)

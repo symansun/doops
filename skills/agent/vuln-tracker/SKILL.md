@@ -35,7 +35,7 @@ description: 从 DoOps 持久化文件库读取外部渗透测试、上级安全
     "cve_id": "CVE-2024-0000",
     "asset_name": "jw.example.edu",
     "asset_kind": "website",
-    "business_system": "教务管理系统",
+    "business_system": "核心业务系统",
     "owner": "",
     "due_date": "2026-12-30",
     "summary": "公网可访问 /actuator/env 端点，存在配置信息泄露风险。",

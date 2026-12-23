@@ -15,10 +15,10 @@ func TestOpsAlertGovernanceStoreSilenceAckAndPersistence(t *testing.T) {
 	store := newOpsAlertGovernanceStore(path)
 	now := time.Now().UnixMilli()
 
-	// Create scoped silence for cluster=zheyin, instance=admin (2 hours).
+	// Create scoped silence for cluster=prod-east, instance=admin (2 hours).
 	sil, err := store.CreateSilence(alertSilenceRecord{
 		ID:          "sil_1",
-		Cluster:     "zheyin",
+		Cluster:     "prod-east",
 		Instance:    "admin",
 		Reason:      "演出现场重保静默",
 		CreatedBy:   "admin",
@@ -28,13 +28,13 @@ func TestOpsAlertGovernanceStoreSilenceAckAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSilence: %v", err)
 	}
-	if _, ok := store.IsSilenced(now+1000, alertSilenceMatch{Cluster: "zheyin", Instance: "admin", AssetID: "host-1"}); !ok {
+	if _, ok := store.IsSilenced(now+1000, alertSilenceMatch{Cluster: "prod-east", Instance: "admin", AssetID: "host-1"}); !ok {
 		t.Fatal("expected matching target to be silenced")
 	}
 	if _, ok := store.IsSilenced(now+1000, alertSilenceMatch{Cluster: "hdu", Instance: "node-121"}); ok {
 		t.Fatal("expected unrelated cluster not to be silenced")
 	}
-	if _, ok := store.IsSilenced(now+3*60*60*1000, alertSilenceMatch{Cluster: "zheyin", Instance: "admin"}); ok {
+	if _, ok := store.IsSilenced(now+3*60*60*1000, alertSilenceMatch{Cluster: "prod-east", Instance: "admin"}); ok {
 		t.Fatal("expected expired silence not to match")
 	}
 
@@ -118,11 +118,11 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
-	aliceTok := f.user(t, "ops-alice", ScopeGrant{Cluster: "zheyin", Instance: "node-a"})
-	alicePeerTok := f.user(t, "ops-alice-peer", ScopeGrant{Cluster: "zheyin", Instance: "node-a"})
-	bobTok := f.user(t, "ops-bob", ScopeGrant{Cluster: "zheyin", Instance: "node-b"})
+	aliceTok := f.user(t, "ops-alice", ScopeGrant{Cluster: "prod-east", Instance: "node-a"})
+	alicePeerTok := f.user(t, "ops-alice-peer", ScopeGrant{Cluster: "prod-east", Instance: "node-a"})
+	bobTok := f.user(t, "ops-bob", ScopeGrant{Cluster: "prod-east", Instance: "node-b"})
 
-	// Seed a multi-target failed run covering zheyin/node-a and zheyin/admin (not node-b).
+	// Seed a multi-target failed run covering prod-east/node-a and prod-east/admin (not node-b).
 	now := time.Now().UTC().UnixMilli()
 	run := monitorRunRecord{
 		ID:           "run_multi_rbac",
@@ -136,8 +136,8 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 		t.Fatalf("CreateMonitorRun: %v", err)
 	}
 	items := []monitorRunItemRecord{
-		{RunID: run.ID, Cluster: "zheyin", Instance: "node-a", AssetID: "host-a", Status: "critical", Strategy: "inspect-host", FinishedAtMs: now - 1000},
-		{RunID: run.ID, Cluster: "zheyin", Instance: "admin", AssetID: "host-admin", Status: "critical", Strategy: "inspect-host", FinishedAtMs: now - 1000},
+		{RunID: run.ID, Cluster: "prod-east", Instance: "node-a", AssetID: "host-a", Status: "critical", Strategy: "inspect-host", FinishedAtMs: now - 1000},
+		{RunID: run.ID, Cluster: "prod-east", Instance: "admin", AssetID: "host-admin", Status: "critical", Strategy: "inspect-host", FinishedAtMs: now - 1000},
 	}
 	if _, err := persistMonitorRunResultsAfterExecution(ctx, f.store, run, items, nil, nil); err != nil {
 		t.Fatalf("persistMonitorRunResultsAfterExecution: %v", err)
@@ -145,18 +145,18 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 
 	// 1. 0-grant user cannot ack any alert (even with target params).
 	f.http(t, noGrantTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"offline:zheyin/node-a","cluster":"zheyin","instance":"node-a","note":"no grant"}`,
+		`{"action":"ack_alert","alert_key":"offline:prod-east/node-a","cluster":"prod-east","instance":"node-a","note":"no grant"}`,
 		http.StatusForbidden)
 
 	// 2. Non-admin cannot ack an ungranted target or spoof a mismatched cluster/instance against another target's alert_key.
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"offline:zheyin/admin","note":"ungranted"}`,
+		`{"action":"ack_alert","alert_key":"offline:prod-east/admin","note":"ungranted"}`,
 		http.StatusForbidden)
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"offline:zheyin/admin","cluster":"zheyin","instance":"node-a","note":"spoofed target"}`,
+		`{"action":"ack_alert","alert_key":"offline:prod-east/admin","cluster":"prod-east","instance":"node-a","note":"spoofed target"}`,
 		http.StatusForbidden)
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"threshold:zheyin/node-b:cpu:","cluster":"zheyin","instance":"node-a","note":"sibling target"}`,
+		`{"action":"ack_alert","alert_key":"threshold:prod-east/node-b:cpu:","cluster":"prod-east","instance":"node-a","note":"sibling target"}`,
 		http.StatusForbidden)
 
 	// 3. Non-admin cannot ack a bare run:<id> without an authorized target that actually belongs to the run.
@@ -164,16 +164,16 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","note":"missing target"}`,
 		http.StatusForbidden)
 	f.http(t, bobTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","cluster":"zheyin","instance":"node-b","note":"not in run"}`,
+		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","cluster":"prod-east","instance":"node-b","note":"not in run"}`,
 		http.StatusForbidden)
 
-	// 4. Admin acks platform-wide run:run_multi_rbac; alice then acks run:run_multi_rbac scoped to zheyin/node-a.
+	// 4. Admin acks platform-wide run:run_multi_rbac; alice then acks run:run_multi_rbac scoped to prod-east/node-a.
 	// Both coexist without overwriting each other, and bob sees neither.
 	f.http(t, f.admin, http.MethodPost, "/v1/monitor/alert-governance",
 		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","note":"admin platform ack","duration_mins":60}`,
 		http.StatusOK)
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","cluster":"zheyin","instance":"node-a","note":"alice scoped ack","duration_mins":60}`,
+		`{"action":"ack_alert","alert_key":"run:run_multi_rbac","cluster":"prod-east","instance":"node-a","note":"alice scoped ack","duration_mins":60}`,
 		http.StatusOK)
 
 	var adminSnap, aliceSnap, bobSnap opsAlertGovernanceSnapshot
@@ -186,8 +186,8 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 	if err := json.Unmarshal(f.http(t, aliceTok, http.MethodGet, "/v1/monitor/alert-governance", "", http.StatusOK), &aliceSnap); err != nil {
 		t.Fatalf("alice snap: %v", err)
 	}
-	if len(aliceSnap.Acks) != 1 || aliceSnap.Acks[0].Cluster != "zheyin" || aliceSnap.Acks[0].Instance != "node-a" {
-		t.Fatalf("expected alice to see only zheyin/node-a ack, got %+v", aliceSnap.Acks)
+	if len(aliceSnap.Acks) != 1 || aliceSnap.Acks[0].Cluster != "prod-east" || aliceSnap.Acks[0].Instance != "node-a" {
+		t.Fatalf("expected alice to see only prod-east/node-a ack, got %+v", aliceSnap.Acks)
 	}
 	if err := json.Unmarshal(f.http(t, bobTok, http.MethodGet, "/v1/monitor/alert-governance", "", http.StatusOK), &bobSnap); err != nil {
 		t.Fatalf("bob snap: %v", err)
@@ -198,16 +198,16 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 
 	// 5. Target-embedded ack for authorized target succeeds; peer on same target cannot overwrite or unack alice's ack.
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"offline:zheyin/node-a","note":"alice investigating","duration_minutes":120}`,
+		`{"action":"ack_alert","alert_key":"offline:prod-east/node-a","note":"alice investigating","duration_minutes":120}`,
 		http.StatusOK)
 	f.http(t, alicePeerTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"ack_alert","alert_key":"offline:zheyin/node-a","note":"peer overwrite"}`,
+		`{"action":"ack_alert","alert_key":"offline:prod-east/node-a","note":"peer overwrite"}`,
 		http.StatusForbidden)
 	f.http(t, alicePeerTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"unack_alert","alert_key":"offline:zheyin/node-a"}`,
+		`{"action":"unack_alert","alert_key":"offline:prod-east/node-a"}`,
 		http.StatusForbidden)
 	f.http(t, aliceTok, http.MethodPost, "/v1/monitor/alert-governance",
-		`{"action":"unack_alert","alert_key":"offline:zheyin/node-a"}`,
+		`{"action":"unack_alert","alert_key":"offline:prod-east/node-a"}`,
 		http.StatusOK)
 }
 
@@ -215,8 +215,8 @@ func TestNonAdminInfoRedactionPlatformMonitorSkillsPlugins(t *testing.T) {
 	f := monitorEngineFixture(t)
 	ctx := context.Background()
 
-	opTok := f.user(t, "ops-redaction", ScopeGrant{Cluster: "zheyin", Instance: "node-r"})
-	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "zheyin", Instance: "node-r", Remote: "10.244.9.88"}); err != nil {
+	opTok := f.user(t, "ops-redaction", ScopeGrant{Cluster: "prod-east", Instance: "node-r"})
+	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "prod-east", Instance: "node-r", Remote: "10.244.9.88"}); err != nil {
 		t.Fatalf("MarkAgentOnline: %v", err)
 	}
 

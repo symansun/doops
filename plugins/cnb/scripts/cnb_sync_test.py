@@ -45,13 +45,13 @@ class MockCNBHandler(BaseHTTPRequestHandler):
                 k, v = part.split("=", 1)
                 params[k] = v
 
-        if path == "/zjcm":
+        if path == "/example-org":
             self._send_json(
                 200,
                 {
                     "id": "2110661102459105280",
-                    "name": "zjcm",
-                    "path": "zjcm",
+                    "name": "example-org",
+                    "path": "example-org",
                     "sub_group_count": 2,
                     "all_sub_repo_count": 4,
                     "sub_repo_count": 1,
@@ -60,18 +60,18 @@ class MockCNBHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path == "/zjcm/-/sub-groups":
+        if path == "/example-org/-/sub-groups":
             self._send_json(
                 200,
                 [
-                    {"id": "101", "name": "qsdz", "path": "zjcm/qsdz"},
-                    {"id": "102", "name": "security", "path": "zjcm/security"},
+                    {"id": "101", "name": "qsdz", "path": "example-org/qsdz"},
+                    {"id": "102", "name": "security", "path": "example-org/security"},
                 ],
                 {"x-cnb-total": "2"},
             )
             return
 
-        if path == "/zjcm/-/repos":
+        if path == "/example-org/-/repos":
             status = params.get("status", "active")
             page = int(params.get("page", "1"))
             if status == "active":
@@ -82,8 +82,8 @@ class MockCNBHandler(BaseHTTPRequestHandler):
                             {
                                 "id": "2001",
                                 "name": "skill",
-                                "path": "zjcm/security/skill",
-                                "web_url": "https://cnb.cool/zjcm/security/skill",
+                                "path": "example-org/security/skill",
+                                "web_url": "https://cnb.cool/example-org/security/skill",
                                 "visibility_level": "Private",
                                 "freeze": False,
                                 "languages": {"language": "Shell"},
@@ -92,8 +92,8 @@ class MockCNBHandler(BaseHTTPRequestHandler):
                             {
                                 "id": "2002",
                                 "name": "skill",
-                                "path": "zjcm/qsdz/skill",
-                                "web_url": "https://cnb.cool/zjcm/qsdz/skill",
+                                "path": "example-org/qsdz/skill",
+                                "web_url": "https://cnb.cool/example-org/qsdz/skill",
                                 "visibility_level": "Private",
                                 "freeze": False,
                                 "languages": {"language": "Go"},
@@ -109,8 +109,8 @@ class MockCNBHandler(BaseHTTPRequestHandler):
                             {
                                 "id": "2003",
                                 "name": "portal",
-                                "path": "zjcm/portal",
-                                "web_url": "https://cnb.cool/zjcm/portal",
+                                "path": "example-org/portal",
+                                "web_url": "https://cnb.cool/example-org/portal",
                                 "visibility_level": "Public",
                                 "freeze": False,
                                 "languages": {"language": "TypeScript"},
@@ -128,8 +128,8 @@ class MockCNBHandler(BaseHTTPRequestHandler):
                         {
                             "id": "2004",
                             "name": "legacy-app",
-                            "path": "zjcm/qsdz/legacy-app",
-                            "web_url": "https://cnb.cool/zjcm/qsdz/legacy-app",
+                            "path": "example-org/qsdz/legacy-app",
+                            "web_url": "https://cnb.cool/example-org/qsdz/legacy-app",
                             "visibility_level": "Private",
                             "freeze": True,
                             "status": "archived",
@@ -164,7 +164,7 @@ class CNBSyncTest(unittest.TestCase):
         res = cnb_sync.discover_cnb_orgs(
             org_configs=[
                 {
-                    "org_slug": "zjcm",
+                    "org_slug": "example-org",
                     "base_url": "cnb.cool",
                     "include_sub_orgs": "true",
                     "include_archived": "true",
@@ -192,8 +192,8 @@ class CNBSyncTest(unittest.TestCase):
         by_ext = {it["external_id"]: it for it in payload["items"]}
         self.assertIn("cnb:cnb.cool:2001", by_ext)
         self.assertIn("cnb:cnb.cool:2002", by_ext)
-        self.assertEqual(by_ext["cnb:cnb.cool:2001"]["repo_path"], "zjcm/security/skill")
-        self.assertEqual(by_ext["cnb:cnb.cool:2002"]["repo_path"], "zjcm/qsdz/skill")
+        self.assertEqual(by_ext["cnb:cnb.cool:2001"]["repo_path"], "example-org/security/skill")
+        self.assertEqual(by_ext["cnb:cnb.cool:2002"]["repo_path"], "example-org/qsdz/skill")
         self.assertEqual(by_ext["cnb:cnb.cool:2004"]["repo_status"], "archived")
         self.assertEqual(by_ext["cnb:cnb.cool:2001"]["credential_ref"], "git-cnb")
         metrics = {m["key"]: m["value"] for m in art["metrics"]}
@@ -238,10 +238,10 @@ class CNBSyncTest(unittest.TestCase):
             env["DOOPS_CRED_FILE_CNB_CREDENTIAL"] = cred_path
             env["DOOPS_CNB_API_BASE_URL"] = f"http://127.0.0.1:{self.port}"
             env["DOOPS_PLUGIN_CNB_ORGS_JSON"] = json.dumps(
-                [{"org_slug": "zjcm", "base_url": "cnb.cool", "include_sub_orgs": "true", "include_archived": "true", "enabled": "true"}]
+                [{"org_slug": "example-org", "base_url": "cnb.cool", "include_sub_orgs": "true", "include_archived": "true", "enabled": "true"}]
             )
             env["DOOPS_INPUT_PAGE_SIZE"] = "2"
-            env["DOOPS_TARGET_CLUSTER"] = "zheyin"
+            env["DOOPS_TARGET_CLUSTER"] = "prod-east"
             env["DOOPS_TARGET_INSTANCE"] = "admin"
             proc = subprocess.run(
                 ["sh", str(Path(__file__).resolve().parent / "inspect.sh")],

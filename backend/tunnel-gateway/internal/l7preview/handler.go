@@ -444,7 +444,7 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request, target
 	sameSite := http.SameSiteLaxMode
 	if isHTTPS {
 		// SameSite=None is required so the isolated preview domain works inside an iframe
-		// embedded in the primary workspace domain (e.g. tiantian.zjcm.edu.cn).
+		// embedded in the primary workspace domain (e.g. app.example.com).
 		sameSite = http.SameSiteNoneMode
 	}
 
@@ -774,6 +774,6 @@ func BuildPreviewBootstrapURLWithMount(cfg config.Config, tunnelID string, port 
 	if isAppLive {
 		return fmt.Sprintf("%s/app-live/p/%s/%d/__bootstrap?%s", baseOrigin, url.PathEscape(tunnelID), port, qs.Encode()), string(config.RoutingModePath), nil
 	}
-	// Default to path mode (works on single preview origin like https://preview-tiantian.zjcm.edu.cn)
+	// Default to path mode (works on single preview origin like https://preview.example.com)
 	return fmt.Sprintf("%s/p/%s/%d/__bootstrap?%s", baseOrigin, url.PathEscape(tunnelID), port, qs.Encode()), string(config.RoutingModePath), nil
 }
