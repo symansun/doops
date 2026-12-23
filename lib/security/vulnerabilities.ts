@@ -9,6 +9,7 @@ import {
   normalizeVulnSource,
   normalizeVulnStatus,
   parseCatalogVulnerabilityRow,
+  trimCatalogAttrBytes,
   type RawCatalogVulnerabilityRow,
   type VulnerabilityDraftInput,
   type VulnerabilityRecord,
@@ -27,11 +28,6 @@ export async function fetchVulnerabilities(_session: Session): Promise<Vulnerabi
   return rows.map(parseCatalogVulnerabilityRow)
 }
 
-function trimAttr(v: string, max: number): string {
-  const s = v.trim()
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s
-}
-
 export async function upsertVulnerability(
   session: Session,
   draft: VulnerabilityDraftInput,
@@ -43,22 +39,22 @@ export async function upsertVulnerability(
   },
 ): Promise<{ id: string; mode: "created" | "updated" }> {
   const now = new Date().toISOString()
-  const title = trimAttr(draft.title || "未命名漏洞", 190)
+  const title = trimCatalogAttrBytes(draft.title || "未命名漏洞", 195)
   const severity = normalizeVulnSeverity(draft.severity ?? opts?.existing?.severity)
   const status = normalizeVulnStatus(draft.status ?? opts?.existing?.status)
   const sourceType = normalizeVulnSource(draft.source_type ?? opts?.existing?.source_type)
-  const assetName = trimAttr(draft.asset_name ?? opts?.existing?.asset_name ?? "", 200)
-  const summaryText = trimAttr(draft.summary ?? opts?.existing?.summary ?? "", 1200)
-  const endpointPath = trimAttr(
+  const assetName = trimCatalogAttrBytes(draft.asset_name ?? opts?.existing?.asset_name ?? "", 240)
+  const summaryText = trimCatalogAttrBytes(draft.summary ?? opts?.existing?.summary ?? "", 1600, { allowNewline: true })
+  const endpointPath = trimCatalogAttrBytes(
     extractVulnerabilityEndpointPath({
       endpoint_path: draft.endpoint_path ?? opts?.existing?.endpoint_path,
       asset_name: assetName,
       summary: summaryText,
     }),
-    200,
+    240,
   )
   const rawKind = draft.asset_kind ?? opts?.existing?.asset_kind
-  const assetKind = trimAttr(
+  const assetKind = trimCatalogAttrBytes(
     rawKind && rawKind !== "other"
       ? rawKind
       : inferVulnerabilityAssetKind({
@@ -70,21 +66,26 @@ export async function upsertVulnerability(
         }),
     40,
   )
-  const cveId = trimAttr(draft.cve_id ?? opts?.existing?.cve_id ?? "", 80)
-  const owner = trimAttr(draft.owner ?? opts?.existing?.owner ?? "", 60)
-  const dueDate = trimAttr(draft.due_date ?? opts?.existing?.due_date ?? "", 20)
+  const cveId = trimCatalogAttrBytes(draft.cve_id ?? opts?.existing?.cve_id ?? "", 120)
+  const owner = trimCatalogAttrBytes(draft.owner ?? opts?.existing?.owner ?? "", 120)
+  const dueDate = trimCatalogAttrBytes(draft.due_date ?? opts?.existing?.due_date ?? "", 32)
   const fingerprint =
     opts?.existing?.fingerprint ||
     buildVulnerabilityFingerprint({ title, cve_id: cveId, asset_name: assetName, endpoint_path: endpointPath })
 
-  const prevTimeline = opts?.existing?.timeline ?? []
+  const prevTimeline = (opts?.existing?.timeline ?? []).slice(-10).map((entry) => ({
+    at: trimCatalogAttrBytes(entry.at || now, 64),
+    actor: trimCatalogAttrBytes(entry.actor || "admin", 64),
+    action: trimCatalogAttrBytes(entry.action || "updated", 64),
+    ...(entry.note ? { note: trimCatalogAttrBytes(entry.note, 240) } : {}),
+  }))
   const nextTimeline: VulnerabilityTimelineEntry[] = [
-    ...prevTimeline.slice(-14),
+    ...prevTimeline,
     {
       at: now,
-      actor: opts?.actor || session.username || "admin",
-      action: opts?.action || (opts?.existing ? "updated" : "created"),
-      ...(opts?.note ? { note: trimAttr(opts.note, 200) } : {}),
+      actor: trimCatalogAttrBytes(opts?.actor || session.username || "admin", 64),
+      action: trimCatalogAttrBytes(opts?.action || (opts?.existing ? "updated" : "created"), 64),
+      ...(opts?.note ? { note: trimCatalogAttrBytes(opts.note, 240) } : {}),
     },
   ]
 
@@ -108,18 +109,18 @@ export async function upsertVulnerability(
       due_date: dueDate,
     },
     attributes: {
-      business_system: trimAttr(draft.business_system ?? opts?.existing?.business_system ?? "", 100),
-      business_system_id: trimAttr(draft.business_system_id ?? opts?.existing?.business_system_id ?? "", 100),
+      business_system: trimCatalogAttrBytes(draft.business_system ?? opts?.existing?.business_system ?? "", 240),
+      business_system_id: trimCatalogAttrBytes(draft.business_system_id ?? opts?.existing?.business_system_id ?? "", 120),
       endpoint_path: endpointPath,
-      machine_id: trimAttr(draft.machine_id ?? opts?.existing?.machine_id ?? "", 100),
-      machine_name: trimAttr(draft.machine_name ?? opts?.existing?.machine_name ?? "", 120),
+      machine_id: trimCatalogAttrBytes(draft.machine_id ?? opts?.existing?.machine_id ?? "", 120),
+      machine_name: trimCatalogAttrBytes(draft.machine_name ?? opts?.existing?.machine_name ?? "", 200),
       summary: summaryText,
-      remediation: trimAttr(draft.remediation ?? opts?.existing?.remediation ?? "", 1200),
-      source_report: trimAttr(draft.source_report ?? opts?.existing?.source_report ?? "", 160),
-      workspace_path: trimAttr(draft.workspace_path ?? opts?.existing?.workspace_path ?? "", 220),
-      import_session_id: trimAttr(draft.import_session_id ?? opts?.existing?.import_session_id ?? "", 80),
-      verified_run_id: trimAttr(draft.verified_run_id ?? opts?.existing?.verified_run_id ?? "", 80),
-      waive_reason: trimAttr(draft.waive_reason ?? opts?.existing?.waive_reason ?? "", 300),
+      remediation: trimCatalogAttrBytes(draft.remediation ?? opts?.existing?.remediation ?? "", 1600, { allowNewline: true }),
+      source_report: trimCatalogAttrBytes(draft.source_report ?? opts?.existing?.source_report ?? "", 240),
+      workspace_path: trimCatalogAttrBytes(draft.workspace_path ?? opts?.existing?.workspace_path ?? "", 512),
+      import_session_id: trimCatalogAttrBytes(draft.import_session_id ?? opts?.existing?.import_session_id ?? "", 120),
+      verified_run_id: trimCatalogAttrBytes(draft.verified_run_id ?? opts?.existing?.verified_run_id ?? "", 120),
+      waive_reason: trimCatalogAttrBytes(draft.waive_reason ?? opts?.existing?.waive_reason ?? "", 512, { allowNewline: true }),
       first_seen_at: opts?.existing?.first_seen_at || now,
       updated_at: now,
       timeline: nextTimeline,

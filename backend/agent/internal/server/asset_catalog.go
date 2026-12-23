@@ -14,6 +14,7 @@ import (
 
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type catalogRow struct {
@@ -40,11 +41,29 @@ var catalogAttributeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}
 var catalogProbePath = regexp.MustCompile(`^/[A-Za-z0-9._~/@-]{0,160}$`)
 
 const (
-	catalogMaxAttributeDepth     = 4
-	catalogMaxAttributeEntries   = 128
-	catalogMaxStoredBytes        = 3072
-	catalogMaxVulnerabilityBytes = 8192
+	catalogMaxAttributeDepth           = 4
+	catalogMaxAttributeEntries         = 128
+	catalogMaxAttributeStringBytes     = 253
+	catalogMaxVulnerabilityStringBytes = 2048
+	catalogMaxStoredBytes              = 3072
+	catalogMaxVulnerabilityBytes       = 8192
 )
+
+func catalogAttributeStringLimit(kind string) int {
+	if kind == "vulnerability" {
+		return catalogMaxVulnerabilityStringBytes
+	}
+	return catalogMaxAttributeStringBytes
+}
+
+func catalogAttributeTextAllowed(value string, allowNewline bool) bool {
+	if !allowNewline {
+		return inventoryMetadata(value)
+	}
+	return !machineSecretMarker.MatchString(value) &&
+		!credentialScalarContainsInlineMaterial(value) &&
+		strings.IndexFunc(value, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) < 0
+}
 
 func catalogFieldsFor(kind string, schema *SkillPluginCatalogSchema) map[string]bool {
 	fields := catalogFields[kind]
@@ -90,7 +109,7 @@ func validCatalogAttributeKey(key string) bool {
 	return catalogAttributeKey.MatchString(key) && inventoryMetadata(key) && !sensitivePluginAttrKey(key)
 }
 
-func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
+func sanitizeCatalogAttribute(value any, depth int, entries *int, maxStringBytes int, allowNewline bool) (any, bool) {
 	if depth > catalogMaxAttributeDepth {
 		return nil, false
 	}
@@ -102,14 +121,14 @@ func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
 	case nil, bool, float64:
 		return value, true
 	case string:
-		if len(value) > 253 || !inventoryMetadata(value) || credentialScalarContainsInlineMaterial(value) {
+		if len(value) > maxStringBytes || !catalogAttributeTextAllowed(value, allowNewline) {
 			return nil, false
 		}
 		return value, true
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
-			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries)
+			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries, maxStringBytes, allowNewline)
 			if !ok {
 				return nil, false
 			}
@@ -122,7 +141,7 @@ func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
 			if !validCatalogAttributeKey(key) {
 				return nil, false
 			}
-			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries)
+			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries, maxStringBytes, allowNewline)
 			if !ok {
 				return nil, false
 			}
@@ -136,6 +155,8 @@ func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
 
 func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema) (catalogStoredValues, bool) {
 	fields := catalogFieldsFor(r.Kind, schema)
+	maxStringBytes := catalogAttributeStringLimit(r.Kind)
+	allowNewline := r.Kind == "vulnerability"
 	details := make(map[string]string, len(r.Details))
 	attributes := map[string]any{}
 	entries := 0
@@ -147,7 +168,7 @@ func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema)
 		if !validCatalogAttributeKey(key) {
 			return catalogStoredValues{}, false
 		}
-		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries, maxStringBytes, allowNewline)
 		if !ok {
 			return catalogStoredValues{}, false
 		}
@@ -157,7 +178,7 @@ func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema)
 		if fields[key] || !validCatalogAttributeKey(key) {
 			return catalogStoredValues{}, false
 		}
-		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries, maxStringBytes, allowNewline)
 		if !ok {
 			return catalogStoredValues{}, false
 		}
@@ -228,6 +249,8 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 		flat[key] = decoded
 	}
 	fields := catalogFieldsFor(kind, schema)
+	maxStringBytes := catalogAttributeStringLimit(kind)
+	allowNewline := kind == "vulnerability"
 	stored := catalogStoredValues{Details: make(map[string]string), Attributes: make(map[string]any)}
 	for key, value := range flat {
 		if fields[key] {
@@ -242,7 +265,7 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 			continue
 		}
 		entries := 0
-		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries, maxStringBytes, allowNewline)
 		if !ok {
 			continue
 		}

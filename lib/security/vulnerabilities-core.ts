@@ -865,6 +865,40 @@ export function buildVulnReportImportPrompt({
   return lines.join("\n")
 }
 
+const UTF8_ENCODER = new TextEncoder()
+
+/**
+ * Sanitize and truncate a catalog string strictly by UTF-8 byte length so Chinese/multibyte
+ * values never exceed Gateway `asset_catalog.go` byte caps or trip control-character guards.
+ */
+export function trimCatalogAttrBytes(
+  value: string,
+  maxBytes: number,
+  opts?: { allowNewline?: boolean },
+): string {
+  const allowNewline = Boolean(opts?.allowNewline)
+  let cleaned = (value || "").replace(/\r\n?/g, allowNewline ? "\n" : " ")
+  cleaned = allowNewline
+    ? cleaned.replace(/[\x00-\x09\x0b-\x1f\x7f]+/g, " ")
+    : cleaned.replace(/[\x00-\x1f\x7f]+/g, " ")
+  cleaned = cleaned.trim()
+  if (!cleaned || maxBytes <= 0) return ""
+  if (UTF8_ENCODER.encode(cleaned).length <= maxBytes) return cleaned
+
+  const ellipsis = "…"
+  const ellipsisBytes = UTF8_ENCODER.encode(ellipsis).length
+  const budget = Math.max(0, maxBytes - ellipsisBytes)
+  let out = ""
+  let used = 0
+  for (const ch of cleaned) {
+    const chBytes = UTF8_ENCODER.encode(ch).length
+    if (used + chBytes > budget) break
+    out += ch
+    used += chBytes
+  }
+  return budget > 0 ? `${out.trimEnd()}${ellipsis}` : ""
+}
+
 export function buildVulnerabilityCsv(rows: readonly VulnerabilityRecord[]): string {
   const esc = (v: string) => `"${(v || "").replace(/"/g, '""')}"`
   const header = ["编号", "分类", "标题", "等级", "状态", "CVE/通报号", "关联资产", "业务系统", "负责人", "截止日期", "来源", "来源报告", "文件库路径", "复测RunID", "更新时间"]

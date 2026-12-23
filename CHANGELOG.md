@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.306] — 2026-12-23
+
+### Fixed
+
+- **修复中文长文本漏洞摘要、整改建议与文件库路径保存触发 `400 invalid_asset_details` 的字节上限缺陷**：
+  - Gateway `asset_catalog.go` 为 `kind=vulnerability` 的扩展属性在读写两端放宽单字段 UTF-8 字节上限至 `2048` 字节并允许安全换行符（总记录仍严格受 `8192` 字节上限、凭据明文拦截与非法控制字符校验约束；其他资产类型保持原有 `253` 字节单行契约）。
+  - 控制台 `upsertVulnerability` 全面改用 UTF-8 字节感知截断与控制字符清理（`trimCatalogAttrBytes`），防止长中文标题、路径或时间线备注写入失败。
+
 ## [0.3.305] — 2026-12-23
 
 ### Fixed
