@@ -130,6 +130,18 @@ start_sandbox_services() {
 }
 
 sync_skills() {
+    local data_dir="${DOOPS_DATA_DIR:-/data/doops}"
+    local file_lib="${DOOPS_FILE_LIBRARY_ROOT:-${data_dir%/}/files}"
+    mkdir -p \
+        "${file_lib}/knowledge/runbooks" \
+        "${file_lib}/knowledge/postmortems" \
+        "${file_lib}/knowledge/baselines" \
+        "${file_lib}/security-reports/host" \
+        "${file_lib}/security-reports/code" \
+        "${file_lib}/security-reports/web" \
+        "${file_lib}/exports" \
+        "${file_lib}/shared" 2>/dev/null || true
+
     mkdir -p /root/.agent/skills
 
     if [ -d /opt/do-agent/skills-canonical ]; then

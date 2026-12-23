@@ -301,8 +301,8 @@ export function buildVulnReportImportPrompt({
   userNote?: string
   target: Target
 }): string {
-  const isKb = workspacePath.startsWith("/root/kb/")
-  const locationLabel = isKb ? "持久化知识库路径" : "工作区路径"
+  const isFileLibrary = workspacePath.includes("/files/") || workspacePath.startsWith("/root/kb/")
+  const locationLabel = isFileLibrary ? "持久化文件库路径" : "会话沙箱路径"
   const lines = [
     `我刚刚将漏洞报告《${filename}》上传到${locationLabel}：\`${workspacePath}\`（相对路径 \`${relativePath}\`，目标 ${target.cluster}/${target.instance}）。`,
     "",
@@ -324,7 +324,7 @@ export function buildVulnReportImportPrompt({
 
 export function buildVulnerabilityCsv(rows: readonly VulnerabilityRecord[]): string {
   const esc = (v: string) => `"${(v || "").replace(/"/g, '""')}"`
-  const header = ["编号", "分类", "标题", "等级", "状态", "CVE/通报号", "关联资产", "业务系统", "负责人", "截止日期", "来源", "来源报告", "知识库路径", "复测RunID", "更新时间"]
+  const header = ["编号", "分类", "标题", "等级", "状态", "CVE/通报号", "关联资产", "业务系统", "负责人", "截止日期", "来源", "来源报告", "文件库路径", "复测RunID", "更新时间"]
   const body = rows.map((r) => [
     r.id,
     VULN_CATEGORY_META[resolveVulnerabilityCategory(r.asset_kind)].label,

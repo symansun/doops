@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.295] — 2026-12-23
+
+### Changed
+
+- **统一持久化「文件库」替代双轨知识库与文件工作区**：
+  - **架构收口（文件只存文件系统、不入库）**：每台 Agent 通过 `DOOPS_DATA_DIR`（默认 `/data/doops`）与 `DOOPS_FILE_LIBRARY_ROOT`（默认 `/data/doops/files`）拥有独立持久化文件库目录，自动初始化 `knowledge/`、`security-reports/{host,code,web}/`、`exports/`、`shared/`，支持任意目录嵌套读写与路径穿越防护；`mcp_doops_kb_read` 优先直读本地持久化文件库。
+  - **Helm Chart 持久化卷支持**：`backend/deploy/helm/doops-agent` 新增 `persistence` 配置（`enabled`/`existingClaim`/`storageClass`/`size`/`mountPath`）与 PVC 模板；启用 `ReadWriteOnce` 块存储时 Deployment 自动切换 `Recreate` 策略，防止升级抢盘卡死。
+  - **控制台合并为唯一「文件库」入口**：移除侧边栏独立「知识库」，合并为 Core 核心「文件库」（保留 `?view=console&tab=kb` 兼容跳转），提供「持久化文件库 / 当前会话沙箱」双视角、诚实持久卷状态与剩余空间指示、快捷目录、Markdown 预览/编辑/分屏、PDF 与图片在线预览、一键「问 AI」/「AI 解析漏洞」及旧版数据库文档一次性迁出按钮。
+  - **漏洞管理与文件库双向打通**：安全中心漏洞报告上传落盘至持久化文件库 `security-reports/{host,code,web}/`，漏洞详情抽屉新增「在文件库中打开」直达原始报告原件；同步更新 `skills/agent/vuln-tracker/SKILL.md` 与配置文档。
+
 ## [0.3.294] — 2026-12-23
 
 ### Changed

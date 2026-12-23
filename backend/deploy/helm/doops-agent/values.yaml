@@ -90,6 +90,18 @@ toolTimeout: ""
 # 留空沿用默认路径（$(dirname workspaceRoot)/.doops-dosql-versions 与 .doops-dosql-drivers）；
 # 生产环境建议配合下方 volumeMounts/volumes 挂载独立 PVC，统一持久化版本链、SQL 历史、
 # SchemaIR 快照与外置驱动，避免 Agent Pod 重建后丢失版本和漂移基线。
+# Persistent data directory for the Agent File Library (/data/doops/files) and
+# optional co-located DoSql state (/data/doops/dosql).
+# When enabled with accessMode=ReadWriteOnce, Deployment strategy automatically
+# switches to Recreate to prevent RWO Multi-Attach deadlocks during upgrades.
+persistence:
+  enabled: false
+  existingClaim: ""
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 20Gi
+  mountPath: /data/doops
+
 dosql:
   stateDir: ""
 

@@ -203,9 +203,11 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     view = "assets"
     assetPage = { section: "systems" }
   } else if (view === "console") {
-    // Normalize legacy target tabs consolidated into Agent 概览 and 机器资源.
+    // Normalize legacy target tabs consolidated into Agent 概览, 文件库 and 机器资源.
     if (tab === "assets") {
       tab = "overview"
+    } else if (tab === "kb") {
+      tab = "files"
     } else if (tab === "monitor") {
       view = "observability"
       tab = "overview"

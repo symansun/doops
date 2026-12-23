@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -1604,6 +1605,11 @@ func handleKBReadMCPCall(ctx context.Context, boundSessionID string, rawArgs jso
 	if req.Operation != "list" && req.Operation != "search" && req.Operation != "read" {
 		return "", errors.New("kb_read requires operation list, search, or read")
 	}
+	// Prefer the Agent's local persistent file library when explicitly configured
+	// or populated on disk so files never need a MongoDB round-trip.
+	if out, handled, err := tryLocalFileLibraryKBRead(boundSessionID, req); handled {
+		return out, err
+	}
 	raw, err := callLocalKBReadBroker(ctx, boundSessionID, req)
 	if err == nil {
 		return string(raw), nil
@@ -1614,6 +1620,128 @@ func handleKBReadMCPCall(ctx context.Context, boundSessionID string, rawArgs jso
 	// Standalone/local fallback when running without an active Gateway reverse-RPC session
 	// (e.g. offline agent unit tests).
 	return fallbackLocalKBReadMCP(boundSessionID, req)
+}
+
+func tryLocalFileLibraryKBRead(sessionID string, req kbReadMCPRequest) (string, bool, error) {
+	if strings.TrimSpace(os.Getenv("DOOPS_KB_ROOT")) != "" &&
+		strings.TrimSpace(os.Getenv(fileLibraryRootEnv)) == "" &&
+		strings.TrimSpace(os.Getenv(fileLibraryDataDirEnv)) == "" {
+		return "", false, nil
+	}
+	flRoot, err := fileLibraryRoot()
+	if err != nil {
+		return "", false, nil
+	}
+	info, err := os.Stat(flRoot)
+	if err != nil || !info.IsDir() {
+		return "", false, nil
+	}
+	mount := inspectFileLibraryMount(flRoot)
+	switch req.Operation {
+	case "read":
+		target := strings.TrimSpace(req.Name)
+		if target == "" {
+			target = strings.TrimSpace(req.ID)
+		}
+		if target == "" {
+			return "", false, nil
+		}
+		var absPath string
+		if filepath.IsAbs(target) {
+			absPath = target
+		} else {
+			absPath = filepath.Join(flRoot, filepath.FromSlash(target))
+			if _, statErr := os.Stat(absPath); statErr != nil {
+				// Also try under knowledge/ shorthand
+				alt := filepath.Join(flRoot, "knowledge", filepath.FromSlash(target))
+				if _, altErr := os.Stat(alt); altErr == nil {
+					absPath = alt
+				}
+			}
+		}
+		if !isPathInFileLibrary(absPath) {
+			return "", false, nil
+		}
+		if _, statErr := os.Stat(absPath); statErr != nil {
+			return "", false, nil
+		}
+		text, rErr := readFileLibraryFile(sessionID, absPath)
+		return text, true, rErr
+
+	case "list":
+		docs, lErr := listFileLibraryTextDocuments(flRoot)
+		if lErr != nil || len(docs) == 0 {
+			return "", false, nil
+		}
+		encoded, mErr := json.Marshal(map[string]any{
+			"storage":      "agent_file_library",
+			"root":         flRoot,
+			"persistent":   mount.Persistent,
+			"file_library": mount,
+			"total":        len(docs),
+			"documents":    docs,
+		})
+		return string(encoded), true, mErr
+
+	case "search":
+		terms, tErr := normalizeSearchTerms(req.Query)
+		if tErr != nil || len(terms) == 0 {
+			return "", false, nil
+		}
+		docs, lErr := listFileLibraryTextDocuments(flRoot)
+		if lErr != nil || len(docs) == 0 {
+			return "", false, nil
+		}
+		matches := make([]mongoKnowledgeDocumentRecord, 0)
+		for _, entry := range docs {
+			absPath := filepath.Join(flRoot, filepath.FromSlash(entry.Name))
+			text, rErr := readFileLibraryFile(sessionID, absPath)
+			if rErr != nil {
+				continue
+			}
+			rec := mongoKnowledgeDocumentRecord{
+				ID:        entry.Name,
+				Scope:     kbScopeTarget,
+				Path:      entry.Name,
+				Title:     extractKBTitle("", entry.Name, text),
+				Category:  inferKBCategoryFromPath(entry.Name),
+				Tags:      []string{},
+				Content:   text,
+				Summary:   extractKBDocumentSummary(text),
+				SizeBytes: entry.Size,
+				Status:    kbStatusActive,
+				UpdatedAt: entry.Modified,
+			}
+			score, ok := scoreKBDocument(terms, rec)
+			if !ok {
+				continue
+			}
+			rec.Score = score
+			rec.Snippet = buildKBSnippet(text, terms)
+			rec.Content = ""
+			matches = append(matches, rec)
+		}
+		if len(matches) == 0 {
+			return "", false, nil
+		}
+		sort.SliceStable(matches, func(i, j int) bool {
+			if matches[i].Score != matches[j].Score {
+				return matches[i].Score > matches[j].Score
+			}
+			return matches[i].Path < matches[j].Path
+		})
+		encoded, mErr := json.Marshal(map[string]any{
+			"storage":      "agent_file_library",
+			"root":         flRoot,
+			"persistent":   mount.Persistent,
+			"file_library": mount,
+			"total":        len(matches),
+			"documents":    matches,
+		})
+		return string(encoded), true, mErr
+	default:
+		return "", false, nil
+	}
 }
 
 func fallbackLocalKBReadMCP(sessionID string, req kbReadMCPRequest) (string, error) {

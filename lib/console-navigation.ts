@@ -16,6 +16,7 @@ export type ReturnOrigin =
   | { view: "tasks"; sub: AutomationSubTab; runId?: string; label?: string }
   | { view: "plugin"; pluginId: string; label: string }
   | { view: "catalog"; kind: CatalogKind; dbView?: DatabaseCatalogSubTab; label?: string }
+  | { view: "files"; path?: string; label?: string }
   | { view: "overview"; label?: string }
 
 export interface AiFollowUpRequest {
@@ -58,6 +59,8 @@ export function returnOriginLabel(
       return "返回计划任务"
     case "catalog":
       return "返回资源目录"
+    case "files":
+      return "返回文件库"
     case "overview":
       return "返回 Agent 概览"
   }

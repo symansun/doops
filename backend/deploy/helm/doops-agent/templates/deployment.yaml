@@ -4,6 +4,14 @@
 {{- fail "kubeconfig.source=serviceAccount requires a dedicated ServiceAccount, not default" }}
 {{- end }}
 {{- end }}
+{{- $persistence := .Values.persistence | default dict }}
+{{- $persistEnabled := false }}
+{{- if hasKey $persistence "enabled" }}
+{{- $persistEnabled = index $persistence "enabled" }}
+{{- end }}
+{{- $persistAccessMode := default "ReadWriteOnce" (index $persistence "accessMode") }}
+{{- $persistMountPath := default "/data/doops" (index $persistence "mountPath") }}
+{{- $persistClaimName := default (printf "%s-data" (required "workload.name is required" .Values.workload.name)) (index $persistence "existingClaim") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,11 +21,16 @@ metadata:
 {{ toYaml .Values.workload.selectorLabels | indent 4 }}
 spec:
   replicas: 1
+{{- if and $persistEnabled (eq $persistAccessMode "ReadWriteOnce") }}
+  strategy:
+    type: Recreate
+{{- else }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+{{- end }}
   minReadySeconds: 5
   progressDeadlineSeconds: 180
   selector:
@@ -126,6 +139,10 @@ spec:
             - name: DOOPS_TOOL_TIMEOUT
               value: {{ . | quote }}
             {{- end }}
+            - name: DOOPS_DATA_DIR
+              value: {{ $persistMountPath | quote }}
+            - name: DOOPS_FILE_LIBRARY_ROOT
+              value: {{ printf "%s/files" (trimSuffix "/" $persistMountPath) | quote }}
             {{- if and .Values.dosql .Values.dosql.stateDir }}
             - name: DOOPS_DOSQL_STATE_DIR
               value: {{ .Values.dosql.stateDir | quote }}
@@ -216,6 +233,10 @@ spec:
 {{- with $mounts }}
 {{ toYaml . | nindent 12 }}
 {{- end }}
+{{- if $persistEnabled }}
+            - name: agent-data
+              mountPath: {{ $persistMountPath | quote }}
+{{- end }}
 {{- if $enterNode }}
             - name: node-root
               mountPath: /host
@@ -224,6 +245,11 @@ spec:
       volumes:
 {{- with $volumes }}
 {{ toYaml . | nindent 8 }}
+{{- end }}
+{{- if $persistEnabled }}
+        - name: agent-data
+          persistentVolumeClaim:
+            claimName: {{ $persistClaimName | quote }}
 {{- end }}
 {{- if $enterNode }}
         - name: node-root

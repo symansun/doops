@@ -89,6 +89,9 @@ func listKnowledgeBaseResult(sessionID string) (string, error) {
 			"max_image":    maxKnowledgeBaseImageBytes,
 		},
 	}
+	if flRoot, flErr := fileLibraryRoot(); flErr == nil {
+		result["file_library"] = inspectFileLibraryMount(flRoot)
+	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return "", err

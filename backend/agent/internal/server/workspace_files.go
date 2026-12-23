@@ -40,8 +40,10 @@ func handleFileWrite(argBytes json.RawMessage) (string, error) {
 		return "", fmt.Errorf("file write exceeds max size: %d > %d", len(payload), maxFileWriteBytes())
 	}
 	if rawPath := strings.TrimSpace(args.Path); filepath.IsAbs(rawPath) {
-		// Knowledge-base documents live outside the session workspace so they
-		// survive workspace cleanup. Absolute paths are not session files.
+		if isPathInFileLibrary(rawPath) {
+			return writeFileLibraryFile(args.SessionID, rawPath, payload)
+		}
+		// Legacy knowledge-base root compatibility when DOOPS_KB_ROOT points elsewhere.
 		return writeKnowledgeBaseFile(args.SessionID, rawPath, string(payload))
 	}
 	path, err := resolveWorkspaceFilePath(args.SessionID, args.Path)
@@ -84,6 +86,9 @@ func handleFileRead(argBytes json.RawMessage) (string, error) {
 		return "", fmt.Errorf("invalid file read params: %w", err)
 	}
 	if rawPath := strings.TrimSpace(args.Path); filepath.IsAbs(rawPath) {
+		if isPathInFileLibrary(rawPath) {
+			return readFileLibraryFile(args.SessionID, rawPath)
+		}
 		return readKnowledgeBaseFile(args.SessionID, rawPath)
 	}
 	path, err := resolveWorkspaceFilePath(args.SessionID, args.Path)

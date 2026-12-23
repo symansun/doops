@@ -3,8 +3,8 @@
 export const CONSOLE_HOME = "home"
 export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "observability" | "security" | "extensions" | "deploy" | "admin" | "catalog" | "plugin"
 
-export const CORE_TARGET_TABS = ["overview", "ask", "terminal", "kb", "credentials", "audit"] as const
-export const BUILTIN_PLUGIN_TARGET_TABS = ["tasks", "database", "website", "k8s", "image", "files", "assets", "monitor"] as const
+export const CORE_TARGET_TABS = ["overview", "ask", "terminal", "files", "credentials", "audit"] as const
+export const BUILTIN_PLUGIN_TARGET_TABS = ["tasks", "database", "website", "k8s", "image", "assets", "monitor"] as const
 
 // Per-target tools. The list is the single source for their order and labels.
 export const TARGET_TABS = [
@@ -156,9 +156,8 @@ const NAV: ConsoleNavEntry[] = [
   { id: "ask", label: "AI 助手", destination: { view: "console", tab: "ask" } },
   { id: "terminal", label: "终端", destination: { view: "console", tab: "terminal" } },
   { id: "tasks", label: "自动化", destination: { view: "console", tab: "tasks" } },
-  { id: "files", label: "文件工作区", destination: { view: "console", tab: "files" } },
+  { id: "files", label: "文件库", destination: { view: "console", tab: "files" } },
   { id: "audit", label: "审计记录", destination: { view: "console", tab: "audit" } },
-  { id: "kb", label: "知识库", destination: { view: "console", tab: "kb" } },
 
   // Unified CMDB asset registration (资产登记).
   { id: "ledger-machines", label: "机器资产", admin: true, destination: { view: "assets", area: "machines" } },
@@ -187,6 +186,7 @@ const LEGACY_TARGET_TAB_LABELS: Partial<Record<StaticTargetTab, string>> = {
   assets: "资源清单",
   monitor: "机器资源",
   website: "站点运维",
+  kb: "文件库",
 }
 
 export type ConsoleNavGroupId = "console" | "observability" | "ledger" | "catalog" | "platform"

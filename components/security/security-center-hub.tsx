@@ -132,6 +132,7 @@ export function SecurityCenterHub({
   onOpenInspectionRun,
   onOpenAskWithPrompt,
   onAskAiFollowUp,
+  onOpenFileInLibrary,
   onOpenMachineLedger,
   onOpenSystemsLedger,
   onOpenRepositoryCatalog,
@@ -146,6 +147,7 @@ export function SecurityCenterHub({
   onOpenInspectionRun?: (runId: string) => void
   onOpenAskWithPrompt?: (prompt: string) => void
   onAskAiFollowUp?: (request: AiFollowUpRequest) => void
+  onOpenFileInLibrary?: (path: string, target?: Target | null) => void
   onOpenMachineLedger?: (machineId?: string) => void
   onOpenSystemsLedger?: () => void
   onOpenRepositoryCatalog?: () => void
@@ -1433,6 +1435,7 @@ export function SecurityCenterHub({
             selectedTarget={selectedTarget}
             onAskAiFollowUp={onAskAiFollowUp}
             onOpenInspectionRun={onOpenInspectionRun}
+            onOpenFileInLibrary={onOpenFileInLibrary}
             onCountChange={setVulnOpenCount}
           />
         ) : activeSection === "skills" ? (

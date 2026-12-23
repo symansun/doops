@@ -1,5 +1,6 @@
 import { callTool, extractText, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
+import { buildFileLibraryProbeCommand, DEFAULT_FILE_LIBRARY_ROOT, parseFileLibraryProbeOutput } from "@/lib/file-library"
 import { workspaceRootPath } from "@/lib/workspace-path"
 import {
   assembleUploadCommand,
@@ -106,10 +107,10 @@ export async function uploadFileToAgentWorkspace({
 }
 
 /**
- * 上传文件到 Agent 持久化知识库目录（默认 `/root/kb/security-reports/`），
- * 避免会话工作区清理后原始报告丢失，同时便于跨会话通过知识库与 AI 持续检索。
+ * 上传文件到目标 Agent 的持久化文件库目录（默认 `/data/doops/files/<subdir>/`），
+ * 避免会话沙箱清理后原始报告丢失，同时在控制台「文件库」中即时可见、可供 AI 本地直读。
  */
-export async function uploadFileToKnowledgeBase({
+export async function uploadFileToFileLibrary({
   session,
   target,
   sessionId,
@@ -125,23 +126,45 @@ export async function uploadFileToKnowledgeBase({
   file: File
   onProgress?: (detail: string) => void
   signal?: AbortSignal
-}): Promise<{ workspacePath: string; relativePath: string; filename: string }> {
+}): Promise<{ workspacePath: string; relativePath: string; filename: string; fileLibraryRoot: string }> {
+  onProgress?.("正在探测 Agent 文件库根目录…")
+  let probeOut = ""
+  await callTool(
+    session,
+    {
+      cluster: target.cluster,
+      instance: target.instance,
+      tool: TOOLS.shell,
+      arguments: { session_id: sessionId, command: buildFileLibraryProbeCommand() },
+      signal,
+    },
+    (ev) => {
+      if (ev.type === "output" && ev.data) probeOut += ev.data
+    },
+  )
+  const probe = parseFileLibraryProbeOutput(probeOut)
+  const libRoot = probe.root || DEFAULT_FILE_LIBRARY_ROOT
+
   const staged = await uploadFileToAgentWorkspace({
     session,
     target,
     sessionId,
-    relativeDir: ".doops/kb-staging",
+    relativeDir: ".doops/file-library-staging",
     file,
     onProgress,
     signal,
   })
-  const cleanSub = subdir.replace(/^\/+|\/+$/g, "").replace(/\.\./g, "")
+  const cleanSub = subdir
+    .split("/")
+    .map((s) => s.trim())
+    .filter((s) => s && s !== "." && s !== "..")
+    .join("/")
   const safeBase = staged.relativePath.split("/").pop() || sanitizeReportFilename(file.name)
-  const kbRel = cleanSub ? `${cleanSub}/${safeBase}` : safeBase
-  const kbDir = cleanSub ? `/root/kb/${cleanSub}` : "/root/kb"
-  const kbDest = `/root/kb/${kbRel}`
+  const relPath = cleanSub ? `${cleanSub}/${safeBase}` : safeBase
+  const destDir = cleanSub ? `${libRoot}/${cleanSub}` : libRoot
+  const destPath = `${libRoot}/${relPath}`
 
-  onProgress?.("正在归档到持久化知识库…")
+  onProgress?.("正在归档到持久化文件库…")
   let error: string | undefined
   await callTool(
     session,
@@ -151,7 +174,7 @@ export async function uploadFileToKnowledgeBase({
       tool: TOOLS.shell,
       arguments: {
         session_id: sessionId,
-        command: `mkdir -p ${shq(kbDir)} && mv -f ${shq(staged.workspacePath)} ${shq(kbDest)} && ls -lh ${shq(kbDest)}`,
+        command: `mkdir -p ${shq(destDir)} && mv -f ${shq(staged.workspacePath)} ${shq(destPath)} && ls -lh ${shq(destPath)}`,
       },
       signal,
     },
@@ -159,7 +182,10 @@ export async function uploadFileToKnowledgeBase({
       if (ev.type === "error") error = ev.error
     },
   )
-  if (error) throw new Error(`归档到知识库失败：${error}`)
+  if (error) throw new Error(`归档到文件库失败：${error}`)
 
-  return { workspacePath: kbDest, relativePath: kbRel, filename: file.name }
+  return { workspacePath: destPath, relativePath: relPath, filename: file.name, fileLibraryRoot: libRoot }
 }
+
+/** @deprecated 请使用 uploadFileToFileLibrary */
+export const uploadFileToKnowledgeBase = uploadFileToFileLibrary

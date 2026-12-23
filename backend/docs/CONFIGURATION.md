@@ -176,8 +176,10 @@
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
 | `DOOPS_WORKSPACE_ROOT` | 否 | `/root/ws` | 目录路径 | Agent 会话工作区根目录（每个 session 对应 `<root>/<session>`）。 |
+| `DOOPS_DATA_DIR` | 否（生产建议配 PVC） | `/data/doops` | 非根绝对路径 | Agent 统一持久化数据根目录（对应 Helm `persistence.mountPath`）；相对路径或 `/` 将被拒绝。 |
+| `DOOPS_FILE_LIBRARY_ROOT` | 否 | `<DOOPS_DATA_DIR>/files`（默认 `/data/doops/files`） | 非根绝对路径 | Agent 跨会话持久化文件库根目录（存放 `knowledge/`、`security-reports/{host,code,web}/`、`exports/`、`shared/` 等真实文件，不入库）；相对路径或 `/` 将被拒绝。 |
 | `DOOPS_INVENTORY_SEARCH_SOCK` | 否 | `<DOOPS_WORKSPACE_ROOT>/.inventory-search.sock`（路径超 95 字节自动回退 `/tmp/doops-inv-<hash>.sock`） | Unix Domain Socket 路径 | Agent 本地 `0600` 权限全局资产只读检索代理 Socket，仅转发会话绑定临时令牌至 Gateway `gateway/inventory/search`。 |
-| `DOOPS_KB_ROOT` | 否 | `/root/kb` | 非根绝对路径 | Agent 本地知识库文档根目录；相对路径或 `/` 将被拒绝。 |
+| `DOOPS_KB_ROOT` | 否 | `/root/kb` | 非根绝对路径 | 兼容旧版 Agent 本地知识库文档根目录；相对路径或 `/` 将被拒绝。 |
 | `DOOPS_AGENT_SKILLS_ROOT` | 否 | `/root/.agent/skills` | 目录路径 | Gateway 同步下发的平台/自定义 Skill 在 Agent 内的落盘根目录。 |
 | `DOOPS_DOSQL_STATE_DIR` | 否（生产建议配 PVC） | `<dirname(DOOPS_WORKSPACE_ROOT)>/.doops-dosql-versions` | 绝对路径（如 `/var/lib/doops-dosql`） | 统一存放 DoSql 哈希链版本日志、SQL 历史、SchemaIR 快照与外置驱动（对应 Helm `dosql.stateDir`）。设相对路径报 `dosql_state_dir_invalid`。 |
 | `DOOPS_DOSQL_DRIVER_DIR` | 否 | `<DOOPS_DOSQL_STATE_DIR>/drivers` 或 `<dirname(workspaceRoot)>/.doops-dosql-drivers` | 目录路径 | 单独覆盖 DoSql 外置数据库驱动可执行文件目录（`dosql-driver-<scheme>`）。 |

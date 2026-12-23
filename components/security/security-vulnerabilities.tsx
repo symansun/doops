@@ -51,7 +51,7 @@ import {
   type VulnerabilityRecord,
   type VulnerabilityStatus,
 } from "@/lib/security/vulnerabilities"
-import { uploadFileToKnowledgeBase } from "@/lib/workspace-upload"
+import { uploadFileToFileLibrary } from "@/lib/workspace-upload"
 
 const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" | "default"> = {
   critical: "danger",
@@ -76,6 +76,7 @@ export function SecurityVulnerabilitiesView({
   selectedTarget,
   onAskAiFollowUp,
   onOpenInspectionRun,
+  onOpenFileInLibrary,
   onCountChange,
 }: {
   session: Session
@@ -83,6 +84,7 @@ export function SecurityVulnerabilitiesView({
   selectedTarget?: Target | null
   onAskAiFollowUp?: (request: AiFollowUpRequest) => void
   onOpenInspectionRun?: (runId: string) => void
+  onOpenFileInLibrary?: (path: string, target?: Target | null) => void
   onCountChange?: (openCount: number) => void
 }) {
   const [rows, setRows] = useState<VulnerabilityRecord[]>([])
@@ -100,6 +102,7 @@ export function SecurityVulnerabilitiesView({
   // Upload report dialog state
   const [uploadOpen, setUploadOpen] = useState(false)
   const [uploadTargetKey, setUploadTargetKey] = useState("")
+  const [uploadSubdir, setUploadSubdir] = useState("security-reports")
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadNote, setUploadNote] = useState("")
   const [uploadBusy, setUploadBusy] = useState(false)
@@ -222,14 +225,14 @@ export function SecurityVulnerabilitiesView({
     }
     setUploadBusy(true)
     setError("")
-    setUploadProgress("正在上传报告到持久化知识库…")
+    setUploadProgress("正在上传报告到持久化文件库…")
     try {
       const importSessionId = `vuln-import-${Date.now().toString(36)}`
-      const uploaded = await uploadFileToKnowledgeBase({
+      const uploaded = await uploadFileToFileLibrary({
         session,
         target,
         sessionId: importSessionId,
-        subdir: "security-reports",
+        subdir: uploadSubdir,
         file: uploadFile,
         onProgress: setUploadProgress,
       })
@@ -257,7 +260,7 @@ export function SecurityVulnerabilitiesView({
       setUploadBusy(false)
       setUploadProgress("")
     }
-  }, [uploadFile, uploadTargetKey, onlineTargets, onAskAiFollowUp, session, uploadNote])
+  }, [uploadFile, uploadTargetKey, uploadSubdir, onlineTargets, onAskAiFollowUp, session, uploadNote])
 
   const handleSaveTransition = useCallback(async () => {
     if (!activeVuln) return
@@ -613,6 +616,20 @@ export function SecurityVulnerabilitiesView({
               </Select>
             </div>
             <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">归档到文件库目录</label>
+              <Select
+                scale="sm"
+                value={uploadSubdir}
+                onChange={(e) => setUploadSubdir(e.target.value)}
+                disabled={uploadBusy}
+              >
+                <option value="security-reports">security-reports/（综合报告，AI 自动按主机/代码/网站三分类）</option>
+                <option value="security-reports/host">security-reports/host/（主机漏扫报告）</option>
+                <option value="security-reports/code">security-reports/code/（代码安全审查报告）</option>
+                <option value="security-reports/web">security-reports/web/（网站渗透测试报告）</option>
+              </Select>
+            </div>
+            <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">漏洞报告文件（PDF / DOCX / XLSX / CSV / HTML / MD / 截图）</label>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -710,6 +727,36 @@ export function SecurityVulnerabilitiesView({
                 <div className="space-y-1 rounded-md bg-muted/25 p-3 text-xs">
                   <div className="font-medium text-foreground">整改建议</div>
                   <p className="whitespace-pre-wrap text-muted-foreground">{activeVuln.remediation}</p>
+                </div>
+              )}
+
+              {activeVuln.workspace_path && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 px-3 py-2 text-xs">
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    关联原始报告：<span className="font-mono text-foreground">{activeVuln.workspace_path}</span>
+                  </span>
+                  {onOpenFileInLibrary && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const target =
+                          targets.find(
+                            (t) =>
+                              t.cluster === activeVuln.cluster &&
+                              t.instance === activeVuln.instance &&
+                              t.status !== "offline",
+                          ) ??
+                          selectedTarget ??
+                          onlineTargets[0] ??
+                          null
+                        setActiveVuln(null)
+                        onOpenFileInLibrary(activeVuln.workspace_path, target)
+                      }}
+                    >
+                      在文件库中打开
+                    </Button>
+                  )}
                 </div>
               )}
 

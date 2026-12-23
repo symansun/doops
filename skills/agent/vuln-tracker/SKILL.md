@@ -1,14 +1,14 @@
 ---
 name: vuln-tracker
-description: 从 DoOps 知识库读取外部渗透测试、上级安全通报或第三方漏扫报告（PDF/Word/Excel/HTML/Markdown/截图），关联 DoOps 资产台账、按「主机漏洞 / 代码漏洞 / 网站漏洞」三大类归类去重，并输出标准 doops-vuln-import 结构化清单供用户在对话中确认入库。
+description: 从 DoOps 持久化文件库读取外部渗透测试、上级安全通报或第三方漏扫报告（PDF/Word/Excel/HTML/Markdown/截图），关联 DoOps 资产台账、按「主机漏洞 / 代码漏洞 / 网站漏洞」三大类归类去重，并输出标准 doops-vuln-import 结构化清单供用户在对话中确认入库。
 ---
 
 # 漏洞报告解析与入库助手（vuln-tracker）
 
-当用户将漏洞报告上传到知识库（`/root/kb/security-reports/`）并要求分析归档至 DoOps「安全中心 → 漏洞管理」时，严格按以下步骤执行：
+当用户将漏洞报告上传到目标 Agent 的持久化文件库（默认 `/data/doops/files/security-reports/`，按 `host/`、`code/`、`web/` 或根目录归档）并要求分析归档至 DoOps「安全中心 → 漏洞管理」时，严格按以下步骤执行：
 
-## 1. 从知识库读取报告原文
-- 报告统一保存在持久化知识库目录 `/root/kb/security-reports/`（Markdown/TXT 也可通过 `mcp_doops_kb_read` 读取）：
+## 1. 从文件库本地直读报告原文
+- 报告统一保存在目标 Agent 持久化文件库目录 `$DOOPS_FILE_LIBRARY_ROOT/security-reports/`（默认 `/data/doops/files/security-reports/`）：
   - Markdown / TXT / CSV / JSON / HTML：直接用 `Read` 或 `python3` 解析；
   - PDF：优先使用 `pdftotext` 或 `python3`（`pypdf` / `pdfplumber` / `fitz`）提取；
   - DOCX / XLSX：使用 `python3`（`zipfile` + `xml.etree.ElementTree` 或 `python-docx` / `openpyxl`）提取；
@@ -41,7 +41,7 @@ description: 从 DoOps 知识库读取外部渗透测试、上级安全通报或
     "summary": "公网可访问 /actuator/env 端点，存在配置信息泄露风险。",
     "remediation": "在反代或应用侧关闭非必要 Actuator 端点，仅允许内网健康检查访问。",
     "source_report": "2026Q4渗透测试报告.pdf",
-    "workspace_path": "/root/kb/security-reports/20261223-2026Q4渗透测试报告.pdf"
+    "workspace_path": "/data/doops/files/security-reports/web/20261223-2026Q4渗透测试报告.pdf"
   }
 ]
 ```

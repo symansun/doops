@@ -83,7 +83,6 @@ import { agentBusyView } from "@/lib/agent-busy-banner"
 import { createDoopsCodeWorkspace } from "@/lib/agent-code-workspace"
 import type { AdminGrantFilterContext } from "@/lib/authorization-links"
 import type { CredentialType } from "@/lib/credentials"
-import { KnowledgeBase } from "./knowledge-base"
 import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"
 import { ResourceCatalogPanel, resourceAddress, type CatalogRow } from "./resource-catalog-panel"
@@ -124,7 +123,7 @@ const pluginPanelLoading = (label: string) => () => (
 // PLG-01 Q2: L1 built-in plugin views are code-split via next/dynamic so
 // disabled plugins never download their panel chunks on initial /console load.
 const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: pluginPanelLoading("自动化工作台") })
-const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("文件工作区") })
+const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("文件库") })
 const DatabasePanel = dynamic(() => import("./database-panel").then((m) => m.DatabasePanel), { loading: pluginPanelLoading("数据库工作台") })
 const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m.DatabaseCompare), { loading: pluginPanelLoading("数据库差异检查") })
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
@@ -191,7 +190,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [tab, setTab] = useState<Tab>("overview")
   const [tasksSub, setTasksSub] = useState<AutomationSubTab>("schedules")
   const [tasksRunId, setTasksRunId] = useState("")
-  const [kbInitialDocId, setKbInitialDocId] = useState<string | null>(null)
+  const [filesInitialPath, setFilesInitialPath] = useState<string | null>(null)
   const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined)
   const [adminGrantContext, setAdminGrantContext] = useState<AdminGrantFilterContext | null>(null)
   const [skillTargetFocus, setSkillTargetFocus] = useState("")
@@ -1474,6 +1473,22 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     selectTab("ask")
   }
 
+  function openFileInLibrary(filePath: string, target?: Target | null) {
+    if (blockTerminalSwitch()) return
+    const nextTarget =
+      (target && target.status !== "offline" ? target : null) ??
+      onlineSelected ??
+      directory.find((t) => t.status !== "offline") ??
+      null
+    if (nextTarget && nextTarget.key !== selected?.key) {
+      if (!selectTarget(nextTarget)) return
+    }
+    setFilesInitialPath(filePath)
+    setError("")
+    openView("console")
+    selectTab("files")
+  }
+
   function openAskWithPrompt(prompt: string, dedicatedSessionId?: string, origin?: ReturnOrigin | null) {
     openAiFollowUp({
       prompt,
@@ -1986,6 +2001,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       setCatalogKind(origin.kind)
                       if (origin.dbView) setDatabaseCatalogView(origin.dbView)
                       openView("catalog")
+                    } else if (origin.view === "files") {
+                      if (origin.path) setFilesInitialPath(origin.path)
+                      openView("console")
+                      selectTab("files")
                     } else if (origin.view === "overview") {
                       openView("console")
                       selectTab("overview")
@@ -2340,6 +2359,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openAskWithPrompt(prompt, undefined, { view: "security", page: securityPage })
             }
             onAskAiFollowUp={openAiFollowUp}
+            onOpenFileInLibrary={openFileInLibrary}
             onOpenMachineLedger={
               canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin }).ok
                 ? (machineId?: string) => {
@@ -2662,24 +2682,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     onRunningChange={setSkillRunning}
                   />
                 )}
-                {tab === "files" && (
+                {(tab === "files" || tab === "kb") && (
                   <FilesPanel
-                    key={`files-${selected.key}-${sessionId}`}
+                    key={`files-${selected.key}`}
                     session={session}
                     target={selected}
                     sessionId={sessionId}
+                    initialFilePath={filesInitialPath}
+                    onInitialFileConsumed={() => setFilesInitialPath(null)}
+                    onAskAiFollowUp={openAiFollowUp}
                     onSessionChange={changeSession}
-                    onRunningChange={setSkillRunning}
-                  />
-                )}
-                {tab === "kb" && (
-                  <KnowledgeBase
-                    key={`kb-${selected.key}`}
-                    session={session}
-                    target={selected}
-                    sessionId={sessionId}
-                    initialDocId={kbInitialDocId}
-                    onInitialDocConsumed={() => setKbInitialDocId(null)}
                     onRunningChange={setSkillRunning}
                   />
                 )}
@@ -2838,10 +2850,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openView("console")
               selectTab("tasks")
             } : undefined}
-            onOpenKBDoc={(docId) => {
-              setKbInitialDocId(docId)
+            onOpenKBDoc={(docPath) => {
+              if (docPath) setFilesInitialPath(docPath)
               openView("console")
-              selectTab("kb")
+              selectTab("files")
             }}
             reconnectNonce={agentReconnectNonce}
             onSessionChange={changeSession}
