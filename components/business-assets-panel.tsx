@@ -110,6 +110,7 @@ type WebProbeInfo = {
   certDays: number | null
   error: string
   internalUrl?: string
+  internalSource?: string
   todayPv?: number | null
   todayUv?: number | null
   weekPv?: number | null
@@ -119,6 +120,49 @@ type WebProbeInfo = {
   dnsPublic?: string
   dnsCname?: string
   dnsNote?: string
+}
+
+function normalizeInternalSourceLabel(raw?: string): string {
+  const s = (raw || "").trim()
+  if (!s) return ""
+  switch (s.toLowerCase()) {
+    case "reverse_proxy":
+    case "proxy":
+    case "upstream":
+    case "backend":
+      return "反代回源"
+    case "dns":
+    case "internal_dns":
+      return "内网 DNS"
+    case "direct_ip":
+    case "direct":
+      return "直连内网"
+    default:
+      return s
+  }
+}
+
+function resolveInternalEndpoint(
+  probe?: WebProbeInfo,
+  siteUrl?: string,
+): { address: string; source: string; isProxyOrigin: boolean } {
+  const address = (probe?.internalUrl || probe?.dnsInternal || "").trim()
+  if (!address) return { address: "", source: "", isProxyOrigin: false }
+  const explicit = normalizeInternalSourceLabel(probe?.internalSource)
+  if (explicit) {
+    const isProxyOrigin = explicit.includes("反代") || explicit.includes("回源")
+    return { address, source: explicit, isProxyOrigin }
+  }
+  const hasScheme = /^https?:\/\//i.test(address)
+  const normSite = normalizeProbeUrl(siteUrl)
+  const normAddr = normalizeProbeUrl(address)
+  if (hasScheme && normSite && normAddr !== normSite) {
+    return { address, source: "反代回源", isProxyOrigin: true }
+  }
+  if (hasScheme && normSite && normAddr === normSite) {
+    return { address, source: "直连内网", isProxyOrigin: false }
+  }
+  return { address, source: "内网 DNS", isProxyOrigin: false }
 }
 
 type WebTrafficSummary = {
@@ -367,6 +411,10 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           (typeof ep.upstream_url === "string" && ep.upstream_url.trim()) ||
           (typeof ep.resolved_ip === "string" && ep.resolved_ip.trim()) ||
           ""
+        const rawInternalSource =
+          (typeof ep.internal_source === "string" && ep.internal_source.trim()) ||
+          (typeof ep.backend_source === "string" && ep.backend_source.trim()) ||
+          ""
         map.set(normalizeProbeUrl(rawUrl), {
           status,
           code: Number(ep.status_code || 0),
@@ -374,6 +422,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
           error: String(ep.error || ""),
           internalUrl: rawInternalUrl || undefined,
+          internalSource: rawInternalSource || undefined,
           todayPv: typeof ep.today_pv === "number" ? ep.today_pv : (top?.todayPv ?? null),
           todayUv: typeof ep.today_uv === "number" ? ep.today_uv : (top?.todayUv ?? null),
           weekPv: typeof ep.week_pv === "number" ? ep.week_pv : (top?.weekPv ?? null),
@@ -663,6 +712,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         closed ? "已停用" : "在用",
         ...systemTags,
         probe?.internalUrl ?? "",
+        probe?.internalSource ?? "",
         probe?.dnsInternal ?? "",
         probe?.dnsPublic ?? "",
         probe?.dnsCname ?? "",
@@ -976,8 +1026,17 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     value: (s) => {
                       const p = (s.websites ?? [])[0]
                       if (!p) return ""
-                      const probe = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(p)))
-                      return probe?.internalUrl || probe?.dnsInternal || ""
+                      const url = formatBusinessWebsiteUrl(p)
+                      return resolveInternalEndpoint(probeByUrl.get(normalizeProbeUrl(url)), url).address
+                    },
+                  },
+                  {
+                    header: "内网地址来源",
+                    value: (s) => {
+                      const p = (s.websites ?? [])[0]
+                      if (!p) return ""
+                      const url = formatBusinessWebsiteUrl(p)
+                      return resolveInternalEndpoint(probeByUrl.get(normalizeProbeUrl(url)), url).source
                     },
                   },
                   {
@@ -1071,13 +1130,14 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       const primary = (row.original.websites ?? [])[0]
                       const url = primary ? formatBusinessWebsiteUrl(primary) : ""
                       const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
-                      const internalAddr = probe?.internalUrl || probe?.dnsInternal || ""
-                      if (!internalAddr) {
+                      const resolved = resolveInternalEndpoint(probe, url)
+                      if (!resolved.address) {
                         return <span className="text-xs text-muted-foreground">—</span>
                       }
                       const tooltip = [
-                        probe?.internalUrl ? `内网源站：${probe.internalUrl}` : "",
-                        probe?.dnsInternal && probe.dnsInternal !== probe.internalUrl ? `内网 DNS：${probe.dnsInternal}` : "",
+                        `内网地址：${resolved.address}`,
+                        resolved.source ? `数据来源：${resolved.source}` : "",
+                        probe?.dnsInternal && probe.dnsInternal !== resolved.address ? `内网 DNS：${probe.dnsInternal}` : "",
                       ]
                         .filter(Boolean)
                         .join("\n")
@@ -1086,21 +1146,28 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <DataTableEllipsis
                             maxWidth="sm"
                             mono
-                            title={tooltip || internalAddr}
+                            title={tooltip}
                             className="text-xs text-foreground"
                           >
-                            {internalAddr}
+                            {resolved.address}
                           </DataTableEllipsis>
-                          {probe?.dnsInternal && probe.internalUrl && probe.dnsInternal !== probe.internalUrl && (
-                            <DataTableEllipsis
-                              maxWidth="sm"
-                              mono
-                              title={`内网 DNS：${probe.dnsInternal}`}
-                              className="text-2xs text-muted-foreground"
-                            >
-                              DNS {probe.dnsInternal}
-                            </DataTableEllipsis>
-                          )}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                            {resolved.source && (
+                              <Badge variant={resolved.isProxyOrigin ? "primary" : "outline"} title={tooltip}>
+                                {resolved.source}
+                              </Badge>
+                            )}
+                            {probe?.dnsInternal && probe.dnsInternal !== resolved.address && (
+                              <DataTableEllipsis
+                                maxWidth="xs"
+                                mono
+                                title={`内网 DNS：${probe.dnsInternal}`}
+                                className="text-2xs text-muted-foreground"
+                              >
+                                DNS {probe.dnsInternal}
+                              </DataTableEllipsis>
+                            )}
+                          </div>
                         </div>
                       )
                     },
@@ -1419,15 +1486,10 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       cell: ({ row }) => {
                         const w = row.original
                         const url = formatBusinessWebsiteUrl(w)
-                        const p = probeByUrl.get(normalizeProbeUrl(url))
-                        const internalAddr = p?.internalUrl || p?.dnsInternal || ""
                         return (
                           <>
                             <div className="font-medium text-foreground">{w.name}</div>
                             <div className="font-mono text-muted-foreground">{url}</div>
-                            {internalAddr && internalAddr !== url && (
-                              <div className="font-mono text-foreground">内网：{internalAddr}</div>
-                            )}
                             <div className="mt-1 flex flex-wrap items-center gap-1">
                               <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
                                 {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
@@ -1439,6 +1501,34 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                               ))}
                             </div>
                           </>
+                        )
+                      },
+                    },
+                    {
+                      id: "internal_address",
+                      header: "内网地址与来源",
+                      meta: { cellClassName: "text-xs" },
+                      cell: ({ row }) => {
+                        const url = formatBusinessWebsiteUrl(row.original)
+                        const p = probeByUrl.get(normalizeProbeUrl(url))
+                        const resolved = resolveInternalEndpoint(p, url)
+                        if (!resolved.address) {
+                          return <span className="text-muted-foreground">待探测</span>
+                        }
+                        return (
+                          <div className="space-y-1">
+                            <div className="break-all font-mono text-foreground">{resolved.address}</div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {resolved.source && (
+                                <Badge variant={resolved.isProxyOrigin ? "primary" : "outline"}>
+                                  来源：{resolved.source}
+                                </Badge>
+                              )}
+                            </div>
+                            {p?.dnsInternal && p.dnsInternal !== resolved.address && (
+                              <div className="font-mono text-2xs text-muted-foreground">内网 DNS：{p.dnsInternal}</div>
+                            )}
+                          </div>
                         )
                       },
                     },

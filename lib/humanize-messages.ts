@@ -805,6 +805,7 @@ const INSPECTION_FIELD_LABELS: Record<string, string> = {
   addr: "监听地址",
   url: "站点地址",
   internal_url: "内网地址",
+  internal_source: "内网地址来源",
   backend_url: "后端地址",
   upstream_url: "回源地址",
   resolved_ip: "解析 IP",
