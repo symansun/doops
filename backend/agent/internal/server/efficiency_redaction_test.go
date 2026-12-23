@@ -281,3 +281,169 @@ func TestDoSQLMySQLConnectionURIKeysAndParamAliases(t *testing.T) {
 		t.Fatalf("unexpected array keywords: %#v", p2.Keywords)
 	}
 }
+
+func TestDeriveMachineSSHStatusReachabilityAndNonSSH(t *testing.T) {
+	activeTrue := true
+	sampleMs := int64(1798000000000)
+	errRate100 := 100.0
+	errRate0 := 0.0
+	cpu := 4.6
+
+	makeMachine := func(id, addr string, port int) searchMachineRow {
+		return searchMachineRow{
+			AssetID: id, Address: addr, Active: &activeTrue,
+			LastSampleMs: &sampleMs,
+			SSHCredential: &struct {
+				CredentialID   string `json:"credential_id,omitempty"`
+				CredentialName string `json:"credential_name,omitempty"`
+				Username       string `json:"username,omitempty"`
+				SSHPort        int    `json:"ssh_port,omitempty"`
+			}{CredentialName: "ssh-cred", SSHPort: port},
+		}
+	}
+
+	snaps := map[string]monitorResourceSnapshot{
+		"m-ssh-unreach": {
+			AssetID: "m-ssh-unreach", AssetKind: "vm", Status: "critical",
+			CollectorMethod: "ssh_skill_script", ErrorRate: &errRate100, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "unreachable", "reason": "ssh_unreachable"},
+		},
+		"m-ssh-authfail": {
+			AssetID: "m-ssh-authfail", AssetKind: "vm", Status: "critical",
+			CollectorMethod: "ssh_skill_script", ErrorRate: &errRate100, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "auth_failed", "reason": "auth_failed"},
+		},
+		"m-win-tcp": {
+			AssetID: "m-win-tcp", AssetKind: "vm", Status: "pass",
+			CollectorMethod: "tcp_reachability_probe", ErrorRate: &errRate0, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "reachable", "open_ports": []any{int32(3389), int32(445), int32(5985), int32(80)}},
+		},
+		"m-linux-tcp22": {
+			AssetID: "m-linux-tcp22", AssetKind: "vm", Status: "pass",
+			CollectorMethod: "tcp_reachability_probe", ErrorRate: &errRate0, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "reachable", "open_ports": []int{22, 80}},
+		},
+		"m-ssh-warn-ok": {
+			AssetID: "m-ssh-warn-ok", AssetKind: "vm", Status: "warning",
+			CollectorMethod: "ssh_skill_script", CPUPercent: &cpu, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "reachable"},
+		},
+		"addr:198.51.100.77": {
+			AssetID: "other-id", AssetKind: "vm", Status: "critical",
+			CollectorMethod: "ssh_skill_script", ErrorRate: &errRate100, CollectedAtMs: sampleMs,
+			Details: map[string]any{"reachability": "unreachable", "reason": "ssh_no_route", "machine_address": "198.51.100.77"},
+		},
+	}
+
+	if st, _, snap := deriveMachineSSHStatus(makeMachine("m-ssh-unreach", "198.51.100.1", 22), snaps); st != "unreachable" || snapshotSSHReason(snap, st) != "ssh_unreachable" {
+		t.Fatalf("m-ssh-unreach => (%q, %q), want (unreachable, ssh_unreachable)", st, snapshotSSHReason(snap, st))
+	}
+	if st, _, snap := deriveMachineSSHStatus(makeMachine("m-ssh-authfail", "198.51.100.2", 22), snaps); st != "unreachable" || snapshotSSHReason(snap, st) != "auth_failed" {
+		t.Fatalf("m-ssh-authfail => (%q, %q), want (unreachable, auth_failed)", st, snapshotSSHReason(snap, st))
+	}
+	if st, _, snap := deriveMachineSSHStatus(makeMachine("m-win-tcp", "198.51.100.3", 22), snaps); st != "non_ssh" || snapshotSSHReason(snap, st) != "tcp_non_ssh_ports=3389,445,5985,80" {
+		t.Fatalf("m-win-tcp => (%q, %q), want (non_ssh, tcp_non_ssh_ports=3389,445,5985,80)", st, snapshotSSHReason(snap, st))
+	}
+	if st, _, _ := deriveMachineSSHStatus(makeMachine("m-linux-tcp22", "198.51.100.4", 22), snaps); st != "ok" {
+		t.Fatalf("m-linux-tcp22 => %q, want ok", st)
+	}
+	if st, _, _ := deriveMachineSSHStatus(makeMachine("m-ssh-warn-ok", "198.51.100.5", 22), snaps); st != "ok" {
+		t.Fatalf("m-ssh-warn-ok => %q, want ok", st)
+	}
+	if st, _, snap := deriveMachineSSHStatus(makeMachine("m-by-addr", "198.51.100.77", 22), snaps); st != "unreachable" || snapshotSSHReason(snap, st) != "ssh_no_route" {
+		t.Fatalf("m-by-addr => (%q, %q), want (unreachable, ssh_no_route)", st, snapshotSSHReason(snap, st))
+	}
+	if !(machineSSHStatusRankBonus("ok") > machineSSHStatusRankBonus("unverified") &&
+		machineSSHStatusRankBonus("unverified") > machineSSHStatusRankBonus("no_credential") &&
+		machineSSHStatusRankBonus("no_credential") > machineSSHStatusRankBonus("non_ssh") &&
+		machineSSHStatusRankBonus("non_ssh") > machineSSHStatusRankBonus("unreachable") &&
+		machineSSHStatusRankBonus("unreachable") > machineSSHStatusRankBonus("inactive")) {
+		t.Fatal("unexpected ssh_status rank ordering")
+	}
+}
+
+func TestDoSQLSharedInstanceReadRetargetingAndBoundaries(t *testing.T) {
+	if !isInstanceDefaultDatabase("mysql", "mysql") || !isInstanceDefaultDatabase("postgres", "postgres") || !isInstanceDefaultDatabase("postgres", "kingbase") {
+		t.Fatal("expected server default databases to be recognized")
+	}
+	if isInstanceDefaultDatabase("mysql", "orders") || isInstanceDefaultDatabase("postgres", "billing") {
+		t.Fatal("application databases must not be treated as instance defaults")
+	}
+
+	canary := "Retarget" + "Canary42!"
+	mysqlTarget, err := doSQLConnectionTarget("mysql", "mysql", map[string]string{
+		"connection_uri": "mysql://reader:" + canary + "@198.51.100.10:3306/mysql?charset=utf8mb4&parseTime=true",
+	})
+	if err != nil {
+		t.Fatalf("mysql base target failed: %v", err)
+	}
+	retargetedMySQL, err := retargetDoSQLReadTarget(mysqlTarget, "campus_app")
+	if err != nil {
+		t.Fatalf("retarget mysql failed: %v", err)
+	}
+	if retargetedMySQL.Database != "campus_app" || !strings.Contains(retargetedMySQL.DSN, "/campus_app?") || !strings.Contains(retargetedMySQL.DSN, "parseTime=true") {
+		t.Fatalf("unexpected retargeted mysql DSN/DB: db=%q", retargetedMySQL.Database)
+	}
+
+	pgTarget, err := doSQLConnectionTarget("postgres", "postgres", map[string]string{
+		"connection_uri": "postgres://reader:" + canary + "@198.51.100.11:5432,198.51.100.12:5432/postgres?sslmode=require",
+	})
+	if err != nil {
+		t.Fatalf("pg multi-host base target failed: %v", err)
+	}
+	retargetedPG, err := retargetDoSQLReadTarget(pgTarget, "knowledge_app")
+	if err != nil {
+		t.Fatalf("retarget pg failed: %v", err)
+	}
+	if retargetedPG.Database != "knowledge_app" || !strings.Contains(retargetedPG.DSN, "198.51.100.11:5432,198.51.100.12:5432/knowledge_app?sslmode=require") {
+		t.Fatalf("unexpected retargeted pg target: db=%q addr=%q", retargetedPG.Database, retargetedPG.Address)
+	}
+
+	for _, bad := range []string{"", "campus_app?sslmode=disable", "../etc", "a/b", "db;drop"} {
+		if _, err := retargetDoSQLReadTarget(mysqlTarget, bad); err == nil {
+			t.Fatalf("expected invalid database_name %q to be rejected", bad)
+		}
+	}
+
+	// Verify write operations (apply) and locked single-DB bindings NEVER retarget.
+	dir, err := os.MkdirTemp("", "doops-runtime-opaque-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	fp := filepath.Join(dir, "env.json")
+	raw, _ := json.Marshal(map[string]string{"connection_uri": "mysql://reader:" + canary + "@198.51.100.10:3306/mysql"})
+	if err := os.WriteFile(fp, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sharedBinding := api.AgentCredentialBinding{
+		CredentialID:  "cred_shared",
+		Name:          "shared-mysql",
+		Use:           string(CredentialUseDatabase),
+		ContextKind:   runtimeOpaqueContextKind,
+		ContextSocket: fp,
+		Keys:          []string{"connection_uri"},
+	}
+	// Apply (write) must fail closed with dosql_database_not_bound.
+	if _, err := handleDirectDoSQLPrompt(context.Background(), "sess-guard", api.AgentPromptParams{
+		Skill:              "dosql",
+		Operation:          "apply",
+		CredentialBindings: []api.AgentCredentialBinding{sharedBinding},
+		SQLDatabase:        "campus_app",
+		SQL:                "CREATE TABLE t (id INT)",
+	}); err == nil || !strings.Contains(err.Error(), "dosql_database_not_bound") {
+		t.Fatalf("apply write across sibling DB must fail with dosql_database_not_bound, got: %v", err)
+	}
+	// Explicitly locked DatabaseName on grant must also fail closed even for ask.
+	lockedBinding := sharedBinding
+	lockedBinding.DatabaseName = "mysql"
+	if _, err := handleDirectDoSQLPrompt(context.Background(), "sess-guard", api.AgentPromptParams{
+		Skill:              "dosql",
+		Operation:          "ask",
+		CredentialBindings: []api.AgentCredentialBinding{lockedBinding},
+		SQLDatabase:        "campus_app",
+		SQL:                "SELECT 1",
+	}); err == nil || !strings.Contains(err.Error(), "dosql_database_not_bound") {
+		t.Fatalf("locked DatabaseName grant must fail with dosql_database_not_bound, got: %v", err)
+	}
+}

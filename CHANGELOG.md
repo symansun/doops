@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.309] — 2026-12-23
+
+### Fixed
+
+- **修复机器资产 `ssh_status` 在 SSH 探测失败与 Windows/非 SSH 主机上的假阳性误报**：
+  - `inventory_search` 的 `deriveMachineSSHStatus` 改为优先依据 `monitorSnapshotOnline`、`details.reachability` 与 `error_rate` 判定连通状态，并将 `tcp_reachability_probe` 仅开放非 SSH 端口（如 Windows 3389/445/5985/80）的主机精准归类为 `non_ssh`（`ssh_reachable=true` 自动剔除，同时在 `related_machines` 与机器明细中透出 `ssh_reason`、`ssh_credential_name` 与 `last_probe_ms`），消除 AI 反复对不可达主机和 Windows 主机发起无效 SSH 的耗时。
+  - 修复机器台账 `populateMongoMachineSampleTimestamps` 将 `reachability=unreachable/auth_failed` 或 `error_rate>=100` 的失败探测计入 `last_sample_ms` 的问题。
+
+### Added
+
+- **打通共享实例数据库凭据的跨业务库只读探索与查询**：
+  - 针对绑定在实例默认库（如 MySQL `mysql`、PostgreSQL/Kingbase `postgres`/`kingbase`）且未锁定单一库名的共享数据库凭据，`mcp_dosql_read` 的 `operation=explore` 自动扫描实例下非系统业务库（MySQL 单条 `information_schema` 聚合扫全库，PG/Kingbase 自动探测同实例业务库），并在严格只读模式（`explore`/`inspect`/`query`）下支持直接传入 `database_name=<业务库名>` 查询同实例任意可见业务库；写入操作（`apply`/`migrate`/`backfill`）、单应用库凭据与显式锁定 `database_name` 的授权仍严格保持 fail-closed。
+
 ## [0.3.308] — 2026-12-23
 
 ### Fixed

@@ -112,6 +112,92 @@ func doSQLConnectionTarget(engine, databaseName string, data map[string]string) 
 	return doSQLTarget{}, errors.New("dosql_engine_invalid")
 }
 
+// isInstanceDefaultDatabase returns true when a database credential URI points
+// to a server-level default/admin database rather than an isolated application
+// database. Such shared-instance credentials may switch to a validated sibling
+// database on the same authorized host/port/user for strictly read-only calls.
+func isInstanceDefaultDatabase(engine, database string) bool {
+	db := strings.ToLower(strings.TrimSpace(database))
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "mysql":
+		return db == "" || db == "mysql" || db == "sys"
+	case "postgres":
+		return db == "" || db == "postgres" || db == "template1" || db == "kingbase"
+	case "mssql":
+		return db == "" || db == "master"
+	case "mongodb":
+		return db == "" || db == "admin"
+	default:
+		return false
+	}
+}
+
+// retargetDoSQLReadTarget produces a copy of an already-validated doSQLTarget
+// pointing to a different database on the exact same host, port, user, and
+// driver options. Only safe single-segment database identifiers are accepted.
+func retargetDoSQLReadTarget(target doSQLTarget, newDB string) (doSQLTarget, error) {
+	newDB = strings.TrimSpace(newDB)
+	if !validDatabaseName(newDB) {
+		return doSQLTarget{}, fmt.Errorf("dosql_request_invalid: database_name %q is invalid", newDB)
+	}
+	if newDB == target.Database {
+		return target, nil
+	}
+	switch target.Engine {
+	case "mysql":
+		cfg, err := mysql.ParseDSN(target.DSN)
+		if err != nil {
+			return doSQLTarget{}, errors.New("dosql_connection_uri_invalid: cannot retarget mysql DSN")
+		}
+		cfg.DBName = newDB
+		out := target
+		out.DSN = cfg.FormatDSN()
+		out.Database = newDB
+		return out, nil
+	case "postgres", "mongodb":
+		parsed, rawHostList, err := parseDoSQLURI(target.DSN)
+		if err != nil {
+			return doSQLTarget{}, fmt.Errorf("dosql_connection_uri_invalid: cannot retarget %s DSN", target.Engine)
+		}
+		parsed.Path = "/" + newDB
+		hostPart := parsed.Host
+		if rawHostList != "" {
+			hostPart = rawHostList
+		}
+		var dsn strings.Builder
+		dsn.WriteString(parsed.Scheme)
+		dsn.WriteString("://")
+		if parsed.User != nil {
+			dsn.WriteString(parsed.User.String())
+			dsn.WriteByte('@')
+		}
+		dsn.WriteString(hostPart)
+		dsn.WriteString(parsed.EscapedPath())
+		if parsed.RawQuery != "" {
+			dsn.WriteByte('?')
+			dsn.WriteString(parsed.RawQuery)
+		}
+		out := target
+		out.DSN = dsn.String()
+		out.Database = newDB
+		return out, nil
+	case "mssql":
+		parsed, err := url.Parse(target.DSN)
+		if err != nil {
+			return doSQLTarget{}, errors.New("dosql_connection_uri_invalid: cannot retarget mssql DSN")
+		}
+		q := parsed.Query()
+		q.Set("database", newDB)
+		parsed.RawQuery = q.Encode()
+		out := target
+		out.DSN = parsed.String()
+		out.Database = newDB
+		return out, nil
+	default:
+		return doSQLTarget{}, fmt.Errorf("dosql_database_name_mismatch: credential points to %q, request names %q", target.Database, newDB)
+	}
+}
+
 // The mssql driver takes its database as a query parameter, so the URL path is
 // moved there before the DSN is formed.
 func doSQLMSSQLTarget(databaseName, raw string) (doSQLTarget, error) {

@@ -821,7 +821,26 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 }
 
 func handleDirectDoSQLPrompt(ctx context.Context, sessionID string, args api.AgentPromptParams) (string, error) {
-	candidate, err := resolveDirectDoSQLBinding(ctx, args.CredentialBindings, args.SQLDatabase, readDoSQLSecretData)
+	action := strings.ToLower(strings.TrimSpace(args.SQLAction))
+	isReadOnlyOp := strings.EqualFold(strings.TrimSpace(args.Operation), "ask") &&
+		(action == "" || action == "explore" || action == "inspect")
+	requestedDB := strings.TrimSpace(args.SQLDatabase)
+
+	candidate, err := resolveDirectDoSQLBinding(ctx, args.CredentialBindings, requestedDB, readDoSQLSecretData)
+	retargetSiblingDB := ""
+	if err != nil &&
+		isReadOnlyOp &&
+		strings.Contains(err.Error(), "dosql_database_not_bound") &&
+		len(args.CredentialBindings) == 1 &&
+		strings.TrimSpace(args.CredentialBindings[0].DatabaseName) == "" &&
+		requestedDB != "" && validDatabaseName(requestedDB) {
+		if fallback, fErr := resolveDirectDoSQLBinding(ctx, args.CredentialBindings, "", readDoSQLSecretData); fErr == nil &&
+			isInstanceDefaultDatabase(fallback.Engine, fallback.Database) {
+			candidate = fallback
+			retargetSiblingDB = requestedDB
+			err = nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -829,6 +848,13 @@ func handleDirectDoSQLPrompt(ctx context.Context, sessionID string, args api.Age
 	target, err := doSQLConnectionTarget(engine, database, data)
 	if err != nil {
 		return "", err
+	}
+	if retargetSiblingDB != "" {
+		target, err = retargetDoSQLReadTarget(target, retargetSiblingDB)
+		if err != nil {
+			return "", err
+		}
+		database = target.Database
 	}
 	if strings.TrimSpace(args.SQLAction) != "" {
 		return handleDirectDoSQLAction(ctx, sessionID, args, binding, target)

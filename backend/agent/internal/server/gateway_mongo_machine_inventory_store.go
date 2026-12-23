@@ -391,7 +391,9 @@ func populateMongoMachineSampleTimestamps(ctx context.Context, s *MongoGatewaySt
 				{Key: "snap.instance", Value: m.Instance},
 				{Key: "snap.asset_kind", Value: bson.D{{Key: "$in", Value: bson.A{"vm", "physical"}}}},
 				{Key: "snap.asset_id", Value: bson.D{{Key: "$in", Value: bson.A{m.AssetID, m.Instance}}}},
-				{Key: "snap.status", Value: bson.D{{Key: "$in", Value: bson.A{"ok", "warning", "critical"}}}},
+				{Key: "snap.status", Value: bson.D{{Key: "$in", Value: bson.A{"ok", "pass", "warning", "critical"}}}},
+				{Key: "snap.details.reachability", Value: bson.D{{Key: "$nin", Value: bson.A{"unreachable", "auth_failed", "offline"}}}},
+				{Key: "snap.error_rate", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$gte", Value: 100}}}}},
 			},
 			options.FindOne().SetSort(bson.D{{Key: "snap.collected_at_ms", Value: -1}}),
 		).Decode(&snapDoc); err == nil && snapDoc.Snap.CollectedAtMs > best {

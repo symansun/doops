@@ -244,7 +244,7 @@ func inventorySearchMCPToolDefinition() map[string]interface{} {
 				},
 				"ssh_reachable": map[string]interface{}{
 					"type":        "boolean",
-					"description": "When true, only return active machines with a bound SSH credential that are not marked unreachable in recent monitoring.",
+					"description": "When true, only return active machines with a bound SSH credential whose latest ssh_status is not unreachable or non_ssh (skips offline, auth-failed, and Windows/no-SSH hosts).",
 				},
 				"include_related": map[string]interface{}{
 					"type":        "boolean",

@@ -410,7 +410,9 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		if params.DatabaseName == "" || !validDatabaseName(params.DatabaseName) {
 			return "", fmt.Errorf("dosql_request_invalid: database_name %q is missing or invalid", params.DatabaseName)
 		}
-		if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
+		if params.Engine == "" && (params.Operation == "query" || params.Operation == "inspect") {
+			// Read-only query/inspect can infer engine directly from the credential URI.
+		} else if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
 			return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, kingbase, opengauss, mongodb, oracle, mssql)", params.Engine)
 		}
 	}
@@ -437,6 +439,13 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		if err != nil {
 			return "", err
 		}
+	}
+	if params.Engine == "" && strings.TrimSpace(binding.DatabaseEngine) != "" {
+		eng := strings.ToLower(strings.TrimSpace(binding.DatabaseEngine))
+		if normalized, ok := doSQLSchemeEngine[eng]; ok {
+			eng = normalized
+		}
+		params.Engine = eng
 	}
 	if ephemeralLeaseID != "" {
 		var opErr error

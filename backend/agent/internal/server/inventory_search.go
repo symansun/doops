@@ -335,18 +335,107 @@ func loadMachineMonitorStatuses(ctx context.Context, h *GatewayHub, auth TokenAu
 		return out
 	}
 	for _, snap := range snaps {
-		if snap.AssetKind != "vm" && snap.AssetKind != "physical" {
+		kind := strings.ToLower(strings.TrimSpace(snap.AssetKind))
+		if kind != "vm" && kind != "physical" && kind != "machine" && kind != "host" && kind != "server" && !isRemoteMachineSnapshot(snap) {
 			continue
 		}
-		key := strings.ToLower(strings.TrimSpace(snap.AssetID))
-		if key == "" {
-			continue
+		if key := strings.ToLower(strings.TrimSpace(snap.AssetID)); key != "" {
+			if prev, exists := out[key]; !exists || snap.CollectedAtMs > prev.CollectedAtMs {
+				out[key] = snap
+			}
 		}
-		if prev, exists := out[key]; !exists || snap.CollectedAtMs > prev.CollectedAtMs {
-			out[key] = snap
+		if snap.Details != nil {
+			if addr, ok := snap.Details["machine_address"].(string); ok {
+				if addrKey := strings.ToLower(strings.TrimSpace(addr)); addrKey != "" {
+					k := "addr:" + addrKey
+					if prev, exists := out[k]; !exists || snap.CollectedAtMs > prev.CollectedAtMs {
+						out[k] = snap
+					}
+				}
+			}
 		}
 	}
 	return out
+}
+
+func snapshotOpenPorts(snap monitorResourceSnapshot) []int {
+	if snap.Details == nil {
+		return nil
+	}
+	raw, ok := snap.Details["open_ports"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var out []int
+	switch v := raw.(type) {
+	case []int:
+		return append(out, v...)
+	case []int32:
+		for _, p := range v {
+			out = append(out, int(p))
+		}
+	case []int64:
+		for _, p := range v {
+			out = append(out, int(p))
+		}
+	case []float64:
+		for _, p := range v {
+			out = append(out, int(p))
+		}
+	case []any:
+		for _, elem := range v {
+			switch n := elem.(type) {
+			case int:
+				out = append(out, n)
+			case int32:
+				out = append(out, int(n))
+			case int64:
+				out = append(out, int(n))
+			case float64:
+				out = append(out, int(n))
+			}
+		}
+	}
+	return out
+}
+
+func snapshotSSHReason(snap *monitorResourceSnapshot, sshStatus string) string {
+	if snap == nil {
+		return ""
+	}
+	if sshStatus == "non_ssh" {
+		ports := snapshotOpenPorts(*snap)
+		if len(ports) > 0 {
+			parts := make([]string, 0, len(ports))
+			for _, p := range ports {
+				parts = append(parts, strconv.Itoa(p))
+			}
+			return "tcp_non_ssh_ports=" + strings.Join(parts, ",")
+		}
+		return "tcp_non_ssh_host"
+	}
+	if sshStatus != "unreachable" {
+		return ""
+	}
+	if snap.Details != nil {
+		if reach, _ := snap.Details["reachability"].(string); strings.EqualFold(strings.TrimSpace(reach), "auth_failed") {
+			return "auth_failed"
+		}
+		if reason, _ := snap.Details["reason"].(string); strings.TrimSpace(reason) != "" {
+			return sanitizeSecretText(strings.TrimSpace(reason))
+		}
+		if detail, _ := snap.Details["detail"].(string); strings.TrimSpace(detail) != "" {
+			line := strings.TrimSpace(strings.SplitN(detail, "\n", 2)[0])
+			if len(line) > 120 {
+				line = line[:120] + "..."
+			}
+			return sanitizeSecretText(line)
+		}
+	}
+	if st := strings.TrimSpace(snap.Status); st != "" {
+		return strings.ToLower(st)
+	}
+	return "unreachable"
 }
 
 func deriveMachineSSHStatus(m searchMachineRow, snapByAsset map[string]monitorResourceSnapshot) (sshStatus string, hasCred bool, snap *monitorResourceSnapshot) {
@@ -358,6 +447,11 @@ func deriveMachineSSHStatus(m searchMachineRow, snapByAsset map[string]monitorRe
 	if s, ok := snapByAsset[strings.ToLower(strings.TrimSpace(m.AssetID))]; ok {
 		cp := s
 		snap = &cp
+	} else if addrKey := strings.ToLower(strings.TrimSpace(m.Address)); addrKey != "" {
+		if s, ok := snapByAsset["addr:"+addrKey]; ok {
+			cp := s
+			snap = &cp
+		}
 	}
 	if !active {
 		return "inactive", hasCred, snap
@@ -366,11 +460,40 @@ func deriveMachineSSHStatus(m searchMachineRow, snapByAsset map[string]monitorRe
 		return "no_credential", false, snap
 	}
 	if snap != nil {
-		switch strings.ToLower(strings.TrimSpace(snap.Status)) {
-		case "ok", "warning", "critical":
-			return "ok", true, snap
+		// Remote SSH/TCP probes record failed connectivity as status="critical"
+		// with error_rate=100 and details.reachability="unreachable"|"auth_failed".
+		// Always check monitorSnapshotOnline before treating status as healthy.
+		if !monitorSnapshotOnline(*snap, true) {
+			return "unreachable", true, snap
+		}
+		st := strings.ToLower(strings.TrimSpace(snap.Status))
+		switch st {
 		case "failed", "error", "unreachable", "offline", "timeout":
 			return "unreachable", true, snap
+		}
+		if strings.EqualFold(strings.TrimSpace(snap.CollectorMethod), "tcp_reachability_probe") {
+			sshPort := 22
+			if m.SSHCredential != nil && m.SSHCredential.SSHPort > 0 {
+				sshPort = m.SSHCredential.SSHPort
+			}
+			ports := snapshotOpenPorts(*snap)
+			if len(ports) > 0 {
+				for _, p := range ports {
+					if p == sshPort {
+						return "ok", true, snap
+					}
+				}
+				return "non_ssh", true, snap
+			}
+			if snap.Details != nil {
+				if detail, _ := snap.Details["detail"].(string); strings.Contains(strings.ToLower(detail), "windows") {
+					return "non_ssh", true, snap
+				}
+			}
+		}
+		switch st {
+		case "ok", "pass", "warning", "critical":
+			return "ok", true, snap
 		}
 	}
 	if m.LastSampleMs != nil && *m.LastSampleMs > 0 {
@@ -387,6 +510,8 @@ func machineSSHStatusRankBonus(sshStatus string) int {
 		return 10
 	case "no_credential":
 		return -10
+	case "non_ssh":
+		return -20
 	case "unreachable":
 		return -25
 	case "inactive":
@@ -893,7 +1018,7 @@ func runUserScopedInventorySearch(
 				if req.HasSSHCredential && !hasCred {
 					continue
 				}
-				if req.SSHReachable && (!active || !hasCred || sshStatus == "unreachable") {
+				if req.SSHReachable && (!active || !hasCred || sshStatus == "unreachable" || sshStatus == "non_ssh") {
 					continue
 				}
 				targetStr := ""
@@ -933,6 +1058,9 @@ func runUserScopedInventorySearch(
 						attrs["last_probe_ms"] = snap.CollectedAtMs
 					} else if m.LastSampleMs != nil && *m.LastSampleMs > 0 {
 						attrs["last_probe_ms"] = *m.LastSampleMs
+					}
+					if reason := snapshotSSHReason(snap, sshStatus); reason != "" {
+						attrs["ssh_reason"] = reason
 					}
 					addItem(inventorySearchItem{
 						Kind:       "machine",
@@ -1481,7 +1609,7 @@ func attachRelatedAssetsForSystem(
 	}
 	var relMachines []scoredMachine
 	for _, m := range machines {
-		sshStatus, hasCred, _ := deriveMachineSSHStatus(m, machineSnapshots)
+		sshStatus, hasCred, snap := deriveMachineSSHStatus(m, machineSnapshots)
 		if sshStatus == "inactive" {
 			continue
 		}
@@ -1508,6 +1636,17 @@ func attachRelatedAssetsForSystem(
 		}
 		if m.Cluster != "" && m.Instance != "" {
 			entry["target"] = m.Cluster + "/" + m.Instance
+		}
+		if m.SSHCredential != nil && strings.TrimSpace(m.SSHCredential.CredentialName) != "" {
+			entry["ssh_credential_name"] = strings.TrimSpace(m.SSHCredential.CredentialName)
+		}
+		if snap != nil && snap.CollectedAtMs > 0 {
+			entry["last_probe_ms"] = snap.CollectedAtMs
+		} else if m.LastSampleMs != nil && *m.LastSampleMs > 0 {
+			entry["last_probe_ms"] = *m.LastSampleMs
+		}
+		if reason := snapshotSSHReason(snap, sshStatus); reason != "" {
+			entry["ssh_reason"] = reason
 		}
 		relMachines = append(relMachines, scoredMachine{score: score, entry: entry})
 	}
