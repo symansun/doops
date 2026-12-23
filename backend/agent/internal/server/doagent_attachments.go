@@ -10,14 +10,16 @@ import (
 )
 
 const (
-	maxAgentPromptAttachments     = 4
-	maxAgentPromptAttachmentBytes = 25 * 1024 * 1024
+	maxAgentPromptAttachments          = 4
+	maxAgentPromptAttachmentBytes      = 25 * 1024 * 1024
+	maxAgentPromptTotalAttachmentBytes = 40 * 1024 * 1024
 )
 
 func validateAgentPromptAttachments(attachments []api.AgentPromptAttachment) error {
 	if len(attachments) > maxAgentPromptAttachments {
 		return fmt.Errorf("一次最多上传 %d 个附件", maxAgentPromptAttachments)
 	}
+	totalBytes := 0
 	for _, attachment := range attachments {
 		if strings.TrimSpace(attachment.Filename) == "" || strings.ContainsAny(attachment.Filename, `/\\`) || strings.ContainsAny(attachment.Filename, "\x00\r\n") {
 			return fmt.Errorf("附件文件名无效")
@@ -34,6 +36,10 @@ func validateAgentPromptAttachments(attachments []api.AgentPromptAttachment) err
 		}
 		if len(decoded) > maxAgentPromptAttachmentBytes {
 			return fmt.Errorf("附件超过 25 MiB 限制")
+		}
+		totalBytes += len(decoded)
+		if totalBytes > maxAgentPromptTotalAttachmentBytes {
+			return fmt.Errorf("单次附件总大小超过 40 MiB 限制")
 		}
 	}
 	return nil

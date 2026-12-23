@@ -102,6 +102,7 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		log.Printf("[gateway] agent websocket upgrade failed: %v", err)
 		return
 	}
+	conn.SetReadLimit(maxWebSocketMessageBytes())
 	session := newGatewayAgentSession(
 		cluster,
 		instance,

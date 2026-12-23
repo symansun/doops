@@ -32,8 +32,9 @@ export const AGENT_HISTORY_SCHEMA = "doops.sh/agent-history/v1"
 export const AGENT_SESSIONS_SCHEMA = "doops.sh/agent-sessions/v1"
 export const AGENT_LIVE_TURN_SCHEMA = "doops.sh/agent-live-turn/v1"
 export const MAX_AGENT_ATTACHMENT_BYTES = 25 * 1024 * 1024
+export const MAX_AGENT_ATTACHMENTS_TOTAL_BYTES = 40 * 1024 * 1024
 const MAX_PENDING_ATTACHMENTS = 4
-const MAX_PENDING_BYTES = 100 * 1024 * 1024
+const MAX_PENDING_BYTES = MAX_AGENT_ATTACHMENTS_TOTAL_BYTES
 const MAX_PROMPT_CHARS = 64_000
 const GATEWAY_RPC_TARGET_OFFLINE_CODE = -32004
 const GATEWAY_RPC_CANCELLED_CODE = -32007
@@ -1413,7 +1414,7 @@ export function createDoopsAcpTransport(options: {
           let totalBytes = 0
           for (const item of stagedAttachments.values()) totalBytes += item.bytes
           if (stagedAttachments.size >= MAX_PENDING_ATTACHMENTS || totalBytes + file.size > MAX_PENDING_BYTES) {
-            throw new Error("当前会话最多保留 4 个待发送附件或 100 MiB")
+            throw new Error("当前会话最多保留 4 个待发送附件或 40 MiB")
           }
           const bytes = new Uint8Array(await file.arrayBuffer())
           const id = `att_${randomRequestId("f")}`

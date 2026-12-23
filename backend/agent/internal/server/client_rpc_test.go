@@ -559,3 +559,50 @@ func TestGatewayRPCCancelsOperationWhenClientDisconnects(t *testing.T) {
 	})
 	close(blockRelease)
 }
+
+func TestGatewayClientRPCWebSocketReadLimitRejectsOversizedFrame(t *testing.T) {
+	t.Setenv("DOOPS_MAX_WS_MESSAGE_BYTES", "256")
+	store := openTestGatewayStore(t)
+	defer store.Close()
+	user, _ := store.CreateUser("alice")
+	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
+	if err := store.GrantUser(user.ID, ScopeGrant{Cluster: "dev", Instance: "local"}); err != nil {
+		t.Fatalf("grant exec: %v", err)
+	}
+
+	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})
+	mux := http.NewServeMux()
+	gw.RegisterRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	agentConn := dialFakeGatewayAgent(t, ts.URL, "dev", "local")
+	defer agentConn.Close()
+	go serveFakeAgent(t, agentConn)
+
+	clientConn := dialGatewayRPCClient(t, ts.URL, userToken.Plaintext, "dev", "local")
+	defer clientConn.Close()
+
+	largeArgs, _ := json.Marshal(map[string]interface{}{
+		"command":    strings.Repeat("x", 1024),
+		"session_id": "oversized-client-frame",
+	})
+	if err := clientConn.WriteJSON(map[string]interface{}{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]interface{}{
+			"name":      "doops_shell",
+			"arguments": json.RawMessage(largeArgs),
+		},
+	}); err != nil {
+		t.Fatalf("write oversized client frame: %v", err)
+	}
+	if err := clientConn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
+	var msg map[string]interface{}
+	if err := clientConn.ReadJSON(&msg); err == nil {
+		t.Fatalf("expected oversized client frame to close connection, got %#v", msg)
+	}
+}

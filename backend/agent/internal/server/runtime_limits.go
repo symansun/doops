@@ -13,7 +13,7 @@ const (
 	defaultMaxFileReadBytes        = int64(1 << 20)
 	defaultMaxFileWriteBytes       = int64(16 << 20)
 	defaultWorkspacePullChunkBytes = int64(512 << 10)
-	defaultWebSocketMessageBytes   = int64(32 << 20)
+	defaultWebSocketMessageBytes   = int64(64 << 20)
 )
 
 func workspacePullChunkBytes() int64 {

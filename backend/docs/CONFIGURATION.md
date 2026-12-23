@@ -197,7 +197,7 @@
 | `DOOPS_MAX_FILE_READ_BYTES` | `1048576`（1 MiB） | 正整数（字节） | `doops read` 单文件读取上限。 |
 | `DOOPS_MAX_FILE_WRITE_BYTES` | `16777216`（16 MiB） | 正整数（字节） | `doops write` 单文件写入上限。 |
 | `DOOPS_WORKSPACE_PULL_CHUNK_BYTES` | `524288`（512 KiB） | 正整数（字节） | `doops pull --storage gateway` 分块拉取单块字节数。 |
-| `DOOPS_MAX_WS_MESSAGE_BYTES` | `33554432`（32 MiB） | 正整数（字节） | Gateway ↔ Agent WebSocket 单条消息字节上限（两侧须匹配）。 |
+| `DOOPS_MAX_WS_MESSAGE_BYTES` | `67108864`（64 MiB） | 正整数（字节） | Gateway ↔ Agent 与 Client RPC WebSocket 单条消息字节上限（两侧须匹配，可容纳单轮最高 40 MiB 原始附件 Base64 编码帧）。 |
 | `DOOPS_MEMORY_LIMIT_MIB` | 自动（cgroup v2/v1 × 80%，钳制于 `128 MiB..8 GiB`） | 正整数 `≥ 64`（MiB） | Agent 进程软内存上限（`GOMEMLIMIT` 未显式设置时生效）；设为 `< 64` 或非法值记告警并回退 cgroup 自动探测，绝不阻断启动。 |
 | `DOOPS_SSH_KEEPALIVE` | `tcp` | `off` \| `tcp` \| `ssh` | Agent 纯 Go SSH 拨号保活模式：默认 `tcp` 开启 OS 级 TCP KeepAlive（Idle 20s / Interval 10s / Count 3，不向堡垒机发额外 SSH 全局请求）；`ssh` 叠加 Single-Flight `keepalive@openssh.com` 并支持不支持心跳的堡垒机自动降级；`off` 关闭保活。 |
 | `DOOPS_SSH_POOL` | `off` | `off` \| `on`（兼容 `1`/`true`） | 单会话内空闲 SSH 连接池（默认关闭）；开启后按 9 元组 SHA-256 池键隔离复用非交互 SSH 连接，内存零明文缓存，凭据吊销或提升时由 Gateway 触发 `doops_ssh_pool_evict` 立即驱逐。 |

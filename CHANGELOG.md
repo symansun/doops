@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Fixed
+
+- **对齐 WebSocket 单帧上限与 `doops_agent_prompt` 内联附件总大小限制，消除大附件传输出错断链**：
+  - 将 `DOOPS_MAX_WS_MESSAGE_BYTES` 默认值由 `32 MiB` 提升至 `64 MiB`（与 `gatewayMessageQueueMaxBytes = 64 MiB` 一致），并在 Gateway 的 Client RPC（`/v1/rpc`）与 Agent 注册隧道连接统一应用 `SetReadLimit(maxWebSocketMessageBytes())`，彻底解决单个 `25 MiB` 附件经 Base64 编码膨胀至 `33.3 MiB` 触发 WS 帧超限断链的问题。
+  - 在 `validateAgentPromptAttachments` 与 Web 控制台 `doops-acp-transport` 统一增加单轮内联附件累计原始大小 `40 MiB` 上限（Base64 编码后约 `53.3 MiB`，稳定低于 `64 MiB` 单帧与队列上限），避免多附件组合触发静默传输失败。
+
 ## [0.3.312] — 2026-12-23
 
 ### Fixed

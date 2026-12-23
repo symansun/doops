@@ -46,6 +46,7 @@ func (h *ClientService) HandleClientRPC(w http.ResponseWriter, r *http.Request) 
 		log.Printf("[gateway] client upgrade failed: %v", err)
 		return
 	}
+	conn.SetReadLimit(maxWebSocketMessageBytes())
 	h.trackClientConn(conn)
 	defer func() {
 		h.untrackClientConn(conn)

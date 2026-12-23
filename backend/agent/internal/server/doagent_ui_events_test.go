@@ -117,6 +117,25 @@ func TestValidateAgentPromptAttachments(t *testing.T) {
 			}
 		})
 	}
+	// Verify cumulative decoded attachment bytes fit safely inside the default 64 MiB WS frame after Base64 expansion.
+	encodedTotal := int64(base64.StdEncoding.EncodedLen(maxAgentPromptTotalAttachmentBytes))
+	if encodedTotal >= defaultWebSocketMessageBytes {
+		t.Fatalf("encoded max attachments (%d) must remain strictly below defaultWebSocketMessageBytes (%d)", encodedTotal, defaultWebSocketMessageBytes)
+	}
+	chunk20 := base64.StdEncoding.EncodeToString(make([]byte, 20*1024*1024))
+	chunk21 := base64.StdEncoding.EncodeToString(make([]byte, 21*1024*1024))
+	if err := validateAgentPromptAttachments([]api.AgentPromptAttachment{
+		{Filename: "a.bin", MediaType: "application/octet-stream", Base64Data: chunk20},
+		{Filename: "b.bin", MediaType: "application/octet-stream", Base64Data: chunk20},
+	}); err != nil {
+		t.Fatalf("40 MiB cumulative attachments should be accepted: %v", err)
+	}
+	if err := validateAgentPromptAttachments([]api.AgentPromptAttachment{
+		{Filename: "a.bin", MediaType: "application/octet-stream", Base64Data: chunk21},
+		{Filename: "b.bin", MediaType: "application/octet-stream", Base64Data: chunk21},
+	}); err == nil || !strings.Contains(err.Error(), "40 MiB") {
+		t.Fatalf("expected 40 MiB cumulative limit error, got %v", err)
+	}
 }
 
 func TestPublicDoagentUINotificationPreservesIdentityAndExcludesAuthority(t *testing.T) {
