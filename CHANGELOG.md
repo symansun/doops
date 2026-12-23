@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.297] — 2026-12-23
+
+### Added
+
+- **文件库支持按 Agent 关联 OSS / S3 Bucket 与 1 GiB 并发分片直传**：
+  - **一 Agent 一 Bucket（零新增表、凭据零明文）**：新增 `/v1/file-library/*` 控制面接口与 BFF `/api/file-library/[[...path]]`，支持平台管理员将任意 Agent 绑定至独立 S3/OSS/MinIO/RustFS Bucket（或共享桶前缀），连接凭据复用加密托管 `opaqueSecret`（前端与 Agent 均仅持短时预签名 URL，绝不接触 AK/SK），绑定元数据存入既有 `inventory_resource_catalog`（`kind=file_library_bucket`）。
+  - **1 GiB～5 GiB 浏览器并发分片直传**：单文件 >16 MiB 自动启用 S3 Multipart 16 MiB × 4 路并发直传（支持实时进度、MB/s 速率显示、中止自动 `AbortMultipartUpload` 回收碎片，并内置反代 CORS 未暴露 `ETag` 时的服务端 `ListParts` 自动兜底）。
+  - **Agent 内网高速流式拉取与 ETag 缓存**：新增内部工具 `doops_file_library_pull`，支持「同步到 Agent」及「问 AI / AI 解析漏洞」前自动从内网对象存储流式原子落盘至 `/data/doops/files/`（ETag+大小命中免重复拉取）；文件库快捷目录新增 **部署包 (`releases/`)**，未绑定 OSS 的 Agent 自动保持本地 PVC 模式。
+
 ## [0.3.296] — 2026-12-23
 
 ### Added

@@ -1,6 +1,7 @@
 import { callTool, extractText, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import { buildFileLibraryProbeCommand, DEFAULT_FILE_LIBRARY_ROOT, parseFileLibraryProbeOutput } from "@/lib/file-library"
+import { fetchFileLibraryBinding, syncFileLibraryObjectToAgent, uploadFileToOSS } from "@/lib/file-library-oss"
 import { workspaceRootPath } from "@/lib/workspace-path"
 import {
   assembleUploadCommand,
@@ -127,6 +128,52 @@ export async function uploadFileToFileLibrary({
   onProgress?: (detail: string) => void
   signal?: AbortSignal
 }): Promise<{ workspacePath: string; relativePath: string; filename: string; fileLibraryRoot: string }> {
+  const cleanSub = subdir
+    .split("/")
+    .map((s) => s.trim())
+    .filter((s) => s && s !== "." && s !== "..")
+    .join("/")
+
+  // 优先走该 Agent 绑定的 OSS 对象存储（支持 1 GiB 直传 + 集群内网高速同步至 Agent 本地）
+  try {
+    const binding = await fetchFileLibraryBinding(target.cluster, target.instance)
+    if (binding.mode === "oss" && binding.binding) {
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "")
+      const safeName = `${stamp}-${sanitizeReportFilename(file.name)}`
+      const relPath = cleanSub ? `${cleanSub}/${safeName}` : safeName
+      onProgress?.(`正在直传到对象存储（${binding.binding.bucket}）…`)
+      await uploadFileToOSS({
+        cluster: target.cluster,
+        instance: target.instance,
+        path: relPath,
+        file,
+        signal,
+        onProgress: (p) => {
+          const pct = p.totalBytes > 0 ? Math.min(100, Math.round((p.uploadedBytes / p.totalBytes) * 100)) : 100
+          onProgress?.(`正在上传到对象存储 ${pct}%（分片 ${p.partDone}/${p.partTotal}）…`)
+        },
+      })
+      onProgress?.("正在高速同步到 Agent 本地文件库…")
+      const synced = await syncFileLibraryObjectToAgent({
+        cluster: target.cluster,
+        instance: target.instance,
+        path: relPath,
+        session_id: sessionId,
+      })
+      return {
+        workspacePath: synced.local_path,
+        relativePath: relPath,
+        filename: file.name,
+        fileLibraryRoot: DEFAULT_FILE_LIBRARY_ROOT,
+      }
+    }
+  } catch (err) {
+    // 仅在未绑定或查询不可用时静默回退本地 PVC；真正的上传错误直接抛出。
+    if (err instanceof Error && !err.message.includes("查询文件库存储绑定失败")) {
+      throw err
+    }
+  }
+
   onProgress?.("正在探测 Agent 文件库根目录…")
   let probeOut = ""
   await callTool(
@@ -154,11 +201,6 @@ export async function uploadFileToFileLibrary({
     onProgress,
     signal,
   })
-  const cleanSub = subdir
-    .split("/")
-    .map((s) => s.trim())
-    .filter((s) => s && s !== "." && s !== "..")
-    .join("/")
   const safeBase = staged.relativePath.split("/").pop() || sanitizeReportFilename(file.name)
   const relPath = cleanSub ? `${cleanSub}/${safeBase}` : safeBase
   const destDir = cleanSub ? `${libRoot}/${cleanSub}` : libRoot

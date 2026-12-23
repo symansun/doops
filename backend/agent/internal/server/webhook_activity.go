@@ -422,7 +422,7 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		}
 
 	case "doops_workspace_begin", "doops_workspace_chunk", "doops_workspace_pull_chunk", "doops_task_status", "doops_node_info",
-		"doops_skill_sync", "doops_mcp_sync", "doops_skill_exec", "doops_cos_sync",
+		"doops_skill_sync", "doops_mcp_sync", "doops_skill_exec", "doops_cos_sync", "doops_file_library_pull",
 		"doops_credential_materialize", "doops_credential_cleanup", "doops_credential_import":
 		return webhookActivityMeta{
 			Scenario:             "observability",

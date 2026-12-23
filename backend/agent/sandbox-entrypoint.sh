@@ -133,6 +133,7 @@ sync_skills() {
     local data_dir="${DOOPS_DATA_DIR:-/data/doops}"
     local file_lib="${DOOPS_FILE_LIBRARY_ROOT:-${data_dir%/}/files}"
     mkdir -p \
+        "${file_lib}/releases" \
         "${file_lib}/knowledge/runbooks" \
         "${file_lib}/knowledge/postmortems" \
         "${file_lib}/knowledge/baselines" \

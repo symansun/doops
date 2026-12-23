@@ -1,13 +1,29 @@
 "use client"
 
-import { Badge, Button, buttonVariants, SegmentedControl, StatusBanner, Textarea } from "./ui"
+import {
+  Badge,
+  Button,
+  buttonVariants,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  SegmentedControl,
+  Select,
+  StatusBanner,
+  Textarea,
+} from "./ui"
 import { Markdown } from "./markdown"
 import { cn } from "@/lib/cn"
 import { SessionInput } from "./session-input"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Sparkles, ShieldAlert } from "lucide-react"
+import { Cloud, HardDrive, RefreshCw, ShieldAlert, Sparkles } from "lucide-react"
 import { apiRequest } from "@/lib/api-client"
-import { callTool, extractText, type Session, type Target } from "@/lib/client"
+import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import type { AiFollowUpRequest } from "@/lib/console-navigation"
 import {
@@ -29,6 +45,16 @@ import {
   type FileBrowserScope,
   type FileLibraryStatus,
 } from "@/lib/file-library"
+import {
+  fetchFileLibraryBinding,
+  listFileLibraryObjects,
+  mutateFileLibraryBinding,
+  presignFileLibraryGet,
+  runFileLibraryObjectAction,
+  syncFileLibraryObjectToAgent,
+  uploadFileToOSS,
+  type FileLibraryBindingResponse,
+} from "@/lib/file-library-oss"
 import { buildVulnReportImportPrompt } from "@/lib/security/vulnerabilities-core"
 import { workspaceRootPath } from "@/lib/workspace-path"
 import { listDirectoryCommand, parseDirectoryListing } from "@/lib/files-listing"
@@ -83,6 +109,8 @@ import { useAppDialog } from "./app-dialog"
 interface Entry {
   name: string
   isDir: boolean
+  size?: number
+  etag?: string
 }
 
 interface UploadProgress {
@@ -90,6 +118,7 @@ interface UploadProgress {
   done: number
   current: string
   detail: string
+  percent?: number
   failed: number
   active: boolean
   stopping: boolean
@@ -108,6 +137,7 @@ interface OpenBinaryMeta {
   size: number
   kind: "image" | "pdf" | "binary"
   blobUrl?: string
+  presignedUrl?: string
   loading?: boolean
   error?: string
 }
@@ -122,10 +152,15 @@ interface LegacyKbDocDetail extends LegacyKbDocSummary {
   content: string
 }
 
-// 256 KiB 以内的文本文件直接 file_write 一次写入
+interface OpaqueCredentialOption {
+  name: string
+  scope: string
+  state: string
+}
+
 const MAX_INLINE_BYTES = 256 * 1024
-// 在线 PDF/图片预览上限 16 MiB，避免浏览器内存暴涨
 const MAX_PREVIEW_BYTES = 16 * 1024 * 1024
+const ONE_GIB = 1024 * 1024 * 1024
 const TEXT_EXT =
   /\.(txt|md|markdown|mdx|json|ya?ml|toml|ini|conf|cfg|env|sh|bash|zsh|py|js|ts|tsx|jsx|go|rs|java|c|h|cpp|cs|rb|php|sql|html?|css|scss|xml|csv|log|gitignore|dockerfile|properties|lock)$/i
 
@@ -194,8 +229,11 @@ export function FilesPanel({
   onSessionChange?: (id: string) => void
   onRunningChange?: (running: boolean) => void
 }) {
+  const isAdmin = sessionIsAdmin(session)
   const cache = useMemo(() => getFilesWorkspaceCache(session, target.key), [session, target.key])
   const [scope, setScope] = useState<FileBrowserScope>(() => cache.scope)
+  const [ossBinding, setOssBinding] = useState<FileLibraryBindingResponse | null>(null)
+  const [bindingLoading, setBindingLoading] = useState(true)
   const [libraryStatus, setLibraryStatus] = useState<FileLibraryStatus>({
     root: DEFAULT_FILE_LIBRARY_ROOT,
     persistent: false,
@@ -206,8 +244,12 @@ export function FilesPanel({
     probed: false,
   })
 
+  const isOssMode = scope === "library" && ossBinding?.mode === "oss" && Boolean(ossBinding.binding)
+  const maxUploadBytes = isOssMode
+    ? ossBinding?.max_upload_bytes || ONE_GIB
+    : MAX_TRANSFER_BYTES
   const sandboxRoot = workspaceRootPath(sessionId)
-  const activeRoot = scope === "library" ? libraryStatus.root : sandboxRoot || ""
+  const activeRoot = scope === "library" ? (isOssMode ? DEFAULT_FILE_LIBRARY_ROOT : libraryStatus.root) : sandboxRoot || ""
 
   const [cwd, setCwd] = useState(() =>
     cache.scope === "library" ? cache.libraryCwd || DEFAULT_FILE_LIBRARY_ROOT : cache.sandboxCwd || sandboxRoot || "",
@@ -224,6 +266,7 @@ export function FilesPanel({
   const drafts = useRef(cache.drafts)
   drafts.current = cache.drafts
   const [busy, setBusy] = useState(false)
+  const [syncingAgent, setSyncingAgent] = useState(false)
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null)
 
   const [upload, setUpload] = useState<UploadProgress | null>(null)
@@ -235,6 +278,18 @@ export function FilesPanel({
   const [retryItems, setRetryItems] = useState<UploadItem[]>([])
   const [legacyKbCount, setLegacyKbCount] = useState(0)
   const [migratingLegacy, setMigratingLegacy] = useState(false)
+
+  // 管理员 OSS Bucket 绑定配置对话框
+  const [bindDialogOpen, setBindDialogOpen] = useState(false)
+  const [bindBucket, setBindBucket] = useState("")
+  const [bindPrefix, setBindPrefix] = useState("")
+  const [bindCredRef, setBindCredRef] = useState("")
+  const [bindMaxBytes, setBindMaxBytes] = useState(String(ONE_GIB))
+  const [bindPathStyle, setBindPathStyle] = useState("true")
+  const [bindAutoCreate, setBindAutoCreate] = useState("true")
+  const [bindBusy, setBindBusy] = useState(false)
+  const [bindError, setBindError] = useState("")
+  const [opaqueCreds, setOpaqueCreds] = useState<OpaqueCredentialOption[]>([])
 
   const uploadAbort = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -260,8 +315,8 @@ export function FilesPanel({
     cache.dirty = dirty
   }, [cache, scope, cwd, openPath, content, dirty])
 
-  const activeOp = Boolean(busy || upload?.active || maint?.running || migratingLegacy)
-  const locked = busy || Boolean(upload?.active) || Boolean(maint?.running) || migratingLegacy
+  const activeOp = Boolean(busy || upload?.active || maint?.running || migratingLegacy || syncingAgent)
+  const locked = busy || Boolean(upload?.active) || Boolean(maint?.running) || migratingLegacy || syncingAgent
   const [draftTick, setDraftTick] = useState(0)
   const touchDrafts = useCallback(() => setDraftTick((tick) => tick + 1), [])
   const editor = useRef({ openPath, content })
@@ -273,7 +328,6 @@ export function FilesPanel({
     return () => onRunningChange?.(false)
   }, [activeOp, onRunningChange])
 
-  // 收集一次 doops_shell 调用的 stdout 与错误；result 里的启动失败也算失败。
   const runShell = useCallback(
     async (command: string, signal?: AbortSignal): Promise<{ output: string; error: string }> => {
       const state = { output: "", progress: "" }
@@ -306,13 +360,13 @@ export function FilesPanel({
   )
 
   const list = useCallback(
-    async (dir: string, overrideRoot?: string) => {
+    async (dir: string, overrideRoot?: string, forceOss?: boolean) => {
       const request = ++listRequest.current
       const stale = () => request !== listRequest.current
-      const rootToUse = overrideRoot || activeRoot
+      const useOss = forceOss ?? isOssMode
+      const rootToUse = overrideRoot || (useOss ? DEFAULT_FILE_LIBRARY_ROOT : activeRoot)
       setListBusy(true)
       setListErr("")
-      let buf = ""
       try {
         const safeRel = relativePathUnderRoot(rootToUse, dir)
         if (safeRel === null || !rootToUse) {
@@ -321,6 +375,21 @@ export function FilesPanel({
           return
         }
         const remoteDir = safeRel ? `${rootToUse}/${safeRel}` : rootToUse
+        if (useOss) {
+          const res = await listFileLibraryObjects(target.cluster, target.instance, safeRel)
+          if (stale()) return
+          setEntries(
+            (res.entries || []).map((e) => ({
+              name: e.name,
+              isDir: e.is_dir,
+              size: e.size,
+              etag: e.etag,
+            })),
+          )
+          setCwd(remoteDir)
+          return
+        }
+        let buf = ""
         await callTool(
           session,
           {
@@ -345,39 +414,56 @@ export function FilesPanel({
         if (!stale()) setListBusy(false)
       }
     },
-    [session, target.cluster, target.instance, sessionId, activeRoot],
+    [session, target.cluster, target.instance, sessionId, activeRoot, isOssMode],
   )
 
-  // 探测 Agent 文件库根目录与持久卷状态，并自动列出默认目录
-  useEffect(() => {
-    let cancelled = false
-    async function init() {
-      if (scope === "library") {
-        try {
-          const res = await runShell(buildFileLibraryProbeCommand())
-          if (cancelled) return
-          const probed = parseFileLibraryProbeOutput(res.output)
-          setLibraryStatus(probed)
-          const startDir =
-            relativePathUnderRoot(probed.root, cache.libraryCwd) !== null ? cache.libraryCwd : probed.root
-          await list(startDir, probed.root)
-        } catch {
-          if (!cancelled) await list(DEFAULT_FILE_LIBRARY_ROOT, DEFAULT_FILE_LIBRARY_ROOT)
-        }
-      } else {
-        const root = workspaceRootPath(sessionId) || ""
-        const startDir = root && relativePathUnderRoot(root, cache.sandboxCwd) !== null ? cache.sandboxCwd : root
-        if (root) await list(startDir, root)
+  // 初始化：优先查询该 Agent 是否绑定 OSS Bucket；未绑定则探测本地 PVC 根目录
+  const loadBindingAndInit = useCallback(async () => {
+    if (scope === "sandbox") {
+      const root = workspaceRootPath(sessionId) || ""
+      const startDir = root && relativePathUnderRoot(root, cache.sandboxCwd) !== null ? cache.sandboxCwd : root
+      if (root) await list(startDir, root, false)
+      return
+    }
+    setBindingLoading(true)
+    try {
+      const b = await fetchFileLibraryBinding(target.cluster, target.instance)
+      setOssBinding(b)
+      if (b.mode === "oss" && b.binding) {
+        const startDir =
+          relativePathUnderRoot(DEFAULT_FILE_LIBRARY_ROOT, cache.libraryCwd) !== null
+            ? cache.libraryCwd
+            : DEFAULT_FILE_LIBRARY_ROOT
+        await list(startDir, DEFAULT_FILE_LIBRARY_ROOT, true)
+        return
       }
+    } catch {
+      setOssBinding({
+        mode: "local_pvc",
+        cluster: target.cluster,
+        instance: target.instance,
+        max_upload_bytes: MAX_TRANSFER_BYTES,
+      })
+    } finally {
+      setBindingLoading(false)
     }
-    void init()
-    return () => {
-      cancelled = true
+    try {
+      const res = await runShell(buildFileLibraryProbeCommand())
+      const probed = parseFileLibraryProbeOutput(res.output)
+      setLibraryStatus(probed)
+      const startDir =
+        relativePathUnderRoot(probed.root, cache.libraryCwd) !== null ? cache.libraryCwd : probed.root
+      await list(startDir, probed.root, false)
+    } catch {
+      await list(DEFAULT_FILE_LIBRARY_ROOT, DEFAULT_FILE_LIBRARY_ROOT, false)
     }
+  }, [scope, sessionId, target.cluster, target.instance, cache.libraryCwd, cache.sandboxCwd, list, runShell])
+
+  useEffect(() => {
+    void loadBindingAndInit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.key, scope, sessionId])
 
-  // 静默检查旧版 MongoDB 知识库是否仍有残留文档（若有，才显示一次性导出提示）
   useEffect(() => {
     if (scope !== "library") return
     let cancelled = false
@@ -395,7 +481,98 @@ export function FilesPanel({
     }
   }, [scope, target.key])
 
-  // 分块读取二进制字节（用于下载与图片/PDF 在线预览）
+  // 打开存储绑定对话框时加载可用 opaqueSecret 凭据列表
+  const openBindDialog = useCallback(() => {
+    const cur = ossBinding?.binding
+    const defaultBucket = `doops-${target.cluster}-${target.instance}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-")
+    setBindBucket(cur?.bucket || defaultBucket)
+    setBindPrefix(cur?.prefix || "")
+    setBindCredRef(cur?.credential_ref || "")
+    setBindMaxBytes(String(cur?.max_upload_bytes || ONE_GIB))
+    setBindPathStyle(cur ? String(cur.path_style) : "true")
+    setBindAutoCreate(cur ? String(cur.auto_create_bucket) : "true")
+    setBindError("")
+    setBindDialogOpen(true)
+
+    apiRequest<{ credentials?: { name?: string; type?: string; scope?: string; state?: string }[] }>("/api/credentials", {
+      method: "GET",
+    })
+      .then((res) => {
+        const list = (res.credentials || [])
+          .filter((c) => c.type === "opaque" && c.name)
+          .map((c) => ({
+            name: c.name || "",
+            scope: c.scope || "platform",
+            state: c.state || "",
+          }))
+        setOpaqueCreds(list)
+        if (!cur?.credential_ref && list.length > 0) {
+          setBindCredRef((prev) => prev || list[0].name)
+        }
+      })
+      .catch(() => setOpaqueCreds([]))
+  }, [ossBinding, target.cluster, target.instance])
+
+  async function handleSaveOssBinding() {
+    if (!bindBucket.trim() || !bindCredRef.trim()) {
+      setBindError("请填写 Bucket 名称并选择对象存储凭据（opaqueSecret）")
+      return
+    }
+    setBindBusy(true)
+    setBindError("")
+    try {
+      const saved = await mutateFileLibraryBinding({
+        op: "bind",
+        cluster: target.cluster,
+        instance: target.instance,
+        bucket: bindBucket.trim(),
+        prefix: bindPrefix.trim(),
+        credential_ref: bindCredRef.trim(),
+        path_style: bindPathStyle === "true",
+        auto_create_bucket: bindAutoCreate === "true",
+        max_upload_bytes: Number(bindMaxBytes) || ONE_GIB,
+      })
+      setOssBinding(saved)
+      setBindDialogOpen(false)
+      setStatus({
+        kind: "ok",
+        text: `已将 ${target.cluster}/${target.instance} 绑定至对象存储 Bucket「${saved.binding?.bucket}」（单文件上限 ${formatBytes(saved.max_upload_bytes)}）`,
+      })
+      await list(DEFAULT_FILE_LIBRARY_ROOT, DEFAULT_FILE_LIBRARY_ROOT, true)
+    } catch (err) {
+      setBindError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBindBusy(false)
+    }
+  }
+
+  async function handleUnbindOss() {
+    const ok = await confirm({
+      title: "解除对象存储绑定？",
+      message: "解除后仅切换回 Agent 本地持久化目录（PVC），不会删除 Bucket 内的任何文件。",
+      confirmLabel: "解除绑定",
+      danger: true,
+    })
+    if (!ok) return
+    setBindBusy(true)
+    setBindError("")
+    try {
+      const res = await mutateFileLibraryBinding({
+        op: "unbind",
+        cluster: target.cluster,
+        instance: target.instance,
+      })
+      setOssBinding(res)
+      setBindDialogOpen(false)
+      setStatus({ kind: "ok", text: "已解除对象存储绑定，切换回 Agent 本地持久化文件库" })
+      await loadBindingAndInit()
+    } catch (err) {
+      setBindError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBindBusy(false)
+    }
+  }
+
   const fetchRemoteBytes = useCallback(
     async (path: string, maxBytes: number): Promise<{ bytes: Uint8Array; size: number }> => {
       const statRes = await runShell(assembleStatCommand(path))
@@ -424,9 +601,10 @@ export function FilesPanel({
   )
 
   const openFile = useCallback(
-    async (path: string, rootOverride?: string, scopeOverride?: FileBrowserScope) => {
+    async (path: string, rootOverride?: string, scopeOverride?: FileBrowserScope, forceOss?: boolean) => {
       const currentScope = scopeOverride ?? scope
-      const currentRoot = rootOverride ?? activeRoot
+      const useOss = forceOss ?? (currentScope === "library" && ossBinding?.mode === "oss" && Boolean(ossBinding.binding))
+      const currentRoot = rootOverride ?? (useOss ? DEFAULT_FILE_LIBRARY_ROOT : activeRoot)
       const savedDraft = drafts.current.get(path)
       if (savedDraft !== undefined) {
         revokePreviewBlob()
@@ -454,7 +632,63 @@ export function FilesPanel({
       revokePreviewBlob()
       setStatus(null)
 
-      // 二进制 / PDF / 图片文件走专用预览或元信息卡片
+      // OSS 对象存储直读 / 预签名预览
+      if (useOss) {
+        if (!isTextEditableFile(path)) {
+          const kind: "image" | "pdf" | "binary" = isImageFile(path) ? "image" : isPdfFile(path) ? "pdf" : "binary"
+          setOpenPath(path)
+          setContent("")
+          setDirty(false)
+          setBinaryMeta({ path, size: 0, kind, loading: true })
+          setBusy(true)
+          try {
+            const info = await presignFileLibraryGet({
+              cluster: target.cluster,
+              instance: target.instance,
+              path: rel,
+            })
+            setBinaryMeta({
+              path,
+              size: info.size,
+              kind,
+              presignedUrl: kind === "image" || kind === "pdf" ? info.url : undefined,
+              loading: false,
+            })
+          } catch (err) {
+            setBinaryMeta({
+              path,
+              size: 0,
+              kind,
+              loading: false,
+              error: friendlyFileError((err as Error).message),
+            })
+          } finally {
+            setBusy(false)
+          }
+          return
+        }
+        setBusy(true)
+        setBinaryMeta(null)
+        try {
+          const info = await presignFileLibraryGet({
+            cluster: target.cluster,
+            instance: target.instance,
+            path: rel,
+            inline_text: true,
+          })
+          setOpenPath(path)
+          setContent(info.text ?? "")
+          setDirty(false)
+          setMdMode(isMarkdownFile(path) ? "preview" : "edit")
+        } catch (err) {
+          setStatus({ kind: "err", text: friendlyFileError((err as Error).message) })
+        } finally {
+          setBusy(false)
+        }
+        return
+      }
+
+      // 本地 PVC / 会话沙箱模式
       if (!isTextEditableFile(path)) {
         const kind: "image" | "pdf" | "binary" = isImageFile(path) ? "image" : isPdfFile(path) ? "pdf" : "binary"
         setOpenPath(path)
@@ -490,7 +724,6 @@ export function FilesPanel({
         return
       }
 
-      // 文本 / Markdown 文件读取
       setBusy(true)
       setBinaryMeta(null)
       let buf = ""
@@ -511,7 +744,6 @@ export function FilesPanel({
             else if (ev.type === "error") readError = ev.error
           },
         )
-        // 兼容旧版 Agent（尚不支持绝对路径文件库直读时回退到受控分块读取）
         if (readError && currentScope === "library" && readError.includes("unsafe workspace path")) {
           const { bytes } = await fetchRemoteBytes(path, 1024 * 1024)
           buf = new TextDecoder("utf-8").decode(bytes)
@@ -533,6 +765,7 @@ export function FilesPanel({
     },
     [
       scope,
+      ossBinding,
       activeRoot,
       locked,
       dirty,
@@ -547,7 +780,6 @@ export function FilesPanel({
     ],
   )
 
-  // 支持从漏洞详情页等位置深链直达并打开指定文件
   useEffect(() => {
     const rawTargetPath = initialFilePath?.trim()
     if (!rawTargetPath) return
@@ -556,22 +788,35 @@ export function FilesPanel({
     async function jump() {
       const isSandboxPath = Boolean(sandboxRoot && relativePathUnderRoot(sandboxRoot, targetPath) !== null)
       const nextScope: FileBrowserScope = isSandboxPath ? "sandbox" : "library"
+      let useOss = false
       let rootToUse = isSandboxPath ? sandboxRoot || "" : libraryStatus.root
-      if (!isSandboxPath && !libraryStatus.probed) {
-        const res = await runShell(buildFileLibraryProbeCommand())
-        if (cancelled) return
-        const probed = parseFileLibraryProbeOutput(res.output)
-        setLibraryStatus(probed)
-        rootToUse = probed.root
+      if (!isSandboxPath) {
+        try {
+          const b = ossBinding ?? (await fetchFileLibraryBinding(target.cluster, target.instance))
+          if (cancelled) return
+          if (!ossBinding) setOssBinding(b)
+          if (b.mode === "oss" && b.binding) {
+            useOss = true
+            rootToUse = DEFAULT_FILE_LIBRARY_ROOT
+          } else if (!libraryStatus.probed) {
+            const res = await runShell(buildFileLibraryProbeCommand())
+            if (cancelled) return
+            const probed = parseFileLibraryProbeOutput(res.output)
+            setLibraryStatus(probed)
+            rootToUse = probed.root
+          }
+        } catch {
+          // ignore
+        }
       }
       if (cancelled) return
       setScope(nextScope)
       const rel = relativePathUnderRoot(rootToUse, targetPath)
       if (rel !== null) {
         const dir = parentPathUnderRoot(rootToUse, targetPath)
-        await list(dir, rootToUse)
+        await list(dir, rootToUse, useOss)
         if (!cancelled && rel) {
-          await openFile(targetPath, rootToUse, nextScope)
+          await openFile(targetPath, rootToUse, nextScope, useOss)
         }
       } else {
         setStatus({ kind: "err", text: `文件不在当前文件库根目录（${rootToUse}）内：${targetPath}` })
@@ -585,11 +830,20 @@ export function FilesPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFilePath])
 
-  // 写入文本文件：优先 file_write，旧 Agent 写文件库时自动走安全分片写入
   const writeRemoteText = useCallback(
     async (path: string, text: string, signal?: AbortSignal) => {
       const rel = relativePathUnderRoot(activeRoot, path)
       if (rel === null || !rel) throw new Error("写入路径必须位于当前根目录内")
+      if (isOssMode) {
+        await runFileLibraryObjectAction({
+          cluster: target.cluster,
+          instance: target.instance,
+          op: "write_text",
+          path: rel,
+          content: text,
+        })
+        return
+      }
       const toolPath = scope === "library" ? path : rel
       let err = ""
       await callTool(
@@ -613,7 +867,7 @@ export function FilesPanel({
         const uploadId = randomUploadId()
         const partsDir = `${safeSandbox}/${UPLOAD_PARTS_DIR}/${uploadId}`
         const partRel = `${UPLOAD_PARTS_DIR}/${uploadId}/${partFileName(0)}`
-        let stageErr: string | null = null
+        let stageErr = ""
         await callTool(
           session,
           {
@@ -639,7 +893,7 @@ export function FilesPanel({
       }
       if (err) throw new Error(err)
     },
-    [activeRoot, scope, session, target.cluster, target.instance, sessionId, runShell],
+    [activeRoot, isOssMode, scope, session, target.cluster, target.instance, sessionId, runShell],
   )
 
   async function save() {
@@ -655,7 +909,7 @@ export function FilesPanel({
       if (drafts.current.get(savedPath) === saved) drafts.current.delete(savedPath)
       if (current.openPath === savedPath && unchanged) setDirty(false)
       touchDrafts()
-      setStatus({ kind: "ok", text: unchanged ? "已保存到文件库" : "已写入保存时的内容，之后的修改尚未保存" })
+      setStatus({ kind: "ok", text: unchanged ? (isOssMode ? "已保存到对象存储" : "已保存到文件库") : "已写入保存时的内容，之后的修改尚未保存" })
       await list(cwd)
     } catch (err) {
       setStatus({ kind: "err", text: friendlyFileError((err as Error).message) })
@@ -694,7 +948,7 @@ export function FilesPanel({
     if (locked || legacyKbCount <= 0) return
     const ok = await confirm({
       title: `导出旧版数据库中的 ${legacyKbCount} 篇文档到文件库？`,
-      message: `所有文档将以真实 Markdown 文件导出到 ${libraryStatus.root}/knowledge/migrated/，不会删除旧数据。`,
+      message: `所有文档将以真实 Markdown 文件导出到 knowledge/migrated/，不会删除旧数据。`,
       confirmLabel: "开始导出",
     })
     if (!ok) return
@@ -713,13 +967,13 @@ export function FilesPanel({
           .filter((seg) => seg && seg !== "." && seg !== "..")
           .join("/")
         const finalRel = safeRel.endsWith(".md") ? safeRel : `${safeRel || item.id}.md`
-        const dest = `${libraryStatus.root}/knowledge/migrated/${finalRel}`
+        const dest = `${activeRoot}/knowledge/migrated/${finalRel}`
         await writeRemoteText(dest, detail.content || `# ${detail.title || item.id}\n`)
         exported++
       }
       setLegacyKbCount(0)
-      setStatus({ kind: "ok", text: `已将 ${exported} 篇旧文档导出至 ${libraryStatus.root}/knowledge/migrated/` })
-      await list(`${libraryStatus.root}/knowledge/migrated`, libraryStatus.root)
+      setStatus({ kind: "ok", text: `已将 ${exported} 篇旧文档导出至 knowledge/migrated/` })
+      await list(`${activeRoot}/knowledge/migrated`, activeRoot)
     } catch (err) {
       setStatus({ kind: "err", text: `导出旧文档失败：${friendlyFileError((err as Error).message)}` })
     } finally {
@@ -796,12 +1050,22 @@ export function FilesPanel({
   async function mkdirRemote(dir: string, signal?: AbortSignal) {
     const safeRel = relativePathUnderRoot(activeRoot, dir)
     if (safeRel === null || !activeRoot) throw new Error("上传目录必须位于当前根目录内")
+    if (isOssMode) {
+      if (!safeRel) return
+      await runFileLibraryObjectAction({
+        cluster: target.cluster,
+        instance: target.instance,
+        op: "mkdir",
+        path: safeRel,
+      })
+      return
+    }
     const remoteDir = safeRel ? `${activeRoot}/${safeRel}` : activeRoot
     const res = await runShell(`mkdir -p ${shq(remoteDir)}`, signal)
     if (res.error) throw new Error(res.error)
   }
 
-  async function uploadChunked(file: File, dest: string, signal?: AbortSignal) {
+  async function uploadChunkedLocal(file: File, dest: string, signal?: AbortSignal) {
     const safeSandbox = workspaceRootPath(sessionId)
     if (!safeSandbox) throw new Error("临时分片工作区路径无效")
     const buffer = await file.arrayBuffer()
@@ -812,12 +1076,12 @@ export function FilesPanel({
     const total = planUploadParts(file.size)
     for (let i = 0; i < total; i++) {
       if (signal?.aborted) throw new Error("已取消")
-      setUpload((p) => (p ? { ...p, detail: `分片 ${i + 1}/${total}` } : p))
+      setUpload((p) => (p ? { ...p, detail: `分片 ${i + 1}/${total}`, percent: Math.round(((i + 1) / total) * 100) } : p))
       const chunk = encodeBase64Chunk(
         bytes.subarray(i * TRANSFER_CHUNK_BYTES, Math.min((i + 1) * TRANSFER_CHUNK_BYTES, bytes.length)),
       )
       const partRel = `${UPLOAD_PARTS_DIR}/${uploadId}/${partFileName(i)}`
-      let stageErr: string | null = null
+      let stageErr = ""
       await callTool(
         session,
         {
@@ -878,22 +1142,24 @@ export function FilesPanel({
     uploadAbort.current = controller
     const signal = controller.signal
     setStatus(null)
-    setUpload({ total: items.length, done: 0, current: "", detail: "", failed: 0, active: true, stopping: false })
+    setUpload({ total: items.length, done: 0, current: "", detail: "", percent: 0, failed: 0, active: true, stopping: false })
 
-    const dirsToMake = new Set<string>()
-    for (const item of items) {
-      const slash = item.rel.lastIndexOf("/")
-      if (slash > 0) {
-        const dir = joinPathUnderRoot(activeRoot, cwd, item.rel.slice(0, slash))
-        if (dir) dirsToMake.add(dir)
+    if (!isOssMode) {
+      const dirsToMake = new Set<string>()
+      for (const item of items) {
+        const slash = item.rel.lastIndexOf("/")
+        if (slash > 0) {
+          const dir = joinPathUnderRoot(activeRoot, cwd, item.rel.slice(0, slash))
+          if (dir) dirsToMake.add(dir)
+        }
       }
-    }
-    for (const dir of Array.from(dirsToMake).sort((a, b) => a.length - b.length)) {
-      if (signal.aborted) break
-      try {
-        await mkdirRemote(dir, signal)
-      } catch {
-        /* 写文件时若目录仍然缺失会再报一次 */
+      for (const dir of Array.from(dirsToMake).sort((a, b) => a.length - b.length)) {
+        if (signal.aborted) break
+        try {
+          await mkdirRemote(dir, signal)
+        } catch {
+          /* ignore */
+        }
       }
     }
 
@@ -907,20 +1173,43 @@ export function FilesPanel({
         pending.push(item)
         continue
       }
-      setUpload((p) => (p ? { ...p, current: item.rel, detail: "" } : p))
-      if (!looksTextual(item.file) && item.file.size > MAX_TRANSFER_BYTES) {
+      setUpload((p) => (p ? { ...p, current: item.rel, detail: "", percent: 0 } : p))
+      if (item.file.size > maxUploadBytes) {
         pending.push(item)
         failed++
         done++
-        reasons.push(`${item.rel}：超过 ${formatBytes(MAX_TRANSFER_BYTES)}`)
+        reasons.push(`${item.rel}：超过单文件上限 ${formatBytes(maxUploadBytes)}`)
         setUpload((p) => (p ? { ...p, done, failed } : p))
         continue
       }
       try {
-        if (looksTextual(item.file)) {
+        if (isOssMode) {
+          const relKey = relativePathUnderRoot(activeRoot, item.path)
+          if (!relKey) throw new Error("无效的对象路径")
+          await uploadFileToOSS({
+            cluster: target.cluster,
+            instance: target.instance,
+            path: relKey,
+            file: item.file,
+            signal,
+            onProgress: (p) => {
+              const pct = p.totalBytes > 0 ? Math.min(100, Math.round((p.uploadedBytes / p.totalBytes) * 100)) : 100
+              const speed = p.speedBps > 0 ? `${formatBytes(p.speedBps)}/s` : ""
+              setUpload((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      percent: pct,
+                      detail: `${pct}% · ${formatBytes(p.uploadedBytes)}/${formatBytes(p.totalBytes)}${speed ? ` · ${speed}` : ""}`,
+                    }
+                  : prev,
+              )
+            },
+          })
+        } else if (looksTextual(item.file)) {
           await writeRemoteText(item.path, await item.file.text(), signal)
         } else {
-          await uploadChunked(item.file, item.path, signal)
+          await uploadChunkedLocal(item.file, item.path, signal)
         }
         ok++
       } catch (err) {
@@ -949,7 +1238,7 @@ export function FilesPanel({
         text: `上传结束：成功 ${ok}，失败 ${failed}。${summary}`,
       })
     } else {
-      setStatus({ kind: "ok", text: `上传完成：成功 ${ok} 个文件。` })
+      setStatus({ kind: "ok", text: `上传完成：成功 ${ok} 个文件${isOssMode ? "（已直传至对象存储）" : ""}。` })
     }
     await list(cwd)
   }
@@ -959,6 +1248,23 @@ export function FilesPanel({
     setBusy(true)
     setStatus(null)
     try {
+      if (isOssMode) {
+        const rel = relativePathUnderRoot(activeRoot, path)
+        if (!rel) throw new Error("文件路径无效")
+        const info = await presignFileLibraryGet({
+          cluster: target.cluster,
+          instance: target.instance,
+          path: rel,
+          download: true,
+        })
+        const anchor = document.createElement("a")
+        anchor.href = info.url
+        anchor.download = name
+        anchor.rel = "noopener"
+        anchor.click()
+        setStatus({ kind: "ok", text: `已开始直链下载 ${name}` })
+        return
+      }
       const { bytes } = await fetchRemoteBytes(path, MAX_TRANSFER_BYTES)
       const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: mimeTypeForPath(path) }))
       const anchor = document.createElement("a")
@@ -971,6 +1277,37 @@ export function FilesPanel({
       setStatus({ kind: "err", text: friendlyFileError((err as Error).message) })
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function syncOpenFileToAgent(silent = false): Promise<string | null> {
+    if (!openPath) return null
+    if (!isOssMode) return openPath
+    const rel = relativePathUnderRoot(activeRoot, openPath)
+    if (!rel) return null
+    setSyncingAgent(true)
+    if (!silent) setStatus(null)
+    try {
+      const res = await syncFileLibraryObjectToAgent({
+        cluster: target.cluster,
+        instance: target.instance,
+        path: rel,
+        session_id: sessionId,
+      })
+      if (!silent) {
+        setStatus({
+          kind: "ok",
+          text: res.cached
+            ? `Agent 本地缓存已命中（免重复下载）：${res.local_path}（${formatBytes(res.size)}）`
+            : `已高速同步至 Agent：${res.local_path}（${formatBytes(res.size)}，耗时 ${(res.elapsed_ms / 1000).toFixed(2)}s）`,
+        })
+      }
+      return res.local_path
+    } catch (err) {
+      setStatus({ kind: "err", text: `同步到 Agent 失败：${friendlyFileError((err as Error).message)}` })
+      return null
+    } finally {
+      setSyncingAgent(false)
     }
   }
 
@@ -1010,8 +1347,18 @@ export function FilesPanel({
     setBusy(true)
     setStatus(null)
     try {
-      const res = await runShell(`rm -rf -- ${shq(path)}`)
-      if (res.error) throw new Error(res.error)
+      if (isOssMode) {
+        await runFileLibraryObjectAction({
+          cluster: target.cluster,
+          instance: target.instance,
+          op: "delete",
+          path: relative,
+          is_dir: isDir,
+        })
+      } else {
+        const res = await runShell(`rm -rf -- ${shq(path)}`)
+        if (res.error) throw new Error(res.error)
+      }
       for (const key of Array.from(drafts.current.keys())) {
         if (key === path || key.startsWith(`${path}/`)) drafts.current.delete(key)
       }
@@ -1033,7 +1380,7 @@ export function FilesPanel({
     setStatus({ kind: "ok", text: `已丢弃草稿 ${name}` })
   }
 
-  async function renameEntry(path: string, name: string) {
+  async function renameEntry(path: string, name: string, isDir: boolean) {
     if (locked) return
     const input = await prompt({
       title: "重命名",
@@ -1052,11 +1399,25 @@ export function FilesPanel({
     setBusy(true)
     setStatus(null)
     try {
-      const res = await runShell(
-        `if [ -e ${shq(newPath)} ]; then echo "rename failed: target exists"; exit 1; fi; mv -n -- ${shq(path)} ${shq(newPath)}`,
-      )
-      if (res.output.includes("rename failed: target exists")) throw new Error(`目标 ${newName} 已存在`)
-      if (res.error) throw new Error(friendlyFileError(res.error))
+      if (isOssMode) {
+        const srcRel = relativePathUnderRoot(activeRoot, path)
+        const dstRel = relativePathUnderRoot(activeRoot, newPath)
+        if (!srcRel || !dstRel) throw new Error("路径无效")
+        await runFileLibraryObjectAction({
+          cluster: target.cluster,
+          instance: target.instance,
+          op: "rename",
+          path: srcRel,
+          new_path: dstRel,
+          is_dir: isDir,
+        })
+      } else {
+        const res = await runShell(
+          `if [ -e ${shq(newPath)} ]; then echo "rename failed: target exists"; exit 1; fi; mv -n -- ${shq(path)} ${shq(newPath)}`,
+        )
+        if (res.output.includes("rename failed: target exists")) throw new Error(`目标 ${newName} 已存在`)
+        if (res.error) throw new Error(friendlyFileError(res.error))
+      }
       if (openPath === path || openPath?.startsWith(`${path}/`)) {
         setOpenPath(newPath + (openPath === path ? "" : openPath.slice(path.length)))
       }
@@ -1077,7 +1438,7 @@ export function FilesPanel({
       title: "新建目录",
       message: "目录名相对于当前目录。",
       label: "目录名",
-      placeholder: "runbooks",
+      placeholder: "releases",
       confirmLabel: "创建",
     })
     const name = input?.trim()
@@ -1090,8 +1451,7 @@ export function FilesPanel({
     setBusy(true)
     setStatus(null)
     try {
-      const res = await runShell(`mkdir -p -- ${shq(path)}`)
-      if (res.error) throw new Error(friendlyFileError(res.error))
+      await mkdirRemote(path)
       setStatus({ kind: "ok", text: `已创建目录 ${name}` })
       await list(cwd)
     } catch (err) {
@@ -1101,15 +1461,17 @@ export function FilesPanel({
     }
   }
 
-  function askAiAboutOpenFile() {
+  async function askAiAboutOpenFile() {
     if (!openPath || !onAskAiFollowUp) return
+    const localPath = isOssMode ? await syncOpenFileToAgent(true) : openPath
+    if (!localPath) return
     const rel = relativePathUnderRoot(activeRoot, openPath) ?? openPath
     onAskAiFollowUp({
       target,
       autoSend: false,
       origin: { view: "files", path: openPath, label: "返回文件库" },
       prompt: buildAskAiWithFilePrompt({
-        filePath: openPath,
+        filePath: localPath,
         relativePath: rel,
         target,
         scope,
@@ -1117,8 +1479,10 @@ export function FilesPanel({
     })
   }
 
-  function analyzeOpenFileAsVulnReport() {
+  async function analyzeOpenFileAsVulnReport() {
     if (!openPath || !onAskAiFollowUp) return
+    const localPath = isOssMode ? await syncOpenFileToAgent(true) : openPath
+    if (!localPath) return
     const filename = openPath.split("/").pop() || "report"
     const rel = relativePathUnderRoot(activeRoot, openPath) ?? filename
     onAskAiFollowUp({
@@ -1129,20 +1493,17 @@ export function FilesPanel({
       prompt: buildVulnReportImportPrompt({
         filename,
         relativePath: rel,
-        workspacePath: openPath,
+        workspacePath: localPath,
         target,
       }),
     })
   }
 
-  const pushCommand =
-    scope === "library"
-      ? `doops -session ${sessionId} push --target <configured-target> --src ./your-folder`
-      : `doops -session ${sessionId} push \\\n  --target <configured-target> \\\n  --src ./your-folder`
+  const pushCommand = `doops -session ${sessionId} push --target <configured-target> --src ./your-folder`
 
   async function copyCommand() {
     try {
-      await navigator.clipboard.writeText(pushCommand.replace(/\\\n\s*/g, " "))
+      await navigator.clipboard.writeText(pushCommand)
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } catch {
@@ -1200,6 +1561,8 @@ export function FilesPanel({
     return rows.sort((a, b) => a.name.localeCompare(b.name))
   }, [draftTick, drafts, normalizedCwd, listingNames])
 
+  const previewUrl = binaryMeta?.presignedUrl || binaryMeta?.blobUrl
+
   return (
     <div
       className="relative flex h-full min-h-0 flex-col"
@@ -1208,7 +1571,7 @@ export function FilesPanel({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {/* 顶部工具栏：持久化文件库 / 当前会话沙箱 切换 + 持久卷状态 + 上传 */}
+      {/* 顶部工具栏 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card/60 px-4 py-2">
         <SegmentedControl
           value={scope}
@@ -1225,10 +1588,16 @@ export function FilesPanel({
 
         {scope === "library" ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            {libraryStatus.probed ? (
+            {bindingLoading ? (
+              <Badge variant="outline">正在检查存储引擎…</Badge>
+            ) : isOssMode && ossBinding?.binding ? (
+              <Badge variant="success">
+                OSS · {ossBinding.binding.bucket} · 上限 {formatBytes(maxUploadBytes)}
+              </Badge>
+            ) : libraryStatus.probed ? (
               libraryStatus.persistent ? (
                 <Badge variant="success">
-                  持久化已就绪 · 剩余 {formatBytes(libraryStatus.freeBytes)}
+                  本地 PVC 已就绪 · 剩余 {formatBytes(libraryStatus.freeBytes)}
                 </Badge>
               ) : (
                 <Badge variant="warning">
@@ -1238,9 +1607,12 @@ export function FilesPanel({
             ) : (
               <Badge variant="outline">正在检查持久卷…</Badge>
             )}
-            <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground lg:inline">
-              {cwd}
-            </code>
+            {isAdmin && (
+              <Button size="sm" variant="ghost" disabled={locked} onClick={openBindDialog}>
+                {isOssMode ? <Cloud className="size-3.5" aria-hidden="true" /> : <HardDrive className="size-3.5" aria-hidden="true" />}
+                {isOssMode ? "OSS 绑定" : "绑定 OSS"}
+              </Button>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -1264,7 +1636,7 @@ export function FilesPanel({
               locked && "pointer-events-none opacity-50",
             )}
             aria-disabled={locked ? "true" : undefined}
-            title="选择文件上传，也可以把文件直接拖进本页"
+            title={`选择文件上传（单文件上限 ${formatBytes(maxUploadBytes)}），也支持拖拽到本页`}
           >
             <UploadIcon width={14} height={14} /> 上传文件
             <input
@@ -1300,9 +1672,11 @@ export function FilesPanel({
               onChange={(e) => void handleUpload(e.target.files)}
             />
           </label>
-          <Button onClick={() => setShowCmd((v) => !v)} size="sm" className={showCmd ? "border-primary/50" : ""}>
-            <CopyIcon width={14} height={14} /> CLI 同步
-          </Button>
+          {!isOssMode && (
+            <Button onClick={() => setShowCmd((v) => !v)} size="sm" className={showCmd ? "border-primary/50" : ""}>
+              <CopyIcon width={14} height={14} /> CLI 同步
+            </Button>
+          )}
           {scope === "sandbox" && (
             <>
               <span className="mx-1 h-4 w-px bg-border" aria-hidden />
@@ -1324,7 +1698,7 @@ export function FilesPanel({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-muted/20 px-4 py-1.5 text-xs">
           <span className="text-muted-foreground">快捷目录：</span>
           {FILE_LIBRARY_QUICK_DIRS.map((q) => {
-            const targetDir = absolutePathUnderRoot(libraryStatus.root, q.rel) || libraryStatus.root
+            const targetDir = absolutePathUnderRoot(activeRoot, q.rel) || activeRoot
             const active =
               q.rel === ""
                 ? currentRel === ""
@@ -1335,7 +1709,7 @@ export function FilesPanel({
                 size="sm"
                 variant={active ? "primary" : "ghost"}
                 disabled={locked}
-                onClick={() => void list(targetDir, libraryStatus.root)}
+                onClick={() => void list(targetDir, activeRoot)}
               >
                 {q.label}
               </Button>
@@ -1355,10 +1729,10 @@ export function FilesPanel({
         </div>
       )}
 
-      {/* 诚实持久态警告：仅在探测确认未挂持久卷时提示 */}
-      {scope === "library" && libraryStatus.probed && !libraryStatus.persistent && (
+      {/* 仅在未绑 OSS 且探测到容器临时层时给出诚实警告 */}
+      {scope === "library" && !bindingLoading && !isOssMode && libraryStatus.probed && !libraryStatus.persistent && (
         <StatusBanner tone="warning" className="mx-4 mt-2 shrink-0">
-          当前 Agent（{target.cluster}/{target.instance}）的文件库目录 <code className="font-mono">{libraryStatus.root}</code> 位于容器临时文件系统，Agent 升级重建后文件将丢失。建议在 Helm 中启用 <code className="font-mono">persistence.enabled=true</code> 挂载持久卷（PVC）。
+          当前 Agent（{target.cluster}/{target.instance}）未绑定 OSS 且 <code className="font-mono">{libraryStatus.root}</code> 位于容器临时层，重建后文件将丢失。建议绑定对象存储 Bucket（支持 1 GiB 直传）或挂载持久卷（PVC）。
         </StatusBanner>
       )}
 
@@ -1389,11 +1763,11 @@ export function FilesPanel({
       )}
 
       {/* CLI 同步命令面板 */}
-      {showCmd && (
+      {showCmd && !isOssMode && (
         <div className="shrink-0 border-b bg-muted/30 px-3 py-3">
           <div className="mb-1.5 flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              大文件 / 整个目录可通过 CLI 极速推送到会话沙箱 <code className="font-mono">{sandboxRoot || "—"}</code>，再按需移入文件库 <code className="font-mono">{libraryStatus.root}</code>
+              本地 PVC 模式下超大目录可用 CLI 推送到会话沙箱 <code className="font-mono">{sandboxRoot || "—"}</code>，或为当前 Agent 绑定 OSS Bucket 以启用 1 GiB 网页分片直传
             </p>
             <Button onClick={() => void copyCommand()} variant="primary" size="sm">
               {copied ? <CheckIcon width={13} height={13} /> : <CopyIcon width={13} height={13} />}
@@ -1411,13 +1785,13 @@ export function FilesPanel({
         <div className="shrink-0 border-b bg-card px-3 py-2">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-foreground">
-              {upload.active ? (upload.stopping ? "正在停止…" : "上传中…") : "上传结束"} {upload.done}/{upload.total}
+              {upload.active ? (upload.stopping ? "正在停止…" : isOssMode ? "直传对象存储中…" : "上传中…") : "上传结束"} {upload.done}/{upload.total}
               {upload.failed > 0 && <span className="ml-1 text-destructive">（{upload.failed} 失败/跳过）</span>}
             </span>
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate font-mono text-muted-foreground">
                 {upload.current}
-                {upload.detail && ` ${upload.detail}`}
+                {upload.detail && ` · ${upload.detail}`}
               </span>
               {upload.active && (
                 <Button onClick={stopUpload} disabled={upload.stopping} variant="ghost" size="sm">
@@ -1432,7 +1806,18 @@ export function FilesPanel({
             </span>
           </div>
           <div className="progress-track mt-1.5 h-1.5">
-            <div className="progress-fill" style={{ width: `${upload.total ? (upload.done / upload.total) * 100 : 0}%` }} />
+            <div
+              className="progress-fill"
+              style={{
+                width: `${
+                  upload.active && upload.total === 1 && typeof upload.percent === "number"
+                    ? upload.percent
+                    : upload.total
+                      ? (upload.done / upload.total) * 100
+                      : 0
+                }%`,
+              }}
+            />
           </div>
         </div>
       )}
@@ -1441,8 +1826,12 @@ export function FilesPanel({
         {/* 左侧文件浏览器 */}
         <aside className="flex max-h-56 w-full shrink-0 flex-col border-b bg-card/40 md:max-h-none md:w-72 md:border-r md:border-b-0">
           <div className="flex items-center justify-between gap-1 border-b px-3 py-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              {scope === "library" ? `${target.cluster}/${target.instance} 文件库` : "会话沙箱目录"}
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              {scope === "library"
+                ? isOssMode && ossBinding?.binding
+                  ? `s3://${ossBinding.binding.bucket}`
+                  : `${target.cluster}/${target.instance} 文件库`
+                : "会话沙箱目录"}
             </span>
             <div className="flex items-center gap-1">
               <Button onClick={() => void newFile()} title="新建文件" aria-label="新建文件" variant="ghost" size="sm" icon>
@@ -1467,7 +1856,7 @@ export function FilesPanel({
 
           <div className="flex items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5 text-xs text-muted-foreground">
             <button onClick={() => void list(activeRoot)} className="shrink-0 font-medium hover:text-foreground">
-              {scope === "library" ? "files" : sessionId}
+              {scope === "library" ? (isOssMode ? ossBinding?.binding?.bucket || "bucket" : "files") : sessionId}
             </button>
             {crumbs.map((c, i) => {
               const path = `${activeRoot}/${crumbs.slice(0, i + 1).join("/")}`
@@ -1493,7 +1882,7 @@ export function FilesPanel({
             )}
             {listErr && <p className="px-2 py-2 text-xs text-destructive">{listErr}</p>}
             {!listErr && entries.length === 0 && !listBusy && (
-              <p className="px-2 py-2 text-xs text-muted-foreground">空目录（可直接拖拽文件上传至此）</p>
+              <p className="px-2 py-2 text-xs text-muted-foreground">空目录（可直接拖拽部署包或文档上传至此）</p>
             )}
             {draftRows.map((d) => (
               <div key={`draft:${d.path}`} className="group flex items-center">
@@ -1540,6 +1929,11 @@ export function FilesPanel({
                       <FileIcon width={15} height={15} className="shrink-0 text-muted-foreground" />
                     )}
                     <span className="truncate">{e.name}</span>
+                    {!e.isDir && typeof e.size === "number" && (
+                      <span className="ml-auto shrink-0 font-mono text-2xs text-muted-foreground group-hover:hidden">
+                        {formatBytes(e.size)}
+                      </span>
+                    )}
                     {e.isDir && <ChevronRightIcon width={13} height={13} className="ml-auto shrink-0 text-muted-foreground" />}
                   </button>
                   <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -1561,7 +1955,7 @@ export function FilesPanel({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      onClick={() => void renameEntry(full, e.name)}
+                      onClick={() => void renameEntry(full, e.name, e.isDir)}
                       disabled={locked}
                       className="text-muted-foreground"
                       title="重命名"
@@ -1592,18 +1986,35 @@ export function FilesPanel({
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2">
             <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-              {openPath || "未选择文件"}
+              {openPath
+                ? isOssMode && ossBinding?.binding
+                  ? `s3://${ossBinding.binding.bucket}/${relativePathUnderRoot(activeRoot, openPath) || ""}`
+                  : openPath
+                : "未选择文件"}
               {dirty && <span className="ml-1 text-warning">●</span>}
             </span>
             <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {openPath && isOssMode && (
+                <Button
+                  onClick={() => void syncOpenFileToAgent(false)}
+                  disabled={locked}
+                  size="sm"
+                  variant="default"
+                  title="将此文件高速同步到 Agent 本地 /data/doops/files/ 目录供脚本或部署直接使用"
+                >
+                  <RefreshCw className={cn("size-3.5", syncingAgent && "animate-spin")} aria-hidden="true" />
+                  {syncingAgent ? "同步中…" : "同步到 Agent"}
+                </Button>
+              )}
               {openPath && onAskAiFollowUp && (
-                <Button onClick={askAiAboutOpenFile} size="sm" variant="default" title="携带此文件路径向 AI 提问">
+                <Button onClick={() => void askAiAboutOpenFile()} disabled={locked} size="sm" variant="default" title="自动同步到 Agent 并携带文件路径向 AI 提问">
                   <Sparkles className="size-3.5" aria-hidden="true" /> 问 AI
                 </Button>
               )}
               {canAnalyzeVuln && (
                 <Button
-                  onClick={analyzeOpenFileAsVulnReport}
+                  onClick={() => void analyzeOpenFileAsVulnReport()}
+                  disabled={locked}
                   size="sm"
                   variant="default"
                   title="交由 AI 解析此报告，按主机/代码/网站三分类归档至安全中心漏洞管理"
@@ -1662,14 +2073,14 @@ export function FilesPanel({
                         <DownloadIcon width={14} height={14} /> 直接下载原件
                       </Button>
                     </div>
-                  ) : binaryMeta.kind === "image" && binaryMeta.blobUrl ? (
+                  ) : binaryMeta.kind === "image" && previewUrl ? (
                     <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={binaryMeta.blobUrl} alt={openPath.split("/").pop() || "image"} className="max-h-full max-w-full rounded object-contain" />
+                      <img src={previewUrl} alt={openPath.split("/").pop() || "image"} className="max-h-full max-w-full rounded object-contain" />
                     </div>
-                  ) : binaryMeta.kind === "pdf" && binaryMeta.blobUrl ? (
+                  ) : binaryMeta.kind === "pdf" && previewUrl ? (
                     <iframe
-                      src={binaryMeta.blobUrl}
+                      src={previewUrl}
                       title={openPath.split("/").pop() || "PDF 预览"}
                       className="h-full w-full flex-1 rounded-lg border-0"
                     />
@@ -1679,24 +2090,34 @@ export function FilesPanel({
                       <div className="space-y-1">
                         <p className="text-sm font-medium text-foreground">{openPath.split("/").pop()}</p>
                         <p className="font-mono text-xs text-muted-foreground">
-                          {openPath}
+                          {isOssMode && ossBinding?.binding
+                            ? `s3://${ossBinding.binding.bucket}/${relativePathUnderRoot(activeRoot, openPath) || ""}`
+                            : openPath}
                           {binaryMeta.size > 0 ? ` · ${formatBytes(binaryMeta.size)}` : ""}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          此文件为二进制文档（如 Word / Excel / 压缩包），可下载原件或直接交由 AI 本地解析。
+                          {isOssMode
+                            ? "大部署包 / 二进制文档已持久保存于对象存储，可直接下载、高速同步至 Agent 本地目录，或交由 AI 部署/解析。"
+                            : "此文件为二进制文档或部署包，可下载原件或直接交由 AI 本地处理。"}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         <Button size="sm" onClick={() => void downloadFile(openPath, openPath.split("/").pop() || "file")}>
                           <DownloadIcon width={14} height={14} /> 下载原件
                         </Button>
+                        {isOssMode && (
+                          <Button size="sm" disabled={locked} onClick={() => void syncOpenFileToAgent(false)}>
+                            <RefreshCw className={cn("size-3.5", syncingAgent && "animate-spin")} aria-hidden="true" />
+                            同步到 Agent（/data/doops/files）
+                          </Button>
+                        )}
                         {onAskAiFollowUp && (
-                          <Button size="sm" variant="primary" onClick={askAiAboutOpenFile}>
+                          <Button size="sm" variant="primary" disabled={locked} onClick={() => void askAiAboutOpenFile()}>
                             <Sparkles className="size-3.5" aria-hidden="true" /> 问 AI（本地直读）
                           </Button>
                         )}
                         {canAnalyzeVuln && (
-                          <Button size="sm" variant="default" onClick={analyzeOpenFileAsVulnReport}>
+                          <Button size="sm" variant="default" disabled={locked} onClick={() => void analyzeOpenFileAsVulnReport()}>
                             <ShieldAlert className="size-3.5" aria-hidden="true" /> AI 解析并归档漏洞
                           </Button>
                         )}
@@ -1751,17 +2172,123 @@ export function FilesPanel({
                 <FileIcon width={28} height={28} />
                 <p className="text-pretty px-6 text-center text-sm">
                   {scope === "library"
-                    ? "这是当前 Agent 的持久化文件库：直接存放运维 Markdown、扫描报告（PDF/Word/Excel）、脚本与备份"
-                    : "当前会话沙箱用于临时排障与脚本草稿，长期文件请存入「持久化文件库」"}
+                    ? isOssMode
+                      ? `对象存储文件库（s3://${ossBinding?.binding?.bucket}）：直接拖拽上传 ≤${formatBytes(maxUploadBytes)} 的部署包、报告与运维文档`
+                      : "当前 Agent 持久化文件库：存放部署包、运维 Markdown、扫描报告与备份"
+                    : "当前会话沙箱用于临时排障与脚本草稿，长期文件与部署包请存入「持久化文件库」"}
                 </p>
                 <p className="px-6 text-center text-xs">
-                  拖拽文件或文件夹到本页即可上传（单文件 ≤ 64 MiB，自动 SHA-256 校验），选中文件可一键交由 AI 分析
+                  {isOssMode
+                    ? "支持 16 MiB 并发分片直传对象存储（不经 Gateway 内存），点击「同步到 Agent」或「问 AI」可内网秒级拉取到 Agent 执行"
+                    : `支持拖拽上传（单文件上限 ${formatBytes(maxUploadBytes)}）；管理员可点击顶部「绑定 OSS」升级为 1 GiB 对象存储直传`}
                 </p>
               </div>
             )}
           </div>
         </section>
       </div>
+
+      {/* 管理员 OSS Bucket 绑定弹窗 */}
+      <Dialog open={bindDialogOpen} onOpenChange={(open) => !bindBusy && setBindDialogOpen(open)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>配置 Agent 对象存储（OSS / S3）绑定</DialogTitle>
+            <DialogDescription>
+              为 {target.cluster}/{target.instance} 关联一个专属 Bucket（或共享桶前缀），开启最高 1 GiB～5 GiB 浏览器并发分片直传与跨重建永久存储。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            {bindError && <StatusBanner tone="error">{bindError}</StatusBanner>}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">对象存储托管凭据（opaqueSecret）</label>
+              {opaqueCreds.length > 0 ? (
+                <Select scale="sm" value={bindCredRef} onChange={(e) => setBindCredRef(e.target.value)} disabled={bindBusy}>
+                  <option value="">请选择已授权给当前 Agent 的 opaqueSecret 凭据…</option>
+                  {opaqueCreds.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}（{c.scope} · {c.state || "active"}）
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Input
+                  scale="sm"
+                  value={bindCredRef}
+                  onChange={(e) => setBindCredRef(e.target.value)}
+                  disabled={bindBusy}
+                  placeholder="例如：cluster-oss-s3"
+                />
+              )}
+              <p className="text-2xs text-muted-foreground">
+                凭据数据键需包含 endpoint、access_key_id、secret_access_key（可选 internal_endpoint、region、path_style），并在「凭据」页授权并激活至当前目标。
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Bucket 名称</label>
+                <Input
+                  scale="sm"
+                  value={bindBucket}
+                  onChange={(e) => setBindBucket(e.target.value)}
+                  disabled={bindBusy}
+                  placeholder="doops-prod-admin"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">对象前缀（可选）</label>
+                <Input
+                  scale="sm"
+                  value={bindPrefix}
+                  onChange={(e) => setBindPrefix(e.target.value)}
+                  disabled={bindBusy}
+                  placeholder="留空表示独占整桶"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">单文件上传上限</label>
+                <Select scale="sm" value={bindMaxBytes} onChange={(e) => setBindMaxBytes(e.target.value)} disabled={bindBusy}>
+                  <option value={String(ONE_GIB)}>1 GiB（推荐）</option>
+                  <option value={String(2 * ONE_GIB)}>2 GiB</option>
+                  <option value={String(5 * ONE_GIB)}>5 GiB</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">URL 风格</label>
+                <Select scale="sm" value={bindPathStyle} onChange={(e) => setBindPathStyle(e.target.value)} disabled={bindBusy}>
+                  <option value="true">Path-Style（MinIO / RustFS）</option>
+                  <option value="false">Virtual-Host（OSS / COS）</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">桶不存在时</label>
+                <Select scale="sm" value={bindAutoCreate} onChange={(e) => setBindAutoCreate(e.target.value)} disabled={bindBusy}>
+                  <option value="true">自动创建 Bucket</option>
+                  <option value="false">仅校验已有 Bucket</option>
+                </Select>
+              </div>
+            </div>
+          </DialogBody>
+          <DialogFooter className="flex-wrap justify-between gap-2">
+            <div>
+              {isOssMode && (
+                <Button size="sm" variant="danger" disabled={bindBusy} onClick={() => void handleUnbindOss()}>
+                  解除 OSS 绑定
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="ghost" disabled={bindBusy} onClick={() => setBindDialogOpen(false)}>
+                取消
+              </Button>
+              <Button size="sm" variant="primary" disabled={bindBusy} onClick={() => void handleSaveOssBinding()}>
+                {bindBusy ? "正在校验连通性…" : "校验并保存绑定"}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/80">
@@ -1771,7 +2298,9 @@ export function FilesPanel({
               {locked ? "正在执行其他操作，稍后再拖入" : "松开鼠标，上传到当前目录"}
             </p>
             <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-              {cwd} · 小文本直接写入 · ≤64 MiB 自动分片
+              {isOssMode
+                ? `直传对象存储 s3://${ossBinding?.binding?.bucket} · 单文件上限 ${formatBytes(maxUploadBytes)}`
+                : `${cwd} · ≤${formatBytes(maxUploadBytes)} 自动分块`}
             </p>
           </div>
         </div>

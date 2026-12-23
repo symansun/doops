@@ -264,13 +264,19 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 }
 
 var catalogFields = map[string][]string{
-	"database":      {"engine", "host", "port", "database"},
-	"image":         {"registry", "repository", "version"},
-	"repository":    {"provider", "url", "default_branch", "credential_ref"},
-	"vulnerability": {"fingerprint", "severity", "status", "asset_name", "asset_kind", "source_type", "cve_id", "owner", "due_date"},
+	"database":            {"engine", "host", "port", "database"},
+	"image":               {"registry", "repository", "version"},
+	"repository":          {"provider", "url", "default_branch", "credential_ref"},
+	"vulnerability":       {"fingerprint", "severity", "status", "asset_name", "asset_kind", "source_type", "cve_id", "owner", "due_date"},
+	"file_library_bucket": {"bucket", "prefix", "credential_ref", "endpoint", "path_style"},
 }
 var catalogOptionalFields = map[string]map[string]bool{
 	"repository": {"credential_ref": true},
+	"file_library_bucket": {
+		"prefix":     true,
+		"endpoint":   true,
+		"path_style": true,
+	},
 	"vulnerability": {
 		"asset_name": true,
 		"asset_kind": true,

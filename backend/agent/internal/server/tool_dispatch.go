@@ -44,6 +44,7 @@ var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	"doops_credential_materialize": (*Gateway).handleToolCredentialMaterialize,
 	"doops_credential_cleanup":     (*Gateway).handleToolCredentialCleanup,
 	"doops_cos_sync":               (*Gateway).handleToolCosSync,
+	fileLibraryPullTool:            handleToolFileLibraryPull,
 	"doops_file_write":             (*Gateway).handleToolFileWrite,
 	"doops_kb":                     (*Gateway).handleToolKb,
 	"doops_file_read":              (*Gateway).handleToolFileRead,

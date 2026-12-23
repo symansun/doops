@@ -23,6 +23,7 @@ const (
 )
 
 var fileLibraryStandardSubdirs = []string{
+	"releases",
 	"knowledge/runbooks",
 	"knowledge/postmortems",
 	"knowledge/baselines",

@@ -54,6 +54,7 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_file_write", visibility: clientCallable, action: constantAction(ActionWrite), summary: filePathSummary("doops_file_write")},
 	{name: "doops_kb", visibility: clientCallable, action: knowledgeBaseToolAction, summary: knowledgeBaseToolSummary},
 	{name: "doops_cos_sync", visibility: gatewayInternal, publicDenial: "cos_sync_internal", action: constantAction(ActionWrite)},
+	{name: fileLibraryPullTool, visibility: gatewayInternal, publicDenial: "file_library_pull_internal", action: constantAction(ActionPush)},
 	{name: "doops_node_info", visibility: clientCallable, action: constantAction(ActionInfo)},
 	{name: "doops_database_inventory", visibility: clientCallable, action: constantAction(ActionInfo), summary: constantSummary("doops_database_inventory")},
 	{name: "doops_repository_branches", visibility: gatewayInternal, publicDenial: "repository_branches_internal", action: constantAction(ActionRead)},

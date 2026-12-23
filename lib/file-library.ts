@@ -24,6 +24,7 @@ export interface FileLibraryQuickDir {
 
 export const FILE_LIBRARY_QUICK_DIRS: readonly FileLibraryQuickDir[] = [
   { id: "root", label: "全部文件", rel: "" },
+  { id: "releases", label: "部署包", rel: "releases" },
   { id: "knowledge", label: "运维文档", rel: "knowledge" },
   { id: "security-reports", label: "安全报告", rel: "security-reports" },
   { id: "exports", label: "导出备份", rel: "exports" },
