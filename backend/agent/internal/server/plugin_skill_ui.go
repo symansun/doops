@@ -1,12 +1,12 @@
 package server
 
 import (
-	"gopkg.in/yaml.v3"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"math"
 	"regexp"
@@ -15,7 +15,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
 )
 
 const (

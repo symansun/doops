@@ -161,7 +161,6 @@ func TestK8SMCPStdioRejectsKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 	}
 }
 
-
 func TestK8SMCPStdioHelmToolDoesNotAddASecondConfirmationGate(t *testing.T) {
 	input := strings.NewReader(
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"helm","arguments":{"operation":"unsupported","release":"app","namespace":"apps"}}}` + "\n",

@@ -331,7 +331,7 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 				if dropB && id == gpuB {
 					samples = append(samples, monitorInput{
 						monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
-						Metric: "gpu", DeviceID: id, Unit: "%",
+						Metric:       "gpu", DeviceID: id, Unit: "%",
 						monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "missing"},
 					})
 					continue
@@ -342,7 +342,7 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 				}
 				samples = append(samples, monitorInput{
 					monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
-					Metric: "gpu", DeviceID: id, Unit: "%",
+					Metric:       "gpu", DeviceID: id, Unit: "%",
 					monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "ok", Value: &val},
 				})
 			}

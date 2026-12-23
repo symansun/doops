@@ -38,7 +38,6 @@ func delegateUpgradeCapabilityCompatible(value interface{}) bool {
 	return capabilityMatches(value, delegateUpgradeCapability())
 }
 
-
 // toolDeadlineCapability lets the Gateway tell the Agent how long it will wait
 // for a tools/call. The Agent then replies with a definite timeout instead of
 // being abandoned, or reporting a cancellation, when its own deadline fires. An

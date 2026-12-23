@@ -403,7 +403,6 @@ func TestPublicDoagentUINotificationProjectsRedactedCommandAndExitCode(t *testin
 		t.Fatalf("private file fields escaped: %s", raw)
 	}
 
-
 	// JSON-string rawInput (emitted by some ACP providers) also projects command safely while dropping secrets.
 	jsonStrBash := decodeDoagentUIEvent(t, map[string]interface{}{
 		"sessionUpdate": "tool_call",

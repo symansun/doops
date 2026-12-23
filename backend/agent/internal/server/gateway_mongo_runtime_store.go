@@ -429,7 +429,6 @@ func (s *MongoGatewayStore) resolveVisibleMachineAddress(ctx context.Context, au
 	return address, nil
 }
 
-
 func (s *MongoGatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetID string) (*resolvedManagedMachineSSH, error) {
 	if s == nil || s.database == nil {
 		return nil, errors.New("gateway_mongodb_store_uninitialized")

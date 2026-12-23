@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
 )
 
 // builtinPluginDeclaredMetricKeys collects every metric key a builtin plugin.yaml

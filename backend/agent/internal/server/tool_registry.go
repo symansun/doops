@@ -262,7 +262,6 @@ func filePathSummary(tool string) func(map[string]interface{}, json.RawMessage) 
 	}
 }
 
-
 func pullBeginSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if sessionID, _ := m["session_id"].(string); sessionID != "" {
 		return "doops_workspace_pull_begin " + sessionID

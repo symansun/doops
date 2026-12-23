@@ -31,11 +31,11 @@ const (
 // secretKeyTestSeed describes a database written by the old key so the CLI can
 // be exercised against the same rows a production rotation would find.
 type secretKeyTestSeed struct {
-	credentialID    string
-	payloads        []string
-	v2VersionIDs    []string
-	v1VersionID     string
-	v1Ciphertext    string
+	credentialID string
+	payloads     []string
+	v2VersionIDs []string
+	v1VersionID  string
+	v1Ciphertext string
 }
 
 func TestSecretKeyCLI(t *testing.T) {

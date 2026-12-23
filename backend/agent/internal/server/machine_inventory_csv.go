@@ -114,7 +114,6 @@ func hasInventoryCredentialRows(rows []inventoryRowResult) bool {
 	return false
 }
 
-
 func parseInventoryCSV(text string) ([]inventoryCSVRow, error) {
 	if len(text) > inventoryCSVBytes {
 		return nil, machineInventoryProblem{http.StatusRequestEntityTooLarge, "csv_too_large", "csv exceeds 1 MiB"}

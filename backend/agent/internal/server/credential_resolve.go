@@ -212,7 +212,6 @@ func credentialReferencesIncludeHelm(names []string, entries []CredentialListEnt
 	return false
 }
 
-
 // ambiguousCredentialReferenceError wraps ErrCredentialAmbiguous with only the
 // public, non-sensitive identifiers of credentials already authorized and
 // visible on the selected target.

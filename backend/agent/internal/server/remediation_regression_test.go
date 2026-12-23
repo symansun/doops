@@ -36,7 +36,6 @@ func TestRemediationWorkspaceFailedExchangePreservesDestination(t *testing.T) {
 	}
 }
 
-
 func TestRemediationEdgeRegistrationDoesNotPublishFailedSession(t *testing.T) {
 	store := openTestGatewayStore(t)
 	registry, err := NewEdgeRegistry(store)

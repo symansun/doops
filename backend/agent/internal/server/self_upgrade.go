@@ -1,12 +1,12 @@
 package server
 
 import (
-	"gopkg.in/yaml.v3"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	buildrelease "github.com/user/doops/agent/pkg/release"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"os/exec"

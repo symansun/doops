@@ -1,15 +1,14 @@
 package main
 
 import (
-	"gopkg.in/yaml.v3"
 	"bytes"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"regexp"
 	"strings"
-
 )
 
 const (

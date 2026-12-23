@@ -1762,7 +1762,6 @@ func (s *MongoGatewayStore) AuthorizeCredentialUse(req CredentialUseRequest) (Au
 	return AuthorizedCredentialUse{Resource: resource, Version: version, Grant: grant}, nil
 }
 
-
 // RecordCredentialMaterializationIntent writes a pending materialization intent
 // only while both the credential and grant remain active.
 func (s *MongoGatewayStore) RecordCredentialMaterializationIntent(request CredentialMaterializeRequest) (CredentialMaterializationRecord, error) {

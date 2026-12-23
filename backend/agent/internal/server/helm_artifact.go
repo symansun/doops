@@ -1,7 +1,6 @@
 package server
 
 import (
-	"gopkg.in/yaml.v3"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -9,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"net"
 	"net/http"
@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
 )
 
 const (

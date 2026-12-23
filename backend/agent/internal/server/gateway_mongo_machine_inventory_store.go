@@ -196,9 +196,9 @@ func (s *MongoGatewayStore) machineFromMongoDoc(
 			Instance:    rec.Instance,
 			CreatedAt:   rec.CreatedAt,
 		},
-		Revision:      rec.Revision,
-		TargetStatus:  targetStatus,
-		LastSeen:      lastSeen,
+		Revision:     rec.Revision,
+		TargetStatus: targetStatus,
+		LastSeen:     lastSeen,
 	}
 }
 

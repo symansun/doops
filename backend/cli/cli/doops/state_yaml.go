@@ -1,12 +1,12 @@
 package main
 
 import (
-	"gopkg.in/yaml.v3"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
 )
 
 const (

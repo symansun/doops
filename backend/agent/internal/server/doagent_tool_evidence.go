@@ -179,7 +179,6 @@ func (c *doagentToolTraceCollector) rejectionSummary() string {
 	return strings.Join(rejections, ",")
 }
 
-
 func (c *doagentToolTraceCollector) requireCompletedToolEvidence() error {
 	if unresolved := c.unresolvedMutationSummary(); unresolved != "" {
 		return fmt.Errorf("doagent_apply_tool_evidence_missing: %s", unresolved)

@@ -182,9 +182,6 @@ func TestInventorySearchScoringAndMachineSSHStatus(t *testing.T) {
 	}
 }
 
-
-
-
 func TestDeriveMachineSSHStatusReachabilityAndNonSSH(t *testing.T) {
 	activeTrue := true
 	sampleMs := int64(1798000000000)
@@ -264,7 +261,6 @@ func TestDeriveMachineSSHStatusReachabilityAndNonSSH(t *testing.T) {
 		t.Fatal("unexpected ssh_status rank ordering")
 	}
 }
-
 
 func TestMissingCredentialMarkingAcrossMachinesDatabasesAndRepos(t *testing.T) {
 	// 1. Named slice (simulating MongoDB bson.A) for open_ports and missing SSH credential reason.

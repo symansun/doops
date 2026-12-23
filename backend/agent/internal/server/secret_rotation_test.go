@@ -78,7 +78,6 @@ func decryptTestLegacyV1Secret(ciphertext string) (string, error) {
 	return "", ErrCredentialCiphertextInvalid
 }
 
-
 // seedRotationPayloads writes the three stored shapes the rotation must handle:
 // ordinary credential versions bound by AAD, one legacy v1 envelope without an
 // AAD, and two machine-login vault rows bound to different assets and usernames.
