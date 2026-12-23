@@ -335,7 +335,7 @@ func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {
 					a.cancelPending(queue, true)
 				}
 			}
-		} else if (method == gatewayInventorySearchMethod || method == gatewayMonitorReadMethod || method == gatewaySSHExecMethod || method == gatewayOpaqueAcquireMethod || method == gatewayOpaqueReleaseMethod) && a.onReverseRPC != nil {
+		} else if isGatewayReverseRPCMethod(method) && a.onReverseRPC != nil {
 			var reverseReq struct {
 				ID     any             `json:"id"`
 				Params json.RawMessage `json:"params"`
@@ -344,6 +344,20 @@ func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {
 				go a.onReverseRPC(a, method, reverseReq.ID, reverseReq.Params)
 			}
 		}
+	}
+}
+
+func isGatewayReverseRPCMethod(method string) bool {
+	switch method {
+	case gatewayInventorySearchMethod,
+		gatewayMonitorReadMethod,
+		gatewayKBReadMethod,
+		gatewaySSHExecMethod,
+		gatewayOpaqueAcquireMethod,
+		gatewayOpaqueReleaseMethod:
+		return true
+	default:
+		return false
 	}
 }
 

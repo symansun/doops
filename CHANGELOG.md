@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.293] — 2026-12-23
+
+### Fixed
+
+- **修复 Gateway 反向通道未放行 `gateway/kb/read` 导致 `mcp_doops_kb_read` 调用超时**：在 `GatewayAgent` 反向 RPC 分发白名单 `isGatewayReverseRPCMethod` 中注册 `gateway/kb/read`，使线上 Agent 会话调用 `mcp_doops_kb_read`（`list`/`search`/`read`）即时直连控制面 MongoDB 知识库。
+
 ## [0.3.292] — 2026-12-23
 
 ### Changed

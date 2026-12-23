@@ -317,4 +317,7 @@ func TestKnowledgeBaseScoringSnippetAndLocalMCPFallback(t *testing.T) {
 	if !strings.Contains(res, "runbook.md") || !strings.Contains(res, "agent_local_fallback") {
 		t.Fatalf("unexpected fallback search output: %s", res)
 	}
+	if !isGatewayReverseRPCMethod(gatewayKBReadMethod) {
+		t.Fatalf("expected %q to be registered in gateway reverse-RPC method dispatch", gatewayKBReadMethod)
+	}
 }
