@@ -137,7 +137,7 @@ func TestRedactSecretTextKeepsKubectlSecretResourceNames(t *testing.T) {
 }
 
 func TestRedactSecretTextJSONQuotedValuesAndPlatformTokens(t *testing.T) {
-	jsonInput := `{"password": "RealJSONPassword99", "apiKey": "custom-model-key-998877", "access_secret": "access-secret-canary-4455", "ok": "visible", "empty": "", "masked": "...REDACTED"}`
+	jsonInput := `{"password": "RealJSONPassword99", "apiKey": "custom-model-key-998877", "access_secret": "access-secret-canary-4455", "ok": "visible", "empty": "", "masked": "...REDACTED", "broker_token": "[REDACTED_CREDENTIAL]"}`
 	gotJSON := redactSecretText(jsonInput)
 	for _, secret := range []string{"RealJSONPassword99", "custom-model-key-998877", "access-secret-canary-4455"} {
 		if strings.Contains(gotJSON, secret) {
@@ -148,7 +148,7 @@ func TestRedactSecretTextJSONQuotedValuesAndPlatformTokens(t *testing.T) {
 	if err := json.Unmarshal([]byte(gotJSON), &parsed); err != nil {
 		t.Fatalf("redacted JSON became invalid: %v (%s)", err, gotJSON)
 	}
-	if parsed["ok"] != "visible" || parsed["empty"] != "" || parsed["password"] != "...REDACTED" || parsed["apiKey"] != "...REDACTED" {
+	if parsed["ok"] != "visible" || parsed["empty"] != "" || parsed["password"] != "...REDACTED" || parsed["apiKey"] != "...REDACTED" || parsed["broker_token"] != "[REDACTED_CREDENTIAL]" {
 		t.Fatalf("unexpected redacted JSON map: %#v", parsed)
 	}
 

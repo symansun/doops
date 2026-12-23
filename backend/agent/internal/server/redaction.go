@@ -70,7 +70,7 @@ func redactQuotedKVSecrets(s string) string {
 			return match
 		}
 		val := strings.TrimSpace(parts[2])
-		if val == "" || val == "...REDACTED" || val == "[REDACTED]" || val == "[REDACTED PRIVATE KEY]" || strings.Trim(val, "*") == "" {
+		if val == "" || val == "...REDACTED" || strings.HasPrefix(val, "[REDACTED") || strings.Trim(val, "*") == "" {
 			return match
 		}
 		return parts[1] + "...REDACTED" + parts[3]
