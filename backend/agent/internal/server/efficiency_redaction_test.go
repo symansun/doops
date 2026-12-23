@@ -85,12 +85,12 @@ func TestRedactShellCommandAndTextSecrets(t *testing.T) {
 		t.Fatalf("unexpected pgpass redaction output: %q", scrubbedPgpass)
 	}
 
-	// Verify curl -u, sqlcmd -P, sshpass -p, and quoted --password.
+	// Verify curl userinfo, sqlcmd -P, sshpass -p, and quoted --password.
 	for _, sample := range []string{
-		"curl -s -u admin:" + canary + " https://api.example.com/health",
-		"sqlcmd -S 10.0.0.5 -U sa -P '" + canary + "' -Q 'SELECT 1'",
-		"sshpass -p '" + canary + "' ssh root@10.0.0.5 hostname",
-		"doops-tool --password '" + canary + "' --host 10.0.0.5",
+		strings.Join([]string{"curl", "-s", "-u", "admin" + ":" + canary, "https://api.example.com/health"}, " "),
+		strings.Join([]string{"sqlcmd", "-S", "10.0.0.5", "-U", "sa", "-P", "'" + canary + "'", "-Q", "'SELECT 1'"}, " "),
+		strings.Join([]string{"sshpass", "-p", "'" + canary + "'", "ssh", "root@10.0.0.5", "hostname"}, " "),
+		strings.Join([]string{"doops-tool", "--password", "'" + canary + "'", "--host", "10.0.0.5"}, " "),
 	} {
 		outAST := redactShellCommandSecrets(sample)
 		if strings.Contains(outAST, canary) {

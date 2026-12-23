@@ -375,7 +375,12 @@ func acquireDoSQLReadLease(
 		return gatewayDoSQLReadAcquireResult{}, activeOpaqueLeaseEntry{}, ErrCredentialAuditUnavailable
 	}
 
-	ref := CredentialPlanReference{Name: resolved.Resource.Name, Scope: scope}
+	// Reuse the runtime-only opaque materializer contract (same pattern as
+	// ssh_login_resolve.go) after strictly verifying CredentialUseDatabase grant
+	// authorization above, so zero K8s Secrets are created on read-only asks.
+	matScope := scope
+	matScope.Use = CredentialUseOpaqueSecret
+	ref := CredentialPlanReference{Name: resolved.Resource.Name, Scope: matScope}
 	mat, req, matErr := h.materializeCredentialVersion(
 		ctx, cluster, instance, sessionID,
 		resolved.Resource, resolved.Version, "", resolved.Grant.ID, ref,

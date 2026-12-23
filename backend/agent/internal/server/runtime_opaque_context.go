@@ -67,7 +67,7 @@ func materializeRuntimeOpaqueCredential(
 ) (CredentialMaterialization, error) {
 	if ctx.Err() != nil ||
 		req.CredentialType != CredentialTypeOpaque ||
-		(req.Scope.Use != CredentialUseOpaqueSecret && req.Scope.Use != CredentialUseDatabase) ||
+		req.Scope.Use != CredentialUseOpaqueSecret ||
 		!validCredentialSHA256Digest(digest) ||
 		len(data) == 0 {
 		return CredentialMaterialization{}, errors.New("runtime_opaque_context_invalid")
