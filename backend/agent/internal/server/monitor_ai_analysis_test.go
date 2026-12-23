@@ -52,7 +52,7 @@ func TestBuildMonitorBatchAnalysisDigestCorrelationAndBlindSpots(t *testing.T) {
 		},
 		{
 			Cluster: "demo", Instance: "a", AssetID: "h-4", AssetName: "node-4",
-			Status: "warning", DurationMs: 90,
+			Status: "warning", DurationMs: 10,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "sec.mining", Name: "Mining", Status: "warning", Value: "unknown", Detail: "ps 执行失败 (rc=1)"},
 			},

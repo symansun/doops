@@ -84,7 +84,7 @@ var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`
 var agentRuntimeImageSkills = []string{
 	"k8s", "image-build", "docker-runtime", "java-ops", "middleware-ops", "vm-deploy",
 	"agent-onboard", "security-baseline", "crowdsec-admin",
-	"dosecurity", "dosql", "nginx-ops", "shell", "distill",
+	"dosecurity", "dosql", "nginx-ops", "shell", "distill", "vuln-tracker",
 }
 
 var agentOrchestrationKnownSkills = buildAgentOrchestrationKnownSkills()

@@ -400,9 +400,10 @@ func TestProxyTerminalAuditSingleAtomicWriteAndFileFirst(t *testing.T) {
 		}
 	}
 
-	// Atomic webhook delivery: exact 2 execution.finished deliveries.
+	// HandlePublicProxy sets SuppressWebhook=true to keep proxy HTTP traffic
+	// out of execution.finished webhook noise while still recording durable audit.
 	deliveries, err := store.ListWebhookDeliveries(context.Background(), ep.ID, 10)
-	if err != nil || len(deliveries) != 2 {
-		t.Fatalf("webhook deliveries = (%#v, %v), want exact 2", deliveries, err)
+	if err != nil || len(deliveries) != 0 {
+		t.Fatalf("webhook deliveries = (%#v, %v), want 0 (proxy SuppressWebhook=true)", deliveries, err)
 	}
 }

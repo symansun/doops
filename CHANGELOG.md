@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.292] — 2026-12-23
+
+### Changed
+
+- **更新内置 `doagent` 运行时基线至 `0.4.1` 并修复 CI 回归用例**：同步 `backend/runtime-versions.env` 不可变摘要至 `doagent 0.4.1`（`429` 退避重试、SSE 异常容错与 MCP 工具增强），补录 `vuln-tracker` 至 `agentRuntimeImageSkills` 并对齐巡检摘要与代理 Webhook 静默测试断言。
+
 ## [0.3.291] — 2026-12-23
 
 ### Added
