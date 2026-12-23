@@ -155,24 +155,31 @@ func validDatabaseName(value string) bool {
 }
 
 func validDatabaseCredentialKeys(engine string, keys []string) bool {
-	want := map[string]struct{}{}
+	hasExactKeys := func(want map[string]struct{}) bool {
+		if len(keys) != len(want) {
+			return false
+		}
+		for _, key := range keys {
+			if _, ok := want[key]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	uriOnly := map[string]struct{}{"connection_uri": {}}
+	springMySQL := map[string]struct{}{
+		"SPRING_DATASOURCE_URL":      {},
+		"SPRING_DATASOURCE_USERNAME": {},
+		"SPRING_DATASOURCE_PASSWORD": {},
+	}
 	switch engine {
-	case "mysql":
-		want = map[string]struct{}{"SPRING_DATASOURCE_URL": {}, "SPRING_DATASOURCE_USERNAME": {}, "SPRING_DATASOURCE_PASSWORD": {}}
+	case "", "mysql":
+		return hasExactKeys(uriOnly) || hasExactKeys(springMySQL)
 	case "postgres", "mongodb", "oracle", "mssql":
-		want = map[string]struct{}{"connection_uri": {}}
+		return hasExactKeys(uriOnly)
 	default:
 		return false
 	}
-	if len(keys) != len(want) {
-		return false
-	}
-	for _, key := range keys {
-		if _, ok := want[key]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func credentialScalarContainsInlineMaterial(value string) bool {

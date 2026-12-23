@@ -247,3 +247,37 @@ func TestDoSQLExploreTableScoring(t *testing.T) {
 		t.Fatalf("expected car_visit_booking to rank #1, got %q", ranked[0].Table)
 	}
 }
+
+func TestDoSQLMySQLConnectionURIKeysAndParamAliases(t *testing.T) {
+	if !validDatabaseCredentialKeys("mysql", []string{"connection_uri"}) {
+		t.Fatal("mysql must accept connection_uri credential keys")
+	}
+	if !validDatabaseCredentialKeys("mysql", []string{"SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD"}) {
+		t.Fatal("mysql must continue accepting SPRING_DATASOURCE_* credential keys")
+	}
+	if !validDatabaseCredentialKeys("", []string{"connection_uri"}) {
+		t.Fatal("explore with inferred engine must accept connection_uri")
+	}
+	if validDatabaseCredentialKeys("postgres", []string{"SPRING_DATASOURCE_URL"}) {
+		t.Fatal("postgres must reject SPRING_DATASOURCE_* keys")
+	}
+
+	var p1 doSQLParams
+	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":"vehicle,visit, 预约 车辆","limit":20,"sql":"SELECT 1"}`), &p1); err != nil {
+		t.Fatalf("unmarshal string keywords + sql/limit aliases failed: %v", err)
+	}
+	if len(p1.Keywords) != 4 || p1.Keywords[0] != "vehicle" || p1.Keywords[3] != "车辆" {
+		t.Fatalf("unexpected parsed keywords: %#v", p1.Keywords)
+	}
+	if p1.SQL != "SELECT 1" || p1.Limit != 20 {
+		t.Fatalf("expected sql/limit aliases decoded, got sql=%q limit=%d", p1.SQL, p1.Limit)
+	}
+
+	var p2 doSQLParams
+	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":["car","booking"]}`), &p2); err != nil {
+		t.Fatalf("unmarshal array keywords failed: %v", err)
+	}
+	if len(p2.Keywords) != 2 || p2.Keywords[1] != "booking" {
+		t.Fatalf("unexpected array keywords: %#v", p2.Keywords)
+	}
+}

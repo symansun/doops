@@ -32,6 +32,42 @@ var (
 	doSQLExecMutationOperations = []string{"apply", "migrate", "backfill"}
 )
 
+type doSQLStringList []string
+
+// UnmarshalJSON accepts either a JSON string array (["a","b"]) or a
+// comma/whitespace-separated string ("a,b") so LLM tool calls do not fail on
+// minor type drift.
+func (s *doSQLStringList) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = nil
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var single string
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return err
+		}
+		parts := strings.FieldsFunc(single, func(r rune) bool {
+			return r == ',' || r == '，' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+		})
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		*s = out
+		return nil
+	}
+	var arr []string
+	if err := json.Unmarshal(trimmed, &arr); err != nil {
+		return err
+	}
+	*s = arr
+	return nil
+}
+
 type doSQLParams struct {
 	SessionID        string          `json:"session_id"`
 	Operation        string          `json:"operation"`
@@ -42,6 +78,8 @@ type doSQLParams struct {
 	Engine           string          `json:"engine"`
 	DatabaseName     string          `json:"database_name"`
 	Statement        string          `json:"statement,omitempty"`
+	SQL              string          `json:"sql,omitempty"`
+	Limit            int             `json:"limit,omitempty"`
 	Verification     string          `json:"verification,omitempty"`
 	DryRun           bool            `json:"dry_run,omitempty"`
 	LockTimeout      string          `json:"lock_timeout,omitempty"`
@@ -70,7 +108,7 @@ type doSQLParams struct {
 	GenerateFix      bool            `json:"generate_fix,omitempty"`
 	IncludeDeletes   bool            `json:"include_deletes,omitempty"`
 	AllSessions      bool            `json:"all_sessions,omitempty"`
-	Keywords         []string        `json:"keywords,omitempty"`
+	Keywords         doSQLStringList `json:"keywords,omitempty"`
 	MaxTables        int             `json:"max_tables,omitempty"`
 	SampleRows       int             `json:"sample_rows,omitempty"`
 	MongoOperation   json.RawMessage `json:"mongo_operation,omitempty"`
@@ -107,7 +145,9 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 			"description": "Database engine type (kingbase/opengauss use the PostgreSQL wire driver).",
 		},
 		"database_name": map[string]interface{}{"type": "string", "description": "Target database/schema name."},
-		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations."},
+		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations (alias: sql)."},
+		"sql":           map[string]interface{}{"type": "string", "description": "Alias for statement when running SQL queries."},
+		"limit":         map[string]interface{}{"type": "integer", "description": "Optional row limit hint (server still caps read queries at 200 rows)."},
 		"verification":  map[string]interface{}{"type": "string", "description": "Optional read-only SQL query run after apply to verify the change."},
 		"dry_run":       map[string]interface{}{"type": "boolean", "description": "Preview apply/backfill without committing changes."},
 		"lock_timeout":  map[string]interface{}{"type": "string", "description": "Per-request lock wait timeout (e.g. '5s')."},
@@ -153,7 +193,11 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 				"required":   []string{"operation"},
 			},
 			map[string]interface{}{
-				"properties": map[string]interface{}{"operation": map[string]interface{}{"enum": []string{"query", "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}}},
+				"properties": map[string]interface{}{"operation": map[string]interface{}{"const": "explore"}},
+				"required":   []string{"operation", "credential_ref"},
+			},
+			map[string]interface{}{
+				"properties": map[string]interface{}{"operation": map[string]interface{}{"enum": []string{"query", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}}},
 				"required":   queryRequired,
 			},
 		}
@@ -291,7 +335,7 @@ func executeDoSQLMCPDirect(ctx context.Context, params doSQLParams, binding api.
 		SQLDataDiffFix:            params.GenerateFix,
 		SQLDataDiffIncludeDeletes: params.IncludeDeletes,
 		SQLAllSessions:            params.AllSessions,
-		SQLExploreKeywords:        params.Keywords,
+		SQLExploreKeywords:        []string(params.Keywords),
 		SQLExploreMaxTables:       params.MaxTables,
 		SQLExploreSampleRows:      params.SampleRows,
 	}
@@ -335,21 +379,41 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	if params.Operation == "discover" {
 		return discoverDatabaseCandidatesForSession(ctx, params.SessionID)
 	}
+	if strings.TrimSpace(params.Statement) == "" && strings.TrimSpace(params.SQL) != "" {
+		params.Statement = strings.TrimSpace(params.SQL)
+	}
 	if params.Operation != "" {
 		applyDoSQLResolution(&params)
 	}
 	if params.CredentialRef == "" {
 		return "", errors.New("dosql_request_invalid: credential_ref is required (pass bound credential resource name or call operation=discover first)")
 	}
-	if params.DatabaseName == "" || !validDatabaseName(params.DatabaseName) {
-		return "", fmt.Errorf("dosql_request_invalid: database_name %q is missing or invalid", params.DatabaseName)
-	}
 	params.Engine = strings.ToLower(strings.TrimSpace(params.Engine))
 	if normalized, ok := doSQLSchemeEngine[params.Engine]; ok {
 		params.Engine = normalized
 	}
-	if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
-		return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, kingbase, opengauss, mongodb, oracle, mssql)", params.Engine)
+	if params.Operation == "explore" {
+		// Explore can infer engine & bound database directly from the credential URI;
+		// treat placeholder catalog names like information_schema/* as omitted so
+		// explore inspects the credential's bound database and lists sibling DBs.
+		switch strings.ToLower(strings.TrimSpace(params.DatabaseName)) {
+		case "", "*", "information_schema", "pg_catalog":
+			params.DatabaseName = ""
+		default:
+			if !validDatabaseName(params.DatabaseName) {
+				return "", fmt.Errorf("dosql_request_invalid: database_name %q is invalid", params.DatabaseName)
+			}
+		}
+		if params.Engine != "" && params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
+			return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, kingbase, opengauss, mongodb, oracle, mssql)", params.Engine)
+		}
+	} else {
+		if params.DatabaseName == "" || !validDatabaseName(params.DatabaseName) {
+			return "", fmt.Errorf("dosql_request_invalid: database_name %q is missing or invalid", params.DatabaseName)
+		}
+		if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
+			return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, kingbase, opengauss, mongodb, oracle, mssql)", params.Engine)
+		}
 	}
 	switch params.Operation {
 	case "query", "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint", "apply", "migrate", "backfill":
@@ -387,7 +451,7 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 			callLocalDoSQLReadRelease(params.SessionID, ephemeralLeaseID, status, errText)
 		}()
 		if !validDatabaseCredentialKeys(params.Engine, binding.Keys) {
-			opErr = errors.New("dosql_credential_keys_invalid")
+			opErr = fmt.Errorf("dosql_credential_keys_invalid: engine=%q requires connection_uri (or SPRING_DATASOURCE_* for mysql), credential has keys=%v", params.Engine, binding.Keys)
 			return "", opErr
 		}
 		if params.DatabaseAssetID != "" || binding.DatabaseAssetID != "" {
@@ -403,7 +467,7 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		return out, execErr
 	}
 	if !validDatabaseCredentialKeys(params.Engine, binding.Keys) {
-		return "", errors.New("dosql_credential_keys_invalid")
+		return "", fmt.Errorf("dosql_credential_keys_invalid: engine=%q requires connection_uri (or SPRING_DATASOURCE_* for mysql), credential has keys=%v", params.Engine, binding.Keys)
 	}
 	if params.DatabaseAssetID != "" || binding.DatabaseAssetID != "" {
 		candidate, err := authorizeDoSQLDatabaseAssetForBinding(ctx, params, binding)
@@ -619,10 +683,33 @@ func discoverDatabaseCandidatesForSession(ctx context.Context, sessionID string)
 		return string(encoded), nil
 	}
 	items := databaseInventoryRows(objects, cluster, instance)
+	totalCandidates := len(items)
+	truncatedCandidates := false
+	const maxDiscoverCandidates = 20
+	if len(items) > maxDiscoverCandidates {
+		// Prioritize Deployment/StatefulSet over Service/Pod entries so discover
+		// responses stay compact and never truncate bound_credentials into snapshots.
+		prioritized := make([]doSQLDatabaseCandidate, 0, len(items))
+		secondary := make([]doSQLDatabaseCandidate, 0, len(items))
+		for _, item := range items {
+			if item.Source == "StatefulSet" || item.Source == "Deployment" || item.DatabaseName != "" {
+				prioritized = append(prioritized, item)
+			} else {
+				secondary = append(secondary, item)
+			}
+		}
+		prioritized = append(prioritized, secondary...)
+		items = prioritized[:maxDiscoverCandidates]
+		truncatedCandidates = true
+	}
 	result := map[string]interface{}{
 		"status": "discovered", "cluster": cluster, "instance": instance,
 		"candidates": items,
-		"next_step":  "选择 database_asset_id；如果 database_name 缺失，提供对应 database credential 后再执行数据库目录发现。",
+		"next_step":  "若 bound_credentials 非空，直接传 credential_name 调用 operation=explore（可省去 engine/database_name）一键探索库表与样例行，再执行 query。",
+	}
+	if truncatedCandidates {
+		result["candidates_total"] = totalCandidates
+		result["candidates_truncated"] = true
 	}
 	if len(boundCreds) > 0 {
 		result["bound_credentials"] = boundCreds
