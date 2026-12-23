@@ -40,9 +40,10 @@ var catalogAttributeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}
 var catalogProbePath = regexp.MustCompile(`^/[A-Za-z0-9._~/@-]{0,160}$`)
 
 const (
-	catalogMaxAttributeDepth   = 4
-	catalogMaxAttributeEntries = 128
-	catalogMaxStoredBytes      = 3072
+	catalogMaxAttributeDepth       = 4
+	catalogMaxAttributeEntries     = 128
+	catalogMaxStoredBytes          = 3072
+	catalogMaxVulnerabilityBytes   = 8192
 )
 
 func catalogFieldsFor(kind string, schema *SkillPluginCatalogSchema) map[string]bool {
@@ -176,7 +177,11 @@ func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema)
 		stored.Attributes = nil
 	}
 	raw, err := json.Marshal(catalogStoredValuesMap(stored))
-	return stored, err == nil && len(raw) <= catalogMaxStoredBytes
+	limit := catalogMaxStoredBytes
+	if r.Kind == "vulnerability" {
+		limit = catalogMaxVulnerabilityBytes
+	}
+	return stored, err == nil && len(raw) <= limit
 }
 
 func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCatalogSchema) (catalogStoredValues, error) {
@@ -259,12 +264,20 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 }
 
 var catalogFields = map[string][]string{
-	"database":   {"engine", "host", "port", "database"},
-	"image":      {"registry", "repository", "version"},
-	"repository": {"provider", "url", "default_branch", "credential_ref"},
+	"database":      {"engine", "host", "port", "database"},
+	"image":         {"registry", "repository", "version"},
+	"repository":    {"provider", "url", "default_branch", "credential_ref"},
+	"vulnerability": {"fingerprint", "severity", "status", "asset_name", "asset_kind", "source_type", "cve_id", "owner", "due_date"},
 }
 var catalogOptionalFields = map[string]map[string]bool{
 	"repository": {"credential_ref": true},
+	"vulnerability": {
+		"asset_name": true,
+		"asset_kind": true,
+		"cve_id":     true,
+		"owner":      true,
+		"due_date":   true,
+	},
 }
 var assetLabel = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()（）/-]{0,79}$`)
 var hostPart = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
@@ -272,6 +285,37 @@ var repoPart = regexp.MustCompile("^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][
 var imageVersion = regexp.MustCompile("^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|sha256:[a-f0-9]{64})$")
 var gitBranchPart = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 var catalogCredRefPart = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,127}$")
+
+func catalogVulnerabilitySeverity(s string) bool {
+	switch s {
+	case "critical", "high", "medium", "low", "info":
+		return true
+	default:
+		return false
+	}
+}
+
+func catalogVulnerabilityStatus(s string) bool {
+	switch s {
+	case "open", "triaged", "in_progress", "pending_verify", "closed", "waived":
+		return true
+	default:
+		return false
+	}
+}
+
+func catalogVulnerabilitySource(s string) bool {
+	switch s {
+	case "external_report", "internal_scan", "manual":
+		return true
+	default:
+		return false
+	}
+}
+
+func catalogVulnerabilityName(v string) bool {
+	return v != "" && len(v) <= 200 && strings.TrimSpace(v) == v && inventoryMetadata(v) && !credentialScalarContainsInlineMaterial(v)
+}
 
 func catalogRepositoryProvider(s string) bool {
 	switch s {
@@ -408,6 +452,12 @@ func catalogIdentity(r catalogRow) (string, bool) {
 		}
 		// Deduplicate repositories by canonical URL + branch (independent of provider label or credential_ref).
 		parts = []string{canonicalURL, d["default_branch"]}
+	case "vulnerability":
+		if !catalogVulnerabilitySeverity(d["severity"]) || !catalogVulnerabilityStatus(d["status"]) || !catalogVulnerabilitySource(d["source_type"]) {
+			return "", false
+		}
+		// Deduplicate vulnerabilities by normalized fingerprint (independent of status/owner/due_date mutations).
+		parts = []string{strings.ToLower(d["fingerprint"])}
 	}
 	b, _ := json.Marshal(parts)
 	return string(b), true
@@ -540,7 +590,7 @@ func catalogHTTP(w http.ResponseWriter, result any, err error) {
 	writeDoopsError(w, p.status, "", doopsErrorResponse{Error: p.code, Code: p.code, Message: p.message})
 }
 func catalogDecode(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	d.DisallowUnknownFields()
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
@@ -648,7 +698,11 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 				})
 			}
 		}
-		if req.Op != "delete" && (!valid || !catalogText(req.Name, false) || !catalogText(req.Environment, true) || ((req.Cluster != "" || req.Instance != "") && (!monitorID(req.Cluster) || !monitorID(req.Instance)))) {
+		validName := catalogText(req.Name, false)
+		if req.Kind == "vulnerability" {
+			validName = catalogVulnerabilityName(req.Name)
+		}
+		if req.Op != "delete" && (!valid || !validName || !catalogText(req.Environment, true) || ((req.Cluster != "" || req.Instance != "") && (!monitorID(req.Cluster) || !monitorID(req.Instance)))) {
 			catalogHTTP(w, nil, assetIssue(400, "invalid_asset_details"))
 			return
 		}

@@ -24,6 +24,12 @@ import {
 } from "@/lib/security/security-brief"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { returnOriginLabel, type AiFollowUpRequest, type ReturnOrigin } from "@/lib/console-navigation"
+import {
+  buildVulnerabilityFingerprint,
+  extractLatestVulnImportDraftsFromItems,
+  fetchVulnerabilities,
+  upsertVulnerability,
+} from "@/lib/security/vulnerabilities"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
@@ -593,14 +599,66 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // AI 助手面板切到其他标签只是 hidden，回合仍在执行。这里常驻订阅它的快照，
   // 让「停止 AI 任务」在任何标签页可用，而不是要求用户先切回「AI 助手」。
   const [agentSnapshot, setAgentSnapshot] = useState<AgentSessionSnapshot | null>(null)
+  const [vulnImportBusy, setVulnImportBusy] = useState(false)
+  const [vulnImportReceipt, setVulnImportReceipt] = useState<{ signature: string; message: string } | null>(null)
+  const activeAgentSessionId = pluginAskSessionId || sessionId
   useEffect(() => {
     if (!agentRuntime) { setAgentSnapshot(null); return }
     const read = () => {
-      try { setAgentSnapshot(agentRuntime.getSnapshot(sessionId)) } catch { setAgentSnapshot(null) }
+      try { setAgentSnapshot(agentRuntime.getSnapshot(activeAgentSessionId)) } catch { setAgentSnapshot(null) }
     }
     read()
-    try { return agentRuntime.subscribe(sessionId, read) } catch { return undefined }
-  }, [agentRuntime, sessionId])
+    try { return agentRuntime.subscribe(activeAgentSessionId, read) } catch { return undefined }
+  }, [agentRuntime, activeAgentSessionId])
+  const detectedVulnImport = useMemo(
+    () => extractLatestVulnImportDraftsFromItems((agentSnapshot?.items ?? []) as readonly unknown[]),
+    [agentSnapshot?.items],
+  )
+  const commitDetectedVulnImport = useCallback(async () => {
+    if (!session || detectedVulnImport.drafts.length === 0 || vulnImportBusy) return
+    setVulnImportBusy(true)
+    setError("")
+    try {
+      const existingList = await fetchVulnerabilities(session)
+      const byFp = new Map(existingList.map((r) => [r.fingerprint.toLowerCase(), r]))
+      let created = 0
+      let updated = 0
+      for (const draft of detectedVulnImport.drafts) {
+        const fp = buildVulnerabilityFingerprint({
+          title: draft.title,
+          cve_id: draft.cve_id,
+          asset_name: draft.asset_name,
+        }).toLowerCase()
+        const existing = byFp.get(fp)
+        const res = await upsertVulnerability(
+          session,
+          {
+            ...draft,
+            import_session_id: activeAgentSessionId,
+            cluster: draft.cluster || selected?.cluster || "",
+            instance: draft.instance || selected?.instance || "",
+          },
+          {
+            existing,
+            action: existing ? "ai_import_merged" : "ai_imported",
+            note: draft.source_report
+              ? `由 AI 对话解析《${draft.source_report}》确认入库`
+              : "由 AI 对话解析确认入库",
+          },
+        )
+        if (res.mode === "created") created++
+        else updated++
+      }
+      setVulnImportReceipt({
+        signature: detectedVulnImport.signature,
+        message: `已成功写入漏洞管理库：新增 ${created} 条${updated > 0 ? `，合并更新 ${updated} 条` : ""}。`,
+      })
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setVulnImportBusy(false)
+    }
+  }, [session, detectedVulnImport, vulnImportBusy, activeAgentSessionId, selected?.cluster, selected?.instance])
   const askExecutionEntries = useMemo(
     () => extractAgentExecutionEntries((agentSnapshot?.items ?? []) as readonly AgentTimelineToolItemLike[]),
     [agentSnapshot?.items],
@@ -2280,6 +2338,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onOpenAskWithPrompt={(prompt) =>
               openAskWithPrompt(prompt, undefined, { view: "security", page: securityPage })
             }
+            onAskAiFollowUp={openAiFollowUp}
             onOpenMachineLedger={
               canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin }).ok
                 ? (machineId?: string) => {
@@ -2710,6 +2769,43 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             <StatusBanner tone="warning" compact className="flex shrink-0 items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-1.5">
               <span className="min-w-0 flex-1 text-xs">{terminalAiNotice}</span>
               <Button size="sm" variant="ghost" onClick={() => setTerminalAiNotice("")}>知道了</Button>
+            </StatusBanner>
+          )}
+          {detectedVulnImport.drafts.length > 0 && (
+            <StatusBanner
+              tone={vulnImportReceipt?.signature === detectedVulnImport.signature ? "success" : "info"}
+              compact
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-1.5"
+            >
+              <span className="min-w-0 flex-1 text-xs">
+                {vulnImportReceipt?.signature === detectedVulnImport.signature
+                  ? vulnImportReceipt.message
+                  : `AI 已解析出 ${detectedVulnImport.drafts.length} 条结构化漏洞记录，核对无误后可一键写入漏洞管理库（如需调整可继续对话让 AI 修改后重新输出）。`}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {vulnImportReceipt?.signature !== detectedVulnImport.signature ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={vulnImportBusy}
+                    onClick={() => void commitDetectedVulnImport()}
+                  >
+                    {vulnImportBusy ? "写入中…" : `确认写入漏洞库（${detectedVulnImport.drafts.length} 条）`}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      setAssetOrigin(null)
+                      setSecurityPage({ section: "vulnerabilities" })
+                      openView("security")
+                    }}
+                  >
+                    前往漏洞管理查看
+                  </Button>
+                )}
+              </div>
             </StatusBanner>
           )}
           <AgentUiPanel

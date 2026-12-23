@@ -63,7 +63,7 @@ const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
 const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
-const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "surfaces", "findings", "skills", "reports"])
+const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "surfaces", "findings", "vulnerabilities", "skills", "reports"])
 const VALID_SECURITY_LENSES = new Set<SecuritySurfaceLens>(["web", "hosts", "systems", "defenses"])
 const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])

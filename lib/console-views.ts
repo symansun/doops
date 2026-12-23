@@ -48,7 +48,7 @@ export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manu
 // - ExtensionArea ("extensions" view): 统一插件中心 (plugins -> apps | scenarios | skills | mcp)
 export type AssetArea = "machines" | "clusters" | "systems"
 export type ObservabilityArea = "situation" | "monitor" | "board"
-export type SecurityArea = "overview" | "surfaces" | "findings" | "skills" | "reports"
+export type SecurityArea = "overview" | "surfaces" | "findings" | "vulnerabilities" | "skills" | "reports"
 export type SecuritySurfaceLens = "web" | "hosts" | "systems" | "defenses"
 export type ExtensionArea = "plugins"
 

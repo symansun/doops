@@ -25,6 +25,9 @@ import {
   SecurityRiskSurfacesView,
   type SecuritySurfaceLens,
 } from "@/components/security/security-risk-surfaces"
+import { SecurityVulnerabilitiesView } from "@/components/security/security-vulnerabilities"
+import type { AiFollowUpRequest } from "@/lib/console-navigation"
+import { upsertVulnerability } from "@/lib/security/vulnerabilities"
 import {
   Badge,
   Button,
@@ -128,6 +131,7 @@ export function SecurityCenterHub({
   onOpenPlugin,
   onOpenInspectionRun,
   onOpenAskWithPrompt,
+  onAskAiFollowUp,
   onOpenMachineLedger,
   onOpenSystemsLedger,
   onOpenRepositoryCatalog,
@@ -141,10 +145,12 @@ export function SecurityCenterHub({
   onOpenPlugin?: (pluginId: string) => void
   onOpenInspectionRun?: (runId: string) => void
   onOpenAskWithPrompt?: (prompt: string) => void
+  onAskAiFollowUp?: (request: AiFollowUpRequest) => void
   onOpenMachineLedger?: (machineId?: string) => void
   onOpenSystemsLedger?: () => void
   onOpenRepositoryCatalog?: () => void
 }) {
+  const [vulnOpenCount, setVulnOpenCount] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState("")
@@ -656,6 +662,39 @@ export function SecurityCenterHub({
                 ...(onOpenInspectionRun
                   ? [{ label: "查看巡检", onClick: () => onOpenInspectionRun(row.original.runId) }]
                   : []),
+                {
+                  label: "转入漏洞管理",
+                  onClick: () => {
+                    const f = row.original
+                    const [fCluster = "", fInstance = ""] = (f.targetKey || "").split("/")
+                    void upsertVulnerability(
+                      session,
+                      {
+                        title: f.title,
+                        severity: f.severity,
+                        status: "open",
+                        asset_name: f.asset || f.targetKey,
+                        asset_kind: f.machineAssetId ? "machine" : "other",
+                        business_system: f.businessSystem || "",
+                        owner: f.owner || "",
+                        summary: f.evidence || f.title,
+                        remediation: f.recommendation || "",
+                        source_type: "internal_scan",
+                        source_report: `${f.skillName} (#${f.runId})`,
+                        verified_run_id: "",
+                        cluster: fCluster,
+                        instance: fInstance,
+                      },
+                      { action: "promoted_from_finding", note: `从巡检发现 #${f.runId} 转入漏洞跟踪` },
+                    )
+                      .then(() => {
+                        setNotice(`已将「${f.title}」转入漏洞管理台账`)
+                      })
+                      .catch((err: unknown) => {
+                        setError(err instanceof Error ? err.message : String(err))
+                      })
+                  },
+                },
               ]}
             />
           )
@@ -884,7 +923,12 @@ export function SecurityCenterHub({
           options={[
             { value: "overview", label: "全局态势", icon: <Shield className="size-3.5" aria-hidden="true" /> },
             { value: "surfaces", label: "按对象查看", icon: <Layers className="size-3.5" aria-hidden="true" /> },
-            { value: "findings", label: `漏洞处置 (${posture.findings.length})`, icon: <ShieldAlert className="size-3.5" aria-hidden="true" /> },
+            { value: "findings", label: `巡检风险发现 (${posture.findings.length})`, icon: <ShieldAlert className="size-3.5" aria-hidden="true" /> },
+            {
+              value: "vulnerabilities",
+              label: vulnOpenCount !== null ? `漏洞管理 (${vulnOpenCount})` : "漏洞管理",
+              icon: <ShieldCheck className="size-3.5" aria-hidden="true" />,
+            },
             { value: "skills", label: `能力与规则 (${posture.skills.length})`, icon: <Play className="size-3.5" aria-hidden="true" /> },
             { value: "reports", label: "报告中心", icon: <FileText className="size-3.5" aria-hidden="true" /> },
           ]}
@@ -1382,6 +1426,15 @@ export function SecurityCenterHub({
               </PageSection>
             )}
           </div>
+        ) : activeSection === "vulnerabilities" ? (
+          <SecurityVulnerabilitiesView
+            session={session}
+            targets={targets}
+            selectedTarget={selectedTarget}
+            onAskAiFollowUp={onAskAiFollowUp}
+            onOpenInspectionRun={onOpenInspectionRun}
+            onCountChange={setVulnOpenCount}
+          />
         ) : activeSection === "skills" ? (
           <div className="space-y-6">
             <FilterBar>
