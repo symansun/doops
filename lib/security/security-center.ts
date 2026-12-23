@@ -564,11 +564,12 @@ function synthesizeCheckFindingsIfNeeded(
     if (!rec) return
     const st = String(rec.status ?? "").trim().toLowerCase()
     if (st !== "warning" && st !== "critical" && st !== "error") return
-    const sev: FindingSeverity = st === "critical" || st === "error" ? "high" : "medium"
+    const checkId = String(rec.id ?? "").trim().toLowerCase()
     const name = String(rec.name ?? rec.id ?? `${skillName} 告警`).trim()
     const value = String(rec.value ?? "").trim()
     const detail = String(rec.detail ?? "").trim()
-    const rootCause =
+    let sev: FindingSeverity = st === "critical" || st === "error" ? "high" : "medium"
+    let rootCause =
       pillar === "code"
         ? /secret|凭据/.test(`${name} ${detail}`.toLowerCase())
           ? "code-security-secret"
@@ -578,6 +579,28 @@ function synthesizeCheckFindingsIfNeeded(
           : /数据|库|权限|加密|模拟/.test(`${name} ${detail}`.toLowerCase())
             ? "data-security-gap"
             : "defense-threat-alert"
+    if (pillar === "runtime") {
+      if (checkId === "sec.mining") {
+        rootCause = "mining"
+        sev = st === "critical" || st === "error" ? "critical" : "medium"
+      } else if (checkId === "sec.persistence") {
+        rootCause = "persistence"
+        sev = st === "critical" || st === "error" ? "critical" : "medium"
+      } else if (checkId === "sec.process") {
+        rootCause = "process"
+        sev = st === "critical" || st === "error" ? "critical" : "medium"
+      } else if (checkId === "sec.proxy") {
+        rootCause = "proxy"
+        sev = st === "critical" || st === "error" ? "critical" : "medium"
+      } else if (checkId === "sec.auth") {
+        rootCause = "auth"
+      } else if (checkId === "sec.updates") {
+        rootCause = "updates"
+        sev = st === "critical" || st === "error" ? "medium" : "low"
+      } else if (checkId === "sec.permissions") {
+        rootCause = "permissions"
+      }
+    }
     promoted.push({
       id: `${pillar.toUpperCase()}-CHK-${String(idx + 1).padStart(3, "0")}`,
       severity: sev,
@@ -592,7 +615,7 @@ function synthesizeCheckFindingsIfNeeded(
           : pillar === "runtime"
             ? "在主机安全治理工作台或 AI 安全副驾只读复核对应主机的进程、登录日志与安全基线，确认后再执行加固。"
             : "在对应安全防线工作台或 AI 安全副驾核查具体命中策略、来源 IP 与受影响对象。",
-      priority: sev === "high" ? "P1" : "P2",
+      priority: sev === "critical" || sev === "high" ? "P1" : sev === "medium" ? "P2" : "P3",
     })
   })
   return promoted
@@ -659,17 +682,112 @@ function collectReverseProxyTelemetry(
   return byDomain
 }
 
+const SELF_AGENT_CONTAINER_RE = /k8s_agent_doops-agent-|\bdoops-agent-/i
+const GENERIC_RUNTIME_ASSETS = new Set([
+  "fs-perm",
+  "sshd",
+  "selinux",
+  "ld.so.preload",
+  "authorized_keys",
+  "listener",
+  "outbound",
+  "frp",
+  "nps",
+  "chisel",
+  "cloudflared",
+  "rathole",
+  "docker",
+  "—",
+  "",
+])
+const ROOT_CAUSE_PRIORITY_BONUS: Record<string, number> = {
+  mining: 40,
+  persistence: 35,
+  process: 30,
+  "docker-sock": 25,
+  "docker-port": 22,
+  "port-exposure": 22,
+  auth: 18,
+  proxy: 12,
+  updates: 5,
+  ssh: -15,
+  selinux: -20,
+  permissions: -25,
+  "fs-perm": -30,
+}
+
+function extractOptWorldWritableFile(text: string): { path: string; parentDir: string; baseName: string; mode: string } | null {
+  if (!text.includes("文件存在全局可写权限")) return null
+  const pathMatch = /：(\/opt\/[^\s（(；;]+)/.exec(text) ?? /(\/opt\/[^\s（(；;]+)/.exec(text)
+  if (!pathMatch) return null
+  const fullPath = pathMatch[1].replace(/\/+$/, "")
+  const lastSlash = fullPath.lastIndexOf("/")
+  if (lastSlash <= "/opt".length) return null
+  const modeMatch = /（(0o?[0-7]{3,4})）/.exec(text)
+  return {
+    path: fullPath,
+    parentDir: fullPath.slice(0, lastSlash),
+    baseName: fullPath.slice(lastSlash + 1),
+    mode: modeMatch?.[1] || "0o777",
+  }
+}
+
+function isNestedOptWorldWritableDir(text: string): boolean {
+  if (!text.includes("目录存在全局可写权限")) return false
+  const pathMatch = /：(\/opt\/[^\s（(；;]+)/.exec(text) ?? /(\/opt\/[^\s（(；;]+)/.exec(text)
+  if (!pathMatch) return false
+  return pathMatch[1].replace(/\/+$/, "").length > "/opt".length
+}
+
+function normalizeRuntimeFindingForPosture(f: InspectionFinding): InspectionFinding | null {
+  const combined = `${f.asset} ${f.title} ${f.evidence}`
+  // Exclude DoOps's own agent container from host security risk findings.
+  if (SELF_AGENT_CONTAINER_RE.test(combined)) return null
+
+  if (/\/var\/run\/docker\.sock/i.test(combined)) {
+    return {
+      ...f,
+      root_cause: "docker-sock",
+      severity: f.severity === "critical" ? "critical" : "high",
+      priority: "P1",
+    }
+  }
+  if (/敏感管理\/数据库端口\s+\d+\s+暴露/.test(combined)) {
+    return {
+      ...f,
+      root_cause: "docker-port",
+      severity: f.severity === "critical" ? "critical" : "high",
+      priority: "P1",
+    }
+  }
+  if (f.root_cause === "permissions" || f.asset.trim().toLowerCase() === "fs-perm") {
+    const optFile = extractOptWorldWritableFile(combined)
+    const nestedOptDir = isNestedOptWorldWritableDir(combined)
+    const isAggregatedOptFiles = /目录\s+\/opt\S*\s+下存在\s+\d+\s+个全局可写文件/.test(combined)
+    const shouldDowngrade = Boolean(optFile || nestedOptDir || isAggregatedOptFiles)
+    return {
+      ...f,
+      root_cause: "fs-perm",
+      severity: shouldDowngrade && (f.severity === "critical" || f.severity === "high") ? "medium" : f.severity,
+      priority: shouldDowngrade ? "P2" : f.priority,
+    }
+  }
+  return f
+}
+
 function computeFindingPriorityScore(f: {
   severity: FindingSeverity
   isKeyAsset: boolean
   externalExposed: boolean
   pillar: SecurityPillar
+  root_cause?: string
 }): number {
   const base = SEVERITY_RANK[f.severity] * 100
   const keyBonus = f.isKeyAsset ? 45 : 0
   const extBonus = f.externalExposed ? 35 : 0
   const defBonus = f.pillar === "defense" ? 15 : f.pillar === "code" ? 10 : 0
-  return base + keyBonus + extBonus + defBonus
+  const rcBonus = f.root_cause ? (ROOT_CAUSE_PRIORITY_BONUS[f.root_cause] ?? 0) : 0
+  return base + keyBonus + extBonus + defBonus + rcBonus
 }
 
 export function aggregateSecurityPosture(input: {
@@ -801,15 +919,28 @@ export function aggregateSecurityPosture(input: {
       }
 
       const itemFindings = synthesizeCheckFindingsIfNeeded(item.artifact_json, pillar, skillName, targetKey)
-      for (const f of itemFindings) {
-        const dedupKey = `${skillSlug}::${targetKey}::${f.root_cause}::${f.asset}::${f.title}`
+      const optFileGroups = new Map<
+        string,
+        {
+          parentDir: string
+          files: string[]
+          modes: Set<string>
+          base: SecurityFindingRow
+          rawSeverity: FindingSeverity
+        }
+      >()
+      for (const rawFinding of itemFindings) {
+        const f = pillar === "runtime" ? normalizeRuntimeFindingForPosture(rawFinding) : rawFinding
+        if (!f) continue
+
+        const dedupKey = `${skillSlug}::${targetKey}::${item.asset_id || item.asset_name || ""}::${f.root_cause}::${f.asset}::${f.title}`
         if (seenFinding.has(dedupKey)) continue
         seenFinding.add(dedupKey)
 
         const fDom = normalizeSecurityDomain(f.asset)
         const domRef = fDom ? ctx.domains.get(fDom) : undefined
         const proxyRef = fDom ? proxyTelemetry.get(fDom) : undefined
-        const ipMatch = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(`${f.asset} ${f.evidence}`)
+        const ipMatch = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(`${f.asset} ${f.evidence} ${item.asset_name || ""}`)
         const hostRef =
           (item.asset_id ? ctx.hostsById.get(item.asset_id.trim().toLowerCase()) : undefined) ??
           (ipMatch ? ctx.hostsByIp.get(ipMatch[0]) : undefined)
@@ -820,9 +951,14 @@ export function aggregateSecurityPosture(input: {
           : domRef?.tagExposure === "external"
         const businessSystem = domRef?.systemName || proxyRef?.name || hostRef?.sysTag || hostRef?.name || ""
         const owner = domRef?.owner || proxyRef?.group || hostRef?.owner || "未分配"
+        const displayAsset =
+          pillar === "runtime" && GENERIC_RUNTIME_ASSETS.has(f.asset.trim().toLowerCase())
+            ? hostRef?.ip || hostRef?.name || item.asset_name || targetKey
+            : f.asset
 
         const row: SecurityFindingRow = {
           ...f,
+          asset: displayAsset,
           uid: `${run.id}:${item.id}:${f.id}:${findings.length + 1}`,
           skillSlug,
           skillName,
@@ -840,12 +976,63 @@ export function aggregateSecurityPosture(input: {
             isKeyAsset,
             externalExposed,
             pillar,
+            root_cause: f.root_cause,
           }),
         }
+
+        // Collapse multiple historical individual /opt/<dir>/<file> world-writable findings into one row per host+dir.
+        const optFile = pillar === "runtime" && f.root_cause === "fs-perm"
+          ? extractOptWorldWritableFile(`${f.title} ${f.evidence}`)
+          : null
+        if (optFile) {
+          const groupKey = `${skillSlug}::${targetKey}::${hostRef?.assetId || item.asset_id || item.asset_name || ""}::${optFile.parentDir}`
+          let grp = optFileGroups.get(groupKey)
+          if (!grp) {
+            grp = {
+              parentDir: optFile.parentDir,
+              files: [],
+              modes: new Set<string>(),
+              base: row,
+              rawSeverity: f.severity,
+            }
+            optFileGroups.set(groupKey, grp)
+          }
+          if (!grp.files.includes(optFile.baseName)) grp.files.push(optFile.baseName)
+          grp.modes.add(optFile.mode)
+          if (SEVERITY_RANK[f.severity] > SEVERITY_RANK[grp.rawSeverity]) grp.rawSeverity = f.severity
+          continue
+        }
+
         findings.push(row)
         if (sk) {
           sk.findingCount += 1
           if (f.severity === "critical" || f.severity === "high") {
+            sk.criticalHighCount += 1
+          }
+        }
+      }
+
+      for (const grp of optFileGroups.values()) {
+        grp.files.sort()
+        const modesTxt = [...grp.modes].sort().slice(0, 3).join("/")
+        const merged: SecurityFindingRow =
+          grp.files.length === 1
+            ? {
+                ...grp.base,
+                severity: grp.rawSeverity,
+                recommendation: `请核查 ${grp.parentDir}/${grp.files[0]} 是否无需全局写入权限，确认后执行 chmod o-w ${grp.parentDir}/${grp.files[0]}。`,
+              }
+            : {
+                ...grp.base,
+                severity: grp.rawSeverity,
+                title: `目录 ${grp.parentDir} 下存在 ${grp.files.length} 个全局可写文件（${modesTxt}）`,
+                evidence: `示例：${grp.files.slice(0, 5).join("、")}${grp.files.length > 5 ? ` 等共 ${grp.files.length} 项` : ""}（建议复核后执行 chmod -R o-w ${grp.parentDir}）`,
+                recommendation: `请核查该目录是否为解压安装包遗留的过宽权限，确认无需多用户写入后执行 chmod -R o-w ${grp.parentDir}。`,
+              }
+        findings.push(merged)
+        if (sk) {
+          sk.findingCount += 1
+          if (merged.severity === "critical" || merged.severity === "high") {
             sk.criticalHighCount += 1
           }
         }

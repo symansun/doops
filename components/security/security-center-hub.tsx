@@ -864,7 +864,9 @@ export function SecurityCenterHub({
         : "评估不完整"
       : brief.level === "uncovered"
         ? "待首次采集"
-        : `${score.grade} 级 · ${score.score} 分`
+        : brief.hostCoveragePct !== null && brief.hostCoveragePct < 50
+          ? `${score.grade} 级 · ${score.score} 分（覆盖 ${brief.hostCoveragePct}%）`
+          : `${score.grade} 级 · ${score.score} 分`
 
   return (
     <ConsolePage>
@@ -1099,7 +1101,7 @@ export function SecurityCenterHub({
                       onPage({ section: "findings" })
                     }}
                   >
-                    查看全部漏洞 ({posture.findings.length})
+                    查看全部风险发现 ({posture.findings.length})
                     <ChevronRight className="size-3.5" aria-hidden="true" />
                   </Button>
                 ) : undefined
@@ -1172,7 +1174,7 @@ export function SecurityCenterHub({
                             <span>归属：{item.owner}</span>
                             <span>来源：{item.skillName}</span>
                           </div>
-                          {item.evidence && (
+                          {item.evidence && item.evidence.trim() !== item.title.trim() && (
                             <p className="truncate font-mono text-xs text-muted-foreground" title={item.evidence}>
                               {item.evidence}
                             </p>

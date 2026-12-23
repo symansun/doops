@@ -92,8 +92,18 @@ const ROOT_CAUSE_RULES: Record<string, RootCauseRule> = {
   "coverage-gap": { label: "巡检覆盖缺口（不扣分）", base: 0, increment: 0, cap: 0 },
   "automation-session-boundary": { label: "自动化会话边界（不扣分）", base: 0, increment: 0, cap: 0 },
   "mining": { label: "疑似挖矿木马特征", base: 35, increment: 10, cap: 55 },
+  "persistence": { label: "持久化后门与特权账号", base: 26, increment: 8, cap: 42 },
+  "process": { label: "异常与隐匿进程风险", base: 26, increment: 8, cap: 44 },
   "proxy": { label: "违规代理或内网穿透", base: 25, increment: 6, cap: 40 },
+  "docker-sock": { label: "容器可写挂载 docker.sock 逃逸风险", base: 18, increment: 4, cap: 28 },
+  "docker-port": { label: "容器敏感端口全网暴露", base: 14, increment: 4, cap: 24 },
+  "auth": { label: "SSH 暴力破解/认证异常", base: 16, increment: 4, cap: 28 },
+  "updates": { label: "系统待更新安全补丁积压", base: 10, increment: 2, cap: 18 },
+  "permissions": { label: "主机文件与容器权限基线缺口", base: 8, increment: 2, cap: 16 },
+  "fs-perm": { label: "文件/目录全局可写或权限过宽", base: 6, increment: 2, cap: 12 },
+  "host-security-baseline": { label: "主机安全基线缺口", base: 8, increment: 2, cap: 16 },
   "ssh": { label: "SSH 加固基线缺口", base: 8, increment: 3, cap: 16 },
+  "selinux": { label: "SELinux 访问控制未启用", base: 4, increment: 1, cap: 8 },
 }
 
 const SEVERITY_FALLBACK: Record<FindingSeverity, RootCauseRule> = {

@@ -932,22 +932,21 @@ if PROFILE != "quick":
         perm_issues.append(issue)
         findings.append(issue)
 
-    # World-writable /opt dirs & executables (non-sticky, non-symlink, bounded scan).
+    # World-writable /opt dirs & files (non-sticky, non-symlink, bounded scan, grouped by parent directory).
     if os.path.isdir(OPT_ROOT):
         opt_scanned = 0
-        opt_hits = 0
+        ww_dirs = []
+        ww_files_by_dir = {}
+        opt_root_norm = os.path.normpath(OPT_ROOT)
         stack = [(OPT_ROOT, 0)]
-        while stack and opt_scanned < 500 and opt_hits < 5:
+        while stack and opt_scanned < 500:
             cur_dir, depth = stack.pop()
             try:
                 st_cur = os.lstat(cur_dir)
                 opt_scanned += 1
                 mode_cur = st_cur.st_mode & 0o7777
                 if (mode_cur & 0o002) and not (mode_cur & 0o1000) and not os.path.islink(cur_dir):
-                    opt_hits += 1
-                    issue = {"category": "permissions", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"目录存在全局可写权限（{oct(mode_cur)}）：{cur_dir}"}
-                    perm_issues.append(issue)
-                    findings.append(issue)
+                    ww_dirs.append((os.path.normpath(cur_dir), mode_cur))
             except Exception:
                 continue
             if depth >= 2:
@@ -957,7 +956,7 @@ if PROFILE != "quick":
             except Exception:
                 continue
             for ent in entries:
-                if opt_scanned >= 500 or opt_hits >= 5:
+                if opt_scanned >= 500:
                     break
                 if ent.is_symlink():
                     continue
@@ -970,13 +969,52 @@ if PROFILE != "quick":
                     try:
                         mode_f = ent.stat(follow_symlinks=False).st_mode & 0o7777
                         if (mode_f & 0o002) and not (mode_f & 0o1000):
-                            opt_hits += 1
-                            sev = "critical" if (mode_f & 0o111) else "warning"
-                            issue = {"category": "permissions", "severity": sev, "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"文件存在全局可写权限（{oct(mode_f)}）：{ent.path}"}
-                            perm_issues.append(issue)
-                            findings.append(issue)
+                            parent_d = os.path.normpath(os.path.dirname(ent.path))
+                            ww_files_by_dir.setdefault(parent_d, []).append((ent.name, mode_f))
                     except Exception:
                         pass
+
+        # Emit top-level /opt root as critical; nested subdirectories as warning with remediation hint.
+        ww_dirs.sort(key=lambda pair: (0 if pair[0] == opt_root_norm else 1, pair[0]))
+        for dpath, dmode in ww_dirs[:10]:
+            sev = "critical" if dpath == opt_root_norm else "warning"
+            issue = {
+                "category": "permissions",
+                "root_cause": "fs-perm",
+                "severity": sev,
+                "confidence": "confirmed",
+                "pid": "-",
+                "comm": "fs-perm",
+                "reason": f"目录存在全局可写权限（{oct(dmode)}）：{dpath}（建议复核后执行 chmod o-w {dpath}）",
+            }
+            perm_issues.append(issue)
+            findings.append(issue)
+
+        # Aggregate world-writable files per parent directory so unpacked vendor folders never flood alerts.
+        grouped_file_dirs = sorted(ww_files_by_dir.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        for pdir, flist in grouped_file_dirs[:10]:
+            flist.sort(key=lambda pair: pair[0])
+            modes_txt = "/".join(sorted({oct(m) for _, m in flist})[:3])
+            if len(flist) == 1:
+                fname, fmode = flist[0]
+                fpath = os.path.join(pdir, fname)
+                reason = f"文件存在全局可写权限（{oct(fmode)}）：{fpath}（建议复核后执行 chmod o-w {fpath}）"
+            else:
+                sample_names = "、".join(name for name, _ in flist[:5])
+                if len(flist) > 5:
+                    sample_names += f" 等共 {len(flist)} 项"
+                reason = f"目录 {pdir} 下存在 {len(flist)} 个全局可写文件（{modes_txt}；示例：{sample_names}；建议复核后执行 chmod -R o-w {pdir}）"
+            issue = {
+                "category": "permissions",
+                "root_cause": "fs-perm",
+                "severity": "warning",
+                "confidence": "confirmed",
+                "pid": "-",
+                "comm": "fs-perm",
+                "reason": reason,
+            }
+            perm_issues.append(issue)
+            findings.append(issue)
 
     # World-readable tunnel configuration metadata (never read file contents).
     for tdir in TUNNEL_CONFIG_DIRS:
@@ -989,7 +1027,7 @@ if PROFILE != "quick":
                     continue
                 mode_t = ent.stat(follow_symlinks=False).st_mode & 0o7777
                 if mode_t & 0o004:
-                    issue = {"category": "permissions", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"隧道配置存在全局可读权限（{oct(mode_t)}）：{ent.path}（建议收紧为 0600）"}
+                    issue = {"category": "permissions", "root_cause": "fs-perm", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"隧道配置存在全局可读权限（{oct(mode_t)}）：{ent.path}（建议收紧为 0600）"}
                     perm_issues.append(issue)
                     findings.append(issue)
         except Exception:
@@ -1010,10 +1048,13 @@ if PROFILE != "quick":
                     if len(segs) < 3:
                         continue
                     cname = segs[0].lstrip("/")
+                    # Skip DoOps's own agent containers from host security risk findings.
+                    if "doops-agent-" in cname.lower():
+                        continue
                     mounts_meta = segs[1]
                     ports_meta = segs[2]
                     if "sock_rw=true;" in mounts_meta:
-                        issue = {"category": "permissions", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 以可写方式挂载 /var/run/docker.sock（存在容器逃逸风险）"}
+                        issue = {"category": "permissions", "root_cause": "docker-sock", "severity": "high", "confidence": "confirmed", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 以可写方式挂载 /var/run/docker.sock（存在容器逃逸风险）"}
                         perm_issues.append(issue)
                         findings.append(issue)
                     for item_p in ports_meta.split(";"):
@@ -1027,7 +1068,7 @@ if PROFILE != "quick":
                             dedup_k = (cname, hport)
                             if dedup_k not in seen_docker_ports:
                                 seen_docker_ports.add(dedup_k)
-                                issue = {"category": "permissions", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 将敏感管理/数据库端口 {hport} 暴露至 {hip or '0.0.0.0'}（Docker 可能绕过宿主机防火墙）"}
+                                issue = {"category": "permissions", "root_cause": "docker-port", "severity": "high", "confidence": "suspicious", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 将敏感管理/数据库端口 {hport} 暴露至 {hip or '0.0.0.0'}（Docker 可能绕过宿主机防火墙）"}
                                 perm_issues.append(issue)
                                 findings.append(issue)
 

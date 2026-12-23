@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.312] — 2026-12-23
+
+### Fixed
+
+- **聚合 `host-security` `/opt` 全局可写文件并修复评分失真与自研容器误报**：
+  - `host-security` 扫描脚本按父目录归并 `/opt/*` 全局可写文件（不再因单个解压目录命中 5 个文件提前终止），保留 `/opt` 根目录本身为严重风险，将子目录与解压包内文件降级为 `warning` 并附 `chmod` 建议；排除 DoOps 自身 `doops-agent-*` 容器；将 `docker.sock` 可写挂载与敏感数据库端口 `0.0.0.0` 暴露提升为独立高危根因（`docker-sock` / `docker-port`）。
+  - 在 `inspection-scoring` 中补齐 `persistence` / `process` / `docker-sock` / `docker-port` / `auth` / `updates` / `permissions` / `fs-perm` / `host-security-baseline` / `selinux` 根因封顶扣分规则，消除 `fs-perm` 命中 `SEVERITY_FALLBACK.critical`（-45）导致的整站满分清零。
+  - 在 DoSecurity 聚合引擎中兼容归并历史缓存巡检记录中的同主机同目录 `/opt/*` 全局可写文件、过滤自身 Agent 容器告警、准确提升 POSIX sh 降级模式下的 `sec.persistence` / `sec.mining` / `sec.process` 级别，并按真实风险优先级排序（将 `UID=0` 特权账号、`docker.sock` 逃逸挂载、敏感端口暴露置顶，不再被权限基线条目淹没）；展示卡片中的受影响对象改为显示主机 IP/名称而非通用 `fs-perm` 标识。
+  - 安全中心概览将「查看全部漏洞」更正为「查看全部风险发现」，隐藏与标题完全重复的证据行，并在主机覆盖率低于 50% 时在评分徽章上同步标注覆盖率。
+
 ## [0.3.311] — 2026-12-23
 
 ### Fixed

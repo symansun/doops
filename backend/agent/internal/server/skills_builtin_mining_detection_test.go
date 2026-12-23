@@ -461,6 +461,86 @@ fi`)
 		}
 	})
 
+	t.Run("host-security aggregates /opt world-writable files per directory, excludes self agent container, and promotes docker risks", func(t *testing.T) {
+		dir := t.TempDir()
+		procDir := filepath.Join(dir, "proc")
+		etcDir := filepath.Join(dir, "etc")
+		varDir := filepath.Join(dir, "var")
+		rootHome := filepath.Join(dir, "root")
+		optDir := filepath.Join(dir, "opt")
+		vendorDir := filepath.Join(optDir, "vendorpack")
+		systemdDir := filepath.Join(dir, "systemd")
+		for _, p := range []string{procDir, etcDir, filepath.Join(varDir, "log"), rootHome, vendorDir, systemdDir} {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", p, err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(etcDir, "passwd"), []byte("root:x:0:0::/root:/bin/sh\n"), 0o644)
+		for _, fn := range []string{"INSTALL", "Module.symvers", "driver", "driver.cfg", "driver.service", "extra.txt"} {
+			fp := filepath.Join(vendorDir, fn)
+			_ = os.WriteFile(fp, []byte("synthetic\n"), 0o777)
+			_ = os.Chmod(fp, 0o777)
+		}
+		_ = os.Chmod(vendorDir, 0o777)
+		writeFakeBin(t, dir, "ps", "100 1 sshd 0.1 1024 100 sshd: /usr/sbin/sshd -D\n")
+		writeFakeBin(t, dir, "docker", `
+if [ "$1" = "ps" ]; then
+  echo "cid-self"
+  echo "cid-sock"
+  echo "cid-db"
+elif [ "$1" = "inspect" ]; then
+  echo "/k8s_agent_doops-agent-demo-pod||3000/tcp=0.0.0.0:3000;"
+  echo "/autoheal|sock_rw=true;|"
+  echo "/app-mysql||3306/tcp=0.0.0.0:3306;"
+fi`)
+		secPayload := runSkillWithFakeBin(t, hostSecScript, dir,
+			"DOOPS_INPUT_CHECK_UPDATES=false",
+			"DOOPS_SEC_CHECK_DOCKER=true",
+			"DOOPS_SEC_PROC_ROOT="+procDir,
+			"DOOPS_SEC_ETC_ROOT="+etcDir,
+			"DOOPS_SEC_VAR_ROOT="+varDir,
+			"DOOPS_SEC_ROOT_HOME="+rootHome,
+			"DOOPS_SEC_OPT_ROOT="+optDir,
+			"DOOPS_SEC_SYSTEMD_ROOTS="+systemdDir,
+		)
+		rawFindings, _ := secPayload["findings"].([]any)
+		var fileGroupHits, dirHits, selfHits, sockHigh, portHigh int
+		for _, entry := range rawFindings {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			rsn, _ := m["reason"].(string)
+			sev, _ := m["severity"].(string)
+			rc, _ := m["root_cause"].(string)
+			comm, _ := m["comm"].(string)
+			if strings.Contains(comm, "doops-agent-") || strings.Contains(rsn, "doops-agent-") {
+				selfHits++
+			}
+			if strings.Contains(rsn, "6 个全局可写文件") && strings.Contains(rsn, "chmod -R o-w") && sev == "warning" && rc == "fs-perm" {
+				fileGroupHits++
+			}
+			if strings.Contains(rsn, "目录存在全局可写权限") && strings.Contains(rsn, "vendorpack") && sev == "warning" && rc == "fs-perm" {
+				dirHits++
+			}
+			if rc == "docker-sock" && sev == "high" {
+				sockHigh++
+			}
+			if rc == "docker-port" && sev == "high" {
+				portHigh++
+			}
+		}
+		if selfHits != 0 {
+			t.Fatalf("expected doops-agent container excluded, got %d findings: %+v", selfHits, rawFindings)
+		}
+		if fileGroupHits != 1 || dirHits != 1 {
+			t.Fatalf("expected 1 grouped file finding and 1 warning dir finding, got fileGroup=%d dir=%d findings=%+v", fileGroupHits, dirHits, rawFindings)
+		}
+		if sockHigh != 1 || portHigh != 1 {
+			t.Fatalf("expected high docker-sock and docker-port findings, got sock=%d port=%d findings=%+v", sockHigh, portHigh, rawFindings)
+		}
+	})
+
 	t.Run("host-security POSIX sh fallback works without python3", func(t *testing.T) {
 		dir := t.TempDir()
 		binDir := filepath.Join(dir, "bin")
