@@ -2227,11 +2227,26 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row), { view: "catalog", kind: catalogKind })
                     }}
                     onBuildImage={catalogKind === "repository" && (!pluginState || isPluginEnabled(pluginState, "doops.image")) ? (_row, target) => openTargetConsoleTool(target, "image", { clearCatalog: true }) : undefined}
-                    onOpenCredentials={catalogKind === "repository" ? (row, target) => {
+                    onOpenCredentials={catalogKind === "repository" || catalogKind === "database" ? (row, target) => {
                       if (blockTerminalSwitch()) return
                       if (target.key !== selected?.key && !selectTarget(target)) return
                       openView("console")
                       selectTab("credentials")
+                      if (catalogKind === "database") {
+                        setCredentialLaunch({
+                          nonce: Date.now(),
+                          initialView: "target",
+                          focusType: "opaque",
+                          returnTo: {
+                            view: "catalog",
+                            tab: "ask",
+                            catalogKind,
+                            label: "返回数据库目录",
+                            description: `正在为数据库「${row.name}」（${resourceAddress(row)}）配置用途为「数据库（database）」的受管凭据；绑定并激活后可返回查看状态。`,
+                          },
+                        })
+                        return
+                      }
                       const credRef = (row.details.credential_ref ?? "").trim()
                       setCredentialLaunch({
                         nonce: Date.now(),

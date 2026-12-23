@@ -30,6 +30,9 @@ type catalogRow struct {
 	// separately so callers can render fields they do not know in advance.
 	Attributes map[string]any `json:"attributes,omitempty"`
 	Revision   int64          `json:"revision"`
+	// Computed read-only credential status metadata (never persisted, never secret).
+	CredentialStatus string `json:"credential_status,omitempty"`
+	CredentialName   string `json:"credential_name,omitempty"`
 }
 
 type catalogStoredValues struct {
@@ -674,6 +677,9 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		out, err := store.ListCatalogRows(ctx, a, kind, pluginSchema)
+		if err == nil && (kind == "database" || kind == "repository") && len(out) > 0 {
+			enrichCatalogRowsCredentialStatus(h, a, kind, out)
+		}
 		catalogHTTP(w, map[string]any{"records": out}, err)
 	case "POST":
 		var req struct {

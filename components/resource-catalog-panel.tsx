@@ -43,6 +43,19 @@ export type CatalogRow = {
   details: Record<string, string>
   attributes?: Record<string, unknown>
   revision: number
+  credential_status?: "bound" | "ambiguous" | "missing_credential" | "public_no_credential"
+  credential_name?: string
+}
+
+function resolveCatalogCredentialStatus(kind: ResourceKind, r: CatalogRow): CatalogRow["credential_status"] | "" {
+  if (r.credential_status) return r.credential_status
+  if (kind === "repository") {
+    const ref = (r.details?.credential_ref ?? "").trim()
+    if (ref) return "bound"
+    const vis = (r.details?.visibility || (typeof r.attributes?.visibility === "string" ? r.attributes.visibility : "")).trim().toLowerCase()
+    return vis === "public" ? "public_no_credential" : "missing_credential"
+  }
+  return ""
 }
 type Field = [key: string, label: string, example: string, options?: string[], optional?: boolean]
 
@@ -109,6 +122,7 @@ export function ResourceCatalogPanel({
   const [envFilter, setEnvFilter] = useState("")
   const [subFilter, setSubFilter] = useState("")
   const [repoStatusFilter, setRepoStatusFilter] = useState("")
+  const [credFilter, setCredFilter] = useState<"" | "bound" | "missing">("")
 
   const label = assetKinds[kind]
   const cols = fields[kind]
@@ -220,13 +234,23 @@ export function ResourceCatalogPanel({
         if (repoStatusFilter === "archived" && st !== "archived") return false
         if (repoStatusFilter === "active" && st === "archived") return false
       }
+      if ((kind === "database" || kind === "repository") && credFilter) {
+        const cs = resolveCatalogCredentialStatus(kind, r)
+        if (credFilter === "missing" && cs !== "missing_credential") return false
+        if (credFilter === "bound" && cs !== "bound" && cs !== "ambiguous" && cs !== "public_no_credential") return false
+      }
       if (!q) return true
-      return [r.name, r.environment, r.cluster, r.instance, r.details?.default_branch, r.details?.credential_ref, resourceAddress(r)]
+      return [r.name, r.environment, r.cluster, r.instance, r.details?.default_branch, r.details?.credential_ref, r.credential_name, resourceAddress(r)]
         .join(" ")
         .toLowerCase()
         .includes(q)
     })
-  }, [agentFilter, envFilter, kind, query, repoStatusFilter, rows, subFilter])
+  }, [agentFilter, credFilter, envFilter, kind, query, repoStatusFilter, rows, subFilter])
+
+  const missingCredCount = useMemo(() => {
+    if (kind !== "database" && kind !== "repository") return 0
+    return (rows ?? []).filter((r) => resolveCatalogCredentialStatus(kind, r) === "missing_credential").length
+  }, [kind, rows])
 
   const actionLabel =
     kind === "database"
@@ -287,14 +311,55 @@ export function ResourceCatalogPanel({
           )
         },
       },
-      {
-        id: "credential_ref",
-        accessorFn: (r) => r.details?.credential_ref || "",
-        header: "凭据引用",
-        enableSorting: false,
-        meta: { label: "凭据引用", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
-        cell: ({ row }) => row.original.details?.credential_ref || "—",
-      },
+      ...(kind === "database" || kind === "repository"
+        ? [
+            {
+              id: "credential_status",
+              accessorFn: (r: CatalogRow) => resolveCatalogCredentialStatus(kind, r),
+              header: "凭据状态",
+              enableSorting: false,
+              meta: { label: "凭据状态", cellClassName: "whitespace-nowrap" },
+              cell: ({ row }: { row: { original: CatalogRow } }) => {
+                const r = row.original
+                const status = resolveCatalogCredentialStatus(kind, r)
+                if (status === "bound") {
+                  const name = r.credential_name || r.details?.credential_ref || "已绑凭据"
+                  return <Badge variant="success" className="font-mono">{name}</Badge>
+                }
+                if (status === "ambiguous") {
+                  return <Badge variant="outline">多凭据可选</Badge>
+                }
+                if (status === "public_no_credential") {
+                  return <Badge variant="outline">公开免凭据</Badge>
+                }
+                if (status === "missing_credential") {
+                  return (
+                    <Badge
+                      variant="warning"
+                      title={
+                        kind === "database"
+                          ? "当前数据库尚未绑定可用的受管数据库凭据"
+                          : "当前代码仓库尚未绑定有效的受管 Git 凭据"
+                      }
+                    >
+                      缺凭据
+                    </Badge>
+                  )
+                }
+                return <span className="text-xs text-muted-foreground">—</span>
+              },
+            },
+          ]
+        : [
+            {
+              id: "credential_ref",
+              accessorFn: (r: CatalogRow) => r.details?.credential_ref || "",
+              header: "凭据引用",
+              enableSorting: false,
+              meta: { label: "凭据引用", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }: { row: { original: CatalogRow } }) => row.original.details?.credential_ref || "—",
+            },
+          ]),
       {
         id: "actions",
         header: () => <span className="block text-right">操作</span>,
@@ -322,10 +387,10 @@ export function ResourceCatalogPanel({
               onClick: () => target && onBuildImage(r, target),
             })
           }
-          if (kind === "repository" && onOpenCredentials) {
+          if ((kind === "repository" || kind === "database") && onOpenCredentials) {
             overflow.push({
               key: "cred",
-              label: "Git 凭据",
+              label: kind === "repository" ? "Git 凭据" : "配置凭据",
               disabled: !target || busy,
               onClick: () => target && onOpenCredentials(r, target),
             })
@@ -578,6 +643,18 @@ export function ResourceCatalogPanel({
             <option key={opt} value={opt}>{opt}</option>
           ))}
         </Select>
+        {(kind === "database" || kind === "repository") && (
+          <Select
+            scale="sm"
+            aria-label="按凭据状态筛选"
+            value={credFilter}
+            onChange={(e) => setCredFilter(e.target.value as "" | "bound" | "missing")}
+          >
+            <option value="">全部凭据</option>
+            <option value="bound">已绑凭据</option>
+            <option value="missing">缺凭据{missingCredCount > 0 ? ` (${missingCredCount})` : ""}</option>
+          </Select>
+        )}
         {kind === "repository" && (
           <Select scale="sm" aria-label="按仓库状态筛选" value={repoStatusFilter} onChange={(e) => setRepoStatusFilter(e.target.value)}>
             <option value="">全部状态</option>
@@ -611,9 +688,9 @@ export function ResourceCatalogPanel({
       ) : rows && visible.length === 0 ? (
         <EmptyState
           role="status"
-          title={query || subFilter || envFilter || agentFilter || repoStatusFilter ? "没有匹配的资源。" : `资源目录中暂无可见的${label}。`}
+          title={query || subFilter || envFilter || agentFilter || repoStatusFilter || credFilter ? "没有匹配的资源。" : `资源目录中暂无可见的${label}。`}
           action={
-            query || subFilter || envFilter || agentFilter || repoStatusFilter ? (
+            query || subFilter || envFilter || agentFilter || repoStatusFilter || credFilter ? (
               <Button
                 size="sm"
                 onClick={() => {
@@ -622,6 +699,7 @@ export function ResourceCatalogPanel({
                   setEnvFilter("")
                   setAgentFilter("")
                   setRepoStatusFilter("")
+                  setCredFilter("")
                 }}
               >
                 清空筛选

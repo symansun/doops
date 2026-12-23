@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.310] — 2026-12-23
+
+### Added
+
+- **全链路显式标记并筛选「缺凭据」资产（机器、数据库目录、K8s 数据库实例、代码仓库与 AI 检索）**：
+  - **控制面与 `inventory_search`**：`GET /v1/assets/catalog`（`database`/`repository`）与 `inventory_search` 统一返回只读 `credential_status`（`bound`/`ambiguous`/`public_no_credential`/`missing_credential`）与 `missing_credential` 标识；外部/显式主机数据库不再误挂无关的集群共享凭据；未绑定 SSH 凭据的机器显式输出 `ssh_reason=missing_ssh_credential`，并支持通过 `inventory_search(query="缺凭据")` 一键查出所有缺凭据资产；同时修复 MongoDB `bson.A` 开放端口切片解析以准确展示 `tcp_non_ssh_ports=...`。
+  - **Web 控制台**：
+    - 「资产台账 → 机器资产」在连通性列与 SSH 凭据列直接展示 `缺凭据` 告警徽章，筛选选项同步标注 `缺凭据`。
+    - 「资源与凭据 → 数据库」的 K8s 数据库实例表与「数据库目录」「代码仓库目录」新增常显「凭据状态」列与「缺凭据」筛选器（带缺凭据计数），并在数据库目录行操作提供「配置凭据」直达入口。
+
 ## [0.3.309] — 2026-12-23
 
 ### Fixed

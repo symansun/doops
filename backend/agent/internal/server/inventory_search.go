@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -395,11 +396,31 @@ func snapshotOpenPorts(snap monitorResourceSnapshot) []int {
 				out = append(out, int(n))
 			}
 		}
+	default:
+		// Handle named slice types such as MongoDB bson.A / primitive.A.
+		rv := reflect.ValueOf(raw)
+		if rv.Kind() == reflect.Slice {
+			for i := 0; i < rv.Len(); i++ {
+				switch n := rv.Index(i).Interface().(type) {
+				case int:
+					out = append(out, n)
+				case int32:
+					out = append(out, int(n))
+				case int64:
+					out = append(out, int(n))
+				case float64:
+					out = append(out, int(n))
+				}
+			}
+		}
 	}
 	return out
 }
 
 func snapshotSSHReason(snap *monitorResourceSnapshot, sshStatus string) string {
+	if sshStatus == "no_credential" {
+		return "missing_ssh_credential"
+	}
 	if snap == nil {
 		return ""
 	}
@@ -780,6 +801,9 @@ func resolveCatalogDatabaseCredentials(row catalogRow, candidates map[string]*in
 		return "target_unspecified", nil
 	}
 	engine := strings.ToLower(strings.TrimSpace(row.Details["engine"]))
+	host := strings.TrimSpace(row.Details["host"])
+	rowDB := strings.TrimSpace(row.Details["database"])
+	explicitRef := strings.TrimSpace(row.Details["credential_ref"])
 	assetID := strings.TrimSpace(row.Details["database_asset_id"])
 	if assetID == "" {
 		assetID = strings.TrimSpace(row.ID)
@@ -795,6 +819,9 @@ func resolveCatalogDatabaseCredentials(row catalogRow, candidates map[string]*in
 	var exactMatches, targetMatches []matchEntry
 	for _, cand := range candidates {
 		if cand.res.State != CredentialStateActive {
+			continue
+		}
+		if explicitRef != "" && !strings.EqualFold(cand.res.Name, explicitRef) && !strings.EqualFold(cand.res.ID, explicitRef) {
 			continue
 		}
 		for _, g := range cand.grants {
@@ -815,10 +842,23 @@ func resolveCatalogDatabaseCredentials(row catalogRow, candidates map[string]*in
 				databaseAssetID: g.Scope.DatabaseAssetID,
 				databaseEngine:  g.Scope.DatabaseEngine,
 			}
-			if g.Scope.DatabaseAssetID != "" && (g.Scope.DatabaseAssetID == assetID || g.Scope.DatabaseAssetID == row.ID) {
+			if explicitRef != "" {
+				entry.exactAsset = true
+				exactMatches = append(exactMatches, entry)
+			} else if g.Scope.DatabaseAssetID != "" && (g.Scope.DatabaseAssetID == assetID || g.Scope.DatabaseAssetID == row.ID) {
 				entry.exactAsset = true
 				exactMatches = append(exactMatches, entry)
 			} else if g.Scope.DatabaseAssetID == "" {
+				// Avoid falsely matching unrelated cluster-level shared DB credentials onto
+				// external/explicit-host catalog databases that have no matching database_name
+				// or database_asset_id binding.
+				if host != "" {
+					grantDB := strings.TrimSpace(g.Scope.DatabaseName)
+					if grantDB != "" && rowDB != "" && !strings.EqualFold(rowDB, "default") && strings.EqualFold(grantDB, rowDB) {
+						exactMatches = append(exactMatches, entry)
+					}
+					continue
+				}
 				targetMatches = append(targetMatches, entry)
 			}
 		}
@@ -863,6 +903,87 @@ func resolveCatalogDatabaseCredentials(row catalogRow, candidates map[string]*in
 		return "bound", out
 	}
 	return "ambiguous", out
+}
+
+func catalogCredentialStatusFromBinding(bindStatus string) (credStatus string, missing bool) {
+	switch bindStatus {
+	case "bound":
+		return "bound", false
+	case "ambiguous":
+		return "ambiguous", false
+	default:
+		return "missing_credential", true
+	}
+}
+
+func resolveCatalogRepositoryCredentialStatus(row catalogRow, candidates map[string]*inventoryCredCandidate) (status string, credName string) {
+	ref := strings.TrimSpace(row.Details["credential_ref"])
+	vis := strings.ToLower(strings.TrimSpace(row.Details["visibility"]))
+	if vis == "" && row.Attributes != nil {
+		if rawVis, ok := row.Attributes["visibility"].(string); ok {
+			vis = strings.ToLower(strings.TrimSpace(rawVis))
+		}
+	}
+	if ref == "" {
+		if vis == "public" {
+			return "public_no_credential", ""
+		}
+		return "missing_credential", ""
+	}
+	if candidates == nil {
+		return "bound", ref
+	}
+	for _, cand := range candidates {
+		if cand.res.State != CredentialStateActive {
+			continue
+		}
+		if strings.EqualFold(cand.res.Name, ref) || strings.EqualFold(cand.res.ID, ref) {
+			return "bound", cand.res.Name
+		}
+	}
+	return "missing_credential", ref
+}
+
+func enrichCatalogRowsCredentialStatus(h *GatewayHub, auth TokenAuth, kind string, rows []catalogRow) {
+	if h == nil || h.credentialStore == nil || len(rows) == 0 {
+		return
+	}
+	isAdmin := false
+	if h.targetStore != nil {
+		isAdmin = h.targetStore.UserIsPlatformAdmin(auth.UserID)
+	}
+	var userGrants []StoredGrant
+	if !isAdmin && h.adminStore != nil {
+		if g, err := h.adminStore.ListGrants(auth.UserID); err == nil {
+			userGrants = g
+		}
+	}
+	candidates, _, err := loadUserAuthorizedCredentials(h, auth, isAdmin, userGrants, false)
+	if err != nil && len(candidates) == 0 {
+		candidates = nil
+	}
+	for i := range rows {
+		switch kind {
+		case "database":
+			if candidates == nil {
+				continue
+			}
+			bindStatus, matched := resolveCatalogDatabaseCredentials(rows[i], candidates)
+			credStatus, _ := catalogCredentialStatusFromBinding(bindStatus)
+			rows[i].CredentialStatus = credStatus
+			if len(matched) == 1 {
+				if name, _ := matched[0]["credential_name"].(string); name != "" {
+					rows[i].CredentialName = name
+				}
+			}
+		case "repository":
+			status, name := resolveCatalogRepositoryCredentialStatus(rows[i], candidates)
+			rows[i].CredentialStatus = status
+			if status == "bound" && name != "" {
+				rows[i].CredentialName = name
+			}
+		}
+	}
 }
 
 func executeUserScopedInventorySearch(
@@ -1033,7 +1154,16 @@ func runUserScopedInventorySearch(
 				}
 				primary := m.Name + " " + m.Address
 				secondary := m.AssetID + " " + strings.Join(m.Tags, " ") + " " + credName
-				full := strings.Join([]string{primary, secondary, targetStr, m.Kind, state, sshUser, sshStatus}, " ")
+				credStatus := "bound"
+				missingCred := !hasCred && active
+				credKeywords := ""
+				if !hasCred {
+					credStatus = "missing_credential"
+					if active {
+						credKeywords = "缺凭据 missing_credential"
+					}
+				}
+				full := strings.Join([]string{primary, secondary, targetStr, m.Kind, state, sshUser, sshStatus, credStatus, credKeywords}, " ")
 				if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 					score += machineSSHStatusRankBonus(sshStatus)
 					attrs := map[string]any{
@@ -1041,6 +1171,10 @@ func runUserScopedInventorySearch(
 						"active":             active,
 						"has_ssh_credential": hasCred,
 						"ssh_status":         sshStatus,
+						"credential_status":  credStatus,
+					}
+					if missingCred {
+						attrs["missing_credential"] = true
 					}
 					if m.Kind != "" {
 						attrs["machine_type"] = m.Kind
@@ -1075,6 +1209,14 @@ func runUserScopedInventorySearch(
 			}
 			markSourceOK("machine")
 		}
+	}
+
+	// Load user-visible credential metadata once when searching credentials or enriching database/repository/related rows.
+	var credCandidates map[string]*inventoryCredCandidate
+	var credStatus string
+	var credErr error
+	if kindSet["credential"] || kindSet["database"] || kindSet["repository"] || (req.IncludeRelated && (kindSet["system"] || kindSet["website"])) {
+		credCandidates, credStatus, credErr = loadUserAuthorizedCredentials(h, auth, isAdmin, userGrants, req.IncludeRevoked)
 	}
 
 	// Pre-load database catalog rows when include_related is requested for system/website expansion.
@@ -1160,7 +1302,7 @@ func runUserScopedInventorySearch(
 								}
 							}
 							if req.IncludeRelated {
-								attachRelatedAssetsForSystem(attrs, sys, "", visibleMachines, machineSnapshots, relatedCatalogDBs)
+								attachRelatedAssetsForSystem(attrs, sys, "", visibleMachines, machineSnapshots, relatedCatalogDBs, credCandidates)
 							}
 							addItem(inventorySearchItem{
 								Kind:       "system",
@@ -1208,7 +1350,7 @@ func runUserScopedInventorySearch(
 								attrs["tags"] = w.Tags
 							}
 							if req.IncludeRelated {
-								attachRelatedAssetsForSystem(attrs, sys, w.Domain, visibleMachines, machineSnapshots, relatedCatalogDBs)
+								attachRelatedAssetsForSystem(attrs, sys, w.Domain, visibleMachines, machineSnapshots, relatedCatalogDBs, credCandidates)
 							}
 							addItem(inventorySearchItem{
 								Kind:       "website",
@@ -1279,14 +1421,6 @@ func runUserScopedInventorySearch(
 		}
 	}
 
-	// Load user-visible credential metadata once when searching credentials or enriching database catalog rows.
-	var credCandidates map[string]*inventoryCredCandidate
-	var credStatus string
-	var credErr error
-	if kindSet["credential"] || kindSet["database"] {
-		credCandidates, credStatus, credErr = loadUserAuthorizedCredentials(h, auth, isAdmin, userGrants, req.IncludeRevoked)
-	}
-
 	// 4. Catalog Assets (repository / database / image)
 	catStore := resolveResourceCatalogStore(h)
 	for _, kind := range []string{"repository", "database", "image"} {
@@ -1323,6 +1457,12 @@ func runUserScopedInventorySearch(
 						extra = append(extra, v)
 					}
 				}
+				repoCredStatus, _ := resolveCatalogRepositoryCredentialStatus(row, credCandidates)
+				attrs["credential_status"] = repoCredStatus
+				if repoCredStatus == "missing_credential" {
+					attrs["missing_credential"] = true
+					extra = append(extra, "缺凭据", "missing_credential")
+				}
 			case "database":
 				// Deliberately never expose secrets/passwords; only non-secret coordinates and real authorized bindings.
 				for _, k := range []string{"engine", "host", "port", "database"} {
@@ -1334,6 +1474,12 @@ func runUserScopedInventorySearch(
 				if credCandidates != nil {
 					bindStatus, matched := resolveCatalogDatabaseCredentials(row, credCandidates)
 					attrs["binding_status"] = bindStatus
+					dbCredStatus, missing := catalogCredentialStatusFromBinding(bindStatus)
+					attrs["credential_status"] = dbCredStatus
+					if missing {
+						attrs["missing_credential"] = true
+						extra = append(extra, "缺凭据", "missing_credential")
+					}
 					if len(matched) > 0 {
 						attrs["matched_credentials"] = matched
 						for _, mc := range matched {
@@ -1552,6 +1698,7 @@ func attachRelatedAssetsForSystem(
 	machines []searchMachineRow,
 	machineSnapshots map[string]monitorResourceSnapshot,
 	catalogDBs []catalogRow,
+	credCandidates map[string]*inventoryCredCandidate,
 ) {
 	keywords := make([]string, 0, 8)
 	addKW := func(raw string) {
@@ -1633,6 +1780,10 @@ func attachRelatedAssetsForSystem(
 			"address":            m.Address,
 			"has_ssh_credential": hasCred,
 			"ssh_status":         sshStatus,
+			"credential_status":  map[bool]string{true: "bound", false: "missing_credential"}[hasCred],
+		}
+		if !hasCred {
+			entry["missing_credential"] = true
 		}
 		if m.Cluster != "" && m.Instance != "" {
 			entry["target"] = m.Cluster + "/" + m.Instance
@@ -1692,6 +1843,17 @@ func attachRelatedAssetsForSystem(
 		}
 		if row.Cluster != "" && row.Instance != "" {
 			entry["target"] = row.Cluster + "/" + row.Instance
+		}
+		if credCandidates != nil {
+			bindStatus, matched := resolveCatalogDatabaseCredentials(row, credCandidates)
+			dbCredStatus, missing := catalogCredentialStatusFromBinding(bindStatus)
+			entry["credential_status"] = dbCredStatus
+			if missing {
+				entry["missing_credential"] = true
+			}
+			if len(matched) == 1 {
+				entry["credential_ref"] = matched[0]["credential_name"]
+			}
 		}
 		relDBs = append(relDBs, entry)
 		if len(relDBs) >= 8 {

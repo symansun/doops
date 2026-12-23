@@ -130,7 +130,7 @@ const reachFilterOptions: readonly { value: MachineReachFilter; label: string }[
 const credFilterOptions = [
   { value: "all", label: "全部凭据" },
   { value: "bound", label: "已绑 SSH" },
-  { value: "unbound", label: "未绑 SSH" },
+  { value: "unbound", label: "缺凭据" },
 ] as const
 type MachineCredFilter = (typeof credFilterOptions)[number]["value"]
 
@@ -842,10 +842,20 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                     const unified = snapshotByAssetId.get(m.asset_id)
                     const snap = unified?.snapshot ?? null
                     const connectivity = classifyMachineConnectivity(m, snap)
+                    const hasSshCred = Boolean(m.ssh_credential?.credential_id || m.ssh_credential?.credential_name)
+                    const isInactive = classifyMachineLifecycle(m.tags).bucket === "inactive"
+                    const showMissingCredBadge = !hasSshCred && !isInactive && connectivity.label !== "未绑凭据"
                     const collectedTitle = snap?.collected_at_ms
                       ? `${connectivity.subLabel ? `${connectivity.subLabel}\n` : ""}最近探测：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}${typeof snap.details?.detail === "string" && snap.details.detail ? `\n${snap.details.detail}` : ""}`
                       : unified?.unsampledReason || "尚未执行连通性探测或 SSH 巡检"
-                    return <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
+                    return (
+                      <div className="flex items-center gap-1">
+                        <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
+                        {showMissingCredBadge && (
+                          <Badge variant="warning" title="尚未绑定受管 SSH 凭据">缺凭据</Badge>
+                        )}
+                      </div>
+                    )
                   },
                 },
                 {
@@ -937,7 +947,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   header: "SSH 凭据",
                   enableSorting: false,
                   meta: { label: "SSH 凭据", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs" },
-                  cell: ({ row }) => row.original.ssh_credential?.credential_name || <span className="text-muted-foreground">未绑定</span>,
+                  cell: ({ row }) => row.original.ssh_credential?.credential_name || <Badge variant="warning">缺凭据</Badge>,
                 },
                 {
                   id: "target",

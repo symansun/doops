@@ -15,7 +15,7 @@
 
 | 平台资源 / 能力 | 能否使用 | 怎么用 / 边界说明 |
 |---|---|---|
-| **平台全局只读检索**（凭据元数据与备注、机器台账、业务系统与网站、K8s 集群、代码仓库、数据库、镜像） | **可以（强烈推荐主动先查）** | 调用 `mcp_doops_inventory_search`（支持中文多关键词、IP、域名、备注、`kinds`、`active_only`、`has_ssh_credential`、`ssh_reachable`、`include_related`、`match_mode` 过滤）。查网站/系统时优先带 `include_related: true` 一步展开关联机器（含 `ssh_status`）与数据库；查可连机器时带 `active_only: true` 与 `ssh_reachable: true` 避开离线/无凭据主机。**严禁返回也不存在任何密钥/密码/Token 明文**；无法命中即代表用户权限内无此资源，绝不猜测或跨权探测 |
+| **平台全局只读检索**（凭据元数据与备注、机器台账、业务系统与网站、K8s 集群、代码仓库、数据库、镜像） | **可以（强烈推荐主动先查）** | 调用 `mcp_doops_inventory_search`（支持中文多关键词、IP、域名、备注、`kinds`、`active_only`、`has_ssh_credential`、`ssh_reachable`、`include_related`、`match_mode` 过滤；查缺少凭据的资产可直接传 `query="缺凭据"`）。查网站/系统时优先带 `include_related: true` 一步展开关联机器（含 `ssh_status`）与数据库；查可连机器时带 `active_only: true` 与 `ssh_reachable: true` 避开离线/无凭据主机。输出机器、数据库或仓库清单时，凡 `missing_credential=true`、`credential_status="missing_credential"` 或 `ssh_status="no_credential"` 的资产必须明确标注为**「缺凭据」**。**严禁返回也不存在任何密钥/密码/Token 明文**；无法命中即代表用户权限内无此资源，绝不猜测或跨权探测 |
 | **当前目标资产投影**（`target.json`） | **可以** | `Read` 读取工作区 `target.json`，仅含当前目标非敏感坐标（含凭据名称与备注）；查跨目标/全平台资产或按备注检索时优先用 `mcp_doops_inventory_search` |
 | **Kubernetes 只读排查** | **K8s 目标可用** | 优先用开源 `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`）或 `Bash` 聚合脚本（`/app/skills/k8s/scripts/cluster-overview`、`workload-status`、`release-status`、`pod-logs`）及只读 `kubectl`/`helm`（含 `helm history/status/get values`、ConfigMap 键名查看）。非 K8s 目标不调用 |
 | **Kubernetes 日常运维与 Helm 发布** | **授权内可用** | 用户明确要求重启/扩缩容/清理异常 Pod 时经受审计 `Bash`（`kubectl`）直接执行并回读；Helm Chart 正式发布/回滚/卸载（`--apply`）使用 `mcp_doops_helm` 保留可信存证 |

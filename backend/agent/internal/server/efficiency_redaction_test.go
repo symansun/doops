@@ -447,3 +447,78 @@ func TestDoSQLSharedInstanceReadRetargetingAndBoundaries(t *testing.T) {
 		t.Fatalf("locked DatabaseName grant must fail with dosql_database_not_bound, got: %v", err)
 	}
 }
+
+func TestMissingCredentialMarkingAcrossMachinesDatabasesAndRepos(t *testing.T) {
+	// 1. Named slice (simulating MongoDB bson.A) for open_ports and missing SSH credential reason.
+	type namedAnySlice []any
+	winSnap := monitorResourceSnapshot{
+		AssetID: "m-win", AssetKind: "vm", Status: "pass",
+		CollectorMethod: "tcp_reachability_probe",
+		Details: map[string]any{
+			"reachability": "reachable",
+			"open_ports":   namedAnySlice{int32(3389), int32(445), int32(5985), int32(80)},
+		},
+	}
+	if reason := snapshotSSHReason(&winSnap, "non_ssh"); reason != "tcp_non_ssh_ports=3389,445,5985,80" {
+		t.Fatalf("named slice open_ports reason = %q, want tcp_non_ssh_ports=3389,445,5985,80", reason)
+	}
+	if reason := snapshotSSHReason(nil, "no_credential"); reason != "missing_ssh_credential" {
+		t.Fatalf("no_credential ssh reason = %q, want missing_ssh_credential", reason)
+	}
+
+	// 2. External catalog database must NOT falsely match unrelated cluster-shared DB credentials.
+	sharedMySQL := &inventoryCredCandidate{
+		res: CredentialResource{ID: "cred-shared", Name: "shared-mysql", State: CredentialStateActive},
+		grants: []CredentialGrant{{
+			State: CredentialStateActive,
+			Scope: CredentialGrantScope{Cluster: "c1", Instance: "i1", Namespace: "middlewire", Use: CredentialUseDatabase},
+		}},
+	}
+	namedDBCred := &inventoryCredCandidate{
+		res: CredentialResource{ID: "cred-biz", Name: "biz-mysql", State: CredentialStateActive},
+		grants: []CredentialGrant{{
+			State: CredentialStateActive,
+			Scope: CredentialGrantScope{Cluster: "c1", Instance: "i1", Namespace: "prod", Use: CredentialUseDatabase, DatabaseName: "gradms"},
+		}},
+	}
+	externalRow := catalogRow{
+		ID: "cat-ext-1", Kind: "database", Name: "External DB", Cluster: "c1", Instance: "i1",
+		Details: map[string]string{"engine": "MySQL", "host": "198.51.100.73", "port": "3306", "database": "default"},
+	}
+	bindSt, matched := resolveCatalogDatabaseCredentials(externalRow, map[string]*inventoryCredCandidate{"cred-shared": sharedMySQL})
+	if bindSt != "unbound" || len(matched) != 0 {
+		t.Fatalf("external host DB without matching asset/db binding must be unbound, got (%q, %+v)", bindSt, matched)
+	}
+	if cs, missing := catalogCredentialStatusFromBinding(bindSt); cs != "missing_credential" || !missing {
+		t.Fatalf("catalogCredentialStatusFromBinding(unbound) = (%q, %v), want (missing_credential, true)", cs, missing)
+	}
+	namedRow := catalogRow{
+		ID: "cat-ext-2", Kind: "database", Name: "Grad DB", Cluster: "c1", Instance: "i1",
+		Details: map[string]string{"engine": "MySQL", "host": "198.51.100.93", "port": "3306", "database": "gradms"},
+	}
+	bindNamed, matchedNamed := resolveCatalogDatabaseCredentials(namedRow, map[string]*inventoryCredCandidate{"cred-shared": sharedMySQL, "cred-biz": namedDBCred})
+	if bindNamed != "bound" || len(matchedNamed) != 1 || matchedNamed[0]["credential_name"] != "biz-mysql" {
+		t.Fatalf("external host DB with matching database_name grant should be bound, got (%q, %+v)", bindNamed, matchedNamed)
+	}
+
+	// 3. Repository missing/public/bound credential status.
+	gitCred := &inventoryCredCandidate{
+		res: CredentialResource{ID: "cred-git", Name: "git-cnb", State: CredentialStateActive},
+	}
+	repoMissing := catalogRow{ID: "r1", Kind: "repository", Details: map[string]string{"url": "https://git.example/org/priv"}}
+	if st, _ := resolveCatalogRepositoryCredentialStatus(repoMissing, map[string]*inventoryCredCandidate{"cred-git": gitCred}); st != "missing_credential" {
+		t.Fatalf("private/unspecified repo without ref => %q, want missing_credential", st)
+	}
+	repoPublic := catalogRow{ID: "r2", Kind: "repository", Details: map[string]string{"url": "https://git.example/org/pub"}, Attributes: map[string]any{"visibility": "public"}}
+	if st, _ := resolveCatalogRepositoryCredentialStatus(repoPublic, map[string]*inventoryCredCandidate{"cred-git": gitCred}); st != "public_no_credential" {
+		t.Fatalf("public repo without ref => %q, want public_no_credential", st)
+	}
+	repoBound := catalogRow{ID: "r3", Kind: "repository", Details: map[string]string{"url": "https://git.example/org/priv", "credential_ref": "git-cnb"}}
+	if st, name := resolveCatalogRepositoryCredentialStatus(repoBound, map[string]*inventoryCredCandidate{"cred-git": gitCred}); st != "bound" || name != "git-cnb" {
+		t.Fatalf("bound repo => (%q, %q), want (bound, git-cnb)", st, name)
+	}
+	repoStaleRef := catalogRow{ID: "r4", Kind: "repository", Details: map[string]string{"url": "https://git.example/org/priv", "credential_ref": "deleted-token"}}
+	if st, _ := resolveCatalogRepositoryCredentialStatus(repoStaleRef, map[string]*inventoryCredCandidate{"cred-git": gitCred}); st != "missing_credential" {
+		t.Fatalf("repo referencing revoked/missing cred => %q, want missing_credential", st)
+	}
+}
