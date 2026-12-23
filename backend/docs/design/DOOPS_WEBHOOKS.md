@@ -113,9 +113,7 @@ Gateway 负责用户认证、目标授权、路由、审计和持久化；Agent 
 
 ### 3.5 数据库与方言
 
-- Gateway 使用 SQLite 内嵌 schema，同时维护 MySQL 镜像 `gateway_mysql_schema.sql`；两套都要加表，
-  并遵守 MySQL 迁移/冻结导出的约束。
-- MySQL 镜像明确不使用 JSON 列，JSON 一律存 `TEXT`，运行时校验；本设计沿用。
+- Gateway 控制面统一持久化于 MongoDB `outbox` 聚合集合（承载平台事件、Webhook 端点配置、订阅规则与投递队列）。
 - 时间同时存 `*_at`（RFC3339 文本，给人看）和 `*_at_ms`（整数，给索引和排序）。
 - ID 统一 `VARCHAR(64)`；业务 ID 用 `randomHex(12)` 生成 24 位 hex。
 - 现有 upsert 渲染器 `gatewayUpsertSQL`、方言判断 `gatewayDialect()` 可复用；需要避免 MySQL 不支持的
@@ -265,8 +263,7 @@ func (s *gatewayStore) enqueuePlatformEvent(ctx context.Context, tx *sql.Tx, ev 
 
 ## 6. 数据模型
 
-所有表同时出现在 SQLite schema 与 `gateway_mysql_schema.sql`。JSON 字段一律 `TEXT`，不建 JSON 列，
-不建生成列，不使用 MySQL 不支持的默认值表达式。
+所有 Webhook 与平台事件文档统一存储在 MongoDB `outbox` 聚合集合中，按文档 `kind` 区分事件、端点、订阅与投递记录。
 
 ### 6.1 `platform_events`
 
@@ -941,8 +938,6 @@ Webhook 涉及 Gateway 行为、CLI 与安全边界。按仓库验证分级，�
 | `backend/agent/internal/server/tunnel_hub.go` | 创建 dispatcher、注册 `/v1/admin/webhooks*`、连接 `webhookWake`；不启动 worker，生命周期归 `gatewaycmd` |
 | `backend/agent/pkg/gatewaycmd/gatewaycmd.go` | 注册 `-webhook-retention`（duration，0=永久），默认 720h，校验 >=0；`NewGatewayHub` 后 `hub.StartWebhookDispatcher()` 并 `defer hub.StopWebhookDispatcher(server.HTTPShutdownTimeout())`，覆盖正常关闭与启动失败两条路径 |
 | `backend/agent/internal/server/admin_audit.go` | 扩展 `adminAuditIDPattern` 接受 `wh_/dlv_` |
-| `backend/agent/internal/server/gateway_store_schema.go` | SQLite 四张表 + 索引 |
-| `backend/agent/internal/server/gateway_mysql_schema.sql` | MySQL 镜像四张表 + 索引 |
 | `backend/agent/internal/server/asset_monitor_store.go` | 告警 open/resolved 事件 |
 | `backend/agent/internal/server/monitor_engine_store.go` | 巡检 run 完成事件 |
 | `backend/agent/internal/server/client_service.go` | `execution.finished` 与审计终态同事务；`execution.outcome_unknown` 仍为提交后 best-effort |

@@ -201,7 +201,7 @@ ui:
 			t.Fatalf("non-admin GET /v1/plugins must hide platform_admin plugin %s", hidden)
 		}
 	}
-	for _, visible := range []string{"doops.database", "skill.inspect-host"} {
+	for _, visible := range []string{"doops.delivery", "skill.inspect-host"} {
 		p, found := userPlgByID[visible]
 		if !found || p.Access != CapabilityAccessTargetMember {
 			t.Fatalf("non-admin GET /v1/plugins must keep target_member plugin %s, got found=%v access=%q", visible, found, p.Access)

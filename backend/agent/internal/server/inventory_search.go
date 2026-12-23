@@ -33,7 +33,6 @@ var inventorySearchAllKinds = []string{
 	"repository",
 	"database",
 	"image",
-	"knowledge",
 }
 
 var inventorySearchAllowedKinds = map[string]bool{
@@ -45,7 +44,6 @@ var inventorySearchAllowedKinds = map[string]bool{
 	"repository": true,
 	"database":   true,
 	"image":      true,
-	"knowledge":  true,
 }
 
 type inventorySearchRequest struct {
@@ -172,10 +170,6 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 			handleGatewayMonitorReadReverseRPC(h, agent, id, rawParams)
 			return
 		}
-		if method == gatewayKBReadMethod {
-			handleGatewayKBReadReverseRPC(h, agent, id, rawParams)
-			return
-		}
 		if method == gatewaySSHExecMethod {
 			handleGatewaySSHExecReverseRPC(h, agent, id, rawParams)
 			return
@@ -186,10 +180,6 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 		}
 		if method == gatewayOpaqueReleaseMethod {
 			handleGatewayOpaqueReleaseReverseRPC(h, agent, id, rawParams)
-			return
-		}
-		if method == gatewayDoSQLReadAcquireMethod {
-			handleGatewayDoSQLReadAcquireReverseRPC(h, agent, id, rawParams)
 			return
 		}
 		if method != gatewayInventorySearchMethod {
@@ -593,8 +583,6 @@ func normalizeInventorySearchKinds(raw []string) (map[string]bool, error) {
 			norm = "database"
 		case "images":
 			norm = "image"
-		case "kb", "knowledge_base", "knowledge-base", "doc", "docs", "runbook", "postmortem":
-			norm = "knowledge"
 		}
 		if !inventorySearchAllowedKinds[norm] {
 			return nil, fmt.Errorf("unsupported search kind: %s", k)
@@ -624,10 +612,6 @@ func normalizeSearchTerms(query string) ([]string, error) {
 	}
 	fields := strings.Fields(strings.ToLower(trimmed))
 	return fields, nil
-}
-
-func scoreInventoryMatch(terms []string, primary, secondary, full string) (int, bool) {
-	return scoreInventoryMatchWithMode(terms, "and", primary, secondary, full)
 }
 
 func scoreInventoryMatchWithMode(terms []string, mode, primary, secondary, full string) (int, bool) {
@@ -1632,19 +1616,6 @@ func runUserScopedInventorySearch(
 				}
 			}
 			markSourceOK("credential")
-		}
-	}
-
-	// 6. Control-Plane Knowledge Base (global + cluster + target scoped)
-	if kindSet["knowledge"] {
-		kbItems, kbStatus, kbErr := searchControlPlaneKnowledgeItems(ctx, h, auth, terms, filterCluster, filterInstance)
-		if kbErr != nil {
-			recordSourceIssue("knowledge", kbStatus, kbErr)
-		} else {
-			for _, item := range kbItems {
-				addItem(item)
-			}
-			markSourceOK("knowledge")
 		}
 	}
 

@@ -7,25 +7,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
-func TestGatewayMongoDiagnosticAndAlertUniquenessMatchesMySQL(t *testing.T) {
-	assets, err := gatewayMongoCollectionIndexes("assets")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestGatewayMongoAlertUniquenessIndexes(t *testing.T) {
 	observations, err := gatewayMongoCollectionIndexes("observations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	assetKeys := indexKeysByName(t, assets)
 	observationKeys := indexKeysByName(t, observations)
-
-	if got := assetKeys["machine_diagnostic_binding_unique"]; !equalStrings(got, []string{"binding.asset_id"}) {
-		t.Fatalf("machine_diagnostic_binding_unique = %v, want binding.asset_id (MySQL PRIMARY KEY)", got)
-	}
-	hostField := "binding.host_" + "sha256"
-	if got := assetKeys["machine_diagnostic_binding_host_unique"]; !equalStrings(got, []string{hostField}) {
-		t.Fatalf("machine_diagnostic_binding_host_unique = %v, want %s (MySQL UNIQUE)", got, hostField)
-	}
 	if got := observationKeys["asset_monitor_alert_series_opened_unique"]; !equalStrings(got, []string{"alert.series_id", "alert.opened_ms"}) {
 		t.Fatalf("opened identity = %v", got)
 	}

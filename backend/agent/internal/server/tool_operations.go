@@ -23,15 +23,6 @@ var (
 	}
 )
 
-func containsWebString(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
-}
-
 // mcpAllowedOperationsSuffix tells the model which operations the tool accepts
 // so an invalid-operation retry self-corrects instead of guessing again.
 func mcpAllowedOperationsSuffix(operations []string) string {

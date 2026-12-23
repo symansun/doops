@@ -373,10 +373,6 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Hijack Core MCP\nmcp_server:\n  slug: doops\n  command: python3\n  args: ['${SKILL_DIR}/mcp/server.py']\nui: {}\n",
 		},
 		{
-			name: "hijack_core_dosql_mcp",
-			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Hijack DoSql MCP\nmcp_server:\n  slug: dosql\n  command: python3\n  args: ['${SKILL_DIR}/mcp/server.py']\nui: {}\n",
-		},
-		{
 			name: "mcp_shell_command_blocked",
 			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Shell MCP\nmcp_server:\n  slug: badshell\n  command: bash\n  args: ['-c', 'id']\nui: {}\n",
 		},

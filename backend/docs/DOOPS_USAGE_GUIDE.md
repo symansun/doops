@@ -12,7 +12,6 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Need | Command | Notes |
 | :--- | :--- | :--- |
 | Find inventory machines | `doops machines --target <gateway-target> [--tag <tag>]` | Repeat `--tag` for exact AND matching. The route selects the Gateway login, not a destination host. JSON output is machine metadata only: asset metadata visible to the current login plus its `created_at`; login passwords are never fetched. |
-| Manage control-plane knowledge base | `doops kb list --target <gateway-target> [--scope all\|global\|cluster\|target] [--q <query>]` | Persistent control-plane Markdown knowledge base (MongoDB-backed, works when the Agent is offline). Also supports `doops kb get --target <t> --id <doc-id> [--raw]`, `doops kb write --target <t> --path <path.md> [--scope target\|cluster\|global] [--file <local.md>\|--stdin] [--upsert]`, `doops kb delete --target <t> --id <doc-id> [--permanent]`, and `doops kb restore --target <t> --id <doc-id>`. |
 | List configured targets | `doops list` | Local config only; not live gateway state. |
 | Review local operation history | `doops history` | Reads only the local `history.jsonl`; it holds no ask or exec body text. |
 | Copy newly online targets into local routes | `doops sync [--target <gateway-target>]` | Adds live targets this login can use and that are missing locally. Does not rename existing routes or remove offline ones. |
@@ -130,7 +129,7 @@ journal（begin/end + statement 指纹 + committed/verified），用于审计和
 
 ### DoSql 直接执行 SQL
 
-DoSql 的 CLI 直连、Web 控制台与 MCP（`mcp_dosql_read` / `mcp_dosql_exec`）统一走 Agent 进程内的 Go `internal/dosql` 引擎（仅在显式设置 `DOSQL_NODE` 时回退旧版 Node/Job 兼容路径）。详细引擎与规范门禁设计见 [DOSQL_ENGINE_SPEC.md](design/DOSQL_ENGINE_SPEC.md)。
+DoSql 的 CLI 直连、Web 控制台与 MCP（`mcp_dosql_read` / `mcp_dosql_exec`）统一走 Agent 进程内的 Go `internal/dosql` 引擎（仅在显式设置 `DOSQL_NODE` 时回退旧版 Node/Job 兼容路径）。详细引擎与规范门禁设计见 DOSQL_ENGINE_SPEC.md。
 
 已知确切 SQL 时用 `--sql` 或 `--file`，SQL 原样提交给 Agent，不经过模型，与 `--request`
 二选一。支持 `--mode init|query|apply|inspect|diff|datadiff|status|migrate|backfill|pack|versions|history|lint`，引擎为 postgres、mysql、oracle、sqlserver、mongodb；MariaDB 和 TiDB 根据凭据 `connection_uri` 的 scheme 使用 mysql 路径。MySQL URI/JDBC 查询参数（`tls`、`useSSL`、`sslMode`、`charset`、`loc`、`parseTime`）会透传至 Go 驱动 DSN，未知参数直接报错而不静默丢弃。
@@ -756,8 +755,7 @@ cat ./pod.yaml | doops -session ops write --target demo --path pod.yaml
 
 File API paths are relative to the named session workspace. The Web file browser
 uses the same paths for open, save, new-file and upload, and its navigation stays
-inside that workspace. The one absolute form accepted is a knowledge-base file,
-`<DOOPS_KB_ROOT>/<name>.md` (default `/root/kb`); any other absolute path,
+inside that workspace. The only absolute paths accepted are inside `<DOOPS_FILE_LIBRARY_ROOT>` (default `/data/doops/files`); any other absolute path,
 including `/root/ws/<session>/...`, is rejected as unsafe. Use explicit Shell
 operations for other host paths.
 
@@ -928,3 +926,7 @@ doops -session buildkit-check exec --target <target> --cmd 'buildctl --version'
 Long-running non-release commands use `exec --bg`, not
 `&`, `nohup`, or `setsid` inside a foreground `exec`. The native task service owns
 the process, logs and exit status; it does not grant deployment authority.
+
+## 全局资产与凭据检索（`doops search`）
+
+通过 `doops search --target <target> [--kinds machine,system,website,cluster,database,image,repository,credential] <关键词>` 调用 Gateway `GET /v1/search`，在当前登录账号授权范围内跨集群检索资产与托管凭据元数据（绝不返回明文密钥）。

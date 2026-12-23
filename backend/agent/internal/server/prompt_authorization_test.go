@@ -10,7 +10,6 @@ func TestValidatePromptCredentialAccess(t *testing.T) {
 		wantError bool
 	}{
 		{name: "no credentials", operation: "ask", has: false},
-		{name: "dosql ask", operation: "ask", has: true},
 		{name: "generic ask", operation: "ask", has: true},
 		{name: "implicit ask", operation: "", has: true},
 		{name: "apply generic", operation: "apply", has: true},

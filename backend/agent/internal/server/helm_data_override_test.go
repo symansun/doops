@@ -209,3 +209,10 @@ func TestHelmSetStringsRejectsStructuredValues(t *testing.T) {
 		}
 	}
 }
+
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0755); err != nil {
+		t.Fatalf("write executable %s: %v", path, err)
+	}
+}

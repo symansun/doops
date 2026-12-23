@@ -16,7 +16,6 @@ type capabilityToolSpec struct {
 
 var builtinCapabilityToolSpecs = map[string]capabilityToolSpec{
 	"": {
-		ReadTools:                     []string{doSQLReadMCPToolName},
 		MutationTools:                 []string{helmMCPToolName},
 		RequiresKubernetes:            true,
 		RequiresStructuredMutationMCP: true,
@@ -29,11 +28,6 @@ var builtinCapabilityToolSpecs = map[string]capabilityToolSpec{
 	"image-build": {
 		MutationTools:                 []string{helmMCPToolName},
 		RequiresKubernetes:            true,
-		RequiresStructuredMutationMCP: true,
-	},
-	"dosql": {
-		ReadTools:                     []string{doSQLReadMCPToolName},
-		MutationTools:                 []string{doSQLExecMCPToolName},
 		RequiresStructuredMutationMCP: true,
 	},
 }
@@ -56,13 +50,6 @@ var structuredDoopsMutationSpecs = []structuredDoopsMutationSpec{
 		MCPTool:           helmMCPToolName,
 		AllowedOperations: func() []string { return helmMutationOperations },
 	},
-	{
-		ModelTool:         "dosql_exec",
-		RuntimeTool:       "mcp_dosql_exec",
-		Server:            mcpDomainDoSQL,
-		MCPTool:           doSQLExecMCPToolName,
-		AllowedOperations: func() []string { return doSQLExecMutationOperations },
-	},
 }
 
 func lookupStructuredDoopsMutationSpec(modelTool string) (structuredDoopsMutationSpec, bool) {
@@ -84,7 +71,7 @@ func isStructuredDoopsMutationTool(modelTool string) bool {
 // whether a visible tool may run; this list selects the execution surface for
 // the current task.
 //
-// Core capabilities (Helm/K8s, DoSql) resolve strictly from
+// Core capabilities (Helm/K8s) resolve strictly from
 // builtinCapabilityToolSpecs. Installed external plugins (exact skill slug
 // matching a synced custom MCP server) expose only their own target-compatible
 // declared MCP tools: read declarations in ordinary sessions, and read plus
@@ -108,11 +95,7 @@ func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode s
 	if spec, ok := builtinCapabilityToolSpecs[skill]; ok {
 		if len(spec.ReadTools) > 0 {
 			for _, tool := range spec.ReadTools {
-				domain := coreMCPDomainForSkill(skill)
-				if tool == doSQLReadMCPToolName {
-					domain = mcpDomainDoSQL
-				}
-				tools = append(tools, coreMCPRuntimeToolName(domain, tool))
+				tools = append(tools, coreMCPRuntimeToolName(coreMCPDomainForSkill(skill), tool))
 			}
 		}
 		if apply && len(spec.MutationTools) > 0 && (!spec.RequiresKubernetes || kubernetes) {
@@ -130,16 +113,13 @@ func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode s
 	return tools
 }
 
-func coreMCPDomainForSkill(skill string) string {
-	if skill == "dosql" {
-		return mcpDomainDoSQL
-	}
+func coreMCPDomainForSkill(_ string) string {
 	return mcpDomainDoops
 }
 
 // skillRequiresStructuredMutationMCP reports whether an apply session for the
 // given skill must present Core runtime-attested MCP receipts (mcp_doops_helm /
-// mcp_dosql_exec) instead of plugin-scoped MCP or audited Bash
+// structured Helm MCP) instead of plugin-scoped MCP or audited Bash
 // execution evidence.
 func skillRequiresStructuredMutationMCP(skill string) bool {
 	if spec, ok := builtinCapabilityToolSpecs[strings.TrimSpace(skill)]; ok {

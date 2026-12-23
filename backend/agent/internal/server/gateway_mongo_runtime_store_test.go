@@ -21,9 +21,6 @@ func TestGatewayMongoRuntimeStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.ActiveRegistryBindings("prod-east", "edge-a"); err == nil {
 		t.Fatal("nil MongoGatewayStore ActiveRegistryBindings must fail closed")
 	}
-	if _, err := nilStore.resolveMachineLogin(auth, "mach-1", "root"); err == nil {
-		t.Fatal("nil MongoGatewayStore resolveMachineLogin must fail closed")
-	}
 	if _, err := nilStore.resolveMachineManagedSSHCredential(auth, "mach-1"); err == nil {
 		t.Fatal("nil MongoGatewayStore resolveMachineManagedSSHCredential must fail closed")
 	}

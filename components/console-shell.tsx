@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { Maximize2, Menu, PanelRightClose } from "lucide-react"
+import { Maximize2, Menu, PanelRightClose, Search } from "lucide-react"
 import dynamic from "next/dynamic"
 import type { AgentSessionRuntime, AgentSessionSnapshot, ComposerPrefill } from "@agent-cloud/agent-ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -22,7 +22,7 @@ import {
   toSecurityNavBadge,
   type SecurityHeadlineBrief,
 } from "@/lib/security/security-brief"
-import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
+import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { returnOriginLabel, type AiFollowUpRequest, type ReturnOrigin } from "@/lib/console-navigation"
 import {
   buildVulnerabilityFingerprint,
@@ -99,6 +99,7 @@ import { DeployView } from "./deploy-view"
 import { ConsoleNav } from "./console-nav"
 import { SessionInput } from "./session-input"
 import { OnboardingGuide } from "./onboarding-guide"
+import { GlobalSearchDialog } from "./global-search-dialog"
 import { WhatsNewDialog, type WhatsNewMode } from "./whats-new-dialog"
 import { Button, ConsolePage, ConsoleSubBar, SegmentedControl, SplitResizeHandle, StatusBanner } from "./ui"
 import {
@@ -127,8 +128,6 @@ const pluginPanelLoading = (label: string) => () => (
 // disabled plugins never download their panel chunks on initial /console load.
 const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: pluginPanelLoading("自动化工作台") })
 const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("文件库") })
-const DatabasePanel = dynamic(() => import("./database-panel").then((m) => m.DatabasePanel), { loading: pluginPanelLoading("数据库工作台") })
-const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m.DatabaseCompare), { loading: pluginPanelLoading("数据库差异检查") })
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
@@ -245,9 +244,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // 没有可用的在线目标时点了资产入口，就在目标选择器上就地说明原因。
   const [needsTarget, setNeedsTarget] = useState(false)
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("database")
-  const [databaseCatalogView, setDatabaseCatalogView] = useState<DatabaseCatalogSubTab>("catalog")
   const [imageCatalogSub, setImageCatalogSub] = useState<ImageCatalogSubTab>("projects")
-  const [compareReturnTarget, setCompareReturnTarget] = useState(false)
   const [activePluginId, setActivePluginId] = useState<string>("")
   const [catalogContext, setCatalogContext] = useState<{row: CatalogRow; targetKey: string; sessionId: string; scope:string} | null>(null)
   const [websiteLaunchDomain, setWebsiteLaunchDomain] = useState("")
@@ -293,7 +290,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     extensionPage,
     deploySection,
     catalogKind,
-    catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? ("compare" as DatabaseCatalogSubTab) : undefined,
     imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
     pluginId: activePluginId || undefined,
   })
@@ -309,7 +305,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     extensionPage,
     deploySection,
     catalogKind,
-    catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? ("compare" as DatabaseCatalogSubTab) : undefined,
     imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
     pluginId: activePluginId || undefined,
   }
@@ -356,6 +351,21 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // own when the connection comes back. Nothing is retried automatically.
   const [offline, setOffline] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
+  useEffect(() => {
+    if (!session || typeof window === "undefined") return
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        const tag = (e.target as HTMLElement | null)?.tagName
+        const inCodeMirror = Boolean((e.target as HTMLElement | null)?.closest?.(".cm-editor"))
+        if (inCodeMirror || tag === "TEXTAREA") return
+        e.preventDefault()
+        setGlobalSearchOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [session])
   // The release the built console shows. The server passes the parsed
   // CHANGELOG.md down, so the dialog has no fetch of its own.
   const releaseVersion = changelog[0]?.version ?? ""
@@ -971,7 +981,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setExtensionPage(nextExtensionPage)
     setDeploySection(parsed.deploySection)
     setCatalogKind(parsed.catalogKind)
-    setDatabaseCatalogView(parsed.catalogKind === "database" ? (parsed.catalogSub ?? "catalog") : "catalog")
     setImageCatalogSub(
       parsed.catalogKind === "image"
         ? (!actorAdmin && (parsed.imageCatalogSub === "registries" || parsed.imageCatalogSub === "schedules")
@@ -1011,14 +1020,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       extensionPage,
       deploySection,
       catalogKind,
-      catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? "compare" : undefined,
       imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
       pluginId: activePluginId || undefined,
     })
     if (nextSearch !== window.location.search) {
       window.history.pushState(null, "", `${window.location.pathname}${nextSearch}`)
     }
-  }, [session, view, tab, tasksSub, tasksRunId, adminTab, assetPage, observabilityPage, securityPage, extensionPage, deploySection, catalogKind, databaseCatalogView, imageCatalogSub, activePluginId, applyParsedRoute, selected])
+  }, [session, view, tab, tasksSub, tasksRunId, adminTab, assetPage, observabilityPage, securityPage, extensionPage, deploySection, catalogKind, imageCatalogSub, activePluginId, applyParsedRoute, selected])
 
   useEffect(() => {
     if (!session || typeof window === "undefined") return
@@ -1050,9 +1058,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setTab("overview")
     setTasksSub(sessionIsAdmin(s) ? "schedules" : "bg")
     pendingHomeTab.current = null
-    setDatabaseCatalogView("catalog")
     setImageCatalogSub("projects")
-    setCompareReturnTarget(false)
+
     setAssetPage({ section: "machines" })
     setObservabilityPage({ section: "board" })
     setSecurityPage({ section: "overview" })
@@ -1282,14 +1289,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (destination.view === "catalog") {
       if (blockTerminalSwitch()) return
       setCredentialLaunch(null)
-      setCompareReturnTarget(false)
+
       setCatalogKind(destination.kind)
-      setDatabaseCatalogView(destination.kind === "database" && destination.sub === "compare" ? "compare" : "catalog")
       setImageCatalogSub(
-        destination.kind === "image" &&
-        destination.sub &&
-        destination.sub !== "catalog" &&
-        destination.sub !== "compare"
+        destination.kind === "image" && destination.sub
           ? destination.sub
           : "projects",
       )
@@ -1299,7 +1302,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       if (view !== "plugin" && blockTerminalSwitch()) return
       setError("")
       setNeedsTarget(false)
-      setCompareReturnTarget(false)
+
       setActivePluginId(destination.pluginId)
       setView("plugin")
       return
@@ -1331,7 +1334,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       pendingHomeTab.current = null
       if (next !== "admin") setAdminTab(undefined)
       if (next !== "console") setCredentialLaunch(null)
-      if (next !== "catalog") setCompareReturnTarget(false)
+      if (next !== "catalog")
       if (next === "assets") {
         openAssetPage(
           session &&
@@ -1713,7 +1716,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const showHeaderSession =
     view === "console" &&
     Boolean(onlineSelected) &&
-    ["database", "website", "k8s", "image", "audit"].includes(tab)
+    ["website", "k8s", "image", "audit"].includes(tab)
 
   const resource = catalogContext && catalogContext.targetKey === selected?.key && (catalogContext.row.kind as string) === tab && catalogContext.scope === consoleScopeKey(session) ? catalogContext.row : null
   const fromAsset =
@@ -1724,10 +1727,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         !(assetOrigin.origin.view === "observability" && assetOrigin.origin.page.section === "monitor")))
   const showCompareReturn =
     view === "catalog" &&
-    catalogKind === "database" &&
-    databaseCatalogView === "compare" &&
-    compareReturnTarget &&
-    Boolean(selected)
+    false && Boolean(selected)
   const showUnifiedReturnBar =
     (view === "console" && Boolean(resource)) || (fromAsset && Boolean(assetOrigin)) || showCompareReturn
 
@@ -1792,6 +1792,19 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               <SessionInput value={sessionId} disabled={skillRunning} onCommit={changeSession} className="w-32 font-mono lg:w-36" />
             </label>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="global-search-button"
+            title="全局资产与凭据检索 (⌘K)"
+            aria-label="全局资产与凭据检索"
+            onClick={() => setGlobalSearchOpen(true)}
+          >
+            <Search className="size-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">搜索</span>
+            <kbd className="hidden rounded bg-muted px-1 py-0.5 font-mono text-2xs text-muted-foreground lg:inline">⌘K</kbd>
+          </Button>
           <TargetSwitcher
             targets={directory}
             selected={selected}
@@ -1871,6 +1884,34 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       />
       <main className="console-workspace flex min-h-0 min-w-0 flex-1 flex-col">
       {showGuide && <OnboardingGuide isAdmin={isAdmin} onClose={closeGuide} />}
+      <GlobalSearchDialog
+        open={globalSearchOpen}
+        onOpenChange={setGlobalSearchOpen}
+        session={session}
+        onNavigate={(nav) => {
+          if (nav.type === "assets") {
+            if (nav.area === "machines" && nav.machineId) {
+              if (view !== "assets" && blockTerminalSwitch()) return
+              setError("")
+              setNeedsTarget(false)
+              setAssetOrigin(null)
+              setView("assets")
+              openAssetPage({ section: "machines", machineId: nav.machineId })
+              return
+            }
+            openAssetArea(nav.area)
+            return
+          }
+          if (nav.type === "catalog") {
+            navigateDestination({ view: "catalog", kind: nav.kind })
+            return
+          }
+          openCredentialsForTarget({
+            targetKey: nav.targetKey,
+            initialView: nav.targetKey ? "target" : "managed",
+          })
+        }}
+      />
 
       {whatsNewOpen && releaseVersion && changelog.length > 0 && (
         <WhatsNewDialog
@@ -2039,7 +2080,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       selectTab(`plugin:${origin.pluginId}` as Tab)
                     } else if (origin.view === "catalog") {
                       setCatalogKind(origin.kind)
-                      if (origin.dbView) setDatabaseCatalogView(origin.dbView)
                       openView("catalog")
                     } else if (origin.view === "files") {
                       if (origin.path) setFilesInitialPath(origin.path)
@@ -2073,9 +2113,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   variant="ghost"
                   onClick={() => {
                     if (blockTerminalSwitch()) return
-                    setCompareReturnTarget(false)
+
                     openView("console")
-                    selectTab("database")
+                    selectTab("ask")
                   }}
                 >
                   返回 {selected.cluster}/{selected.instance} 数据库工作台
@@ -2161,32 +2201,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         />
       ) : view === "catalog" ? (
         catalogKind === "k8s" || catalogKind === "credentials" ? null : <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? catalogKind} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
-              {catalogKind === "database" && (
-                <ConsoleSubBar>
-                  <SegmentedControl
-                    value={databaseCatalogView}
-                    ariaLabel="数据库平台视图"
-                    onChange={(next) => {
-                      setDatabaseCatalogView(next)
-                      if (next === "catalog") setCompareReturnTarget(false)
-                    }}
-                    options={[
-                      { value: "catalog", label: "数据库目录" },
-                      { value: "compare", label: "数据库差异检查" },
-                    ]}
-                  />
-                </ConsoleSubBar>
-              )}
-              {catalogKind === "database" && databaseCatalogView === "compare" ? (
-                <ConsolePage>
-                  <DatabaseCompare
-                    key={`compare-${consoleScopeKey(session)}`}
-                    session={session}
-                    targets={directory}
-                    defaultSourceTarget={onlineSelected}
-                  />
-                </ConsolePage>
-              ) : catalogKind === "image" ? (
+              {catalogKind === "image" ? (
                 <ImageLedgerPanel
                   key={`image-ledger-${consoleScopeKey(session)}`}
                   session={session}
@@ -2211,9 +2226,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     kind={catalogKind}
                     targets={directory}
                     selectedTarget={onlineSelected}
-                    onOpenTargetTool={catalogKind === "database" ? (target) => openTargetConsoleTool(target, "database", { clearCatalog: true }) : undefined}
+
                     onOperate={(row, target) => {
-                      if (row.kind === "repository") {
+                      if (row.kind === "repository" || row.kind === "database") {
                         openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row), { view: "catalog", kind: catalogKind })
                         return
                       }
@@ -2691,23 +2706,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             </ConsolePage>
           ) : tab === "ask" ? null : (
             <div className="min-h-0 flex-1">
-              {tab === "database" && (
-                <DatabasePanel
-                  key={`database-${selected.key}-${sessionId}`}
-                  initialHint={resource ? resourceAddress(resource) : undefined}
-                  session={session}
-                  target={selected}
-                  sessionId={sessionId}
-                  onRunningChange={setSkillRunning}
-                  onOpenCompare={() => {
-                    if (blockPageSwitch()) return
-                    setCompareReturnTarget(true)
-                    setCatalogKind("database")
-                    setDatabaseCatalogView("compare")
-                    openView("catalog")
-                  }}
-                />
-              )}
                 {tab === "website" && (
                   <WebsitePanel
                     key={`website-${selected.key}-${sessionId}-${websiteLaunchDomain}`}
@@ -2905,7 +2903,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openView("console")
               selectTab("tasks")
             } : undefined}
-            onOpenKBDoc={(docPath) => {
+            onOpenInFiles={(docPath) => {
               if (docPath) setFilesInitialPath(docPath)
               openView("console")
               selectTab("files")

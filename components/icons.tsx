@@ -95,16 +95,6 @@ export function StopIcon(p: IconProps) {
   )
 }
 
-export function LogoutIcon(p: IconProps) {
-  return (
-    <svg {...base} {...p}>
-      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-      <polyline points="16 17 21 12 16 7" />
-      <line x1="21" y1="12" x2="9" y2="12" />
-    </svg>
-  )
-}
-
 export function TrashIcon(p: IconProps) {
   return (
     <svg {...base} {...p}>
@@ -137,25 +127,6 @@ export function KeyIcon(p: IconProps) {
     <svg {...base} {...p}>
       <circle cx="7.5" cy="15.5" r="4.5" />
       <path d="M10.7 12.3 21 2M16 7l3 3M14 9l3 3" />
-    </svg>
-  )
-}
-
-export function EyeIcon(p: IconProps) {
-  return (
-    <svg {...base} {...p}>
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  )
-}
-
-export function EyeOffIcon(p: IconProps) {
-  return (
-    <svg {...base} {...p}>
-      <path d="M9.9 4.2A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a13.2 13.2 0 0 1-2.4 3.1M6.6 6.6A13.2 13.2 0 0 0 2 11s3.5 7 10 7a9.1 9.1 0 0 0 3.4-.6" />
-      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-      <line x1="2" y1="2" x2="22" y2="22" />
     </svg>
   )
 }

@@ -168,7 +168,7 @@ def _hits(paths, needles):
 def _public_sanitize_files():
     yield from _files(ROOT / ".github" / "workflows", {".yml", ".yaml"})
     yield ROOT / ".cnb.yml"
-    for name in ("agent", "cli", "deploy", "dosqlir", "gateway", "scripts", "tunnel-gateway"):
+    for name in ("agent", "cli", "deploy", "gateway", "scripts", "tunnel-gateway"):
         yield from _files(BACKEND / name, SOURCE_SUFFIXES | {".txt"})
     for name in ("app", "components", "lib", "plugins", "skills"):
         yield from _files(ROOT / name)

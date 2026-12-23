@@ -55,7 +55,7 @@ const HERO_SNIPPETS = [
 
 const ENGINEERING_STATS = [
   { value: "0", unit: "入站端口", desc: "Agent 主动出站反连网关，内网与 NAT 后无需开放 SSH" },
-  { value: "7", unit: "组读写隔离 MCP", desc: "mcp_doops_* 与 mcp_dosql_*，诊断与变更白名单严格分离" },
+  { value: "5", unit: "组读写隔离 MCP", desc: "mcp_doops_* 诊断与变更工具白名单严格分离" },
   { value: "内置", unit: "多领域 Skill 包", desc: "覆盖主机、集群、数据库、Web 与安全巡检，支持团队自定义 SKILL.md" },
   { value: "4", unit: "端同一套审计", desc: "Web · CLI · IDE AI（Claude / Codex / Cursor）· Open API" },
 ]
@@ -495,30 +495,29 @@ pnpm dev`,
               </div>
             </article>
 
-            {/* Bento 2: DoSql */}
+            {/* Bento 2: Unified File Library & Global Search */}
             <article className="card-surface card-interactive flex flex-col justify-between p-6">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent/15 text-accent ring-1 ring-inset ring-accent/25">
                     <Database className="size-5" aria-hidden="true" />
                   </span>
-                  <Link href="/docs/dosql" className="font-mono text-2xs text-muted-foreground hover:text-accent">
-                    规范 →
+                  <Link href="/docs/webui" className="font-mono text-2xs text-muted-foreground hover:text-accent">
+                    指南 →
                   </Link>
                 </div>
                 <h3 className="mt-4 text-lg font-semibold text-card-foreground">
-                  DoSql 统一数据治理引擎
+                  统一文件库与全局资产检索
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  原生 Go 引擎覆盖 PG / MySQL / Oracle / SQL Server / MongoDB，提供{" "}
-                  <code className="font-mono text-foreground">inspect · diff · datadiff · migrate · backfill</code>
-                  、策略门禁与哈希链版本日志。
+                  纯 MongoDB 控制面收敛全部资产台账（含轻量数据库目录与 K8s 元数据发现），配合持久化文件库与{" "}
+                  <code className="font-mono text-foreground">doops search</code>，权限内毫秒级检索且零明文泄露。
                 </p>
               </div>
               <div className="mt-5 rounded-lg bg-background/80 p-3 font-mono text-2xs text-muted-foreground">
-                <div className="text-accent">$ doops sql --mode migrate</div>
-                <div className="mt-1 text-success">✓ .dosql/policy.yaml passed</div>
-                <div className="text-foreground/85">✓ credential_mode=auto (0 secrets)</div>
+                <div className="text-accent">$ doops search --kinds database,machine 门户</div>
+                <div className="mt-1 text-success">✓ scope-filtered (0 secrets returned)</div>
+                <div className="text-foreground/85">✓ mcp_doops_kb_read → /data/doops/files</div>
               </div>
             </article>
 

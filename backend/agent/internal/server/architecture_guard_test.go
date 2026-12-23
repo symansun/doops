@@ -56,7 +56,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 	}
 
 	// Frozen 11-collection canonical MongoDB aggregate inventory per
-	// backend/docs/design/GATEWAY_MONGODB_SOURCE_MAPPING.md. Adding a new
+	// backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md. Adding a new
 	// collection is rejected unless explicitly approved in the RFC.
 	canonicalCollections := map[string]bool{
 		"assets":       true,
@@ -123,16 +123,12 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 // TestArchitectureControlPlaneNoRawSQL guarantees that the MongoDB-only Gateway
 // control plane does not retain or reintroduce hand-written SQL statements,
 // SQL WHERE placeholder fragments, SQLite/MySQL clauses, or database/sql row
-// scanners outside dosql_*.go (DoSql legitimately executes SQL against target
-// user databases).
+// scanners anywhere in production server code.
 func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
 	rawSQLPattern := regexp.MustCompile(`(?is)\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET|DELETE\s+FROM|CREATE\s+TABLE|INDEXED\s+BY)\b|\bjson_extract\s*\(|\b[a-z_][a-z0-9_]*\s*=\s*\?\s+AND\b`)
 	files := parseProductionSources(t)
 	scanned := 0
 	for _, src := range files {
-		if strings.HasPrefix(src.name, "dosql_") {
-			continue
-		}
 		scanned++
 		ast.Inspect(src.file, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -147,7 +143,7 @@ func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
 						if sel, ok := node.Values[i].(*ast.SelectorExpr); ok {
 							if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "sql" {
 								pos := src.fset.Position(node.Pos())
-								t.Errorf("%s:%d keeps dummy database/sql anchor var _ = sql.%s outside dosql_*.go", src.name, pos.Line, sel.Sel.Name)
+								t.Errorf("%s:%d keeps dummy database/sql anchor var _ = sql.%s", src.name, pos.Line, sel.Sel.Name)
 							}
 						}
 					}
@@ -155,7 +151,7 @@ func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
 			case *ast.SelectorExpr:
 				if pkg, ok := node.X.(*ast.Ident); ok && pkg.Name == "sql" && node.Sel.Name != "ErrNoRows" {
 					pos := src.fset.Position(node.Pos())
-					t.Errorf("%s:%d uses database/sql symbol sql.%s outside dosql_*.go (only sql.ErrNoRows sentinel is allowed in control plane)", src.name, pos.Line, node.Sel.Name)
+					t.Errorf("%s:%d uses database/sql symbol sql.%s (only sql.ErrNoRows sentinel is allowed in control plane)", src.name, pos.Line, node.Sel.Name)
 				}
 			case *ast.InterfaceType:
 				if node.Methods == nil {
@@ -165,7 +161,7 @@ func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
 					for _, name := range field.Names {
 						if name.Name == "Scan" {
 							pos := src.fset.Position(field.Pos())
-							t.Errorf("%s:%d defines SQL row scanner interface method Scan(...) outside dosql_*.go", src.name, pos.Line)
+							t.Errorf("%s:%d defines SQL row scanner interface method Scan(...)", src.name, pos.Line)
 						}
 					}
 				}
@@ -372,19 +368,18 @@ func receiverBaseTypeName(expr ast.Expr) string {
 
 // TestArchitectureGatewayHubSQLStoreBoundary enforces single-engine MongoDB
 // convergence across Gateway control-plane code: no production file in
-// internal/server may reintroduce GatewayStore, import modernc.org/sqlite, or
-// touch *sql.DB/*sql.Tx/*sql.Rows/*sql.Row outside target-DB dosql_*.go files.
+// internal/server may reintroduce GatewayStore, import SQL drivers, or
+// touch *sql.DB/*sql.Tx/*sql.Rows/*sql.Row.
 func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 	files := parseProductionSources(t)
 	for _, src := range files {
 		for _, imp := range src.file.Imports {
 			pkgPath := strings.Trim(imp.Path.Value, `"`)
-			if strings.HasPrefix(pkgPath, "modernc.org/sqlite") {
-				t.Errorf("%s imports retired %s in non-test Gateway server code", src.name, pkgPath)
+			for _, bannedPkg := range []string{"modernc.org/sqlite", "github.com/go-sql-driver/mysql", "github.com/jackc/pgx", "github.com/microsoft/go-mssqldb", "github.com/user/doops/dosqlir"} {
+				if strings.HasPrefix(pkgPath, bannedPkg) {
+					t.Errorf("%s imports retired SQL package %s in non-test server code", src.name, pkgPath)
+				}
 			}
-		}
-		if strings.HasPrefix(src.name, "dosql_") {
-			continue
 		}
 		ast.Inspect(src.file, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -396,7 +391,7 @@ func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 				if id, ok := node.X.(*ast.Ident); ok && id.Name == "sql" {
 					switch node.Sel.Name {
 					case "DB", "Tx", "Rows", "Row", "Result":
-						t.Errorf("%s uses sql.%s outside dosql_*.go; Gateway control-plane is MongoDB-only", src.name, node.Sel.Name)
+						t.Errorf("%s uses sql.%s; DoOps server is MongoDB-only", src.name, node.Sel.Name)
 					}
 				}
 			}
@@ -504,7 +499,6 @@ func TestGatewayHubNonSQLRuntimeStoreNoPanic(t *testing.T) {
 		{"clusters", http.MethodGet, "/v1/assets/clusters", adminTok, []int{http.StatusOK}},
 		{"node links", http.MethodGet, "/v1/assets/node-links", adminTok, []int{http.StatusOK}},
 		{"asset dashboard", http.MethodGet, "/v1/assets/dashboard", adminTok, []int{http.StatusOK}},
-		{"machine diagnostics", http.MethodGet, "/v1/assets/machine-diagnostics", adminTok, []int{http.StatusOK, http.StatusBadRequest}},
 		{"business systems", http.MethodGet, "/v1/assets/systems", adminTok, []int{http.StatusOK}},
 		{"asset topology", http.MethodGet, "/v1/assets/topology", adminTok, []int{http.StatusOK}},
 		{"asset coverage", http.MethodGet, "/v1/assets/coverage", adminTok, []int{http.StatusOK}},
@@ -718,7 +712,6 @@ var tickerSiteBaseline = map[string]bool{
 	"agent_registration.go:waitForInitialAgentHeartbeat":    true,
 	"command_process_group.go:waitProcessGroupWithHolder":   true,
 	"doagent_sse.go:subscribeDoagentSSEWithCollectorReady":  true,
-	"dosql_runner.go:waitDoSQLJob":                          true,
 	"edge_agent.go:edgeAgentTunnel.expireOpening":           true,
 	"edge_registry.go:edgeGatewaySession.expireOpening":     true,
 	"edge_ws.go:edgeWSSession.pingLoop":                     true,
@@ -803,52 +796,35 @@ func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
 	checkShrinkOnlyBaseline(t, "G3 native monitor collect/bridge functions", funcs, nativeMonitorExtractorFuncBaseline)
 }
 
-// G4: Tier C tables inventory_machine_login_accounts / inventory_machine_login_key
-// are frozen. Write entry points (SQL INSERT/UPDATE/DELETE/REPLACE, or Mongo
-// write calls in a function naming a Tier C kind) are pinned; new writers fail.
-var tierCWriteEntryBaseline = map[string]bool{
-	// Cleared completely after SQLite GatewayStore removal: zero production
-	// write paths remain for Tier C legacy machine-login tables/kinds.
+// G4: Tier C legacy machine login vault and machine diagnostic Mongo kinds are
+// completely retired from production Go code.
+var retiredTierCKindPrefixes = []string{
+	"inventory_machine_login_account",
+	"inventory_machine_login_key",
+	"machine_diagnostic_binding",
+	"machine_diagnostic_sample",
 }
 
-var (
-	tierCSQLWriteRe = regexp.MustCompile(`(?is)\b(insert(\s+or\s+\w+)?\s+into|replace\s+into|update|delete\s+from)\s+inventory_machine_login_(accounts|key)\b`)
-	tierCMongoKinds = map[string]bool{"inventory_machine_login_account": true, "inventory_machine_login_key": true}
-	mongoWriteCalls = map[string]bool{
-		"InsertOne": true, "InsertMany": true, "UpdateOne": true, "UpdateMany": true, "ReplaceOne": true,
-		"DeleteOne": true, "DeleteMany": true, "FindOneAndUpdate": true, "FindOneAndReplace": true,
-		"FindOneAndDelete": true, "BulkWrite": true, "insertDocs": true,
-	}
-)
-
-func TestArchitectureTierCLoginTablesWriteFrozen(t *testing.T) {
+func TestArchitectureTierCLoginAndDiagnosticsRetired(t *testing.T) {
 	files := parseProductionSources(t)
-	actual := map[string]bool{}
-	forEachFuncDecl(files, func(src guardSourceFile, label string, fn *ast.FuncDecl) {
-		namesKind, writesMongo := false, false
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.BasicLit:
-				if v, ok := stringLiteralValue(node); ok {
-					if tierCSQLWriteRe.MatchString(v) {
-						actual[src.name+":"+label] = true
-					}
-					if tierCMongoKinds[v] || strings.HasPrefix(v, "inventory_machine_login_account:") || strings.HasPrefix(v, "inventory_machine_login_key:") {
-						namesKind = true
-					}
-				}
-			case *ast.CallExpr:
-				if sel, ok := node.Fun.(*ast.SelectorExpr); ok && mongoWriteCalls[sel.Sel.Name] {
-					writesMongo = true
+	for _, src := range files {
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok {
+				return true
+			}
+			v, ok := stringLiteralValue(lit)
+			if !ok {
+				return true
+			}
+			for _, banned := range retiredTierCKindPrefixes {
+				if strings.Contains(v, banned) {
+					t.Errorf("%s contains retired Tier-C / diagnostic kind literal %q", src.name, v)
 				}
 			}
 			return true
 		})
-		if namesKind && writesMongo {
-			actual[src.name+":"+label] = true
-		}
-	})
-	checkShrinkOnlyBaseline(t, "G4 Tier C login table write entries", actual, tierCWriteEntryBaseline)
+	}
 }
 
 // G6: monitor_engine_runner.go is the generic Skill-First execution kernel and

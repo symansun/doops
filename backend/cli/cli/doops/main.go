@@ -48,9 +48,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   export      将线上凭据元数据、机器台账、业务系统、资源目录与定时计划导出为声明式 YAML
   diff        只读对比本地声明式 YAML 与线上 Gateway 实时状态的漂移差异
   apply       按拓扑依赖顺序将声明式 YAML（Credential/Machine/BusinessSystem/CatalogAsset/MonitorSchedule）幂等同步到线上
+  search      在当前账号全局授权范围内只读检索机器、集群、业务系统、网站、数据库、镜像、仓库与托管凭据元数据
   asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
   machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
-  kb          管理控制面运维知识库（全局/集群/目标 Markdown 文档的列表、全文检索、读取、写入、回收站删除与恢复）
   monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
   skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --credential KEY=credName 临时注入 opaqueSecret）
   targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
@@ -58,7 +58,6 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
   ssh         通过结构化 argv 代理 SSH，避免多层命令引号被远端 shell 重解析（--raw/--quiet 纯输出模式）
   ask         发送自然语言指令 (由边缘端智能体完成受控的通用运维协作)
-  sql         通过统一 Gateway/Agent 入口使用 DoSql 数据库 skill
   web         通过统一 Gateway/Agent 入口使用 DoWeb 网站 skill
   image       通用 OCI 镜像构建与复制（目标 Agent 执行）
   read        查看目标节点上的小文本文件（不用于下载大文件/二进制）
@@ -206,6 +205,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			fmt.Printf("Error: %v\n", err)
 			os.Exit(1)
 		}
+	case "search":
+		if err := runSearchCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 	case "asset":
 		if err := runAssetCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
 			fmt.Printf("Error: %v\n", err)
@@ -223,11 +227,6 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 	case "machines":
 		if err := runMachines(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-	case "kb":
-		if err := runKBCommand(cmdArgs, servers, configErr, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
@@ -448,15 +447,6 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 	case "credential":
 		if err := runCredentialCommand(cmdArgs, *sessionName, servers, configErr, os.Stdin, os.Stdout); err != nil {
 			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
-		}
-
-	case "sql":
-		if err := runSQLCommand(cmdArgs, *sessionName, servers, configErr, ss, *verbose); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			if ec, ok := err.(interface{ ExitCode() int }); ok {
-				os.Exit(ec.ExitCode())
-			}
 			os.Exit(1)
 		}
 

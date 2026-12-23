@@ -351,11 +351,9 @@ func isGatewayReverseRPCMethod(method string) bool {
 	switch method {
 	case gatewayInventorySearchMethod,
 		gatewayMonitorReadMethod,
-		gatewayKBReadMethod,
 		gatewaySSHExecMethod,
 		gatewayOpaqueAcquireMethod,
-		gatewayOpaqueReleaseMethod,
-		gatewayDoSQLReadAcquireMethod:
+		gatewayOpaqueReleaseMethod:
 		return true
 	default:
 		return false

@@ -11,17 +11,25 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   SegmentedControl,
   Select,
   StatusBanner,
-  Textarea,
 } from "./ui"
 import { Markdown } from "./markdown"
 import { cn } from "@/lib/cn"
 import { SessionInput } from "./session-input"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Cloud, HardDrive, RefreshCw, ShieldAlert, Sparkles } from "lucide-react"
+import dynamic from "next/dynamic"
+import { BookOpen, Cloud, FileText, HardDrive, ListTree, RefreshCw, ShieldAlert, Sparkles } from "lucide-react"
+import { extractMarkdownToc } from "@/lib/markdown-render"
+import type { EditorCursorStats } from "./file-markdown-editor"
 import { apiRequest } from "@/lib/api-client"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
@@ -143,16 +151,6 @@ interface OpenBinaryMeta {
   error?: string
 }
 
-interface LegacyKbDocSummary {
-  id: string
-  path: string
-  title: string
-}
-
-interface LegacyKbDocDetail extends LegacyKbDocSummary {
-  content: string
-}
-
 interface OpaqueCredentialOption {
   name: string
   scope: string
@@ -175,6 +173,185 @@ function parentDir(dir: string) {
   const trimmed = dir.replace(/\/+$/, "")
   const idx = trimmed.lastIndexOf("/")
   return idx <= 0 ? "/" : trimmed.slice(0, idx)
+}
+
+const FileMarkdownEditor = dynamic(
+  () => import("./file-markdown-editor").then((m) => m.FileMarkdownEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center bg-background text-xs text-muted-foreground">
+        正在加载编辑器…
+      </div>
+    ),
+  },
+)
+
+const OPS_DOC_TEMPLATES: ReadonlyArray<{
+  id: string
+  label: string
+  suggestedName: string
+  body: string
+}> = [
+  {
+    id: "runbook",
+    label: "应急预案（Runbook）",
+    suggestedName: "knowledge/runbooks/service-runbook.md",
+    body: `# 服务应急处置预案
+
+> [!IMPORTANT]
+> 执行任何变更操作前，请确认当前目标集群、命名空间与回滚基线。
+
+## 1. 适用场景与触发告警
+- **关联系统**：填写业务系统或微服务名称
+- **触发条件**：例如 5xx 比例升高、Pod CrashLoopBackOff 或探活超时
+
+## 2. 快速止血与排查步骤
+1. 核查工作负载状态与最近事件：
+\`\`\`bash
+kubectl get pods -n prod
+kubectl get events -n prod --sort-by=.lastTimestamp | tail -n 20
+\`\`\`
+2. 检查上游依赖与资源水位，定位近期变更版本。
+
+## 3. 恢复与回滚验证
+- [ ] 核心接口探活恢复 200
+- [ ] 错误率与延迟回归基线
+`,
+  },
+  {
+    id: "postmortem",
+    label: "事故复盘（Postmortem）",
+    suggestedName: "knowledge/postmortems/incident-postmortem.md",
+    body: `# 线上故障复盘报告
+
+## 1. 故障摘要
+- **影响时间**：YYYY-MM-DD HH:MM ~ HH:MM
+- **影响范围**：受影响业务系统与用户面表现
+- **根因结论**：一句话概括直接触发因素与深层根因
+
+## 2. 处置时间线
+| 时间点 | 关键事件与操作 |
+| :--- | :--- |
+| HH:MM | 监控告警触发并介入排查 |
+| HH:MM | 完成止血恢复与业务验证 |
+
+## 3. 改进项（Action Items）
+- [ ] 补齐巡检告警覆盖与自动化自愈预案
+- [ ] 收敛变更发布门禁与容量余量
+`,
+  },
+  {
+    id: "baseline",
+    label: "安全与配置基线（Baseline）",
+    suggestedName: "knowledge/baselines/security-baseline.md",
+    body: `# 主机与集群安全基线清单
+
+> [!NOTE]
+> 本文档供日常运维核查与 AI 助手（mcp_doops_kb_read）在安全巡检时只读对照。
+
+## 1. 访问与凭据规范
+- 严禁在脚本、环境变量或文档中硬编码明文密码与私钥，统一绑定托管凭据。
+- 生产节点 SSH 仅放行受控跳板或 Agent 隧道访问。
+
+## 2. 例行核查项
+| 检查维度 | 基线要求 | 核查命令 / 方式 |
+| :--- | :--- | :--- |
+| 特权容器 | 禁止非必要 privileged 容器 | 集群安全巡检 |
+| 证书有效期 | 剩余有效期不少于 15 天 | 网站探活监控 |
+`,
+  },
+  {
+    id: "architecture",
+    label: "架构与拓扑说明（Architecture）",
+    suggestedName: "knowledge/architecture/system-topology.md",
+    body: `# 业务系统架构与依赖拓扑
+
+## 1. 核心链路拓扑
+\`\`\`mermaid
+flowchart LR
+  Ingress[入口网关] --> App[核心业务服务]
+  App --> Cache[(缓存集群)]
+  App --> Store[(持久化存储)]
+\`\`\`
+
+## 2. 关键依赖与容量说明
+- **核心入口域名**：填写正式域名与证书托管位置
+- **下游外部依赖**：列出关键第三方接口与降级策略
+`,
+  },
+]
+
+function FileMarkdownPreview({
+  content,
+  fullWidth,
+  showToc,
+}: {
+  content: string
+  fullWidth: boolean
+  showToc: boolean
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const toc = useMemo(() => extractMarkdownToc(content), [content])
+
+  function jumpToHeading(id: string) {
+    const container = scrollRef.current
+    if (!container) return
+    const targetEl = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`)
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 bg-background">
+      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+        <div className={cn(fullWidth && "mx-auto max-w-4xl")}>
+          {content.trim() ? (
+            <Markdown content={content} variant="document" allowImages={false} />
+          ) : (
+            <div className="flex min-h-40 items-center justify-center rounded-lg bg-muted/30 px-4 py-10 text-center text-sm text-muted-foreground">
+              预览区：输入 Markdown、代码块或 Mermaid 图表即可实时渲染
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showToc && toc.length > 0 && (
+        <aside
+          aria-label="文档目录大纲"
+          className="hidden w-52 shrink-0 flex-col border-l bg-card/35 lg:flex"
+        >
+          <div className="flex items-center justify-between border-b px-3 py-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <ListTree aria-hidden="true" className="size-3.5 text-primary" />
+              目录大纲
+            </span>
+            <Badge variant="outline">{toc.length}</Badge>
+          </div>
+          <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+            {toc.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => jumpToHeading(item.id)}
+                title={item.text}
+                className={cn(
+                  "block w-full truncate rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                  item.level === 1 && "pl-2 font-medium text-foreground/95",
+                  item.level === 2 && "pl-3.5",
+                  item.level === 3 && "pl-5 text-2xs",
+                  item.level >= 4 && "pl-6.5 text-2xs",
+                )}
+              >
+                {item.text}
+              </button>
+            ))}
+          </nav>
+        </aside>
+      )}
+    </div>
+  )
 }
 
 interface FilesWorkspaceCache {
@@ -264,6 +441,8 @@ export function FilesPanel({
   const [dirty, setDirty] = useState(() => cache.dirty)
   const [binaryMeta, setBinaryMeta] = useState<OpenBinaryMeta | null>(null)
   const [mdMode, setMdMode] = useState<MarkdownViewMode>("preview")
+  const [showToc, setShowToc] = useState(true)
+  const [cursorStats, setCursorStats] = useState<EditorCursorStats | null>(null)
   const drafts = useRef(cache.drafts)
   drafts.current = cache.drafts
   const [busy, setBusy] = useState(false)
@@ -277,8 +456,6 @@ export function FilesPanel({
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const [retryItems, setRetryItems] = useState<UploadItem[]>([])
-  const [legacyKbCount, setLegacyKbCount] = useState(0)
-  const [migratingLegacy, setMigratingLegacy] = useState(false)
 
   // 管理员 OSS Bucket 绑定配置对话框
   const [bindDialogOpen, setBindDialogOpen] = useState(false)
@@ -316,8 +493,8 @@ export function FilesPanel({
     cache.dirty = dirty
   }, [cache, scope, cwd, openPath, content, dirty])
 
-  const activeOp = Boolean(busy || upload?.active || maint?.running || migratingLegacy || syncingAgent)
-  const locked = busy || Boolean(upload?.active) || Boolean(maint?.running) || migratingLegacy || syncingAgent
+  const activeOp = Boolean(busy || upload?.active || maint?.running || syncingAgent)
+  const locked = busy || Boolean(upload?.active) || Boolean(maint?.running) || syncingAgent
   const [draftTick, setDraftTick] = useState(0)
   const touchDrafts = useCallback(() => setDraftTick((tick) => tick + 1), [])
   const editor = useRef({ openPath, content })
@@ -464,23 +641,6 @@ export function FilesPanel({
     void loadBindingAndInit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.key, scope, sessionId])
-
-  useEffect(() => {
-    if (scope !== "library") return
-    let cancelled = false
-    apiRequest<{ total?: number; documents?: LegacyKbDocSummary[] }>("/api/kb?limit=1", { method: "GET" })
-      .then((res) => {
-        if (cancelled) return
-        const count = typeof res.total === "number" ? res.total : Array.isArray(res.documents) ? res.documents.length : 0
-        setLegacyKbCount(count)
-      })
-      .catch(() => {
-        if (!cancelled) setLegacyKbCount(0)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [scope, target.key])
 
   // 打开存储绑定对话框时加载可用 opaqueSecret 凭据列表
   const openBindDialog = useCallback(() => {
@@ -922,68 +1082,41 @@ export function FilesPanel({
     }
   }
 
-  async function newFile() {
+  async function newFile(template?: { label: string; suggestedName: string; body: string }) {
     if (locked) return
+    const defaultName = template
+      ? scope === "library" && cwd === activeRoot
+        ? template.suggestedName
+        : template.suggestedName.split("/").pop() || "doc.md"
+      : ""
     const name = await prompt({
-      title: "新建文件",
-      message: "支持 Markdown（.md）、配置或脚本，保存后写入当前目录。",
-      label: "文件名",
-      placeholder: "runbook.md",
+      title: template ? `新建${template.label}` : "新建文件",
+      message: template
+        ? "支持含子目录的相对路径（保存时自动落盘至对应目录），可直接供 AI 助手只读检索。"
+        : "支持 Markdown（.md）、配置或脚本，保存后写入当前目录。",
+      label: "文件名或相对路径",
+      defaultValue: defaultName,
+      placeholder: defaultName || "runbook.md",
       confirmLabel: "创建",
     })
     if (!name) return
-    const path = joinPathUnderRoot(activeRoot, cwd, name)
+    const path = joinPathUnderRoot(activeRoot, cwd, name.trim())
     if (!path) {
       setStatus({ kind: "err", text: "文件名必须位于当前根目录内" })
       return
     }
+    const initialBody = template?.body ?? ""
     revokePreviewBlob()
     setBinaryMeta(null)
-    drafts.current.set(path, "")
+    drafts.current.set(path, initialBody)
     touchDrafts()
     setOpenPath(path)
-    setContent("")
+    setContent(initialBody)
     setDirty(true)
-    setMdMode("edit")
-    setStatus({ kind: "ok", text: "草稿已创建，输入内容后点击保存即可落盘" })
+    setMdMode(isMarkdownFile(path) && template ? "split" : "edit")
+    setStatus({ kind: "ok", text: "草稿已创建，编辑后按 ⌘S 或点击保存即可落盘" })
   }
 
-  async function migrateLegacyKnowledgeBase() {
-    if (locked || legacyKbCount <= 0) return
-    const ok = await confirm({
-      title: `导出旧版数据库中的 ${legacyKbCount} 篇文档到文件库？`,
-      message: `所有文档将以真实 Markdown 文件导出到 knowledge/migrated/，不会删除旧数据。`,
-      confirmLabel: "开始导出",
-    })
-    if (!ok) return
-    setMigratingLegacy(true)
-    setStatus(null)
-    try {
-      const listRes = await apiRequest<{ documents?: LegacyKbDocSummary[] }>("/api/kb?limit=200", { method: "GET" })
-      const docs = Array.isArray(listRes.documents) ? listRes.documents : []
-      let exported = 0
-      for (const item of docs) {
-        const detail = await apiRequest<LegacyKbDocDetail>(`/api/kb/${encodeURIComponent(item.id)}`, { method: "GET" })
-        const rawRel = (detail.path || `${detail.title || detail.id}.md`).replace(/^\/+/, "")
-        const safeRel = rawRel
-          .split("/")
-          .map((seg) => seg.replace(/[^A-Za-z0-9\u4e00-\u9fa5._-]+/g, "_"))
-          .filter((seg) => seg && seg !== "." && seg !== "..")
-          .join("/")
-        const finalRel = safeRel.endsWith(".md") ? safeRel : `${safeRel || item.id}.md`
-        const dest = `${activeRoot}/knowledge/migrated/${finalRel}`
-        await writeRemoteText(dest, detail.content || `# ${detail.title || item.id}\n`)
-        exported++
-      }
-      setLegacyKbCount(0)
-      setStatus({ kind: "ok", text: `已将 ${exported} 篇旧文档导出至 knowledge/migrated/` })
-      await list(`${activeRoot}/knowledge/migrated`, activeRoot)
-    } catch (err) {
-      setStatus({ kind: "err", text: `导出旧文档失败：${friendlyFileError((err as Error).message)}` })
-    } finally {
-      setMigratingLegacy(false)
-    }
-  }
 
   async function runClean(args: Record<string, string>): Promise<boolean> {
     setMaint({ ...EMPTY_MAINTENANCE_LOG, running: true })
@@ -1718,17 +1851,6 @@ export function FilesPanel({
               </Button>
             )
           })}
-          {legacyKbCount > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={locked}
-              className="ml-auto"
-              onClick={() => void migrateLegacyKnowledgeBase()}
-            >
-              {migratingLegacy ? "正在导出…" : `迁出旧版数据库文档（${legacyKbCount}）`}
-            </Button>
-          )}
         </div>
       )}
 
@@ -1837,9 +1959,27 @@ export function FilesPanel({
                 : "会话沙箱目录"}
             </span>
             <div className="flex items-center gap-1">
-              <Button onClick={() => void newFile()} title="新建文件" aria-label="新建文件" variant="ghost" size="sm" icon>
-                <PlusIcon width={15} height={15} />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button title="新建文件或运维文档模板" aria-label="新建文件" variant="ghost" size="sm" icon disabled={locked}>
+                    <PlusIcon width={15} height={15} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-48">
+                  <DropdownMenuItem onSelect={() => void newFile()}>
+                    <FileText aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                    <span>新建空白文件…</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>运维文档模板（Markdown）</DropdownMenuLabel>
+                  {OPS_DOC_TEMPLATES.map((tpl) => (
+                    <DropdownMenuItem key={tpl.id} onSelect={() => void newFile(tpl)}>
+                      <BookOpen aria-hidden="true" className="size-3.5 text-primary" />
+                      <span>{tpl.label}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button
                 onClick={() => void newFolder()}
                 title="新建目录"
@@ -2025,6 +2165,25 @@ export function FilesPanel({
                   <ShieldAlert className="size-3.5" aria-hidden="true" /> AI 解析漏洞
                 </Button>
               )}
+              {!binaryMeta && openPath && (!isMarkdown || mdMode !== "preview") && cursorStats && (
+                <span className="hidden font-mono text-2xs text-muted-foreground xl:inline">
+                  行 {cursorStats.line}, 列 {cursorStats.col} · {cursorStats.lines} 行
+                </span>
+              )}
+              {isMarkdown && !binaryMeta && (mdMode === "preview" || mdMode === "split") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={showToc}
+                  title={showToc ? "隐藏目录大纲" : "显示目录大纲"}
+                  className={cn("hidden lg:inline-flex", showToc && "bg-primary/10 text-primary")}
+                  onClick={() => setShowToc((v) => !v)}
+                >
+                  <ListTree aria-hidden="true" className="size-3.5" />
+                  <span>大纲</span>
+                </Button>
+              )}
               {isMarkdown && !binaryMeta && (
                 <SegmentedControl
                   value={mdMode}
@@ -2129,46 +2288,44 @@ export function FilesPanel({
                   )}
                 </div>
               ) : isMarkdown && mdMode === "preview" ? (
-                <div className="h-full overflow-auto rounded-lg border bg-background px-5 py-4">
-                  {content.trim() ? (
-                    <Markdown content={content} variant="document" allowImages={false} />
-                  ) : (
-                    <p className="text-xs text-muted-foreground">空文档</p>
-                  )}
+                <div className="h-full overflow-hidden rounded-lg border bg-background">
+                  <FileMarkdownPreview content={content} fullWidth showToc={showToc} />
                 </div>
               ) : isMarkdown && mdMode === "split" ? (
-                <div className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-2">
-                  <Textarea
+                <div className="grid h-full min-h-0 grid-cols-1 overflow-hidden rounded-lg border bg-background lg:grid-cols-2">
+                  <div className="min-h-0 min-w-0 border-b lg:border-r lg:border-b-0">
+                    <FileMarkdownEditor
+                      value={content}
+                      disabled={locked}
+                      markdownToolbar
+                      onSave={() => void save()}
+                      onStatsChange={setCursorStats}
+                      onChange={(next) => {
+                        drafts.current.set(openPath, next)
+                        setContent(next)
+                        setDirty(true)
+                      }}
+                    />
+                  </div>
+                  <div className="min-h-0 min-w-0">
+                    <FileMarkdownPreview content={content} fullWidth={false} showToc={showToc} />
+                  </div>
+                </div>
+              ) : (
+                <div className="h-full overflow-hidden rounded-lg border bg-background">
+                  <FileMarkdownEditor
                     value={content}
-                    onChange={(e) => {
-                      const next = e.target.value
+                    disabled={locked}
+                    markdownToolbar={isMarkdown}
+                    onSave={() => void save()}
+                    onStatsChange={setCursorStats}
+                    onChange={(next) => {
                       drafts.current.set(openPath, next)
                       setContent(next)
                       setDirty(true)
                     }}
-                    spellCheck={false}
-                    className="h-full w-full resize-none p-3 font-mono leading-relaxed"
                   />
-                  <div className="h-full overflow-auto rounded-lg border bg-background px-5 py-4">
-                    {content.trim() ? (
-                      <Markdown content={content} variant="document" allowImages={false} />
-                    ) : (
-                      <p className="text-xs text-muted-foreground">预览区</p>
-                    )}
-                  </div>
                 </div>
-              ) : (
-                <Textarea
-                  value={content}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    drafts.current.set(openPath, next)
-                    setContent(next)
-                    setDirty(true)
-                  }}
-                  spellCheck={false}
-                  className="h-full w-full resize-none p-3 font-mono leading-relaxed"
-                />
               )
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border text-muted-foreground">

@@ -111,7 +111,6 @@ export const REGISTERED_BUILTIN_PLUGIN_IDS = [
   "doops.security",
   "doops.k8s",
   "doops.delivery",
-  "doops.database",
   "doops.website",
   "doops.image",
   "doops.cmdb",

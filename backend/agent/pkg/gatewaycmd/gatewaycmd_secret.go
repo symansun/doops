@@ -127,8 +127,8 @@ func secretKeyRotate(args []string) {
 		if err != nil {
 			secretKeyFail(err)
 		}
-		fmt.Printf("secret-key rotate: dry_run=true credential_versions=%d machine_login_vault=%d skipped=0 already_primary=%d\n",
-			preview.CredentialVersions, preview.MachineLoginVault, preview.AlreadyPrimary)
+		fmt.Printf("secret-key rotate: dry_run=true credential_versions=%d skipped=0 already_primary=%d\n",
+			preview.CredentialVersions, preview.AlreadyPrimary)
 		fmt.Println("secret-key marker: unchanged (dry-run)")
 		return
 	}
@@ -142,8 +142,8 @@ func secretKeyRotate(args []string) {
 	if err != nil {
 		secretKeyFail(err)
 	}
-	fmt.Printf("secret-key rotate: credential_versions=%d machine_login_vault=%d skipped=%d already_primary=%d\n",
-		report.CredentialVersions, report.MachineLoginVault, report.Skipped, report.AlreadyPrimary)
+	fmt.Printf("secret-key rotate: credential_versions=%d skipped=%d already_primary=%d\n",
+		report.CredentialVersions, report.Skipped, report.AlreadyPrimary)
 	fmt.Println("secret-key marker: rotated")
 }
 

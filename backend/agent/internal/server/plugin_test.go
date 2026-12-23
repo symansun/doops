@@ -369,7 +369,7 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 	// 3. Stale expected_revision=0 must return 409 plugin_revision_conflict with current_revision=1.
 	conflictRec := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "set_plugin",
-		"plugin_id":         "doops.database",
+		"plugin_id":         "doops.delivery",
 		"enabled":           true,
 		"expected_revision": 0,
 	}, nil)
@@ -382,10 +382,10 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 		t.Fatalf("unexpected conflict body: %v", conflictBody)
 	}
 
-	// 4. Enable doops.database as an override on ai-compute-cluster (revision 1 -> 2, customized=true).
+	// 4. Enable doops.delivery as an override on ai-compute-cluster (revision 1 -> 2, customized=true).
 	ovRec := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "set_plugin",
-		"plugin_id":         "doops.database",
+		"plugin_id":         "doops.delivery",
 		"enabled":           true,
 		"expected_revision": 1,
 	}, nil)
@@ -398,10 +398,10 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 		t.Fatalf("expected revision=2 customized=true, got %+v", ovResp)
 	}
 
-	// 5. Setting doops.database back to scenario default (false) deletes override row -> customized=false (revision 2 -> 3).
+	// 5. Setting doops.delivery back to scenario default (false) deletes override row -> customized=false (revision 2 -> 3).
 	revertRec := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "set_plugin",
-		"plugin_id":         "doops.database",
+		"plugin_id":         "doops.delivery",
 		"enabled":           false,
 		"expected_revision": 2,
 	}, nil)
@@ -473,7 +473,7 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 		if strings.Contains(ev.CommandSummary, `"action":"apply_scenario"`) && strings.Contains(ev.CommandSummary, `"scenario_id":"ai-compute-cluster"`) {
 			foundScenarioAudit = true
 		}
-		if strings.Contains(ev.CommandSummary, `"action":"set_plugin"`) && strings.Contains(ev.CommandSummary, `"plugin_id":"doops.database"`) {
+		if strings.Contains(ev.CommandSummary, `"action":"set_plugin"`) && strings.Contains(ev.CommandSummary, `"plugin_id":"doops.delivery"`) {
 			foundToggleAudit = true
 		}
 	}

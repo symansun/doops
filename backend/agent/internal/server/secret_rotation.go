@@ -42,7 +42,6 @@ type SecretRotationOptions struct {
 // plaintext.
 type SecretRotationReport struct {
 	CredentialVersions int
-	MachineLoginVault  int
 	Skipped            int
 	AlreadyPrimary     int
 }
@@ -52,7 +51,6 @@ type SecretRotationReport struct {
 // counts only.
 type SecretRotationPreview struct {
 	CredentialVersions int
-	MachineLoginVault  int
 	AlreadyPrimary     int
 }
 
@@ -65,8 +63,6 @@ type secretPayloadRow struct {
 	credentialType CredentialType
 	ciphertext     string
 	digest         string
-	assetID        string
-	username       string
 }
 
 // RotateSecretKey rewrites every stored payload with the primary key, then moves
@@ -103,12 +99,7 @@ type secretPayloadRow struct {
 // have.
 func secretPayloadAAD(row secretPayloadRow) (string, []byte) {
 	prefix := secretEnvelopePrefixV2
-	var aad []byte
-	if row.table == secretRotationTableVault {
-		aad = machineLoginAAD(row.credentialID, row.versionID, row.digest, row.assetID, row.username)
-	} else {
-		aad = credentialPayloadAAD(row.credentialID, row.versionID, row.credentialType, row.digest)
-	}
+	aad := credentialPayloadAAD(row.credentialID, row.versionID, row.credentialType, row.digest)
 	if hasSecretEnvelopePrefix(row.ciphertext, secretEnvelopePrefixV1) {
 		return secretEnvelopePrefixV1, nil
 	}
@@ -119,10 +110,7 @@ func hasSecretEnvelopePrefix(ciphertext, prefix string) bool {
 	return len(ciphertext) >= len(prefix) && ciphertext[:len(prefix)] == prefix
 }
 
-const (
-	secretRotationTableCredentialVersions = "credential_versions"
-	secretRotationTableVault              = "inventory_machine_login_accounts"
-)
+const secretRotationTableCredentialVersions = "credential_versions"
 
 // readCredentialPayloadBatch reads ordinary (non machine-login) payload rows in
 // id order after afterID.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"gopkg.in/yaml.v3"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -17,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
 )
 
 const (

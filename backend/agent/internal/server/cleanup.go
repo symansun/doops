@@ -43,9 +43,6 @@ func performCleanup(maxAge time.Duration) {
 }
 
 func performCleanupAt(now time.Time, maxAge, sessionRetention time.Duration) {
-	// Trashed knowledge base documents are files, not session directories, so
-	// they expire on the same schedule through their own sweep.
-	pruneKnowledgeBaseTrash(maxAge)
 	wsRoot := workspaceRoot()
 	cleanDirs := []struct {
 		path             string

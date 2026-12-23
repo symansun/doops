@@ -19,7 +19,6 @@
 | 接口 | 请求和回执 |
 | --- | --- |
 | `GET /v1/search` | 按当前登录用户全局授权范围执行跨资产只读全文检索（`q` 多关键词、`kinds=credential,machine,website,system,cluster,repository,database,image,knowledge`、`cluster`、`instance`、`limit` 默认 20 上限 100）。管理员可见全平台资产及平台与本人个人凭据；普通用户仅可见已获 `target grant` 授权目标关联的资产、本人个人凭据及绑定至授权目标的活跃凭据（且抹除 `owner_id`/`created_by` 管理字段，机器反查仅限本人可见机器）。绝不返回任何凭据 payload 明文；同时供 Agent 会话内的 `mcp_doops_inventory_search` 经反向通道与会话级临时令牌复验调用身份后使用。 |
-| `GET/POST /v1/kb`、`GET/PUT/DELETE /v1/kb/{id}`、`POST /v1/kb/{id}/restore` | 控制面持久化运维知识库接口（存储于 MongoDB `assets` 集合 `kind=knowledge_document`，Agent 离线或升级重建不丢失）。支持 `global` / `cluster` / `target` 三级作用域鉴权（`global` 全员可读、仅管理员可写）、一级目录安全 `.md` 路径（如 `postmortems/...`）、`runbook`/`postmortem`/`architecture`/`baseline`/`general` 分类、标签、服务端多关键词全文检索（`?q=` 返回 `snippet`）、乐观锁版本号（`expected_revision` 冲突返回 `409 kb_revision_conflict`）、软删除回收站（`?status=trashed`、`POST /v1/kb/{id}/restore`、`DELETE ?permanent=true`）及经由反向通道 `gateway/kb/read` 为 Agent `mcp_doops_kb_read` 提供 `list`/`search`/`read`。 |
 | `GET /v1/assets/workspace` | `view=directory` 的 `targets` 数组列出当前用户获授权、未归档的 Agent，包含 `cluster`、`instance` 和已上报的 `mode`、`kubernetes_available`；离线仍可查上次报告的身份。按 `cluster,instance` 查询工作区，返回台账直接关联及平台分配的资产元数据。管理员可用 `view=targets` 选择目标，再以 `view=manage` 和具体目标核对全台账分配状态。 |
 | `POST /v1/assets/workspace` | 平台管理员提交具体 `cluster,instance,kind,asset_id,assigned`。类型为 `machine`、`cluster` 或 `system`。逐资产分配和撤销与成功审计在同一事务提交。凭据使用仍由目标已有绑定决定。 |
 | `GET /v1/assets/machines` | `machines` 数组包含资产编号、规格、宿主、目标和版本。管理员用 `?batch_id=…` 查最近一次 CSV 确认的回执，以 `attempt_id` 指定历史回执。 |
@@ -30,7 +29,6 @@
 | `GET /v1/assets/dashboard` | 一个读取快照返回 `machines`、`systems`、`websites`（在役系统名下网站入口总数）、`clusters` 和 `unassigned`。每个集群按 `asset_id` 合并可见来源，分别去重命名空间、关联机器与在役系统。 |
 | `GET/POST /v1/assets/systems` | 获取 `systems` 及其可见 `deployments` 与 `websites`（普通用户按目标授权过滤部署与关联网站）。管理员以 `action=create/update/delete` 管理业务系统，更新与删除另传 `expected_revision`；部署关系标明来源目标、命名空间、应用和可选数据库，网站入口标明名称、环境、协议、域名、路径和可选绑定目标。 |
 | `GET/POST /v1/assets/topology` | GET 返回可见节点、关系及来源证据，`cluster_id` 限定到台账中的稳定集群编号。POST `collect` 在已纳管命名空间读取工作负载及 Pod 的运行关系。管理员用 `bind/unbind` 维护已登记应用与工作负载 UID 的关联，写入时核对来源与快照版本。 |
-| `GET/POST /v1/assets/machine-diagnostics` | 按机器 `asset_id` 和绑定的 `cluster/instance` 读取主机采样，可用 `range` 和 `to_ms` 限定时窗。主机指纹、采样来源与时间共同标识证据；数据不足时界面显示具体缺口。POST `bind` 以管理员独立核对的指纹完成首次试采和绑定，`refresh` 沿被授权来源的 Agent 反向通道刷新。 |
 | `GET/POST /v1/assets/coverage` | `baseline_id=live` 预览当前台账，省略时读取最近冻结版本。`kind=machines/systems/all`、`status=covered/gap/all` 可筛选明细，`format=csv` 下载。`summary=1` 单独使用时仅返回看板摘要。管理员提交 `action=freeze` 与唯一 `baseline_id` 冻结，或以 `set_machine_active`、`machine_id`、`active`、`expected_revision` 调整机器服役状态。旧版本仍按读取者当前授权筛选。 |
 | `GET/POST /v1/assets/monitor` | 按来源 `cluster`、`instance` 读取对象或时间序列，支持 `cluster_id`、`namespace`、`type`、`asset_id`、`metric`、`origin`、`range` 等筛选，网卡、挂载点和 GPU 可用 `metric` 与 `device_id` 精确查询。外部指标 `ingest`、阈值规则保存 `rule` 与规则删除 `delete_rule`（删除规则同步将未恢复告警收口为 `reconfigured`）需要平台管理员；历史原生 `action=collect` 已退役并返回 `400 native_collect_removed`，在线目标采集统一走 `POST /v1/monitor/runs`（Skill-First 定时与手动巡检的物理量产物会自动桥接写入该时序并参与阈值判定）。见 [宿主采样、中心提交与页面验收](ASSET_MONITOR_DEVICES.md)。 |
 | `GET/POST /v1/monitor/schedules` | 读取、创建、更新、启停和删除 Skill-First 巡检计划。计划可按在线目标、指定目标或标签选择范围，绑定一个或多个 Skill，并配置输入参数、阈值、提示词或脚本命令。 |
@@ -47,7 +45,7 @@
 
 集群看板使用 `cluster_id` 请求覆盖率，分母来自该集群的盘点底册。平台与集群概览通过统一监控接口读取未恢复异常及采集中断，并通过 `GET /v1/monitor/overview` 返回最近运行和资源趋势。
 
-监控采集器的可用输入见 [采集脚本](../scripts/asset_monitor_collector.py)。Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/monitor/*` 接口完成。
+Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/monitor/*` 接口完成。
 
 ## 受管凭据配置
 
@@ -1134,7 +1132,7 @@ query 使用 `credential_mode=auto`，plan 和 discover 不连接数据库，CLI
 只读/规划会话注入 `mcp_dosql_read`（`discover / query / inspect / diff / datadiff / status / versions / history / lint`）；
 `operation=apply` 会话额外注入 `mcp_dosql_exec`（`apply / migrate / backfill / lint`）。
 确定性直连变更提供原样 `sql`（或 `sql_action=migrate|backfill`）并设置 `operation=apply` 和
-`credential_mode=auto`，直调 Agent Go 引擎（详见 [DOSQL_ENGINE_SPEC.md](design/DOSQL_ENGINE_SPEC.md)）。
+`credential_mode=auto`，直调 Agent Go 引擎（详见 DOSQL_ENGINE_SPEC.md）。
 
 自动模式按资源 ID 绑定当前 target 上全部 active 的 database 凭据；Agent 用
 `sql_database` 匹配库名。`sql_credential`（资源名或 ID）收窄为一个已绑定凭据，

@@ -217,7 +217,7 @@ func TestTargetCredentialPromptUsesOperationAction(t *testing.T) {
 				instruction = "apply the authorized synthetic database change"
 			}
 			lifecycleSend(t, client, 2, "doops_agent_prompt", session, map[string]interface{}{
-				"skill": "dosql", "operation": operation.name, "instruction": instruction, "credential_mode": "auto",
+				"operation": operation.name, "instruction": instruction, "credential_refs": []string{resource.Name},
 			})
 			first := agent.call(t, client, "doops_credential_materialize", session)
 			foundRoot := false
@@ -267,8 +267,8 @@ func TestTargetCredentialPromptUsesOperationAction(t *testing.T) {
 				ResourceName: credentialSecretName(resource.ID, grant.ID), SecretType: "Opaque",
 				Keys: []string{"connection_uri"}, ResourceVersion: "7", CredentialID: resource.ID, GrantID: grant.ID, VersionID: version.ID,
 			}
-			if prompt.Skill != "dosql" || prompt.Operation != operation.name || prompt.SessionID != session ||
-				prompt.Instruction != instruction || len(prompt.CredentialRefs) != 0 ||
+			if prompt.Operation != operation.name || prompt.SessionID != session ||
+				prompt.Instruction != instruction || !reflect.DeepEqual(prompt.CredentialRefs, []string{resource.Name}) ||
 				!reflect.DeepEqual(prompt.CredentialBindings, []api.AgentCredentialBinding{wantBinding}) {
 				t.Fatalf("final prompt did not carry the verified database binding: %#v", prompt)
 			}
@@ -351,9 +351,9 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 					}
 					f.http(t, f.admin, http.MethodDelete, "/v1/credentials/"+resource.ID+"/grants", string(body), http.StatusOK)
 					// Auto discovery no longer sees a database binding on this target.
-					wantError = "dosql_database_binding_missing"
+					wantError = "credential_grant_denied"
 				case "wrong_grant_cluster", "wrong_grant_instance":
-					wantError = "dosql_database_binding_missing"
+					wantError = "credential_grant_denied"
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -377,7 +377,7 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 				client := f.client(t, user)
 				session := "denied-" + operation.name + "-" + scenario
 				lifecycleSend(t, client, 2, "doops_agent_prompt", session, map[string]interface{}{
-					"skill": "dosql", "operation": operation.name, "instruction": "perform the synthetic database operation", "credential_mode": "auto",
+					"operation": operation.name, "instruction": "perform the synthetic database operation", "credential_refs": []string{resource.Name},
 				})
 				response := lifecycleResponse(t, client, 2, wantError)
 				if response["error"].(map[string]interface{})["code"] != float64(-32003) {
@@ -429,7 +429,7 @@ func TestTargetCredentialPromptRechecksQueuedAuthority(t *testing.T) {
 					}
 				}()
 				lifecycleSend(t, client, 2, "doops_agent_prompt", session, map[string]interface{}{
-					"skill": "dosql", "operation": operation.name, "instruction": "perform the synthetic database operation", "credential_mode": "auto",
+					"operation": operation.name, "instruction": "perform the synthetic database operation", "credential_refs": []string{resource.Name},
 				})
 				f.operation(t, session, "waiting")
 				agent.noCalls(t)

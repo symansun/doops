@@ -21,13 +21,6 @@ var processGroupKillGracePeriod = 2 * time.Second
 // may take to disappear before the outcome is unknown.
 var postLeaderCleanupGracePeriod = 10 * time.Second
 
-// groupProbable reports a group that still has members. A denied probe counts
-// as members, so cleanup still makes progress.
-func groupProbable(pid int) bool {
-	err := syscall.Kill(-pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
 // pipeHolder tracks a bounded group wait whose leader exited but whose group
 // did not. It is set when the group was cleaned up after the leader exited but after the leader exited but
 // its output pipes were still held by processes that left the group. Such a

@@ -1,7 +1,7 @@
 import { ApiClientError, apiRequest } from "./api-client.ts"
 import type { Target } from "./gateway"
 
-export type AssetEndpoint = "catalog" | "images" | "cluster-profiles" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "machine-diagnostics" | "target-manifest"
+export type AssetEndpoint = "catalog" | "images" | "cluster-profiles" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "target-manifest"
 export type AssetMutationEndpoint = Extract<AssetEndpoint, "catalog" | "workspace" | "machines" | "systems">
 
 export interface ManifestResource {
@@ -47,10 +47,6 @@ let demoAssetsActive = false
 
 export function setDemoAssetsActive(active: boolean) {
   demoAssetsActive = active
-}
-
-export function isDemoAssetsActive(): boolean {
-  return demoAssetsActive
 }
 
 async function sendAssetRequest<T>(
@@ -181,17 +177,4 @@ export async function fetchSystems(signal?: AbortSignal): Promise<BusinessSystem
 export async function fetchClusters(signal?: AbortSignal): Promise<ClusterAssetRecord[]> {
   const res = await assetGet<{ clusters?: ClusterAssetRecord[] }>("clusters", undefined, signal)
   return Array.isArray(res.clusters) ? res.clusters : []
-}
-
-export function assetMutationEndpoint(kind: string): AssetMutationEndpoint | null {
-  const normalized = kind.trim().replace(/^\/+/, "").replace(/^v1\/assets\//, "")
-  switch (normalized) {
-    case "catalog":
-    case "workspace":
-    case "machines":
-    case "systems":
-      return normalized
-    default:
-      return null
-  }
 }

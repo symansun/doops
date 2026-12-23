@@ -39,7 +39,7 @@ const TABS: {
     id: "mcp-matrix",
     badge: "给内置与托管 Agent",
     title: "读写隔离 MCP 工具矩阵",
-    subtitle: "mcp_doops_* · mcp_dosql_* · MCP 注册中心",
+    subtitle: "mcp_doops_* · MCP 注册中心",
     icon: Plug,
   },
   {
@@ -65,16 +65,10 @@ const READ_MCP_TOOLS = [
     guard: "紧凑分页输出与自动脱敏，仅返回用户授权目标数据",
   },
   {
-    name: "mcp_dosql_read",
-    scope: "DoSql 五引擎只读",
-    ops: "query · discover · inspect · diff · datadiff · status · versions",
-    guard: "凭据由 Gateway 自动物化，只读连接杜绝写副作用",
-  },
-  {
     name: "mcp_doops_kb_read",
-    scope: "运维知识库检索",
-    ops: "读取项目与团队沉淀的 Runbook、排障规范与架构说明",
-    guard: "受工作区相对路径约束，不越界读取宿主目录",
+    scope: "持久化文件库检索",
+    ops: "读取目标 Agent 文件库（/data/doops/files）中的 Runbook、复盘与架构说明",
+    guard: "严格受根目录相对路径约束，拒绝越界遍历宿主目录",
   },
 ]
 
@@ -90,12 +84,6 @@ const WRITE_MCP_TOOLS = [
     scope: "Helm 证据化交付（--apply）",
     ops: "helm upgrade --install --wait + 实测 release/revision 回读",
     guard: "需显式 --apply 与变更授权，仅 deployed 且 revision 匹配才判成功",
-  },
-  {
-    name: "mcp_dosql_exec",
-    scope: "DoSql 受控变更（--mode apply/migrate）",
-    ops: "apply · migrate · backfill · cross-db copy（Agent 直读直写）",
-    guard: "强制经 .dosql/policy.yaml 门禁与哈希链版本日志，不可写即拒执行",
   },
 ]
 
@@ -236,8 +224,7 @@ export function LandingAiTools() {
                   <div>├── .agent/skills/doops/</div>
                   <div className="text-foreground">│   ├── SKILL.md <span className="text-accent"># 红线 + 命令选择 + 故障入口</span></div>
                   <div>│   └── docs/*.md <span className="text-muted-foreground/80"># 权威主题手册</span></div>
-                  <div className="text-foreground">├── .agent/doops-credentials.yaml <span className="text-success"># 无密文预检清单</span></div>
-                  <div className="text-foreground">└── .dosql/policy.yaml <span className="text-primary"># SQL 策略即代码门禁</span></div>
+                  <div className="text-foreground">└── .agent/doops-credentials.yaml <span className="text-success"># 无密文预检清单</span></div>
                 </div>
               </div>
 

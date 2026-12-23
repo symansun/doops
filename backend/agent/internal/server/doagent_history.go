@@ -558,7 +558,6 @@ func boundHistoryMessages(messages []interface{}, maxBytes int) ([]interface{}, 
 
 const (
 	doopsCredentialBindingsMarker = "\n\nGateway-managed credential bindings (metadata only; never read Secret values)."
-	doopsDoSQLResolutionFailed    = "\n\n[DoSQL server-side resolution failed]"
 	doopsManifestFactsPrefix      = "当前目标清单版本 "
 	doopsRuntimeFactsHeader       = "# 当前 target 运行时"
 )
@@ -572,8 +571,8 @@ func stripDoopsInjectedUserContext(raw string) string {
 	if idx := strings.Index(s, "<system-reminder>"); idx >= 0 {
 		s = s[:idx]
 	}
-	// Strip runtime-injected credential binding / DoSQL failure suffixes.
-	for _, marker := range []string{doopsCredentialBindingsMarker, doopsDoSQLResolutionFailed} {
+	// Strip runtime-injected credential binding suffixes.
+	for _, marker := range []string{doopsCredentialBindingsMarker} {
 		if idx := strings.Index(s, marker); idx >= 0 {
 			s = s[:idx]
 		}

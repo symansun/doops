@@ -258,8 +258,8 @@ func TestClassifyToolExecutionActivityRedactsCommandsAndPrompts(t *testing.T) {
 		t.Fatalf("unexpected shell activity: %+v", shellMeta)
 	}
 
-	promptMeta := classifyToolExecutionActivity("doops_agent_prompt", ActionExec, json.RawMessage(`{"operation":"apply","skill":"dosql","sql_credential":"orders-prod","instruction":"DROP TABLE x -- `+canary+`"}`))
-	if promptMeta.Scenario != "database" || promptMeta.RiskLevel != "high_risk" || !strings.Contains(promptMeta.TargetResource, "orders-prod") || strings.Contains(promptMeta.TargetResource, canary) {
+	promptMeta := classifyToolExecutionActivity("doops_agent_prompt", ActionExec, json.RawMessage(`{"operation":"apply","skill":"doweb","credential_refs":["orders-tls"],"instruction":"reload nginx -- `+canary+`"}`))
+	if promptMeta.Scenario != "website" || promptMeta.RiskLevel != "high_risk" || !strings.Contains(promptMeta.TargetResource, "orders-tls") || strings.Contains(promptMeta.TargetResource, canary) {
 		t.Fatalf("unexpected prompt activity: %+v", promptMeta)
 	}
 

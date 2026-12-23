@@ -30,7 +30,6 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 	user, token := createCredentialHTTPUser(t, store, "projection-operator", true)
 	mux := http.NewServeMux()
 	NewGatewayHub(store, GatewayHubOptions{}).RegisterRoutes(mux)
-	fingerprint := strings.Repeat("a", 64)
 	const canary = "RES01-CANARY-PRIVATE"
 	webSite := inventoryBusinessWebsite{Name: "Label web-id", Environment: "test", Scheme: "https", Domain: "Portal.Example.Org", Path: "/", Cluster: "ops", Instance: "left"}
 	diffSite := inventoryBusinessWebsite{Name: "Label new-site", Environment: "test", Scheme: "https", Domain: "different.example.org", Path: "/", Cluster: "ops", Instance: "left"}
@@ -51,11 +50,6 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 			ID: "inventory_machine:assigned", Kind: "inventory_machine", Status: "active", UpdatedAt: now,
 			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "right"},
 			Machine: mongoMachineAssetRecord{AssetID: "assigned", Name: "assigned VM", Kind: "vm", Cluster: "ops", Instance: "right", Active: true, Revision: 1, Tags: []string{}},
-		},
-		mongoMachineDiagnosticBindingDoc{
-			ID: "machine_diagnostic_binding:native:ops/left", Kind: "machine_diagnostic_binding", UpdatedAt: now,
-			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
-			Binding: mongoMachineDiagnosticBindingRecord{AssetID: "native", Cluster: "ops", Instance: "left", HostSHA256: fingerprint},
 		},
 		bson.D{
 			{Key: "kind", Value: "inventory_agent_asset"},
@@ -175,7 +169,6 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 		}
 	}
 	snapshot := agentResourceSnapshot{Mode: "linux", KubernetesAvailable: true, Complete: []string{"machine", "cluster", "database"}, Resources: []agentResourceObservation{
-		{Kind: "machine", Key: "host", Name: "host", Identity: fingerprint},
 		{Kind: "cluster", Key: "current", Name: "current", Identity: "uid-a"},
 		{Kind: "database", Key: "team/pg/postgres", Name: "pg", Identity: databaseObservationIdentity("postgres", "pg.team.svc", "5432", "orders")},
 		{Kind: "database", Key: "team/candidate/mysql", Name: "candidate"},
@@ -188,7 +181,7 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 	snapshot.Resources = append(snapshot.Resources, sites...)
 	first := publish(snapshot)
 	rows := byRef(first)
-	for ref, want := range map[string]string{"machine/native": "verified", "machine/assigned": "unverified", "system/orders": "unverified", "system/other": "", "credential/ops-db": "unverified", webSiteRef: "verified", "database/db-id": "verified", "database/db-wrong-port": "unverified", "cluster/k8s": "verified"} {
+	for ref, want := range map[string]string{"machine/native": "unverified", "machine/assigned": "unverified", "system/orders": "unverified", "system/other": "", "credential/ops-db": "unverified", webSiteRef: "verified", "database/db-id": "verified", "database/db-wrong-port": "unverified", "cluster/k8s": "verified"} {
 		checkState(rows, ref, want)
 	}
 	checkState(rows, diffSiteRef, "unverified")

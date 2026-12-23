@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -82,7 +83,7 @@ func validateCredentialSecretImport(req credentialSecretImportRequest) error {
 		return nil
 	}
 	u, err := url.Parse(req.ConnectionURI)
-	if err != nil || u == nil || !doSQLExternalSchemePattern.MatchString(u.Scheme) ||
+	if err != nil || u == nil || !databaseCredentialSchemePattern.MatchString(u.Scheme) ||
 		u.Hostname() == "" || u.User == nil || u.User.Username() == "" ||
 		u.Path == "" || u.Path == "/" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		len(req.Keys) != 1 || req.Keys[0] != req.PasswordKey {
@@ -105,7 +106,7 @@ func handleCredentialSecretImportTool(ctx context.Context, raw json.RawMessage) 
 	// Only the Agent knows which drivers are installed, so the Gateway checks
 	// the scheme's syntax and this is where an unknown engine is refused.
 	if req.ConnectionURI != "" {
-		if u, err := url.Parse(req.ConnectionURI); err != nil || !doSQLSchemeSupported(u.Scheme) {
+		if u, err := url.Parse(req.ConnectionURI); err != nil || !databaseCredentialSchemeSupported(u.Scheme) {
 			return "", errors.New("credential_import_connection_invalid")
 		}
 	}
@@ -303,4 +304,19 @@ func credentialImportOutputKeys(req credentialSecretImportRequest) []string {
 		}
 	}
 	return keys
+}
+
+var databaseCredentialSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+.-]{0,31}$`)
+
+var supportedDatabaseCredentialSchemes = map[string]bool{
+	"postgres": true, "postgresql": true,
+	"kingbase": true, "kingbase8": true,
+	"opengauss": true, "gaussdb": true,
+	"mysql": true, "mariadb": true, "tidb": true,
+	"oracle": true, "sqlserver": true, "mssql": true,
+	"mongodb": true, "redis": true,
+}
+
+func databaseCredentialSchemeSupported(scheme string) bool {
+	return supportedDatabaseCredentialSchemes[strings.ToLower(strings.TrimSpace(scheme))]
 }

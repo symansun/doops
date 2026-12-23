@@ -15,7 +15,15 @@ import type {
   SensitiveWhitelistEntry,
   SensitiveWhitelistInput,
 } from "./admin"
-import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "./plugins/types.ts"
+import {
+  BUILTIN_L2_MANIFESTS,
+  builtinSkillSlugFromManifest,
+  resolvePrimaryHostObservabilitySkillSlug,
+  resolveRuntimeSecuritySkillSlugs,
+} from "./plugins/types.ts"
+
+const DEMO_HOST_OBSERVABILITY_SKILL = resolvePrimaryHostObservabilitySkillSlug()
+const DEMO_RUNTIME_SECURITY_SKILLS = resolveRuntimeSecuritySkillSlugs()
 
 // 演示模式：内置 mock 数据 + 模拟流式输出，无需连接真实 gateway
 
@@ -939,78 +947,6 @@ export async function demoCallTool(
     return
   }
 
-  if (tool === "doops_kb") {
-    const operation = String(args.operation || "list")
-    const name = String(args.name || "").trim()
-    onEvent({ type: "open" })
-    await sleep(120)
-    if (operation === "list") {
-      const documents = Object.keys(DEMO_KB)
-        .map((path) => path.replace(/^\/root\/kb\//, ""))
-        .sort((a, b) => a.localeCompare(b))
-        .map((docName) => ({ name: docName }))
-      onEvent({
-        type: "result",
-        result: { content: [{ type: "text", text: JSON.stringify({ root: "/root/kb", documents }) }] },
-      })
-      onEvent({ type: "done" })
-      return
-    }
-    if (operation === "read") {
-      const fullPath = `/root/kb/${name}`
-      if (!Object.prototype.hasOwnProperty.call(DEMO_KB, fullPath)) {
-        demoToolError(onEvent, `知识库文档不存在：${name}`)
-      }
-      onEvent({
-        type: "result",
-        result: { content: [{ type: "text", text: DEMO_KB[fullPath] }] },
-      })
-      onEvent({ type: "done" })
-      return
-    }
-    if (operation === "write") {
-      if (!name) demoToolError(onEvent, "文档名不能为空")
-      DEMO_KB[`/root/kb/${name}`] = String(args.content ?? "")
-      onEvent({
-        type: "result",
-        result: { content: [{ type: "text", text: "写入成功 (演示模式)" }] },
-      })
-      onEvent({ type: "done" })
-      return
-    }
-    if (operation === "delete") {
-      delete DEMO_KB[`/root/kb/${name}`]
-      onEvent({
-        type: "result",
-        result: { content: [{ type: "text", text: "删除成功 (演示模式)" }] },
-      })
-      onEvent({ type: "done" })
-      return
-    }
-  }
-
-  // 以下两个工具的参数、成功文本和报错文本与 Agent 一致
-  // （backend/agent/internal/server/workspace_upload.go）；失败时和真实 callTool
-  // 一样先推 error 事件再抛出同一错误。
-  if (tool === "doops_check_deployment") {
-    onEvent({ type: "open" })
-    await sleep(260)
-    signal?.throwIfAborted()
-    const namespace = String(args.namespace || "").trim() || "default"
-    const deployment = String(args.deployment || "").trim()
-    const image = String(args.image || "").trim()
-    const actual = DEMO_DEPLOYMENTS[`${namespace}/${deployment}`]
-    if (!deployment || !image) demoToolError(onEvent, "namespace, deployment and image are required")
-    else if (!actual)
-      demoToolError(
-        onEvent,
-        `kubectl get deploy ${namespace}/${deployment} failed: exit status 1: Error from server (NotFound): deployments.apps "${deployment}" not found`,
-      )
-    else if (!demoImageMatches(image, actual)) demoToolError(onEvent, `image mismatch: want "${image}" got "${actual}"`)
-    onEvent({ type: "result", result: { content: [{ type: "text", text: `check ok: ${namespace}/${deployment} -> ${actual}` }] } })
-    onEvent({ type: "done" })
-    return
-  }
 
   if (tool === "doops_clean_workspace") {
     onEvent({ type: "open" })
@@ -1913,7 +1849,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
   const allResources = [
     {
       id: 1, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "核心门户节点 01", asset_kind: "vm",
-      strategy: "inspect-host", collector_method: "agent_local", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "agent_local", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, cpu_cores: Number((1.85 + Math.sin(demoInspectionWave) * 0.25).toFixed(2)), cpu_total_cores: 8, cpu_percent: jitter(23.1, 3.2, 0.2),
       memory_used_bytes: 5.4 * 1073741824, memory_total_bytes: 16 * 1073741824, memory_percent: jitter(33.8, 1.8, 0.5),
       disk_used_bytes: 62.8 * 1073741824, disk_total_bytes: 180 * 1073741824, disk_percent: 38.8,
@@ -1933,7 +1869,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     },
     {
       id: 2, cluster: "prod-cn", instance: "web-02", asset_id: "phy-gpu-01", asset_name: "科研算力 GPU 物理机 G01", asset_kind: "physical",
-      strategy: "inspect-host", collector_method: "agent_local", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "agent_local", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, cpu_cores: Number((37.4 + Math.cos(demoInspectionWave) * 2.1).toFixed(2)), cpu_total_cores: 64, cpu_percent: jitter(58.4, 4.5, 1.1),
       memory_used_bytes: 342 * 1073741824, memory_total_bytes: 512 * 1073741824, memory_percent: jitter(66.8, 2.2, 0.8),
       disk_used_bytes: 4920 * 1073741824, disk_total_bytes: 8000 * 1073741824, disk_percent: 61.5,
@@ -1990,7 +1926,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     },
     {
       id: 5, cluster: "prod-cn", instance: "web-01", asset_id: "ssh-legacy-01", asset_name: "存量业务主机 (SSH)", asset_kind: "vm",
-      strategy: "inspect-host", collector_method: "ssh", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "ssh", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "ok",
       online: true, stale: false, cpu_cores: 1.1, cpu_total_cores: 4, cpu_percent: jitter(27.5, 2.4, 2.6),
       memory_used_bytes: 4.9 * 1073741824, memory_total_bytes: 8 * 1073741824, memory_percent: jitter(61.3, 1.5, 2.1),
       disk_used_bytes: 68 * 1073741824, disk_total_bytes: 100 * 1073741824, disk_percent: 68.0,
@@ -1999,7 +1935,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     },
     {
       id: 6, cluster: "prod-cn", instance: "web-01", asset_id: "ssh-archive-02", asset_name: "财务归档服务器 (SSH)", asset_kind: "vm",
-      strategy: "inspect-host", collector_method: "ssh", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "warning",
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "ssh", collected_at_ms: demoLastCollectedMs, run_id: String(demoMonitorRunsStore[0]?.id || "run_demo04"), status: "warning",
       online: true, stale: false, cpu_cores: 2.2, cpu_total_cores: 8, cpu_percent: jitter(27.5, 2.2, 3.0),
       memory_used_bytes: 10.6 * 1073741824, memory_total_bytes: 16 * 1073741824, memory_percent: 66.3,
       disk_used_bytes: 438 * 1073741824, disk_total_bytes: 500 * 1073741824, disk_percent: 87.6,
@@ -2084,7 +2020,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       id: "sched_demo01", name: "核心基础设施 5 分钟自动巡检",
       description: "由系统内置巡检 Skill 驱动，覆盖主机资源与安全基线、K8s、容器、漏洞补丁、Web/API 与数据库全维度巡检",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
-      skills: [...demoInfraSkills, "host-security"],
+      skills: [...demoInfraSkills, ...DEMO_RUNTIME_SECURITY_SKILLS],
       thresholds: defaultThresholds,
       interval_seconds: 300, next_run_at_ms: now + 240_000, last_run_at_ms: now - 60_000, last_run_id: "run_demo04", last_status: "warning",
       created_by: "admin", created_at: new Date(now - 7 * 86400_000).toISOString(), updated_at: new Date(now - 60_000).toISOString(),
@@ -2093,7 +2029,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       id: "sched_demo04", name: "每周安全漏洞与合规自动化巡检",
       description: "满足每周至少一次全维度自动化巡检要求：驱动系统安全 Skill 完成应用漏洞、补丁基线及 M4/M5 合规检查并输出报告",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
-      skills: ["inspect-host", ...demoCatalogProbeSkills, "host-security"],
+      skills: [DEMO_HOST_OBSERVABILITY_SKILL, ...demoCatalogProbeSkills, ...DEMO_RUNTIME_SECURITY_SKILLS],
       thresholds: defaultThresholds,
       interval_seconds: 604800, next_run_at_ms: now + 4 * 86400_000, last_run_at_ms: now - 3 * 86400_000, last_run_id: "run_demo03", last_status: "warning",
       created_by: "admin", created_at: new Date(now - 14 * 86400_000).toISOString(), updated_at: new Date(now - 3 * 86400_000).toISOString(),
@@ -2176,7 +2112,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     return [
     {
       id: 1, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "vm-web-01", asset_name: "核心门户节点 01（机器巡检）", asset_kind: "vm",
-      strategy: "inspect-host", collector_method: "agent_local", status: "pass", started_at_ms: baseMs, finished_at_ms: baseMs + 420, duration_ms: 420,
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "agent_local", status: "pass", started_at_ms: baseMs, finished_at_ms: baseMs + 420, duration_ms: 420,
       metrics: { cpu_percent: vmCpu, memory_percent: vmMem, disk_percent: vmDisk, load_1m: 1.24, process_count: 142, disk_io_latency_ms: 3.4, memory_used_bytes: 5.4 * 1073741824, os_info: "Ubuntu 24.04 LTS" },
       artifact_format: "markdown+json",
       artifact_json: vmArtifact,
@@ -2193,7 +2129,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     },
     {
       id: 2, run_id: runId, cluster: "prod-cn", instance: "web-02", asset_id: "phy-gpu-01", asset_name: "科研算力 GPU 物理机 G01", asset_kind: "physical",
-      strategy: "inspect-host", collector_method: "agent_local", status: "pass", started_at_ms: baseMs + 100, finished_at_ms: baseMs + 680, duration_ms: 580,
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "agent_local", status: "pass", started_at_ms: baseMs + 100, finished_at_ms: baseMs + 680, duration_ms: 580,
       metrics: { cpu_percent: jitter(58.4, 4.5, 1.1), memory_percent: jitter(66.8, 2.2, 0.8), disk_percent: 63.4, gpu_percent: jitter(74.2, 5.1, 0.7), os_info: "Ubuntu 24.04 LTS" },
       checks: [
         { id: "host.cpu_memory", name: "CPU 与内存水位 (M2)", category: "resource", status: "pass", value: `CPU ${jitter(58.4, 4.5, 1.1)}% / 内存 ${jitter(66.8, 2.2, 0.8)}%`, threshold: "<80%", detail: "AI 算力节点负载健康" },
@@ -2231,7 +2167,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     },
     {
       id: 5, run_id: runId, cluster: "prod-cn", instance: "web-01", asset_id: "ssh-archive-02", asset_name: "财务归档服务器 (受管 SSH 主机巡检)", asset_kind: "vm",
-      strategy: "inspect-host", collector_method: "ssh", status: "warning", started_at_ms: baseMs + 400, finished_at_ms: baseMs + 1310, duration_ms: 910,
+      strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "ssh", status: "warning", started_at_ms: baseMs + 400, finished_at_ms: baseMs + 1310, duration_ms: 910,
       metrics: { cpu_percent: 27.5, memory_percent: 66.3, disk_percent: 87.6, os_info: "CentOS Stream 9" },
       checks: [
         { id: "ssh.reachability", name: "只读 SSH 连通性", category: "availability", status: "pass", value: "reachable (10.0.3.42:22)", threshold: "BatchMode=yes", detail: "只读结构化采集成功" },
@@ -2302,7 +2238,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     ...(includeOffline
       ? [{
           id: 11, run_id: runId, cluster: "staging", instance: "worker-legacy", asset_id: "vm-worker-legacy", asset_name: "历史归档计算节点", asset_kind: "vm",
-          strategy: "inspect-host", collector_method: "agent_local", status: "offline", reason: "target_offline",
+          strategy: DEMO_HOST_OBSERVABILITY_SKILL, collector_method: "agent_local", status: "offline", reason: "target_offline",
           started_at_ms: baseMs + 650, finished_at_ms: baseMs + 652, duration_ms: 2,
           metrics: {},
           checks: [
@@ -2493,7 +2429,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     }
   }
   if (route === "metrics") {
-    const skill = parsed.searchParams.get("skill") || "inspect-host"
+    const skill = parsed.searchParams.get("skill") || DEMO_HOST_OBSERVABILITY_SKILL
     const target = parsed.searchParams.get("target") || "prod-cn/web-01"
     const [cluster, instance] = target.split("/")
     const range = parsed.searchParams.get("range") || "24h"
@@ -2601,7 +2537,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       }))
     } else if (reqMcps) {
       const mcpToStrategies: Record<string, string[]> = {
-        "mcp-vm-inspect": ["inspect-host"],
+        "mcp-vm-inspect": [DEMO_HOST_OBSERVABILITY_SKILL],
         "mcp-k8s-inspect": ["k8s_cluster", "container_runtime"],
         "mcp-firewall-inspect": ["firewall"],
         "mcp-internet-behavior-inspect": ["internet_behavior"],
@@ -2659,8 +2595,8 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       // 每执行一次试跑就让基础水位小幅变化，便于演示跨次 diff 的指标增减。
       const runPhase = demoMonitorRunsStore.length
       for (const sk of promptSkills) {
-        if (sk.slug === "inspect-host") {
-          const baseHost = generatedItems.find((it) => it.strategy === "inspect-host")
+        if (sk.slug === DEMO_HOST_OBSERVABILITY_SKILL) {
+          const baseHost = generatedItems.find((it) => it.strategy === DEMO_HOST_OBSERVABILITY_SKILL)
           const baseArtifact =
             baseHost?.artifact_json && typeof baseHost.artifact_json === "object" && !Array.isArray(baseHost.artifact_json)
               ? {

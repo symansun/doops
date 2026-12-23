@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// A byte cut used to start a Chinese DoSql answer with U+FFFD.
+// A byte cut must never split a multi-byte UTF-8 rune into U+FFFD.
 func TestUTF8CutsKeepRuneBoundaries(t *testing.T) {
 	zh := strings.Repeat("凭", 500) + "猜测补全。"
 	for _, tt := range []struct {
@@ -45,14 +45,5 @@ func TestAuditTailBufferDropsSplitLeadingRune(t *testing.T) {
 	buf.WriteString("凭猜测")
 	if got := buf.String(); got != "猜测" {
 		t.Fatalf("tail = %q, want 猜测", got)
-	}
-}
-
-func TestDoSQLResultSummaryKeepsRuneBoundary(t *testing.T) {
-	result := doSQLResultSummary(map[string]interface{}{
-		"executionResult": map[string]interface{}{"stdout": strings.Repeat("库", 20<<10)},
-	}, "dbop", "/tmp/j", "/tmp/e")
-	if strings.Contains(result, `�`) || strings.ContainsRune(result, utf8.RuneError) {
-		t.Fatal("summary output split a rune")
 	}
 }

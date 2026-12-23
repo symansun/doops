@@ -234,7 +234,7 @@ function buildFooterColumns(showGitHubLinks: boolean) {
       links: [
         { label: "Gateway 隧道与生命周期", href: "/docs/gateway-tunnel" },
         { label: "受管凭据资源", href: "/docs/credentials" },
-        { label: "DoSql 数据治理引擎", href: "/docs/dosql" },
+        { label: "控制台与资产目录", href: "/docs/webui" },
         { label: "能力包自动化巡检", href: "/docs/skill-first-inspection" },
         { label: "运行时超时权威表", href: "/docs/runtime-limits" },
       ],

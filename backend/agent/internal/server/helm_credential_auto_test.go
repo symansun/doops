@@ -65,7 +65,7 @@ func TestApplyBindsTheTargetHelmCredentialWithoutNamingIt(t *testing.T) {
 	}
 
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -97,7 +97,6 @@ func TestAutomaticHelmCredentialIsLimitedToTheDeploymentForm(t *testing.T) {
 	}{
 		{"apply", ActionExec, "", 1},
 		{"read-only ask", ActionAsk, "", 0},
-		{"dosql owns its own selection", ActionExec, "dosql", 0},
 		{"doweb pulls no chart", ActionExec, "doweb", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +107,7 @@ func TestAutomaticHelmCredentialIsLimitedToTheDeploymentForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			authorized, err := f.hub.resolveExplicitCredentials(
-				auth, "dev", "local", "do the thing", nil, tc.action, tc.skill, "", "")
+				auth, "dev", "local", "do the thing", nil, tc.action, tc.skill)
 			if err != nil {
 				t.Fatalf("resolve credentials: %v", err)
 			}
@@ -129,7 +128,7 @@ func TestApplyWithoutAnyHelmCredentialStaysAnonymous(t *testing.T) {
 		t.Fatal(err)
 	}
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -152,7 +151,7 @@ func TestNamingACredentialWithoutAnyHelmCredentialKeepsTheNamedOne(t *testing.T)
 	}
 
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -174,7 +173,7 @@ func TestAutomaticSelectionIgnoresCredentialsThatWriteSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -202,7 +201,7 @@ func TestNamingANonHelmCredentialKeepsTheAutomaticHelmSelection(t *testing.T) {
 	}
 
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -233,7 +232,7 @@ func TestNamingTheHelmCredentialDoesNotSelectItTwice(t *testing.T) {
 
 	for _, names := range [][]string{{helm.Name}, {helm.ID}, {helm.Name, helm.ID}, {helm.ID, helm.Name}} {
 		authorized, err := f.hub.resolveExplicitCredentials(
-			auth, "dev", "local", "release app in apps", names, ActionExec, "", "", "")
+			auth, "dev", "local", "release app in apps", names, ActionExec, "")
 		if err != nil {
 			t.Fatalf("resolve credentials: %v", err)
 		}
@@ -259,7 +258,7 @@ func TestNamingACredentialKeepsTargetAuthorityForTheAutomaticOne(t *testing.T) {
 	}
 
 	_, err = f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "")
 	if got := credentialErrorCategory(err); got != "credential_forbidden" {
 		t.Fatalf("category = %q, want credential_forbidden (err=%v)", got, err)
 	}
@@ -280,7 +279,7 @@ func TestNamingACredentialBesideTheAutomaticOneNeverReturnsPayloads(t *testing.T
 	}
 
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "")
 	if err != nil || len(authorized) != 2 {
 		t.Fatalf("resolve credentials: %v (%d authorized)", err, len(authorized))
 	}
@@ -317,7 +316,7 @@ func TestNamingANonHelmCredentialKeepsAllHelmCandidates(t *testing.T) {
 	}
 
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{opaque.Name}, ActionExec, "")
 	if err != nil || len(authorized) != 3 {
 		t.Fatalf("expected named credential and both Helm candidates: count=%d err=%v", len(authorized), err)
 	}
@@ -340,7 +339,7 @@ func TestSeveralBoundHelmCredentialsWaitForTheActualChart(t *testing.T) {
 		"release app from session workspace charts/app",
 	} {
 		authorized, err := f.hub.resolveExplicitCredentials(
-			auth, "dev", "local", instruction, nil, ActionExec, "", "", "")
+			auth, "dev", "local", instruction, nil, ActionExec, "")
 		if err != nil || len(authorized) != 2 {
 			t.Fatalf("expected both Helm candidates before Chart selection: count=%d err=%v", len(authorized), err)
 		}
@@ -372,7 +371,7 @@ func TestNamedHelmCredentialStillTakesPrecedence(t *testing.T) {
 
 	// Explicit selection narrows the candidates even when several are bound.
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", []string{"first-helm"}, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", []string{"first-helm"}, ActionExec, "")
 	if err != nil {
 		t.Fatalf("resolve credentials: %v", err)
 	}
@@ -394,7 +393,7 @@ func TestAutomaticHelmCredentialKeepsTargetAuthority(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = f.hub.resolveExplicitCredentials(
-			auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+			auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 		if got := credentialErrorCategory(err); got != "credential_forbidden" {
 			t.Fatalf("category = %q, want credential_forbidden (err=%v)", got, err)
 		}
@@ -409,7 +408,7 @@ func TestAutomaticHelmCredentialKeepsTargetAuthority(t *testing.T) {
 			t.Fatal(err)
 		}
 		authorized, err := f.hub.resolveExplicitCredentials(
-			auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+			auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 		if err != nil {
 			t.Fatalf("resolve credentials: %v", err)
 		}
@@ -430,7 +429,7 @@ func TestAutomaticHelmCredentialStillRejectsInlineMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release with Authorization: Bearer abcdef123456", nil, ActionExec, "", "", "")
+		auth, "dev", "local", "release with Authorization: Bearer abcdef123456", nil, ActionExec, "")
 	if !errors.Is(err, ErrInlineCredentialMaterial) {
 		t.Fatalf("automatic selection must still reject inline material, got %v", err)
 	}
@@ -448,7 +447,7 @@ func TestAutomaticHelmCredentialNeverReturnsThePayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	authorized, err := f.hub.resolveExplicitCredentials(
-		auth, "dev", "local", "release app in apps", nil, ActionExec, "", "", "")
+		auth, "dev", "local", "release app in apps", nil, ActionExec, "")
 	if err != nil || len(authorized) != 1 {
 		t.Fatalf("resolve credentials: %v (%d authorized)", err, len(authorized))
 	}

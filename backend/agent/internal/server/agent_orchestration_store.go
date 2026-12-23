@@ -55,16 +55,6 @@ type AgentInstanceCreateRequest struct {
 	CreatedBy       string
 }
 
-type AgentSkillProfile struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	SkillSlugs  []string `json:"skill_slugs"`
-	Enabled     bool     `json:"enabled"`
-	CreatedAt   string   `json:"created_at"`
-	UpdatedAt   string   `json:"updated_at"`
-}
-
 type AgentInstanceAssignment struct {
 	InstanceID   string `json:"instance_id"`
 	UserID       string `json:"user_id"`
@@ -84,7 +74,7 @@ var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`
 var agentRuntimeImageSkills = []string{
 	"k8s", "image-build", "docker-runtime", "java-ops", "middleware-ops", "vm-deploy",
 	"agent-onboard", "security-baseline", "crowdsec-admin",
-	"dosecurity", "dosql", "nginx-ops", "shell", "distill", "vuln-tracker",
+	"dosecurity", "nginx-ops", "shell", "distill", "vuln-tracker",
 }
 
 var agentOrchestrationKnownSkills = buildAgentOrchestrationKnownSkills()
@@ -110,7 +100,7 @@ var agentOrchestrationProfileSkills = map[string]map[string]struct{}{
 	"general-ops": {
 		"k8s": {}, "image-build": {}, "docker-runtime": {}, "java-ops": {}, "middleware-ops": {}, "vm-deploy": {},
 		"agent-onboard": {},
-		"nginx-ops":     {}, "dosql": {}, "shell": {}, "distill": {},
+		"nginx-ops":     {}, "shell": {}, "distill": {},
 	},
 }
 

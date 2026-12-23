@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"strings"
 )
@@ -225,11 +224,3 @@ func (a *GatewayAgent) clearDeliveredModelSlot(slotKey, credID, grantID string) 
 // modelProviderGrantConflicts reports whether another active modelProvider
 // credential of the same isolation slot (platform target slot, or personal
 // owner slot) is already bound to the target of scope.
-
-// marshalModelProviderStatus is kept small so Agent metadata never carries keys.
-func marshalModelProviderStatus(record modelProviderRecord, delivered bool) json.RawMessage {
-	data, _ := json.Marshal(map[string]any{
-		"delivered": delivered, "credential_id": record.CredentialID, "version_id": record.VersionID,
-	})
-	return data
-}

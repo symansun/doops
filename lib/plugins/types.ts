@@ -376,6 +376,69 @@ export function findBuiltinL2ManifestBySlug(slug: string): SkillPluginManifest |
   return BUILTIN_L2_BY_SLUG.get(slug.trim().toLowerCase()) ?? null
 }
 
+function requireBuiltinManifestSlug(
+  manifest: SkillPluginManifest | undefined,
+  role: string,
+): string {
+  if (!manifest) {
+    throw new Error(`builtin-l2-manifests.json missing required ${role} skill manifest`)
+  }
+  return builtinSkillSlugFromManifest(manifest)
+}
+
+export function resolvePrimaryHostObservabilitySkillSlug(): string {
+  const candidates = BUILTIN_L2_MANIFESTS.filter(
+    (m) =>
+      !m.plugin.opt_in &&
+      m.plugin.category === "observability" &&
+      (m.capabilities?.target_modes ?? []).includes("linux"),
+  ).sort(
+    (a, b) =>
+      (a.ui?.slots?.target_tab?.order ?? 999) -
+      (b.ui?.slots?.target_tab?.order ?? 999),
+  )
+  return requireBuiltinManifestSlug(candidates[0], "primary host observability")
+}
+
+export function resolveRuntimeSecuritySkillSlugs(): string[] {
+  return BUILTIN_L2_MANIFESTS.filter(
+    (m) =>
+      !m.plugin.opt_in &&
+      m.plugin.category === "security" &&
+      m.plugin.pillar === "runtime",
+  ).map(builtinSkillSlugFromManifest)
+}
+
+export function resolveCoreTargetInspectionSkillMap(): {
+  host: string
+  apps: string
+  k8s: string
+  ordered: readonly [string, string, string]
+} {
+  const host = resolvePrimaryHostObservabilitySkillSlug()
+  const apps = requireBuiltinManifestSlug(
+    BUILTIN_L2_MANIFESTS.find(
+      (m) =>
+        !m.plugin.opt_in &&
+        m.plugin.access !== "platform_admin" &&
+        (m.capabilities?.catalog_inputs ?? []).includes("website_urls"),
+    ),
+    "tenant web/app catalog inspection",
+  )
+  const k8s = requireBuiltinManifestSlug(
+    BUILTIN_L2_MANIFESTS.find(
+      (m) =>
+        !m.plugin.opt_in &&
+        m.plugin.access !== "platform_admin" &&
+        m.plugin.category === "infrastructure" &&
+        (m.capabilities?.target_modes ?? []).length > 0 &&
+        (m.capabilities?.target_modes ?? []).every((mode) => mode === "kubernetes"),
+    ),
+    "kubernetes cluster inspection",
+  )
+  return { host, apps, k8s, ordered: [host, apps, k8s] }
+}
+
 export const PLUGIN_CATEGORY_LABELS: Record<PluginCategory, string> = {
   observability: "巡检与监控",
   infrastructure: "基础设施",

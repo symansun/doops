@@ -34,7 +34,7 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 		if runtime.Kubernetes != available {
 			t.Fatalf("probe result %v was not reported: %#v", available, runtime)
 		}
-		for _, skill := range []string{"", "dosql", "nginx-ops"} {
+		for _, skill := range []string{"", "nginx-ops"} {
 			tools := doagentAllowedTools(false, skill, runtime.Kubernetes, runtime.mode())
 			if sliceContainsString(tools, "mcp_doops_k8s_read") {
 				t.Fatalf("retired mcp_doops_k8s_read exposed: kubernetes=%v skill=%q tools=%#v", available, skill, tools)

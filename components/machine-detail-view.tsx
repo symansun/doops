@@ -90,7 +90,6 @@ export interface MachineDetailItem {
   last_sample_ms?: number
   tags?: string[]
   revision: number
-  login_accounts?: { username: string; credential_id: string }[]
   ssh_credential?: {
     credential_id: string
     credential_name: string
@@ -503,7 +502,7 @@ export function MachineDetailView({
             <Button
               type="button"
               size="sm"
-              disabled={verifyingSSH || (!machine.ssh_credential && !machine.login_accounts?.length)}
+              disabled={verifyingSSH || !machine.ssh_credential}
               onClick={onOpenSshInspect}
             >
               <Activity aria-hidden="true" className="size-3.5" />
@@ -535,7 +534,7 @@ export function MachineDetailView({
               )}
               {admin && onVerifySSH && (
                 <DropdownMenuItem
-                  disabled={verifyingSSH || (!machine.ssh_credential && !machine.login_accounts?.length)}
+                  disabled={verifyingSSH || !machine.ssh_credential}
                   onSelect={onVerifySSH}
                 >
                   测试 SSH 连通
@@ -964,7 +963,7 @@ export function MachineDetailView({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={verifyingSSH || (!machine.ssh_credential && !machine.login_accounts?.length)}
+                  disabled={verifyingSSH || !machine.ssh_credential}
                   onClick={onVerifySSH}
                 >
                   {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
@@ -991,14 +990,7 @@ export function MachineDetailView({
                   <span className="font-mono text-muted-foreground">覆盖用户 {machine.ssh_credential.username}</span>
                 )}
               </div>
-            ) : machine.login_accounts?.length ? (
-              <ul className="space-y-1">
-                {machine.login_accounts.map((login) => (
-                  <li key={login.credential_id} className="text-foreground">
-                    {login.username} · 已保存（历史独立保险库，建议迁移至受管凭据）
-                  </li>
-                ))}
-              </ul>
+
             ) : (
               <p className="text-muted-foreground">
                 {admin

@@ -87,13 +87,6 @@ type mongoInventoryAssetLinkRecord struct {
 	AssetID  string `bson:"asset_id"`
 }
 
-type mongoMachineDiagnosticBindingRecord struct {
-	AssetID    string `bson:"asset_id"`
-	Cluster    string `bson:"cluster"`
-	Instance   string `bson:"instance"`
-	HostSHA256 string `bson:"host_sha256"`
-}
-
 type mongoBusinessSystemRecord struct {
 	AssetID  string                     `bson:"asset_id"`
 	Name     string                     `bson:"name"`
@@ -486,33 +479,7 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 		_ = linkCursor.Close(ctx)
 	}
 
-	// 1. Machines (owned or linked to this target) + diagnostic bindings.
-	bindingsByAsset := map[string]string{}
-	if bindCursor, err := assets.Find(ctx, bson.D{
-		{Key: "kind", Value: "machine_diagnostic_binding"},
-		{Key: "target.cluster", Value: cluster},
-		{Key: "target.instance", Value: instance},
-	}); err != nil {
-		return nil, err
-	} else {
-		for bindCursor.Next(ctx) {
-			var doc struct {
-				Binding mongoMachineDiagnosticBindingRecord `bson:"binding"`
-			}
-			if err := bindCursor.Decode(&doc); err != nil {
-				_ = bindCursor.Close(ctx)
-				return nil, err
-			}
-			if doc.Binding.AssetID != "" && doc.Binding.HostSHA256 != "" {
-				bindingsByAsset[doc.Binding.AssetID] = doc.Binding.HostSHA256
-			}
-		}
-		if err := bindCursor.Err(); err != nil {
-			_ = bindCursor.Close(ctx)
-			return nil, err
-		}
-		_ = bindCursor.Close(ctx)
-	}
+	// 1. Machines (owned or linked to this target).
 
 	machineAddrs := map[string]string{}
 	if mCursor, err := assets.Find(ctx, bson.D{{Key: "kind", Value: "inventory_machine"}}); err != nil {
@@ -536,18 +503,14 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 			if !owned && !linkedMachines[doc.Machine.AssetID] {
 				continue
 			}
-			key, identity := "", ""
-			if sha, ok := bindingsByAsset[doc.Machine.AssetID]; ok {
-				key, identity = "host", sha
-			}
 			if doc.Machine.Address != "" {
 				machineAddrs[doc.Machine.AssetID] = doc.Machine.Address
 			}
 			entries = append(entries, mongoDeclaredSortEntry{
 				rawID: doc.Machine.AssetID,
 				item: declaredAgentResource{
-					key:      key,
-					identity: identity,
+					key:      "",
+					identity: "",
 					resource: targetManifestResource{
 						Kind: "machine",
 						Name: doc.Machine.Name,

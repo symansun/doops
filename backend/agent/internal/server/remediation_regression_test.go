@@ -36,11 +36,6 @@ func TestRemediationWorkspaceFailedExchangePreservesDestination(t *testing.T) {
 	}
 }
 
-func TestRemediationMongoPolicyChecksKeysRatherThanValues(t *testing.T) {
-	if err := validateMongoDocumentKeys(json.RawMessage(`{"items":[{"label":"$where"}]}`)); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestRemediationEdgeRegistrationDoesNotPublishFailedSession(t *testing.T) {
 	store := openTestGatewayStore(t)
@@ -69,11 +64,5 @@ func TestRemediationEdgeRegistrationDoesNotPublishFailedSession(t *testing.T) {
 	}
 	if err := registry.register(&edgeGatewaySession{cluster: session.cluster, instance: session.instance}); err == nil {
 		t.Fatal("registration exceeded capacity")
-	}
-}
-
-func TestRemediationDirectSQLQuotedWordsRemainReadable(t *testing.T) {
-	if !directReadOnlyStatement("postgres", "SELECT 'update', 'into'") {
-		t.Fatal("quoted text must not be classified as SQL keywords")
 	}
 }

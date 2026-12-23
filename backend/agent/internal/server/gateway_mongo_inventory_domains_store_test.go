@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"net/url"
 	"testing"
 	"time"
 )
@@ -12,7 +11,6 @@ var (
 	_ clusterProfileStore    = (*MongoGatewayStore)(nil)
 	_ businessInventoryStore = (*MongoGatewayStore)(nil)
 	_ nodeLinkStore          = (*MongoGatewayStore)(nil)
-	_ machineDiagnosticStore = (*MongoGatewayStore)(nil)
 )
 
 func TestGatewayMongoInventoryDomainsAndDiagnosticsFailClosed(t *testing.T) {
@@ -47,15 +45,6 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsFailClosed(t *testing.T) {
 	if err := nilStore.ChangeNodeLink(ctx, auth, nodeLinkRequest{Action: "bind"}, true); err == nil {
 		t.Fatal("nil ChangeNodeLink must fail closed")
 	}
-	if _, err := nilStore.ReadMachineDiagnostic(ctx, auth, url.Values{}); err == nil {
-		t.Fatal("nil ReadMachineDiagnostic must fail closed")
-	}
-	if _, err := nilStore.CheckDiagnosticTarget(ctx, auth, diagnosticRequest{}, nil); err == nil {
-		t.Fatal("nil CheckDiagnosticTarget must fail closed")
-	}
-	if _, err := nilStore.PersistDiagnosticSample(ctx, auth, diagnosticRequest{}, nil, diagnosticBinding{}, "", diagnosticSample{}, 0); err == nil {
-		t.Fatal("nil PersistDiagnosticSample must fail closed")
-	}
 
 	empty := &MongoGatewayStore{}
 	if _, err := empty.ListInventoryClusters(ctx, auth); err == nil {
@@ -63,9 +52,6 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsFailClosed(t *testing.T) {
 	}
 	if _, err := empty.ListBusinessInventory(ctx, auth); err == nil {
 		t.Fatal("empty ListBusinessInventory must fail closed")
-	}
-	if _, err := empty.ReadMachineDiagnostic(ctx, auth, url.Values{}); err == nil {
-		t.Fatal("empty ReadMachineDiagnostic must fail closed")
 	}
 }
 
@@ -188,20 +174,6 @@ func TestGatewayMongoInventoryDomainsAndDiagnosticsIntegration(t *testing.T) {
 	systems, err := store.ListBusinessInventory(ctx, adminAuth)
 	if err != nil || len(systems) != 1 || len(systems[0].Deployments) != 1 {
 		t.Fatalf("ListBusinessInventory = (%+v, %v)", systems, err)
-	}
-
-	// Diagnostic read with missing binding returns binding_missing cleanly.
-	diagRes, err := store.ReadMachineDiagnostic(ctx, adminAuth, url.Values{
-		"asset_id": {"node-239"},
-		"cluster":  {"prod-east"},
-		"instance": {"admin"},
-		"range":    {"1h"},
-	})
-	if err != nil {
-		t.Fatalf("ReadMachineDiagnostic: %v", err)
-	}
-	if gap := diagRes.(map[string]any)["gap"]; gap != "binding_missing" {
-		t.Fatalf("ReadMachineDiagnostic gap = %v, want binding_missing", gap)
 	}
 
 	// Clean up node link and profile update.

@@ -22,7 +22,7 @@ import { Button, PortalContainer, SegmentedControl } from "./ui"
 
 const DEMO_ENABLED = isDemoAllowed()
 
-type ScenarioId = "all" | "delivery" | "dosql" | "terminal" | "inspect"
+type ScenarioId = "all" | "delivery" | "search" | "terminal" | "inspect"
 
 type Scenario = {
   id: Exclude<ScenarioId, "all">
@@ -60,24 +60,24 @@ const SCENARIOS: Scenario[] = [
     docLabel: "自然语言与 Helm 交付契约",
   },
   {
-    id: "dosql",
-    tag: "多引擎数据治理",
+    id: "search",
+    tag: "统一文件库与全局检索",
     icon: Database,
-    team: "后端与 DBA 协同团队",
-    scene: "跨开发 / 预发 / 生产多库执行 Schema 对比、迁移与数据核验",
+    team: "运维与研发协同团队",
+    scene: "跨集群毫秒级定位机器、系统、数据库目录、仓库与受管凭据元数据",
     challenge:
-      "传统改表靠人工传 SQL 文件、各自拿数据库密码直连客户端，缺少统一变更门禁与历史版本审计，误删表或长锁表风险极高。",
+      "多环境资产散落在各自表格与文档里，值班查一台机器归属哪个系统、绑了哪份凭据、有没有现成 Runbook 往往要翻多个系统。",
     workflow:
-      "启用 DoSql 统一 Go 数据治理引擎：数据库凭据托管在 Gateway 并由 credential_mode=auto 内部物化，团队在仓库维护 .dosql/policy.yaml 门禁规则，用 diff / migrate / datadiff 完成全流程治理并写入哈希链版本日志。",
+      "通过统一 MongoDB 资产台账与持久文件库（/data/doops/files），Web 控制台（⌘K）、CLI doops search 与 AI mcp_doops_inventory_search / mcp_doops_kb_read 共享同一套授权收敛检索接口。",
     command:
-      "doops -session db-mig sql --target prod-db --mode migrate --database orders --dir .dosql/migrations",
+      "doops search --target prod-admin --kinds system,machine,database 门户",
     outcomes: [
-      "统一覆盖 PG / MySQL / Oracle / SQL Server / MongoDB",
-      "Policy-as-Code 拦截高危 DDL，PG CONCURRENTLY 自动分段",
-      "哈希链版本日志记录每次变更指纹与回读验证结果",
+      "覆盖机器、集群、系统、网站、数据库目录、镜像、仓库与凭据元数据",
+      "严格按当前登录用户授权范围收敛，绝不返回明文密钥",
+      "持久化 Markdown 文档直接供 AI 只读检索并引用出处",
     ],
-    docHref: "/docs/dosql",
-    docLabel: "DoSql 数据治理引擎规范",
+    docHref: "/docs/webui",
+    docLabel: "Web 控制台与资产目录指南",
   },
   {
     id: "terminal",
@@ -123,7 +123,7 @@ const SCENARIOS: Scenario[] = [
 const FILTERS: { id: ScenarioId; label: string }[] = [
   { id: "all", label: "全部场景" },
   { id: "delivery", label: "AI 编码交付" },
-  { id: "dosql", label: "DoSql 数据治理" },
+  { id: "search", label: "全局检索与文件库" },
   { id: "terminal", label: "AI 交互终端" },
   { id: "inspect", label: "自动化巡检" },
 ]

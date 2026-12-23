@@ -122,7 +122,6 @@ func updateCredentialDescriptionMongo(
 		err := s.Collection("credentials").FindOne(txCtx, bson.D{
 			{Key: "kind", Value: "credential"},
 			{Key: "credential.id", Value: credentialID},
-			{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 		}).Decode(&doc)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return ErrCredentialNotFound
@@ -141,7 +140,6 @@ func updateCredentialDescriptionMongo(
 			bson.D{
 				{Key: "kind", Value: "credential"},
 				{Key: "credential.id", Value: resource.ID},
-				{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 			},
 			bson.D{{Key: "$set", Value: bson.D{
 				{Key: "updated_at", Value: nowText},

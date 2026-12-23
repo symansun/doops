@@ -3,11 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,7 +16,6 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // rotationCanary marks payloads written by these tests. It must never appear in
@@ -42,7 +39,6 @@ type rotationRow struct {
 type rotationSeed struct {
 	credentials []rotationRow
 	legacy      rotationRow
-	vaults      []rotationRow
 }
 
 func encryptTestLegacyV1Secret(t *testing.T, plaintext string) string {
@@ -82,71 +78,6 @@ func decryptTestLegacyV1Secret(ciphertext string) (string, error) {
 	return "", ErrCredentialCiphertextInvalid
 }
 
-func rotationMachineLoginMAC(purpose, text string) (string, error) {
-	rawKey := strings.TrimSpace(os.Getenv(secretKeyEnv))
-	if rawKey == "" {
-		return "", ErrSecretKeyUnavailable
-	}
-	sum := sha256.Sum256([]byte(rawKey))
-	derive := hmac.New(sha256.New, sum[:])
-	derive.Write([]byte("doops/machine-login/v1/" + purpose))
-	mac := hmac.New(sha256.New, derive.Sum(nil))
-	mac.Write([]byte(text))
-	return hex.EncodeToString(mac.Sum(nil)), nil
-}
-
-func verifyMongoMachineLoginPasswordForTest(store *testMongoStore, assetID, username, password string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	creds := store.Collection("credentials")
-	var acctDoc mongoMachineLoginAccountDoc
-	err := creds.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "inventory_machine_login_account"},
-		{Key: "account.asset_id", Value: assetID},
-		{Key: "account.username", Value: username},
-	}).Decode(&acctDoc)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var credDoc mongoCredentialAggregateDoc
-	err = creds.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential"},
-		{Key: "credential.id", Value: acctDoc.Account.CredentialID},
-		{Key: "credential.scope", Value: string(machineVaultScope)},
-		{Key: "credential.type", Value: string(CredentialTypeOpaque)},
-		{Key: "credential.state", Value: string(CredentialStateActive)},
-	}).Decode(&credDoc)
-	if err != nil {
-		return false, err
-	}
-	var verDoc mongoCredentialAggregateDoc
-	err = creds.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential_version"},
-		{Key: "version.id", Value: acctDoc.Account.VersionID},
-		{Key: "version.credential_id", Value: credDoc.Credential.ID},
-		{Key: "version.state", Value: string(CredentialVersionActive)},
-	}).Decode(&verDoc)
-	if err != nil {
-		return false, err
-	}
-	plain, err := store.decryptSecretWithAAD(
-		verDoc.Version.PayloadCiphertext,
-		machineLoginAAD(credDoc.Credential.ID, verDoc.Version.ID, verDoc.Version.PayloadDigest, assetID, username),
-	)
-	if err != nil {
-		return false, err
-	}
-	var payload struct {
-		Data map[string]string `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(plain), &payload); err != nil || payload.Data["username"] != username || payload.Data["password"] == "" {
-		return false, ErrCredentialPayloadInvalid
-	}
-	return payload.Data["password"] == password, nil
-}
 
 // seedRotationPayloads writes the three stored shapes the rotation must handle:
 // ordinary credential versions bound by AAD, one legacy v1 envelope without an
@@ -213,90 +144,6 @@ func seedRotationPayloads(t *testing.T, store *testMongoStore) rotationSeed {
 		credentialID: legacyID, versionID: legacyVersionID, credentialType: CredentialTypeRegistry,
 		payload: legacyPayload, legacy: true,
 	}
-
-	assets := []string{"asset-alpha", "asset-beta"}
-	for i, asset := range assets {
-		nowText := formatTime(now)
-		if _, err := store.Collection("assets").InsertOne(ctx, bson.D{
-			{Key: "_id", Value: "inventory_machine:" + asset},
-			{Key: "kind", Value: "inventory_machine"},
-			{Key: "status", Value: "active"},
-			{Key: "updated_at", Value: nowText},
-			{Key: "machine", Value: bson.D{
-				{Key: "asset_id", Value: asset},
-				{Key: "name", Value: asset},
-				{Key: "kind", Value: "physical"},
-				{Key: "address", Value: "10.0.0." + strconv.Itoa(i+1)},
-				{Key: "created_at", Value: nowText},
-				{Key: "revision", Value: int64(1)},
-				{Key: "active", Value: true},
-				{Key: "tags", Value: bson.A{}},
-			}},
-		}); err != nil {
-			t.Fatalf("insert machine: %v", err)
-		}
-		row := rotationRow{
-			assetID: asset, username: "deploy-" + strconv.Itoa(i),
-			password: rotationCanary + "-vault-" + strconv.Itoa(i),
-		}
-		credID, versionID := "cred_"+randomHex(12), "credver_"+randomHex(12)
-		payloadBytes, err := json.Marshal(map[string]map[string]string{
-			"data": {"username": row.username, "password": row.password},
-		})
-		if err != nil {
-			t.Fatalf("marshal vault payload: %v", err)
-		}
-		digest, err := rotationMachineLoginMAC("payload/"+credID, string(payloadBytes))
-		if err != nil {
-			t.Fatalf("vault payload MAC: %v", err)
-		}
-		vaultCiphertext, err := store.encryptSecretWithAAD(string(payloadBytes), machineLoginAAD(credID, versionID, digest, row.assetID, row.username))
-		if err != nil {
-			t.Fatalf("encrypt vault payload: %v", err)
-		}
-		if _, err := store.Collection("credentials").InsertOne(ctx, buildMongoCredentialDoc(CredentialResource{
-			ID:        credID,
-			Name:      credID,
-			Scope:     machineVaultScope,
-			OwnerID:   owner.ID,
-			Type:      CredentialTypeOpaque,
-			State:     CredentialStateActive,
-			CreatedBy: owner.ID,
-			CreatedAt: now,
-			UpdatedAt: now,
-		})); err != nil {
-			t.Fatalf("seed vault credential: %v", err)
-		}
-		if _, err := store.Collection("credentials").InsertOne(ctx, buildMongoCredentialVersionDoc(CredentialVersion{
-			ID:            versionID,
-			CredentialID:  credID,
-			PayloadDigest: digest,
-			State:         CredentialVersionActive,
-			CreatedBy:     owner.ID,
-			CreatedAt:     now,
-			PromotedAt:    &now,
-		}, vaultCiphertext, now)); err != nil {
-			t.Fatalf("seed vault version: %v", err)
-		}
-		if _, err := store.Collection("credentials").InsertOne(ctx, bson.D{
-			{Key: "_id", Value: "inventory_machine_login_account:" + row.assetID + ":" + row.username},
-			{Key: "kind", Value: "inventory_machine_login_account"},
-			{Key: "updated_at", Value: formatTime(now)},
-			{Key: "account", Value: bson.D{
-				{Key: "asset_id", Value: row.assetID},
-				{Key: "username", Value: row.username},
-				{Key: "credential_id", Value: credID},
-				{Key: "version_id", Value: versionID},
-			}},
-		}); err != nil {
-			t.Fatalf("seed vault login account: %v", err)
-		}
-		row.credentialID = credID
-		row.versionID = versionID
-		row.digest = digest
-		row.credentialType = CredentialTypeOpaque
-		seed.vaults = append(seed.vaults, row)
-	}
 	return seed
 }
 
@@ -362,15 +209,6 @@ func requireSeedReadable(t *testing.T, store *testMongoStore, seed rotationSeed)
 	if !bytes.Equal([]byte(got), []byte(seed.legacy.payload)) {
 		t.Fatalf("legacy payload changed: got %q want %q", got, seed.legacy.payload)
 	}
-	for _, row := range seed.vaults {
-		ok, err := verifyMongoMachineLoginPasswordForTest(store, row.assetID, row.username, row.password)
-		if err != nil {
-			t.Fatalf("match machine login %s/%s: %v", row.assetID, row.username, err)
-		}
-		if !ok {
-			t.Fatalf("machine login %s/%s not readable", row.assetID, row.username)
-		}
-	}
 }
 
 func snapshotCiphertexts(t *testing.T, store *testMongoStore) map[string]string {
@@ -417,7 +255,7 @@ func TestRotateSecretKeyWindowThenRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateSecretKey: %v", err)
 	}
-	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3, MachineLoginVault: 2})
+	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3})
 	if mac := storedSecretKeyMAC(t, store); mac != rotationKeyMAC(t, newKey) {
 		t.Fatalf("key marker does not name the primary key")
 	}
@@ -456,10 +294,10 @@ func TestRotateSecretKeyIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second RotateSecretKey: %v", err)
 	}
-	requireRotationReport(t, report, SecretRotationReport{AlreadyPrimary: 5})
+	requireRotationReport(t, report, SecretRotationReport{AlreadyPrimary: 3})
 	after := snapshotCiphertexts(t, store)
-	if len(before) != 5 || len(after) != 5 {
-		t.Fatalf("expected 5 stored payloads, got %d then %d", len(before), len(after))
+	if len(before) != 3 || len(after) != 3 {
+		t.Fatalf("expected 3 stored payloads, got %d then %d", len(before), len(after))
 	}
 	for id, ciphertext := range before {
 		if after[id] != ciphertext {
@@ -486,7 +324,7 @@ func TestRotateSecretKeyResumesAfterBatchCrash(t *testing.T) {
 	if !errors.Is(err, errRotationInjected) {
 		t.Fatalf("interrupted rotation error = %v, want injected error", err)
 	}
-	if report.CredentialVersions != 1 || report.MachineLoginVault != 0 {
+	if report.CredentialVersions != 1 {
 		t.Fatalf("interrupted rotation report = %+v, want one committed credential batch", report)
 	}
 	if mac := storedSecretKeyMAC(t, store); mac != rotationKeyMAC(t, oldKey) {
@@ -499,8 +337,8 @@ func TestRotateSecretKeyResumesAfterBatchCrash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview pending payloads: %v", err)
 	}
-	if pending := preview.CredentialVersions + preview.MachineLoginVault; pending != 4 {
-		t.Fatalf("payloads still requiring the previous key = %d, want 4", pending)
+	if pending := preview.CredentialVersions; pending != 2 {
+		t.Fatalf("payloads still requiring the previous key = %d, want 2", pending)
 	}
 	requireSeedReadable(t, store, seed)
 
@@ -530,12 +368,12 @@ func TestRotateSecretKeyRecoversWhenOnlyMarkerUpdateFailed(t *testing.T) {
 	if !errors.Is(err, errRotationInjected) {
 		t.Fatalf("rotation error = %v, want injected error", err)
 	}
-	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3, MachineLoginVault: 2})
+	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3})
 	if mac := storedSecretKeyMAC(t, store); mac != rotationKeyMAC(t, oldKey) {
 		t.Fatalf("marker moved despite the injected failure")
 	}
 	preview, err := store.PreviewSecretRotation(context.Background())
-	if err != nil || preview.CredentialVersions+preview.MachineLoginVault != 0 {
+	if err != nil || preview.CredentialVersions != 0 {
 		t.Fatalf("payloads requiring the previous key = %+v, %v, want 0", preview, err)
 	}
 
@@ -543,7 +381,7 @@ func TestRotateSecretKeyRecoversWhenOnlyMarkerUpdateFailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recovery RotateSecretKey: %v", err)
 	}
-	requireRotationReport(t, report, SecretRotationReport{AlreadyPrimary: 5})
+	requireRotationReport(t, report, SecretRotationReport{AlreadyPrimary: 3})
 	if mac := storedSecretKeyMAC(t, store); mac != rotationKeyMAC(t, newKey) {
 		t.Fatalf("recovery run did not move the marker to the primary key")
 	}
@@ -568,25 +406,6 @@ func TestRotateSecretKeyPreservesPayloadBindings(t *testing.T) {
 	}
 	if _, err := store.decryptSecretWithAAD(rowDoc.Version.PayloadCiphertext, credentialPayloadAAD(row.credentialID, row.versionID, row.credentialType, "wrong-digest")); err == nil {
 		t.Fatalf("credential payload opened with a wrong AAD")
-	}
-	vault := seed.vaults[0]
-	var vaultDoc mongoCredentialAggregateDoc
-	if err := store.Collection("credentials").FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential_version"},
-		{Key: "version.id", Value: vault.versionID},
-	}).Decode(&vaultDoc); err != nil {
-		t.Fatalf("read rotated vault ciphertext: %v", err)
-	}
-	ciphertext := vaultDoc.Version.PayloadCiphertext
-	if _, err := store.decryptSecretWithAAD(ciphertext, nil); err == nil {
-		t.Fatalf("vault payload opened without its AAD binding")
-	}
-	wrong := machineLoginAAD(vault.credentialID, vault.versionID, vault.digest, vault.assetID, "someone-else")
-	if _, err := store.decryptSecretWithAAD(ciphertext, wrong); err == nil {
-		t.Fatalf("vault payload opened with a wrong username binding")
-	}
-	if _, err := store.decryptSecretWithAAD(ciphertext, machineLoginAAD(vault.credentialID, vault.versionID, vault.digest, vault.assetID, vault.username)); err != nil {
-		t.Fatalf("vault payload does not open with its real binding: %v", err)
 	}
 }
 
@@ -621,7 +440,7 @@ func TestRotateSecretKeyDoesNotOverwriteConcurrentWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateSecretKey: %v", err)
 	}
-	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 2, MachineLoginVault: 2, Skipped: 1})
+	requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 2, Skipped: 1})
 	got, err := store.ResolveCredentialPayload(row.credentialID, row.versionID)
 	if err != nil {
 		t.Fatalf("resolve concurrently rewritten credential: %v", err)

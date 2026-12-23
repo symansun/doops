@@ -250,7 +250,6 @@ func (s *MongoGatewayStore) credentialByID(id string) (CredentialResource, error
 	err := s.Collection("credentials").FindOne(ctx, bson.D{
 		{Key: "kind", Value: "credential"},
 		{Key: "credential.id", Value: strings.TrimSpace(id)},
-		{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 	}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return CredentialResource{}, ErrCredentialNotFound
@@ -275,7 +274,6 @@ func (s *MongoGatewayStore) ListCredentials(filter CredentialListFilter) ([]Cred
 	}
 	clauses := bson.A{
 		bson.D{{Key: "kind", Value: "credential"}},
-		bson.D{{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}}},
 	}
 	if actorID := strings.TrimSpace(filter.ActorID); actorID != "" {
 		clauses = append(clauses, bson.D{

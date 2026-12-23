@@ -112,12 +112,6 @@ func (e *agentExecution) requestCancel() (owned bool, finished bool) {
 	return true, false
 }
 
-func (e *agentExecution) cancellationRequested() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.cancelRequested
-}
-
 // cancelExecutionByID is the Agent-side entry for POST
 // /v1/executions/<id>/cancel arriving over the tunnel: the Gateway asks, this
 // process stops the tool. finished=true means the answer is already stored and

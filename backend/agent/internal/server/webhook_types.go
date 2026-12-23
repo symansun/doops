@@ -568,21 +568,6 @@ func validateWebhookURL(ctx context.Context, raw string) (normalized, host strin
 	return u.String(), u.Host, hex.EncodeToString(sum[:]), nil
 }
 
-func resolveWebhookHost(ctx context.Context, host string) ([]net.IP, error) {
-	if ip := net.ParseIP(host); ip != nil {
-		return []net.IP{ip}, nil
-	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, ErrWebhookInvalidURL
-	}
-	out := make([]net.IP, 0, len(addrs))
-	for _, addr := range addrs {
-		out = append(out, addr.IP)
-	}
-	return out, nil
-}
-
 var webhookBlockedCIDRs = func() []*net.IPNet {
 	raw := []string{
 		"0.0.0.0/8", "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12",

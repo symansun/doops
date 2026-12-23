@@ -21,7 +21,6 @@ type DemoMachine = {
   last_sample_ms?: number
   tags: string[]
   revision: number
-  login_accounts: { username: string; credential_id: string }[]
 }
 
 const demoMachines: DemoMachine[] = [
@@ -39,7 +38,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 45_000,
     tags: ["env=prod", "rack=A01", "role=hypervisor"],
     revision: 3,
-    login_accounts: [{ username: "ops", credential_id: "cred_ssh_ops01" }],
   },
   {
     asset_id: "phy-gpu-01",
@@ -55,7 +53,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 35_000,
     tags: ["env=prod", "rack=G01", "gpu=a100", "dept=research"],
     revision: 2,
-    login_accounts: [{ username: "ops", credential_id: "cred_ssh_gpu01" }],
   },
   {
     asset_id: "vm-web-01",
@@ -72,7 +69,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 25_000,
     tags: ["env=prod", "dept=edu", "role=web"],
     revision: 4,
-    login_accounts: [],
   },
   {
     asset_id: "vm-web-02",
@@ -89,7 +85,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 30_000,
     tags: ["env=prod", "dept=edu", "role=k8s-node"],
     revision: 5,
-    login_accounts: [],
   },
   {
     asset_id: "vm-db-01",
@@ -106,7 +101,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 40_000,
     tags: ["env=staging", "dept=finance", "role=db"],
     revision: 3,
-    login_accounts: [],
   },
   {
     asset_id: "ssh-legacy-01",
@@ -123,7 +117,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 90_000,
     tags: ["env=prod", "dept=edu", "via=ssh"],
     revision: 2,
-    login_accounts: [{ username: "monitor", credential_id: "cred_ssh_legacy" }],
   },
   {
     asset_id: "ssh-archive-02",
@@ -140,7 +133,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 110_000,
     tags: ["env=prod", "dept=finance", "via=ssh"],
     revision: 1,
-    login_accounts: [{ username: "monitor", credential_id: "cred_ssh_archive" }],
   },
   {
     asset_id: "vm-music-01",
@@ -157,7 +149,6 @@ const demoMachines: DemoMachine[] = [
     last_sample_ms: now() - 20_000,
     tags: ["env=prod", "dept=music", "role=media"],
     revision: 2,
-    login_accounts: [],
   },
 ]
 
@@ -523,62 +514,6 @@ function buildDemoCoverage(query?: URLSearchParams) {
   }
 }
 
-function buildDemoDiagnostics(query?: URLSearchParams) {
-  const ts = now()
-  const assetId = query?.get("asset_id") || "vm-web-01"
-  const m = demoMachines.find((x) => x.asset_id === assetId) || demoMachines[2]
-  const memTotal = m.memory_gib * 1073741824
-  const memUsed = Math.round(memTotal * 0.42)
-  return {
-    from_ms: ts - 3600_000,
-    to_ms: ts,
-    evidence_mode: "tunnel" as const,
-    generation: 4,
-    sample: {
-      at_ms: ts - 25_000,
-      cpu_total_ticks: 48_200_000,
-      cpu_idle_ticks: 36_400_000,
-      memory_total_bytes: memTotal,
-      memory_used_bytes: memUsed,
-      source: "agent_tunnel",
-      os: m.asset_id.startsWith("ssh-") ? "Rocky Linux" : "Ubuntu",
-      version: m.asset_id.startsWith("ssh-") ? "9.4" : "24.04 LTS",
-      kernel: "Linux 6.8.0-49-generic",
-      boot_id: `boot-${m.asset_id}-01`,
-      boot_at: ts - 10 * 86_400_000,
-      oom_kills: 0,
-      exited: 0,
-      processes: [
-        { pid: 1124, start_ticks: 420, name: "doops-agent", rss_bytes: 94 * 1048576 },
-        { pid: 1842, start_ticks: 680, name: "nginx", rss_bytes: 218 * 1048576, deployment: { system_id: "sys-edu-portal", namespace: "apps", application: "edu-portal" } },
-        { pid: 2109, start_ticks: 710, name: "java (edu-portal)", rss_bytes: 1840 * 1048576, deployment: { system_id: "sys-edu-portal", namespace: "apps", application: "edu-portal" } },
-      ],
-    },
-    comparison: {
-      status: "ok",
-      cpu_percent: m.asset_id === "phy-gpu-01" ? 58.4 : 23.6,
-      previous: {
-        at_ms: ts - 85_000,
-        cpu_total_ticks: 48_140_000,
-        cpu_idle_ticks: 36_354_000,
-        memory_total_bytes: memTotal,
-        memory_used_bytes: Math.round(memUsed * 0.98),
-      },
-    },
-    application: {
-      system_id: "sys-edu-portal",
-      system_name: "核心业务门户系统",
-      namespace: "apps",
-      application: "edu-portal",
-      verified_at: isoAgo(15),
-      databases: ["pg-main-01"],
-      series: [
-        { metric: "requests", device: "", at_ms: ts - 25_000, status: "ok", unit: "req/s", value: 186.4 },
-        { metric: "response_time_ms", device: "", at_ms: ts - 25_000, status: "ok", unit: "ms", value: 42.6 },
-      ],
-    },
-  }
-}
 
 export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string, unknown>, query?: URLSearchParams): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60))
@@ -600,7 +535,6 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           created_at: m.created_at ? String(m.created_at) : new Date().toISOString(),
           tags: Array.isArray(m.tags) ? m.tags.map(String) : ["env=demo"],
           revision: 1,
-          login_accounts: [],
         }
         demoMachines.push(created)
         return { machine: created }
@@ -731,11 +665,6 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
       return buildDemoTopology()
     case "coverage":
       return buildDemoCoverage(query)
-    case "machine-diagnostics":
-      if (body && (body as Record<string, unknown>).action === "refresh") {
-        return { at_ms: now(), new_sample: true }
-      }
-      return buildDemoDiagnostics(query)
     case "catalog": {
       const b = body as Record<string, unknown> | undefined
       const reqKind = String((b?.kind ?? query?.get("kind")) || "")

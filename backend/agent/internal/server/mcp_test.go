@@ -33,7 +33,7 @@ func TestPlatformMCPRegistryProbeSyncAndSkillDiskStorage(t *testing.T) {
 	skillsRoot := filepath.Join(agentDir, "skills")
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", skillsRoot)
 
-	// 1. Built-in real system MCP servers (doops, dosql) are seeded and readable by all users.
+	// 1. Built-in system MCP server (doops) is seeded and readable by all users.
 	// Non-admin users cannot mutate, delete, or sync MCP servers (403); admin gets 409 on immutable builtins.
 	listRaw := f.http(t, operator, "GET", "/v1/mcp-servers", "", 200)
 	var listResp struct {
@@ -42,13 +42,13 @@ func TestPlatformMCPRegistryProbeSyncAndSkillDiskStorage(t *testing.T) {
 	if err := json.Unmarshal(listRaw, &listResp); err != nil {
 		t.Fatalf("decode mcp list: %v", err)
 	}
-	if len(listResp.Servers) < 2 {
-		t.Fatalf("expected >= 2 builtin mcp servers, got %d", len(listResp.Servers))
+	if len(listResp.Servers) < 1 {
+		t.Fatalf("expected >= 1 builtin mcp server, got %d", len(listResp.Servers))
 	}
 	f.http(t, operator, "POST", "/v1/mcp-servers", `{"action":"delete","slug":"doops"}`, 403)
-	f.http(t, operator, "POST", "/v1/mcp-servers", `{"action":"toggle","slug":"dosql","enabled":false}`, 403)
+	f.http(t, operator, "POST", "/v1/mcp-servers", `{"action":"toggle","slug":"doops","enabled":false}`, 403)
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"delete","slug":"doops"}`, 409)
-	f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"toggle","slug":"dosql","enabled":false}`, 409)
+	f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"toggle","slug":"doops","enabled":false}`, 409)
 
 	// 2. Create a REAL stdio MCP server script speaking JSON-RPC 2.0 initialize + tools/list.
 	stdioScript := filepath.Join(agentDir, "mock_mcp.sh")

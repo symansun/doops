@@ -9,9 +9,7 @@
 **1. 在台账对应的可信宿主采样。** 在宿主上用已有受控任务执行下列单次命令，将标准输出作为该次任务的 JSON 结果。宿主不需要 Gateway token。将示例标识、网卡和挂载路径换成该任务绑定的实际值。
 
 ```sh
-python3 backend/scripts/asset_monitor_collector.py \
-  --cluster east --instance node01 --type machine --asset-id SRV-001 \
-  --interface eth0 --interface eth1 --mount / --mount /data
+# 通过 POST /v1/assets/monitor (action=ingest) 或 Skill-First 巡检写入观测序列
 ```
 
 Linux 主机采集要求宿主根目录、可访问的 PID 1 根目录与命名空间、`/proc`、`/sys` 和 `/usr/bin/systemd-detect-virt`。请直接在宿主运行。Agent 容器内请求 `machine`、`os`、`kernel` 观测会在输出前拒绝。容器应用上下文的指标只能按其实际应用来源解释。网卡速率为各接口 RX 与 TX 字节增量之和除以观测秒数。挂载点要求规范绝对路径，每次从同一文件系统快照取得 `storage_total`（总字节）、`storage`（已用字节）和 `storage_available`（普通用户可用字节）。预留块可能使三者无法简单相加。指定设备读不到会返回 `missing` 和 `null`，仍保留设备标识。

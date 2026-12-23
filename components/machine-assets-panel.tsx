@@ -78,7 +78,6 @@ type Machine = {
   last_sample_ms?: number
   tags?: string[]
   revision: number
-  login_accounts?: { username: string; credential_id: string }[]
   ssh_credential?: {
     credential_id: string
     credential_name: string
@@ -303,7 +302,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     const assetType = classifyMachineAssetType(m)
     if (osFilter !== "all" && assetType.osBucket !== osFilter) return false
     if (coreOnly && !assetType.isCore) return false
-    const hasCred = Boolean(m.ssh_credential?.credential_id || m.login_accounts?.length)
+    const hasCred = Boolean(m.ssh_credential?.credential_id)
     if (credFilter === "bound" && !hasCred) return false
     if (credFilter === "unbound" && hasCred) return false
     const targetRef = m.cluster && m.instance ? `${m.cluster}/${m.instance}` : ""

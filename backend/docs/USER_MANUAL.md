@@ -488,7 +488,6 @@ doops admin proxy list --target <gw-target>
 | **Web 控制台详细行为与工程契约** | [Web 控制台使用与行为说明](DOOPS_WEBUI.md) |
 | **受管凭据生命周期、轮换与开发预检清单** | [受管凭据资源全生命周期](CREDENTIAL_RESOURCES.md) |
 | **自然语言业务发布与 Helm 契约** | [自然语言业务发布与 Helm 契约](NATURAL_LANGUAGE_DEPLOYMENT.md) |
-| **DoSql 五引擎数据治理规范** | [DoSql 统一 Go 数据治理引擎规范](design/DOSQL_ENGINE_SPEC.md) |
 | **插件架构、场景包与能力包矩阵** | [插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md) · [能力包产品设计矩阵](design/SKILL_PRODUCT_DESIGN_MATRIX.md) |
 | **能力包巡检与自定义能力包编写** | [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) · [业务能力包编写与集成](SKILL_INTEGRATION_GUIDE.md) |
 | **配置文件、环境变量与运行时超时表** | [配置文件与环境变量参考](CONFIGURATION.md) · [运行时超时与限额](RUNTIME_LIMITS.md) |

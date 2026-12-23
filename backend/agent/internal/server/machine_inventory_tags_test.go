@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -35,9 +34,6 @@ func TestMachineInventoryTagLifecycleAndVisibility(t *testing.T) {
 		}
 		if !slices.Equal(got, ids) {
 			t.Fatalf("got %v, want %v", got, ids)
-		}
-		if token == f.user && bytes.Contains(raw, []byte("login_accounts")) {
-			t.Fatal("login accounts leaked")
 		}
 	}
 	check(f.admin, "?tag=qa", "unbound", "visible")

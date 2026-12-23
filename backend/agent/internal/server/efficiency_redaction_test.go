@@ -1,14 +1,8 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/user/doops/agent/api"
 )
 
 func TestInspectShellCredentialFileRead(t *testing.T) {
@@ -188,99 +182,8 @@ func TestInventorySearchScoringAndMachineSSHStatus(t *testing.T) {
 	}
 }
 
-func TestDoSQLKingbaseSchemeAndRuntimeSecretFile(t *testing.T) {
-	if eng, ok := doSQLEngineForScheme("kingbase"); !ok || eng != "postgres" {
-		t.Fatalf("kingbase engine = (%q, %v), want (postgres, true)", eng, ok)
-	}
-	if eng, ok := doSQLEngineForScheme("opengauss"); !ok || eng != "postgres" {
-		t.Fatalf("opengauss engine = (%q, %v), want (postgres, true)", eng, ok)
-	}
-	canary := "KbTest" + "Pass99!"
-	target, err := doSQLConnectionTarget("postgres", "formflow", map[string]string{
-		"connection_uri": "kingbase://system:" + canary + "@198.51.100.23/formflow",
-	})
-	if err != nil {
-		t.Fatalf("kingbase connection target failed: %v", err)
-	}
-	if target.Address != "198.51.100.23:54321" {
-		t.Fatalf("kingbase default port address = %q, want 198.51.100.23:54321", target.Address)
-	}
-	if !strings.HasPrefix(target.DSN, "postgres://") {
-		t.Fatalf("kingbase DSN must normalize to postgres:// for pgx, got %q", sanitizeSecretText(target.DSN))
-	}
 
-	// Verify runtime opaque 0600 file reader for database credentials.
-	dir, err := os.MkdirTemp("", "doops-runtime-opaque-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	fp := filepath.Join(dir, "env.json")
-	raw, _ := json.Marshal(map[string]string{"connection_uri": "kingbase://system:" + canary + "@198.51.100.23:54321/formflow"})
-	if err := os.WriteFile(fp, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	data, err := readDoSQLSecretData(context.Background(), api.AgentCredentialBinding{
-		ContextKind:   runtimeOpaqueContextKind,
-		ContextSocket: fp,
-		Keys:          []string{"connection_uri"},
-	})
-	if err != nil {
-		t.Fatalf("readDoSQLSecretData runtime file failed: %v", err)
-	}
-	if !strings.Contains(data["connection_uri"], "198.51.100.23:54321/formflow") {
-		t.Fatalf("unexpected runtime credential content")
-	}
-}
 
-func TestDoSQLExploreTableScoring(t *testing.T) {
-	tables := []doSQLExploreTable{
-		{Schema: "public", Table: "sys_user", Comment: "用户表", ApproxRows: 5000, Columns: []doSQLExploreColumn{{Name: "id"}, {Name: "username"}}},
-		{Schema: "public", Table: "ff_instance", Comment: "流程表单实例", ApproxRows: 1200, Columns: []doSQLExploreColumn{{Name: "act_form_name", Comment: "车辆预约申请单"}, {Name: "create_time"}}},
-		{Schema: "public", Table: "car_visit_booking", Comment: "外来车辆预约记录", ApproxRows: 450, Columns: []doSQLExploreColumn{{Name: "plate_no", Comment: "车牌号"}, {Name: "visit_date"}}},
-	}
-	ranked := scoreExploreTables(tables, []string{"车辆", "预约", "visit"})
-	if len(ranked) != 2 {
-		t.Fatalf("expected 2 matched tables, got %d", len(ranked))
-	}
-	if ranked[0].Table != "car_visit_booking" {
-		t.Fatalf("expected car_visit_booking to rank #1, got %q", ranked[0].Table)
-	}
-}
-
-func TestDoSQLMySQLConnectionURIKeysAndParamAliases(t *testing.T) {
-	if !validDatabaseCredentialKeys("mysql", []string{"connection_uri"}) {
-		t.Fatal("mysql must accept connection_uri credential keys")
-	}
-	if !validDatabaseCredentialKeys("mysql", []string{"SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME", "SPRING_DATASOURCE_PASSWORD"}) {
-		t.Fatal("mysql must continue accepting SPRING_DATASOURCE_* credential keys")
-	}
-	if !validDatabaseCredentialKeys("", []string{"connection_uri"}) {
-		t.Fatal("explore with inferred engine must accept connection_uri")
-	}
-	if validDatabaseCredentialKeys("postgres", []string{"SPRING_DATASOURCE_URL"}) {
-		t.Fatal("postgres must reject SPRING_DATASOURCE_* keys")
-	}
-
-	var p1 doSQLParams
-	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":"vehicle,visit, 预约 车辆","limit":20,"statement":"SELECT 1"}`), &p1); err != nil {
-		t.Fatalf("unmarshal string keywords + limit failed: %v", err)
-	}
-	if len(p1.Keywords) != 4 || p1.Keywords[0] != "vehicle" || p1.Keywords[3] != "车辆" {
-		t.Fatalf("unexpected parsed keywords: %#v", p1.Keywords)
-	}
-	if p1.Statement != "SELECT 1" || p1.Limit != 20 {
-		t.Fatalf("expected statement/limit decoded, got statement=%q limit=%d", p1.Statement, p1.Limit)
-	}
-
-	var p2 doSQLParams
-	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":["car","booking"]}`), &p2); err != nil {
-		t.Fatalf("unmarshal array keywords failed: %v", err)
-	}
-	if len(p2.Keywords) != 2 || p2.Keywords[1] != "booking" {
-		t.Fatalf("unexpected array keywords: %#v", p2.Keywords)
-	}
-}
 
 func TestDeriveMachineSSHStatusReachabilityAndNonSSH(t *testing.T) {
 	activeTrue := true
@@ -362,91 +265,6 @@ func TestDeriveMachineSSHStatusReachabilityAndNonSSH(t *testing.T) {
 	}
 }
 
-func TestDoSQLSharedInstanceReadRetargetingAndBoundaries(t *testing.T) {
-	if !isInstanceDefaultDatabase("mysql", "mysql") || !isInstanceDefaultDatabase("postgres", "postgres") || !isInstanceDefaultDatabase("postgres", "kingbase") {
-		t.Fatal("expected server default databases to be recognized")
-	}
-	if isInstanceDefaultDatabase("mysql", "orders") || isInstanceDefaultDatabase("postgres", "billing") {
-		t.Fatal("application databases must not be treated as instance defaults")
-	}
-
-	canary := "Retarget" + "Canary42!"
-	mysqlTarget, err := doSQLConnectionTarget("mysql", "mysql", map[string]string{
-		"connection_uri": "mysql://reader:" + canary + "@198.51.100.10:3306/mysql?charset=utf8mb4&parseTime=true",
-	})
-	if err != nil {
-		t.Fatalf("mysql base target failed: %v", err)
-	}
-	retargetedMySQL, err := retargetDoSQLReadTarget(mysqlTarget, "campus_app")
-	if err != nil {
-		t.Fatalf("retarget mysql failed: %v", err)
-	}
-	if retargetedMySQL.Database != "campus_app" || !strings.Contains(retargetedMySQL.DSN, "/campus_app?") || !strings.Contains(retargetedMySQL.DSN, "parseTime=true") {
-		t.Fatalf("unexpected retargeted mysql DSN/DB: db=%q", retargetedMySQL.Database)
-	}
-
-	pgTarget, err := doSQLConnectionTarget("postgres", "postgres", map[string]string{
-		"connection_uri": "postgres://reader:" + canary + "@198.51.100.11:5432,198.51.100.12:5432/postgres?sslmode=require",
-	})
-	if err != nil {
-		t.Fatalf("pg multi-host base target failed: %v", err)
-	}
-	retargetedPG, err := retargetDoSQLReadTarget(pgTarget, "knowledge_app")
-	if err != nil {
-		t.Fatalf("retarget pg failed: %v", err)
-	}
-	if retargetedPG.Database != "knowledge_app" || !strings.Contains(retargetedPG.DSN, "198.51.100.11:5432,198.51.100.12:5432/knowledge_app?sslmode=require") {
-		t.Fatalf("unexpected retargeted pg target: db=%q addr=%q", retargetedPG.Database, retargetedPG.Address)
-	}
-
-	for _, bad := range []string{"", "campus_app?sslmode=disable", "../etc", "a/b", "db;drop"} {
-		if _, err := retargetDoSQLReadTarget(mysqlTarget, bad); err == nil {
-			t.Fatalf("expected invalid database_name %q to be rejected", bad)
-		}
-	}
-
-	// Verify write operations (apply) and locked single-DB bindings NEVER retarget.
-	dir, err := os.MkdirTemp("", "doops-runtime-opaque-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	fp := filepath.Join(dir, "env.json")
-	raw, _ := json.Marshal(map[string]string{"connection_uri": "mysql://reader:" + canary + "@198.51.100.10:3306/mysql"})
-	if err := os.WriteFile(fp, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	sharedBinding := api.AgentCredentialBinding{
-		CredentialID:  "cred_shared",
-		Name:          "shared-mysql",
-		Use:           string(CredentialUseDatabase),
-		ContextKind:   runtimeOpaqueContextKind,
-		ContextSocket: fp,
-		Keys:          []string{"connection_uri"},
-	}
-	// Apply (write) must fail closed with dosql_database_not_bound.
-	if _, err := handleDirectDoSQLPrompt(context.Background(), "sess-guard", api.AgentPromptParams{
-		Skill:              "dosql",
-		Operation:          "apply",
-		CredentialBindings: []api.AgentCredentialBinding{sharedBinding},
-		SQLDatabase:        "campus_app",
-		SQL:                "CREATE TABLE t (id INT)",
-	}); err == nil || !strings.Contains(err.Error(), "dosql_database_not_bound") {
-		t.Fatalf("apply write across sibling DB must fail with dosql_database_not_bound, got: %v", err)
-	}
-	// Explicitly locked DatabaseName on grant must also fail closed even for ask.
-	lockedBinding := sharedBinding
-	lockedBinding.DatabaseName = "mysql"
-	if _, err := handleDirectDoSQLPrompt(context.Background(), "sess-guard", api.AgentPromptParams{
-		Skill:              "dosql",
-		Operation:          "ask",
-		CredentialBindings: []api.AgentCredentialBinding{lockedBinding},
-		SQLDatabase:        "campus_app",
-		SQL:                "SELECT 1",
-	}); err == nil || !strings.Contains(err.Error(), "dosql_database_not_bound") {
-		t.Fatalf("locked DatabaseName grant must fail with dosql_database_not_bound, got: %v", err)
-	}
-}
 
 func TestMissingCredentialMarkingAcrossMachinesDatabasesAndRepos(t *testing.T) {
 	// 1. Named slice (simulating MongoDB bson.A) for open_ports and missing SSH credential reason.

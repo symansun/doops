@@ -860,14 +860,14 @@ func (s *MongoGatewayStore) reconcilePluginDeclaredMCPServer(
 	if nextManifest != nil && nextManifest.MCPServer != nil {
 		nextSlug = nextManifest.MCPServer.Slug
 	}
-	if prevSlug != "" && prevSlug != nextSlug && prevSlug != mcpDomainDoops && prevSlug != mcpDomainDoSQL {
+	if prevSlug != "" && prevSlug != nextSlug && prevSlug != mcpDomainDoops {
 		_ = s.DeletePlatformMCPServer(ctx, prevSlug)
 	}
 	if nextManifest == nil || nextManifest.MCPServer == nil {
 		return
 	}
 	ms := nextManifest.MCPServer
-	if ms.Slug == "" || ms.Slug == mcpDomainDoops || ms.Slug == mcpDomainDoSQL {
+	if ms.Slug == "" || ms.Slug == mcpDomainDoops {
 		return
 	}
 	if existing, err := s.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, ms.Slug); err == nil && existing.Scope == "system" {

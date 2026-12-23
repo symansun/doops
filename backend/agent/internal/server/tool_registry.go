@@ -52,7 +52,6 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_file_read", visibility: clientCallable, action: constantAction(ActionRead), summary: filePathSummary("doops_file_read")},
 	{name: "doops_workspace_read", visibility: clientCallable, action: constantAction(ActionRead)},
 	{name: "doops_file_write", visibility: clientCallable, action: constantAction(ActionWrite), summary: filePathSummary("doops_file_write")},
-	{name: "doops_kb", visibility: clientCallable, action: knowledgeBaseToolAction, summary: knowledgeBaseToolSummary},
 	{name: "doops_cos_sync", visibility: gatewayInternal, publicDenial: "cos_sync_internal", action: constantAction(ActionWrite)},
 	{name: fileLibraryPullTool, visibility: gatewayInternal, publicDenial: "file_library_pull_internal", action: constantAction(ActionPush)},
 	{name: "doops_node_info", visibility: clientCallable, action: constantAction(ActionInfo)},
@@ -70,8 +69,6 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_workspace_commit", visibility: clientCallable, action: constantAction(ActionPush)},
 	{name: "doops_workspace_pull_begin", visibility: clientCallable, action: constantAction(ActionPull), summary: pullBeginSummary},
 	{name: "doops_workspace_pull_chunk", visibility: clientCallable, action: constantAction(ActionPull)},
-	// Diagnostic collection uses a direct relay, not RunInternalToolCall.
-	{name: diagnosticReadTool, visibility: gatewayInternal},
 	{name: skillSyncTool, visibility: gatewayInternal, publicDenial: "skill_sync_internal_only", action: constantAction(ActionWrite)},
 	{name: skillsInspectTool, visibility: gatewayInternal, publicDenial: "skills_inspect_internal_only", action: constantAction(ActionInfo)},
 	{name: skillExecInternalTool, visibility: gatewayInternal, publicDenial: "skill_exec_internal_only", action: constantAction(ActionExec)},
@@ -265,29 +262,6 @@ func filePathSummary(tool string) func(map[string]interface{}, json.RawMessage) 
 	}
 }
 
-// knowledgeBaseToolAction keeps the knowledge base on the same boundary as the
-// filesystem tools: reading is a read, writing or deleting is a write. An
-// unknown operation has no action, so the Gateway rejects the call.
-func knowledgeBaseToolAction(args json.RawMessage) GatewayAction {
-	switch strings.ToLower(strings.TrimSpace(extractStringArg(args, "operation"))) {
-	case "list", "read":
-		return ActionRead
-	case "write", "delete":
-		return ActionWrite
-	}
-	return ""
-}
-
-// knowledgeBaseToolSummary records the document name only; the audit log must
-// never contain the document body.
-func knowledgeBaseToolSummary(m map[string]interface{}, _ json.RawMessage) string {
-	operation, _ := m["operation"].(string)
-	operation = strings.ToLower(strings.TrimSpace(operation))
-	if name, _ := m["name"].(string); name != "" {
-		return trimTail("doops_kb "+operation+" "+name, 512)
-	}
-	return trimTail("doops_kb "+operation, 512)
-}
 
 func pullBeginSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if sessionID, _ := m["session_id"].(string); sessionID != "" {

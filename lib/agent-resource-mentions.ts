@@ -4,7 +4,6 @@ import { assetGet, type ManifestResource, type TargetManifestResponse } from "./
 import { listCredentials, type CredentialResource, type CredentialType, type CredentialUse } from "./credentials.ts"
 import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skills-registry.ts"
 import { formatCatalogAssetAddress, formatManifestAttributes } from "./asset-agent-link.ts"
-import { formatKBScopeTag, listKnowledgeDocs, normalizeKBPathInput, type KBDocument } from "./kb-client.ts"
 import { resourceKindLabel as manifestKindLabel } from "./target-manifest.ts"
 import type { MonitorTargetRef } from "./monitor-engine.ts"
 
@@ -19,7 +18,6 @@ export type AgentResourceKind =
   | "manifest"
   | "credential"
   | "skill"
-  | "knowledge"
 
 export interface AgentResourceOption {
   id: string
@@ -111,7 +109,6 @@ const RESOURCE_KIND_LABELS: Record<AgentResourceKind, string> = {
   manifest: "目标资源",
   credential: "凭据",
   skill: "Skill",
-  knowledge: "知识库",
 }
 
 const RESOURCE_KIND_ALIASES: Record<AgentResourceKind, string> = {
@@ -125,7 +122,6 @@ const RESOURCE_KIND_ALIASES: Record<AgentResourceKind, string> = {
   manifest: "资源 清单 工作负载 deployment service ingress manifest",
   credential: "凭据 密钥 令牌 证书 credential secret token",
   skill: "技能 巡检 skill plugin",
-  knowledge: "知识库 文档 kb knowledge doc",
 }
 
 const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
@@ -189,10 +185,6 @@ function cleanField(value?: string): string {
   return (value ?? "").replace(/[\r\n\t]+/g, " ").trim()
 }
 
-export type KnowledgeDocumentMentionInput =
-  | string
-  | Pick<KBDocument, "id" | "path" | "scope" | "cluster" | "instance" | "title" | "category" | "summary" | "tags">
-
 export function buildResourceOptionsFromSnapshot(input: {
   currentTarget: MonitorTargetRef
   catalog?: readonly ResourceCatalogRecordLike[]
@@ -202,7 +194,6 @@ export function buildResourceOptionsFromSnapshot(input: {
   manifest?: readonly ManifestResource[]
   credentials?: readonly CredentialResource[]
   skills?: readonly PlatformSkillRecord[]
-  knowledgeDocuments?: readonly KnowledgeDocumentMentionInput[]
 }): AgentResourceOption[] {
   const { currentTarget } = input
   const currentKey = targetRefKey(currentTarget)
@@ -502,32 +493,6 @@ export function buildResourceOptionsFromSnapshot(input: {
     })
   }
 
-  for (const entry of input.knowledgeDocuments ?? []) {
-    const rawPath = typeof entry === "string" ? cleanField(entry) : cleanField(entry.path)
-    const checked = normalizeKBPathInput(rawPath)
-    if (checked.error || !checked.path || !/\.md$/i.test(rawPath)) continue
-    const docPath = checked.path
-    const docId = typeof entry === "string" ? "" : cleanField(entry.id)
-    const title = typeof entry === "string" ? "" : cleanField(entry.title)
-    const scopeLabel = typeof entry === "string" ? "当前目标" : formatKBScopeTag(entry)
-    const summary = typeof entry === "string" ? "" : cleanField(entry.summary)
-    const tags = typeof entry === "string" ? "" : (entry.tags ?? []).join(" ")
-    const idSegment = docId ? `ID=${docId} | ` : ""
-    const scopeSegment = typeof entry === "string" ? currentKey : (entry.scope === "global" ? "global" : entry.scope === "cluster" ? (entry.cluster || currentTarget.cluster) : `${entry.cluster || currentTarget.cluster}/${entry.instance || currentTarget.instance}`)
-    push({
-      id: docId ? `kb:${docId}` : `kb:${docPath}`,
-      resourceKind: "knowledge",
-      mentionKind: "knowledge",
-      name: title || docPath,
-      label: `${RESOURCE_KIND_LABELS.knowledge} · ${title || docPath}`,
-      description: summary ? `${docPath} · ${summary}` : docPath,
-      sourceLabel: scopeLabel,
-      modelText: `[引用知识库] ${idSegment}文档=${docPath} | 作用域=${scopeSegment} | 读取请使用 mcp_doops_kb_read，不要臆造正文`,
-      searchText: `${RESOURCE_KIND_ALIASES.knowledge} ${title} ${docPath} ${tags} ${summary} ${scopeSegment}`.toLowerCase(),
-      targets: [currentTarget],
-      onCurrentTarget: true,
-    })
-  }
 
   for (const res of input.manifest ?? []) {
     if (manifestCoveredNames.has(`${res.kind}:${res.name}`)) continue
@@ -579,7 +544,6 @@ export function rankAgentResourceOptions(
     manifest: 7,
     credential: 8,
     skill: 9,
-    knowledge: 3,
   }
   const scored: Array<{ item: AgentResourceOption; score: number; index: number }> = []
   options.forEach((item, index) => {
@@ -1020,21 +984,6 @@ interface CacheEntry {
 const resourceCache = new Map<string, CacheEntry>()
 const CACHE_TTL_MS = 30_000
 
-async function listKnowledgeDocumentMentions(
-  target: Target,
-  signal?: AbortSignal,
-): Promise<KnowledgeDocumentMentionInput[]> {
-  const listed = await listKnowledgeDocs(
-    {
-      cluster: target.cluster,
-      instance: target.instance,
-      status: "active",
-      limit: 100,
-    },
-    signal,
-  )
-  return listed.documents ?? []
-}
 
 export function clearAgentResourceCache() {
   resourceCache.clear()
@@ -1063,7 +1012,6 @@ export async function loadAgentResourceCatalog(
     manifestRes,
     credsRes,
     skillsRes,
-    knowledgeRes,
   ] = await Promise.allSettled([
     assetGet<{ records?: ResourceCatalogRecordLike[] }>("catalog", new URLSearchParams({ kind: "repository" }), signal),
     assetGet<{ records?: ResourceCatalogRecordLike[] }>("catalog", new URLSearchParams({ kind: "database" }), signal),
@@ -1074,7 +1022,6 @@ export async function loadAgentResourceCatalog(
     assetGet<TargetManifestResponse>("target-manifest", manifestQuery, signal),
     listCredentials(session, target, "target"),
     fetchPlatformSkills(session, {}, signal),
-    listKnowledgeDocumentMentions(target, signal),
   ])
 
   const catalog: ResourceCatalogRecordLike[] = []
@@ -1093,7 +1040,6 @@ export async function loadAgentResourceCatalog(
     manifest: manifestRes.status === "fulfilled" ? (manifestRes.value.manifest?.resources ?? []) : [],
     credentials: credsRes.status === "fulfilled" ? credsRes.value : [],
     skills: skillsRes.status === "fulfilled" ? (skillsRes.value.skills ?? []) : [],
-    knowledgeDocuments: knowledgeRes.status === "fulfilled" ? knowledgeRes.value : [],
   })
 
   if (!signal?.aborted) {

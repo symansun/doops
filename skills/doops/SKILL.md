@@ -25,7 +25,6 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | 物理机 / 宿主机检查 | `docs/PHYSICAL_HOST_ACCESS.md` |
 | 控制面资产与监控维护 | `docs/ASSET_MAINTENANCE_GUIDE.md` |
 | Web 控制台 | `docs/DOOPS_WEBUI.md` |
-| DoSql / DoWeb 工作台 | `docs/UNIFIED_OPERATIONS_WORKBENCH.md` |
 
 安装脚本把本文件与 `backend/docs/*.md` 装进项目与全局 `.agent/skills/doops/`，勿直改副本，范围见
 [集群安装指南](docs/CLUSTER_INSTALL_GUIDE.md)。
@@ -50,7 +49,8 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 - 文件只走 `read` / `write` / `push` / `pull`，不用 base64、tar 或分片；`pull` 会 `reset --hard` Git
   目标，必须用新目录。
 - 长任务用 `exec --bg`，不在 `exec` 里用 `&`、`nohup`、`setsid`。
-- 维护 DoOps 控制面资产与监控走 `doops asset` / `doops machines` / `doops monitor`（复用 Gateway 登录态、不消费 `-session`，严禁将 Gateway Token 下发至目标机）；删改站点先定位归属业务系统并 `--dry-run` 预演，仅摘除目标网站而不误删整套系统，写后核对回读并按需触发复检（见 `docs/ASSET_MAINTENANCE_GUIDE.md`）。
+- 维护 DoOps 控制面资产与监控走 `doops asset` / `doops search --target <t> <query>          # 全局授权范围内检索机器/系统/网站/集群/数据库/镜像/仓库/凭据元数据
+doops machines` / `doops monitor`（复用 Gateway 登录态、不消费 `-session`，严禁将 Gateway Token 下发至目标机）；删改站点先定位归属业务系统并 `--dry-run` 预演，仅摘除目标网站而不误删整套系统，写后核对回读并按需触发复检（见 `docs/ASSET_MAINTENANCE_GUIDE.md`）。
 - Agent 不能从自身进程替换承载它的 workload，升级由独立控制器完成；镜像构建与 Agent / Gateway 发布
   见 `docs/BUILD_DEPLOY_SOP.md`，不是业务 Helm 发布的准入条件。
 - 禁止未经用户确认直接在 DoOps Agent 自身容器/运行环境内安装软件或部署业务服务：动手前必须先向用户确认用途仅为临时测试、告知 DoOps Agent 会定期升级并清理容器内本地部署与数据，并引导采用最佳实践部署（K8s 独立命名空间 Helm/Deployment + PVC，或独立业务服务器 Docker Compose / systemd，见 `docs/DOOPS_USAGE_GUIDE.md`）。
@@ -64,7 +64,6 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
    回读实际状态。
 4. 凭据配置与预检：`credential configure` 版本输入走 stdin；依赖受管凭据的开发任务先跑
    `credential preflight --manifest .agent/doops-credentials.yaml`。
-5. 数据库：必须从 `doops sql` 进入，普通 `ask` 不保证注入 DoSql 工具；默认绑定该 target 全部 active
    `use=database` 凭据，多库 `--database`、多账号 `--credential`。
 
 `doops guide <onboard|diagnose|release|credential|database|assets|upgrade|user|files>` 打印顺序命令；失败时核对
@@ -80,13 +79,11 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | 结构化 K8s | `doops -session <s> k8s --target <t> get pods -n <ns> -l <selector>`；`doops -session <s> k8s --target <t> helm status <release> -n <ns>` |
 | 节点与机器 | `doops -session <s> info --target <t>`；`doops machines --target <t> [--tag <tag>]`；`doops machines delete --target <t> --id <asset-id> [--dry-run]` |
 | 控制面资产 | `doops asset system list --target <t> [--url <url>]`；`doops asset system website-remove --target <t> --url <url> [--id <asset-id>] [--dry-run]`；`doops asset catalog list --target <t> --kind database\|image\|repository` |
-| 运维知识库 | `doops kb list --target <t> [--scope all\|global\|cluster\|target] [--q <query>]`；`doops kb get --target <t> --id <doc-id> [--raw]`；`doops kb write --target <t> --path <path.md> [--scope target\|cluster\|global] [--file <local.md>\|--stdin] [--upsert]`；`doops kb delete --target <t> --id <doc-id> [--permanent]`；`doops kb restore --target <t> --id <doc-id>` |
 | 声明式同步 | `doops export --target <t> [--out-dir <dir>]`；`doops diff --target <t> -f <dir>`；`doops apply --target <t> -f <dir> [--dry-run]`（含零明文 `Credential` 元数据、机器、业务系统、资源目录与定时计划） |
 | 监控与复检 | `doops monitor overview --target <t>`；`doops monitor runs get --target <t> --id <run-id> [--failed-only]`；`doops monitor runs trigger --target <t> --skill <slug> --bound-target <cluster>/<instance> [--wait]`；`doops monitor schedule export --target <t> [--out <file>]`；`doops monitor schedule apply --target <t> -f <file> [--dry-run]`；`doops monitor schedule toggle --target <t> --id <id> --enabled true\|false [--dry-run]` |
 | 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] -- <cmd>` |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更'` |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |
-| DoSql | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |
 | DoWeb | `doops -session <s> web --target <t> --mode check\|plan\|apply --request '<req>'` |
 | 文件 | `doops -session <s> read --target <t> --path <file>`；`doops -session <s> write --target <t> --path <file> --file <local>`；`doops -session <s> push --target <t> --src <dir>`；`doops -session <existing-session> pull --storage gateway --target <t> --dest <new-dir>` |
 | 长任务 | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'`；`doops task list --target <t>`；`doops task status --target <t> --id <audit-id>`；`doops task stop --target <t> --id <audit-id>` |

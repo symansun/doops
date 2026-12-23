@@ -49,13 +49,13 @@ func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 
 func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	ordinary := doagentAllowedTools(false, "", true, "")
-	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_dosql_read"}
+	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec"}
 	if !reflect.DeepEqual(ordinary, wantOrdinary) {
 		t.Fatalf("ordinary prompt tool directory = %#v, want %#v", ordinary, wantOrdinary)
 	}
 
 	apply := doagentAllowedTools(true, "", true, "")
-	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_dosql_read", "mcp_doops_helm"}
+	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_doops_helm"}
 	if !reflect.DeepEqual(apply, wantApply) {
 		t.Fatalf("apply prompt tool directory = %#v, want %#v", apply, wantApply)
 	}
@@ -75,16 +75,6 @@ func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	website := doagentAllowedTools(true, "nginx-ops", true, "")
 	if !sliceContainsString(website, "Bash") || sliceContainsString(website, "mcp_doops_helm") || sliceContainsString(website, "mcp_doops_web") {
 		t.Fatalf("nginx-ops prompt did not retain its native Bash domain boundary: %#v", website)
-	}
-	databaseRead := doagentAllowedTools(false, "dosql", true, "")
-	if !sliceContainsString(databaseRead, "mcp_dosql_read") || !sliceContainsString(databaseRead, "Bash") {
-		t.Fatalf("database read prompt boundary is unsafe: %#v", databaseRead)
-	}
-	databaseApply := doagentAllowedTools(true, "dosql", true, "")
-	if !sliceContainsString(databaseApply, "mcp_dosql_read") || !sliceContainsString(databaseApply, "mcp_dosql_exec") ||
-		!sliceContainsString(databaseApply, "Bash") ||
-		sliceContainsString(databaseApply, "mcp_doops_helm") || sliceContainsString(databaseApply, "mcp_doops_web") {
-		t.Fatalf("database apply prompt boundary is unsafe: %#v", databaseApply)
 	}
 	// External plugins (e.g. dodns, doemail, third-party plugins) are NOT hardcoded in Core:
 	// their tools come strictly from custom synced MCP servers matching their skill slug,
@@ -110,7 +100,7 @@ func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	extDNSApply := doagentAllowedTools(true, "dodns", true, "")
 	if !sliceContainsString(extDNSApply, "mcp_dodns_record_add") || !sliceContainsString(extDNSApply, "Bash") ||
 		sliceContainsString(extDNSApply, "mcp_doops_helm") || sliceContainsString(extDNSApply, "mcp_doops_web") ||
-		sliceContainsString(extDNSApply, "mcp_dosql_exec") || sliceContainsString(extDNSApply, "mcp_doemail_account_create_plan") {
+		sliceContainsString(extDNSApply, "mcp_doemail_account_create_plan") {
 		t.Fatalf("external plugin dodns apply boundary leaked outside own MCP + Bash: %#v", extDNSApply)
 	}
 	if sliceContainsString(doagentAllowedTools(true, "unscoped", true, ""), "mcp_unscoped_secret_mutation") {
@@ -134,7 +124,7 @@ func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 
 	for _, skill := range []string{"unknown", " doweb ", " dodns ", " doemail ", "dosecurity"} {
 		tools := doagentAllowedTools(true, skill, true, "")
-		for _, tool := range []string{"mcp_doops_web", "mcp_doops_helm", "mcp_dosql_exec", "mcp_dodns_record_add", "mcp_doemail_account_create_plan"} {
+		for _, tool := range []string{"mcp_doops_web", "mcp_doops_helm", "mcp_dodns_record_add", "mcp_doemail_account_create_plan"} {
 			if sliceContainsString(tools, tool) {
 				t.Fatalf("undeclared or untrimmed skill %q gained structured mutation tool %q", skill, tool)
 			}
@@ -148,7 +138,7 @@ func TestSkillScopedBashApplyEvidenceRequiresCompletedBashAndPreservesFailure(t 
 			t.Fatalf("external or non-Core-MCP skill %q should allow audited Bash or plugin MCP apply evidence", skill)
 		}
 	}
-	for _, skill := range []string{"", "k8s", "image-build", "dosql"} {
+	for _, skill := range []string{"", "k8s", "image-build"} {
 		if !skillRequiresStructuredMutationMCP(skill) {
 			t.Fatalf("Core MCP capability skill %q must require structured MCP attestation", skill)
 		}

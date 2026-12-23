@@ -22,7 +22,6 @@ type runtimePersistence interface {
 
 	ResolveEffectiveModelProvider(string, string, string) (*ResolvedModelProvider, error)
 	ActiveRegistryBindings(string, string) ([]registryAuthBinding, error)
-	resolveMachineLogin(TokenAuth, string, string) (*resolvedMachineLogin, error)
 	resolveMachineManagedSSHCredential(TokenAuth, string) (*resolvedManagedMachineSSH, error)
 
 	ProxyRouteByHost(string) (ProxyRoute, error)

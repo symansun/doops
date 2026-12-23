@@ -326,7 +326,6 @@ func TestProxyCrossGenerationActiveOpDoesNotConflictWhileUpgradeFenceHolds(t *te
 
 func TestProxyTerminalAuditSingleAtomicWriteAndFileFirst(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-proxy-atomic-audit-key")
-	t.Setenv(auditStorageEnv, auditStorageModeFile)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)

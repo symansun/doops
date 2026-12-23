@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/api"
@@ -153,10 +152,7 @@ func (a *GatewayAgent) relayToolCallWithExecution(ctx context.Context, params ap
 	ch := a.registerPending(id, "tools/cancel")
 	defer a.unregisterPending(id)
 	uncertainIfInterrupted := interruptionNeedsReconciliation(params.Name, params.Arguments)
-	var prompt api.AgentPromptParams
-	readSQL := params.Name == "doops_agent_prompt" && json.Unmarshal(params.Arguments, &prompt) == nil &&
-		strings.EqualFold(strings.TrimSpace(prompt.Operation), "ask") && doSQLDirectRequested(prompt) && !doSQLCopyRequested(prompt)
-	uncertainWithoutTerminal := readSQL || missingTerminalNeedsReconciliation(params.Name, params.Arguments)
+	uncertainWithoutTerminal := missingTerminalNeedsReconciliation(params.Name, params.Arguments)
 	sessionID := extractSession(params.Arguments)
 	routeNotifications := params.Name != "doops_task_status"
 	a.pendingMu.Lock()
@@ -217,19 +213,6 @@ func (a *GatewayAgent) relayToolCallWithExecution(ctx context.Context, params ap
 			if err := promptReplyUnknownError(params.Name, msg.Parsed); err != nil {
 				return true, err
 			}
-			if result, ok := msg.Parsed["result"].(map[string]interface{}); readSQL && ok {
-				if _, ack := result["canceled"]; ack {
-					return false, nil
-				}
-			}
-			if readSQL && executionResponseCanceled(msg.Parsed) {
-				rpcError, _ := msg.Parsed["error"].(map[string]interface{})
-				data, _ := rpcError["data"].(map[string]interface{})
-				if data["category"] == doSQLReadCanceledCategory && data["sqlstate"] == "57014" {
-					return true, errDoSQLReadCanceled
-				}
-				return true, errExecutionOutcomeUnknown
-			}
 			if (uncertainWithoutTerminal && executionResponseUnknown(msg.Parsed)) ||
 				remoteMutationFailed(params.Name, params.Arguments, msg.Parsed) {
 				return true, executionUnknownFromResponse(msg.Parsed)
@@ -261,7 +244,7 @@ func (a *GatewayAgent) relayToolCallWithExecution(ctx context.Context, params ap
 			if err := promptReplyUnknownError(params.Name, ch.terminalMessage.Parsed); err != nil {
 				return true, err
 			}
-			if readSQL || promptReplyProvesNoExecution(params.Name, ch.terminalMessage.Parsed) {
+			if promptReplyProvesNoExecution(params.Name, ch.terminalMessage.Parsed) {
 				return forwardMessage(ch.terminalMessage)
 			}
 		default:

@@ -71,7 +71,7 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 		return nil, false
 	}
 	rows := make([]agentResourceObservation, 0, len(candidates))
-	probeTargets := make([]doSQLDatabaseCandidate, 0, len(candidates))
+	probeTargets := make([]databaseCandidate, 0, len(candidates))
 	byKey := map[string]int{}
 	for _, c := range candidates {
 		if !inventoryNamespacePattern.MatchString(c.Namespace) || !validObservationToken(c.Service) || !catalogHost(c.Service) {
@@ -103,7 +103,7 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 	var wg sync.WaitGroup
 	for i := range probeTargets {
 		wg.Add(1)
-		go func(idx int, cand doSQLDatabaseCandidate) {
+		go func(idx int, cand databaseCandidate) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -116,7 +116,7 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 	return rows, true
 }
 
-func databaseEndpointAvailability(ctx context.Context, candidate doSQLDatabaseCandidate) (string, string) {
+func databaseEndpointAvailability(ctx context.Context, candidate databaseCandidate) (string, string) {
 	if candidate.Host == "" || candidate.Port <= 0 {
 		return "endpoint_unavailable", "service_endpoint_or_port_unresolved"
 	}

@@ -76,26 +76,6 @@ type mongoMachineCredentialDoc struct {
 	Binding   mongoMachineCredentialRecord `bson:"binding"`
 }
 
-type mongoMachineLoginAccountRecord struct {
-	AssetID      string `bson:"asset_id"`
-	Username     string `bson:"username"`
-	CredentialID string `bson:"credential_id"`
-	VersionID    string `bson:"version_id"`
-}
-
-type mongoMachineLoginAccountDoc struct {
-	ID        string                         `bson:"_id,omitempty"`
-	Kind      string                         `bson:"kind"`
-	UpdatedAt string                         `bson:"updated_at"`
-	Account   mongoMachineLoginAccountRecord `bson:"account"`
-}
-
-type mongoMachineLoginKeyDoc struct {
-	ID     string `bson:"_id,omitempty"`
-	Kind   string `bson:"kind"`
-	KeyMAC string `bson:"key_mac"`
-}
-
 func (s *MongoGatewayStore) VerifyCredentialRefActiveGlobally(ctx context.Context, credName string, requiredUse CredentialUse) error {
 	return s.verifyMongoCredentialRef(ctx, credName, requiredUse, "", "", false)
 }
@@ -182,8 +162,6 @@ func (s *MongoGatewayStore) machineFromMongoDoc(
 	ctx context.Context,
 	rec mongoMachineAssetRecord,
 	agentStatuses map[string]mongoAgentStatusRecord,
-	loginAccounts map[string]json.RawMessage,
-	includeLogins bool,
 ) inventoryMachine {
 	tags := rec.Tags
 	if tags == nil {
@@ -201,14 +179,6 @@ func (s *MongoGatewayStore) machineFromMongoDoc(
 				targetStatus = st.Status
 			}
 			lastSeen = st.LastSeen
-		}
-	}
-	var logins json.RawMessage
-	if includeLogins {
-		if raw, ok := loginAccounts[rec.AssetID]; ok {
-			logins = raw
-		} else {
-			logins = json.RawMessage("[]")
 		}
 	}
 	return inventoryMachine{
@@ -229,7 +199,6 @@ func (s *MongoGatewayStore) machineFromMongoDoc(
 		Revision:      rec.Revision,
 		TargetStatus:  targetStatus,
 		LastSeen:      lastSeen,
-		LoginAccounts: logins,
 	}
 }
 
@@ -248,39 +217,6 @@ func (s *MongoGatewayStore) loadMongoAgentStatusesMap(ctx context.Context) (map[
 		out[doc.Agent.Cluster+"\x00"+doc.Agent.Instance] = doc.Agent
 	}
 	return out, cursor.Err()
-}
-
-func (s *MongoGatewayStore) loadMongoLoginAccountsMap(ctx context.Context) (map[string]json.RawMessage, error) {
-	type accountRow struct {
-		Username     string `json:"username"`
-		CredentialID string `json:"credential_id"`
-	}
-	grouped := map[string][]accountRow{}
-	cursor, err := s.Collection("credentials").Find(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_account"}})
-	if err != nil {
-		return nil, err
-	}
-	defer cursor.Close(ctx)
-	for cursor.Next(ctx) {
-		var doc mongoMachineLoginAccountDoc
-		if err := cursor.Decode(&doc); err != nil {
-			return nil, err
-		}
-		grouped[doc.Account.AssetID] = append(grouped[doc.Account.AssetID], accountRow{
-			Username:     doc.Account.Username,
-			CredentialID: doc.Account.CredentialID,
-		})
-	}
-	if err := cursor.Err(); err != nil {
-		return nil, err
-	}
-	out := make(map[string]json.RawMessage, len(grouped))
-	for assetID, rows := range grouped {
-		sort.Slice(rows, func(i, j int) bool { return rows[i].Username < rows[j].Username })
-		raw, _ := json.Marshal(rows)
-		out[assetID] = raw
-	}
-	return out, nil
 }
 
 func (s *MongoGatewayStore) populateMongoMachineSSHCredentials(ctx context.Context, machines []inventoryMachine) error {
@@ -325,7 +261,6 @@ func (s *MongoGatewayStore) populateMongoMachineSSHCredentials(ctx context.Conte
 		cCursor, err := s.Collection("credentials").Find(ctx, bson.D{
 			{Key: "kind", Value: "credential"},
 			{Key: "credential.id", Value: bson.D{{Key: "$in", Value: credIDs}}},
-			{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: string(machineVaultScope)}}},
 		})
 		if err != nil {
 			return err
@@ -509,13 +444,6 @@ func (s *MongoGatewayStore) ReadMachineInventory(r *http.Request, auth TokenAuth
 	if err != nil {
 		return nil, err
 	}
-	var logins map[string]json.RawMessage
-	if isAdmin {
-		logins, err = s.loadMongoLoginAccountsMap(ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
 
 	machines := make([]inventoryMachine, 0, len(recs))
 	for _, rec := range recs {
@@ -545,7 +473,7 @@ func (s *MongoGatewayStore) ReadMachineInventory(r *http.Request, auth TokenAuth
 				}
 			}
 		}
-		machines = append(machines, s.machineFromMongoDoc(ctx, rec, statuses, logins, isAdmin))
+		machines = append(machines, s.machineFromMongoDoc(ctx, rec, statuses))
 	}
 
 	populateMongoMachineSampleTimestamps(ctx, s, machines)
@@ -621,14 +549,6 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 				_, _ = assets.DeleteMany(txCtx, bson.D{
 					{Key: "kind", Value: "inventory_node_link"},
 					{Key: "link.machine_id", Value: id},
-				})
-				_, _ = assets.DeleteMany(txCtx, bson.D{
-					{Key: "kind", Value: "machine_diagnostic_binding"},
-					{Key: "binding.asset_id", Value: id},
-				})
-				_, _ = assets.DeleteMany(txCtx, bson.D{
-					{Key: "kind", Value: "machine_diagnostic_sample"},
-					{Key: "sample.asset_id", Value: id},
 				})
 				delRes, delErr := assets.DeleteOne(txCtx, bson.D{
 					{Key: "kind", Value: "inventory_machine"},
@@ -876,16 +796,6 @@ func (s *MongoGatewayStore) saveMongoInventoryMachine(ctx context.Context, m mac
 		if res.MatchedCount != 1 {
 			return empty, machineInventoryProblem{http.StatusConflict, "revision_conflict", "revision changed; reload the machine"}
 		}
-		if existingDoc.Machine.Cluster != m.Cluster || existingDoc.Machine.Instance != m.Instance {
-			_, _ = assets.DeleteMany(ctx, bson.D{
-				{Key: "kind", Value: "machine_diagnostic_binding"},
-				{Key: "binding.asset_id", Value: m.AssetID},
-			})
-			_, _ = assets.DeleteMany(ctx, bson.D{
-				{Key: "kind", Value: "machine_diagnostic_sample"},
-				{Key: "sample.asset_id", Value: m.AssetID},
-			})
-		}
 	}
 
 	var savedDoc mongoInventoryMachineDoc
@@ -899,11 +809,7 @@ func (s *MongoGatewayStore) saveMongoInventoryMachine(ctx context.Context, m mac
 	if err != nil {
 		return empty, err
 	}
-	logins, err := s.loadMongoLoginAccountsMap(ctx)
-	if err != nil {
-		return empty, err
-	}
-	return s.machineFromMongoDoc(ctx, savedDoc.Machine, statuses, logins, true), nil
+	return s.machineFromMongoDoc(ctx, savedDoc.Machine, statuses), nil
 }
 
 func (s *MongoGatewayStore) lookupMongoManagedSSHCredential(ctx context.Context, ref string) (CredentialResource, error) {
@@ -913,7 +819,6 @@ func (s *MongoGatewayStore) lookupMongoManagedSSHCredential(ctx context.Context,
 	}
 	cursor, err := s.Collection("credentials").Find(ctx, bson.D{
 		{Key: "kind", Value: "credential"},
-		{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: string(machineVaultScope)}}},
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "credential.id", Value: ref}},
 			bson.D{{Key: "credential.name", Value: ref}},
@@ -1408,7 +1313,7 @@ func (s *MongoGatewayStore) LoadMachinesForSSHVerify(ctx context.Context, assetI
 			continue
 		}
 		byID[id] = len(loaded)
-		loaded = append(loaded, s.machineFromMongoDoc(ctx, rec, statuses, nil, false))
+		loaded = append(loaded, s.machineFromMongoDoc(ctx, rec, statuses))
 	}
 	if err := s.populateMongoMachineSSHCredentials(ctx, loaded); err != nil {
 		return nil, nil, err
@@ -1454,7 +1359,6 @@ func (s *MongoGatewayStore) ResolveMonitorSSHMachines(
 	cCursor, err := credsColl.Find(ctx, bson.D{
 		{Key: "kind", Value: "credential"},
 		{Key: "credential.state", Value: string(CredentialStateActive)},
-		{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: string(machineVaultScope)}}},
 	})
 	if err != nil {
 		return nil, err
@@ -1479,18 +1383,6 @@ func (s *MongoGatewayStore) ResolveMonitorSSHMachines(
 		}
 	}
 	_ = bCursor.Close(ctx)
-
-	laCursor, err := credsColl.Find(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_account"}})
-	if err != nil {
-		return nil, err
-	}
-	for laCursor.Next(ctx) {
-		var doc mongoMachineLoginAccountDoc
-		if laCursor.Decode(&doc) == nil {
-			eligibleAssets[doc.Account.AssetID] = true
-		}
-	}
-	_ = laCursor.Close(ctx)
 
 	if len(eligibleAssets) == 0 {
 		return nil, nil
@@ -1532,7 +1424,7 @@ func (s *MongoGatewayStore) ResolveMonitorSSHMachines(
 		if err := mCursor.Decode(&doc); err != nil {
 			return nil, err
 		}
-		loaded = append(loaded, s.machineFromMongoDoc(ctx, doc.Machine, statuses, nil, false))
+		loaded = append(loaded, s.machineFromMongoDoc(ctx, doc.Machine, statuses))
 	}
 	if err := mCursor.Err(); err != nil {
 		return nil, err

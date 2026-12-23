@@ -67,7 +67,7 @@ func normalizeCredentialGrantScope(scope CredentialGrantScope) CredentialGrantSc
 	scope.HelmChart = strings.TrimSpace(scope.HelmChart)
 	scope.RequiredKeys = normalizedCredentialKeys(scope.RequiredKeys)
 	if scope.Use == CredentialUseDatabase {
-		// Database assets and execution semantics belong to DoSql. Gateway only
+		// Database assets carry optional metadata labels; Gateway only
 		// grants target-scoped use of the opaque credential and its staging namespace.
 		scope.Workload = CredentialPlanWorkload{}
 		scope.DatabaseAssetID = ""

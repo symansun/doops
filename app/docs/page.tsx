@@ -55,7 +55,7 @@ const READING_PATHS = [
     role: "数据治理、安全与智能巡检",
     title: "使用 DoSql 跨环境对比与迁移，扩展巡检 Skill 与安全策略",
     steps: [
-      { label: "DoSql 数据治理引擎", href: "/docs/dosql" },
+      { label: "运维知识库与文件库", href: "/docs/webui" },
       { label: "Skill-First 智能巡检", href: "/docs/skill-first-inspection" },
       { label: "双层命令过滤策略", href: "/docs/command-filter" },
     ],
@@ -204,12 +204,10 @@ export default function DocsIndexPage() {
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
               只读诊断开放 <code className="font-mono text-foreground">mcp_doops_inventory_search</code> /{" "}
               <code className="font-mono text-foreground">mcp_doops_monitor_read</code> /{" "}
-              <code className="font-mono text-foreground">mcp_doops_kb_read</code> /{" "}
-              <code className="font-mono text-foreground">mcp_dosql_read</code>；受管凭据 Skill 统一走{" "}
+              <code className="font-mono text-foreground">mcp_doops_kb_read</code>；受管凭据 Skill 统一走{" "}
               <code className="font-mono text-foreground">mcp_doops_skill_exec</code>，显式{" "}
               <code className="font-mono text-foreground">--apply</code> 开放{" "}
-              <code className="font-mono text-foreground">mcp_doops_helm</code> /{" "}
-              <code className="font-mono text-foreground">mcp_dosql_exec</code>。
+              <code className="font-mono text-foreground">mcp_doops_helm</code>。
             </p>
             <Link href="/docs/deployment" className="mt-3 inline-flex items-center gap-1 text-2xs font-medium text-primary hover:text-accent">
               变更与回执契约 →

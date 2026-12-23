@@ -251,13 +251,6 @@ func TestSensitiveFilterExtractsOnlyUserText(t *testing.T) {
 	}{
 		{name: "prompt", tool: "doops_agent_prompt", args: `{"instruction":"deploy"}`,
 			want: []sensitiveFilterSegment{{text: "deploy", scope: sensitiveScopePrompt}}},
-		{name: "dosql", tool: "doops_agent_prompt",
-			args: `{"instruction":"apply change","skill":"dosql","sql":"UPDATE t SET v = 1","sql_verification":"DELETE FROM t"}`,
-			want: []sensitiveFilterSegment{
-				{text: "apply change", scope: sensitiveScopePrompt},
-				{text: "UPDATE t SET v = 1", scope: sensitiveScopeCommand},
-				{text: "DELETE FROM t", scope: sensitiveScopeCommand},
-			}},
 		{name: "shell", tool: "doops_shell", args: `{"command":"ls -la"}`,
 			want: []sensitiveFilterSegment{{text: "ls -la", scope: sensitiveScopeCommand}}},
 		{name: "background", tool: "doops_bg", args: `{"command":"tail -f log"}`,

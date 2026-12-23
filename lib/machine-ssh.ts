@@ -34,7 +34,6 @@ export interface MachineSSHRecord {
   relay_target?: MachineRelayTarget | null
   ssh_port?: number
   ssh_user?: string
-  login_accounts?: { username: string; credential_id: string }[]
   ssh_credential?: MachineSSHCredentialInfo | null
   tags?: string[]
 }
@@ -145,9 +144,7 @@ export function resolveMachineSSHUser(machine: MachineSSHRecord | null | undefin
   const fromManaged = machine.ssh_credential?.username?.trim()
   if (fromManaged) return fromManaged
   const fromField = machine.ssh_user?.trim()
-  if (fromField) return fromField
-  const fromLogin = machine.login_accounts?.[0]?.username?.trim()
-  return fromLogin || ""
+  return fromField || ""
 }
 
 export function canOpenMachineSSH(machine: MachineSSHRecord | null | undefined): MachineSSHAvailability {
@@ -176,10 +173,6 @@ export function canOpenMachineSSH(machine: MachineSSHRecord | null | undefined):
     return { ok: true }
   }
 
-  if (machine.login_accounts && machine.login_accounts.length > 0) {
-    return { ok: true }
-  }
-
   const host = resolveMachineSSHHost(machine)
   if (host) {
     return { ok: true }
@@ -195,7 +188,7 @@ const NON_SSH_MACHINE_TAGS = new Set(["os=windows", "os=network-device", "inacti
 
 /**
  * Stricter UI gate for showing list-row SSH/SFTP/SSH-inspect actions:
- * requires an active managed SSH credential (or legacy login_accounts) AND excludes
+ * requires an active managed SSH credential AND excludes
  * Windows, network devices, and inactive assets so operators never click dead buttons.
  */
 export function canShowMachineSSHActions(machine: MachineSSHRecord | null | undefined): MachineSSHAvailability {
@@ -211,7 +204,7 @@ export function canShowMachineSSHActions(machine: MachineSSHRecord | null | unde
   if (tags.includes("os=network-device")) {
     return { ok: false, reason: "网络设备不支持标准 SSH 终端与文件浏览" }
   }
-  const hasCred = Boolean(machine.ssh_credential?.credential_id) || Boolean(machine.login_accounts?.length)
+  const hasCred = Boolean(machine.ssh_credential?.credential_id)
   if (!hasCred) {
     return { ok: false, reason: "尚未绑定受管 SSH 凭据，请先在详情中绑定" }
   }

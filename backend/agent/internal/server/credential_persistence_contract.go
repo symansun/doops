@@ -47,7 +47,6 @@ type credentialPersistence interface {
 	CredentialVerifications(string, string) ([]CredentialVerification, error)
 
 	AuthorizeCredentialUse(CredentialUseRequest) (AuthorizedCredentialUse, error)
-	HasUnpromotedDatabaseBinding(string, string) (bool, error)
 
 	RecordCredentialMaterializationIntent(CredentialMaterializeRequest) (CredentialMaterializationRecord, error)
 	CompleteCredentialMaterialization(string, CredentialMaterialization) error

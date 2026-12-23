@@ -19,7 +19,6 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/internal/dispatcher"
-	_ "github.com/user/doops/agent/internal/dosql/sqldrivers"
 	"github.com/user/doops/agent/internal/server"
 	"github.com/user/doops/agent/pkg/release"
 )
@@ -60,17 +59,6 @@ func main() {
 	} else {
 		log.Printf("🧠 memory soft limit unchanged (source=%s)", source)
 	}
-	if len(os.Args) > 1 && os.Args[1] == "database-runner" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if len(os.Args) != 2 {
-			log.Fatal("database-runner does not accept positional arguments")
-		}
-		if err := server.RunDatabaseRunnerContext(ctx, os.Stdin, os.Stdout, os.Stderr); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "doagent-settings" {
 		// Run by the entrypoint before doagent starts: doagent reads only its
 		// fixed settings file and refuses to start when it is missing. The
@@ -98,7 +86,7 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		mcpFlags := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
-		domain := mcpFlags.String("domain", "doops", "MCP domain: doops or dosql")
+		domain := mcpFlags.String("domain", "doops", "MCP domain: doops")
 		if err := mcpFlags.Parse(os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}

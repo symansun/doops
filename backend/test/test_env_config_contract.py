@@ -21,7 +21,6 @@ CONFIG_DOC = ROOT / "backend" / "docs" / "CONFIGURATION.md"
 ENV_PREFIXES = (
     "DOOPS_",
     "DO_AGENT_",
-    "DOSQL_",
     "NEXT_PUBLIC_DOOPS_",
 )
 
@@ -42,12 +41,12 @@ SOURCE_ENV_PATTERNS = (
     re.compile(r'os\.environ(?:\.get)?[\(\[]\s*["\']([A-Z][A-Z0-9_]+)["\']'),
     re.compile(r'\bEnv\s*:\s*"([A-Z][A-Z0-9_]+)"'),
     re.compile(
-        r'\b[A-Za-z0-9_]*[Ee]nv[A-Za-z0-9_]*\s*=\s*"((?:DOOPS|DO_AGENT|DOSQL|DOWEB)_[A-Z0-9_]+)"'
+        r'\b[A-Za-z0-9_]*[Ee]nv[A-Za-z0-9_]*\s*=\s*"((?:DOOPS|DO_AGENT|DOWEB)_[A-Z0-9_]+)"'
     ),
     re.compile(r'process\.env\.([A-Z][A-Z0-9_]+)'),
     re.compile(r'process\.env\[\s*["\']([A-Z][A-Z0-9_]+)["\']\s*\]'),
     re.compile(
-        r'\$\{((?:DOOPS|DO_AGENT|DOSQL|DOWEB)_[A-Z0-9_]+)[:?-]'
+        r'\$\{((?:DOOPS|DO_AGENT|DOWEB)_[A-Z0-9_]+)[:?-]'
     ),
 )
 
@@ -91,8 +90,7 @@ ENV_TEMPLATES = {
         "DOOPS_PROXY_ALLOW_HOSTS",
         "DOOPS_COMMAND_POLICY_FILE",
         "DOOPS_COMMAND_DENY_RULES",
-        "DOOPS_DOSQL_STATE_DIR",
-        "DOOPS_TOOL_TIMEOUT",
+            "DOOPS_TOOL_TIMEOUT",
     },
 }
 
@@ -292,7 +290,6 @@ def test_configuration_doc_registered_across_indexes_and_helm_values():
         "DOOPS_PROXY_ALLOW_HOSTS",
         "DOOPS_COMMAND_DENY_RULES",
         "DOOPS_TOOL_TIMEOUT",
-        "DOOPS_DOSQL_STATE_DIR",
         "DOOPS_KUBECONFIG_SOURCE",
     ):
         assert expected in helm_values, f"Helm values.yaml missing comment reference to {expected}"

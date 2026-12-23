@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -37,8 +36,6 @@ type secretKeyTestSeed struct {
 	v2VersionIDs    []string
 	v1VersionID     string
 	v1Ciphertext    string
-	vaultVersionIDs []string
-	vaultCiphertext []string
 }
 
 func TestSecretKeyCLI(t *testing.T) {
@@ -58,7 +55,7 @@ func TestSecretKeyCLI(t *testing.T) {
 		if run.exitCode != 0 {
 			t.Fatalf("rotate exit = %d, want 0\nstdout: %s\nstderr: %s", run.exitCode, run.stdout, run.stderr)
 		}
-		want := "secret-key rotate: credential_versions=3 machine_login_vault=2 skipped=0 already_primary=0\n"
+		want := "secret-key rotate: credential_versions=3 skipped=0 already_primary=0\n"
 		if !strings.Contains(run.stdout, want) {
 			t.Fatalf("rotate stdout = %q, want line %q", run.stdout, want)
 		}
@@ -69,8 +66,8 @@ func TestSecretKeyCLI(t *testing.T) {
 		assertSecretKeyTestNoLeak(t, run, seed, before)
 
 		after := secretKeyTestCiphertexts(t, env)
-		if len(after) != 5 {
-			t.Fatalf("stored ciphertext rows = %d, want 5", len(after))
+		if len(after) != 3 {
+			t.Fatalf("stored ciphertext rows = %d, want 3", len(after))
 		}
 		for id, value := range before {
 			if after[id] == value {
@@ -110,7 +107,7 @@ func TestSecretKeyCLI(t *testing.T) {
 		if run.exitCode != 0 {
 			t.Fatalf("new-key dry-run exit = %d, want 0\nstdout: %s\nstderr: %s", run.exitCode, run.stdout, run.stderr)
 		}
-		want = "secret-key rotate: dry_run=true credential_versions=0 machine_login_vault=0 skipped=0 already_primary=5\n"
+		want = "secret-key rotate: dry_run=true credential_versions=0 skipped=0 already_primary=3\n"
 		if !strings.Contains(run.stdout, want) {
 			t.Fatalf("new-key dry-run stdout = %q, want line %q", run.stdout, want)
 		}
@@ -135,7 +132,7 @@ func TestSecretKeyCLI(t *testing.T) {
 		if run.exitCode != 0 {
 			t.Fatalf("second rotate exit = %d, want 0\nstdout: %s\nstderr: %s", run.exitCode, run.stdout, run.stderr)
 		}
-		want = "secret-key rotate: credential_versions=0 machine_login_vault=0 skipped=0 already_primary=5\n"
+		want = "secret-key rotate: credential_versions=0 skipped=0 already_primary=3\n"
 		if !strings.Contains(run.stdout, want) {
 			t.Fatalf("second rotate stdout = %q, want line %q", run.stdout, want)
 		}
@@ -151,7 +148,7 @@ func TestSecretKeyCLI(t *testing.T) {
 		seed := seedSecretKeyTestStore(t, env)
 		beforeCiphertexts := secretKeyTestCiphertexts(t, env)
 		beforeUpdatedAt := secretKeyTestVersionUpdatedAt(t, env)
-		beforeVersions, beforeAccounts := secretKeyTestRowCounts(t, env)
+		beforeVersions := secretKeyTestRowCounts(t, env)
 		beforeGateway := secretKeyTestMarkerValue(t, env)
 
 		run := runSecretKeyTestCLI(t, binary, &env, map[string]string{
@@ -161,7 +158,7 @@ func TestSecretKeyCLI(t *testing.T) {
 		if run.exitCode != 0 {
 			t.Fatalf("dry-run exit = %d, want 0\nstdout: %s\nstderr: %s", run.exitCode, run.stdout, run.stderr)
 		}
-		want := "secret-key rotate: dry_run=true credential_versions=3 machine_login_vault=2 skipped=0 already_primary=0\n"
+		want := "secret-key rotate: dry_run=true credential_versions=3 skipped=0 already_primary=0\n"
 		if !strings.Contains(run.stdout, want) {
 			t.Fatalf("dry-run stdout = %q, want line %q", run.stdout, want)
 		}
@@ -171,8 +168,8 @@ func TestSecretKeyCLI(t *testing.T) {
 		t.Logf("dry-run exit=%d stdout=%q", run.exitCode, run.stdout)
 		assertSecretKeyTestNoLeak(t, run, seed, beforeCiphertexts)
 
-		if afterVersions, afterAccounts := secretKeyTestRowCounts(t, env); afterVersions != beforeVersions || afterAccounts != beforeAccounts {
-			t.Fatalf("dry-run changed row counts: versions %d→%d, accounts %d→%d", beforeVersions, afterVersions, beforeAccounts, afterAccounts)
+		if afterVersions := secretKeyTestRowCounts(t, env); afterVersions != beforeVersions {
+			t.Fatalf("dry-run changed row counts: versions %d→%d", beforeVersions, afterVersions)
 		}
 		if afterCiphertexts := secretKeyTestCiphertexts(t, env); !secretKeyTestSameStringMap(beforeCiphertexts, afterCiphertexts) {
 			t.Fatalf("dry-run changed ciphertexts")
@@ -328,7 +325,6 @@ func runSecretKeyTestCLI(t *testing.T, binary string, mongoEnv *gatewayCmdMongoE
 func seedSecretKeyTestStore(t *testing.T, env gatewayCmdMongoEnv) secretKeyTestSeed {
 	t.Helper()
 	store := env.openStore(t)
-	now := time.Now().UTC()
 	resource, err := store.CreateCredentialAudited(server.CredentialCreateRequest{
 		Name:      "secret-key-cli",
 		Scope:     server.CredentialScopePersonal,
@@ -384,67 +380,6 @@ func seedSecretKeyTestStore(t *testing.T, env gatewayCmdMongoEnv) secretKeyTestS
 		t.Fatalf("write v1 row: %v", err)
 	}
 
-	stamp := now.Format(time.RFC3339Nano)
-	for i, username := range []string{"root", "ops"} {
-		credentialID := fmt.Sprintf("cred_vault_%d", i+1)
-		versionID := fmt.Sprintf("credver_vault_%d", i+1)
-		assetID := fmt.Sprintf("asset_%d", i+1)
-		digest := secretKeyTestDigest(fmt.Sprintf("vault-digest-%d", i+1))
-		payload := `{"data":{"name":"` + username + `","value":"` + cliPasswordCanary + `-vault-` + username + `"}}`
-		ciphertext := secretKeyTestV2Envelope(t, secretKeyTestOldKey, payload, secretKeyTestVaultAAD(credentialID, versionID, digest, assetID, username))
-		if _, err := credsColl.InsertOne(ctx, bson.D{
-			{Key: "kind", Value: "credential"},
-			{Key: "status", Value: "active"},
-			{Key: "updated_at", Value: stamp},
-			{Key: "credential", Value: bson.D{
-				{Key: "id", Value: credentialID},
-				{Key: "name", Value: "vault-" + credentialID},
-				{Key: "scope", Value: "machine_login"},
-				{Key: "owner_id", Value: ""},
-				{Key: "type", Value: "opaque"},
-				{Key: "state", Value: "active"},
-				{Key: "revoked_at", Value: ""},
-				{Key: "created_by", Value: "owner-1"},
-				{Key: "created_at", Value: stamp},
-				{Key: "updated_at", Value: stamp},
-			}},
-		}); err != nil {
-			t.Fatalf("insert vault credential: %v", err)
-		}
-		if _, err := credsColl.InsertOne(ctx, bson.D{
-			{Key: "kind", Value: "credential_version"},
-			{Key: "status", Value: "active"},
-			{Key: "updated_at", Value: stamp},
-			{Key: "version", Value: bson.D{
-				{Key: "id", Value: versionID},
-				{Key: "credential_id", Value: credentialID},
-				{Key: "payload_ciphertext", Value: ciphertext},
-				{Key: "payload_digest", Value: digest},
-				{Key: "state", Value: "active"},
-				{Key: "revoked_at", Value: ""},
-				{Key: "created_by", Value: "owner-1"},
-				{Key: "created_at", Value: stamp},
-				{Key: "promoted_at", Value: ""},
-			}},
-		}); err != nil {
-			t.Fatalf("insert vault version: %v", err)
-		}
-		if _, err := credsColl.InsertOne(ctx, bson.D{
-			{Key: "_id", Value: "login_account:" + assetID + ":" + username},
-			{Key: "kind", Value: "inventory_machine_login_account"},
-			{Key: "updated_at", Value: stamp},
-			{Key: "account", Value: bson.D{
-				{Key: "asset_id", Value: assetID},
-				{Key: "username", Value: username},
-				{Key: "credential_id", Value: credentialID},
-				{Key: "version_id", Value: versionID},
-			}},
-		}); err != nil {
-			t.Fatalf("insert vault account: %v", err)
-		}
-		seed.vaultVersionIDs = append(seed.vaultVersionIDs, versionID)
-		seed.vaultCiphertext = append(seed.vaultCiphertext, ciphertext)
-	}
 	return seed
 }
 
@@ -504,21 +439,16 @@ func secretKeyTestVersionUpdatedAt(t *testing.T, env gatewayCmdMongoEnv) map[str
 	return out
 }
 
-func secretKeyTestRowCounts(t *testing.T, env gatewayCmdMongoEnv) (versions, accounts int64) {
+func secretKeyTestRowCounts(t *testing.T, env gatewayCmdMongoEnv) int64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	coll := env.database(t).Collection("credentials")
-	var err error
-	versions, err = coll.CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential_version"}})
+	versions, err := coll.CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential_version"}})
 	if err != nil {
 		t.Fatalf("count versions: %v", err)
 	}
-	accounts, err = coll.CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_account"}})
-	if err != nil {
-		t.Fatalf("count accounts: %v", err)
-	}
-	return versions, accounts
+	return versions
 }
 
 func secretKeyTestMarkerValue(t *testing.T, env gatewayCmdMongoEnv) string {
@@ -577,15 +507,6 @@ func secretKeyTestGatewayMAC(t *testing.T, raw string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func secretKeyTestDigest(seed string) string {
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:])
-}
-
-func secretKeyTestVaultAAD(credentialID, versionID, digest, assetID, username string) []byte {
-	return []byte(strings.Join([]string{"credential", credentialID, versionID, string(server.CredentialTypeOpaque), digest}, "\x00") + "\x00" + assetID + "\x00" + username)
-}
-
 func secretKeyTestV1Envelope(t *testing.T, rawKey, plaintext string) string {
 	t.Helper()
 	block, err := aes.NewCipher(secretKeyTestKey(rawKey))
@@ -602,22 +523,4 @@ func secretKeyTestV1Envelope(t *testing.T, rawKey, plaintext string) string {
 	}
 	sealed := gcm.Seal(nil, nonce, []byte(plaintext), nil)
 	return "v1:" + base64.RawStdEncoding.EncodeToString(append(nonce, sealed...))
-}
-
-func secretKeyTestV2Envelope(t *testing.T, rawKey, plaintext string, aad []byte) string {
-	t.Helper()
-	block, err := aes.NewCipher(secretKeyTestKey(rawKey))
-	if err != nil {
-		t.Fatalf("v2 cipher: %v", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		t.Fatalf("v2 gcm: %v", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		t.Fatalf("v2 nonce: %v", err)
-	}
-	sealed := gcm.Seal(nil, nonce, []byte(plaintext), aad)
-	return "v2:" + base64.RawStdEncoding.EncodeToString(append(nonce, sealed...))
 }

@@ -206,19 +206,6 @@ func IsAgentSelfInstallConfirmedForSession(sessionID string) bool {
 	return querySelfInstallGuardSocket(sessionID)
 }
 
-// resetSelfInstallGuardForTest clears in-memory confirmations and closes active
-// test listeners (used only by unit tests).
-func resetSelfInstallGuardForTest() {
-	selfInstallGuardMu.Lock()
-	defer selfInstallGuardMu.Unlock()
-	selfInstallConfirmedMap = map[string]struct{}{}
-	for path, ln := range selfInstallListeners {
-		_ = ln.Close()
-		_ = os.Remove(path)
-		delete(selfInstallListeners, path)
-	}
-}
-
 // SessionIDFromWorkspaceCWD extracts the DoOps session ID from a working
 // directory inside the configured workspace root (default /root/ws/<session>).
 func SessionIDFromWorkspaceCWD(cwd string) string {

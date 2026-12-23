@@ -14,14 +14,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func TestAuditStorageModeRejectsUnknownValue(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "bogus")
-	_, err := gatewayAuditStorageMode()
-	if err == nil || !strings.Contains(err.Error(), "gateway_audit_storage_invalid") {
-		t.Fatalf("expected gateway_audit_storage_invalid, got err=%v", err)
-	}
-}
-
 func TestMongoAuditNativeStorageLargeTailExportAndPurge(t *testing.T) {
 	uri := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
 	rootDir := t.TempDir()

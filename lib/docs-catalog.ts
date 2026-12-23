@@ -137,7 +137,7 @@ export const DOCS_CATALOG: DocEntry[] = [
     description: "Web 控制台、CLI 与各领域 Skill 如何共用唯一 Gateway 身份、授权矩阵与执行证据。",
     category: "getting-started",
     status: "authoritative",
-    keywords: ["workbench", "dosql", "doweb", "architecture", "boundary", "工作台", "授权"],
+    keywords: ["workbench", "doweb", "architecture", "boundary", "工作台", "授权"],
   },
 
   // Capabilities
@@ -170,16 +170,6 @@ export const DOCS_CATALOG: DocEntry[] = [
     category: "capabilities",
     status: "authoritative",
     keywords: ["helm", "apply", "release", "cicd", "kubernetes", "发布", "交付"],
-  },
-  {
-    slug: "dosql",
-    sourcePath: "design/DOSQL_ENGINE_SPEC.md",
-    title: "DoSql 统一 Go 数据治理引擎规范",
-    shortTitle: "DoSql 数据治理",
-    description: "PostgreSQL / MySQL / Oracle / MSSQL / MongoDB 统一引擎：inspect、diff、datadiff、migrate、backfill 与 Policy-as-Code。",
-    category: "capabilities",
-    status: "spec",
-    keywords: ["dosql", "database", "sql", "migrate", "diff", "policy", "数据库", "治理"],
   },
   {
     slug: "doweb",
@@ -334,16 +324,6 @@ export const DOCS_CATALOG: DocEntry[] = [
     category: "operations",
     status: "sop",
     keywords: ["monitor", "metrics", "disk", "gpu", "cpu", "监控", "指标"],
-  },
-  {
-    slug: "machine-sampling",
-    sourcePath: "MACHINE_SAMPLING.md",
-    title: "宿主机采样与机器详情绑定",
-    shortTitle: "宿主机采样绑定",
-    description: "通过只读宿主采样脚本与 machine-id 指纹核验，安全拉取主机实时快照。",
-    category: "operations",
-    status: "sop",
-    keywords: ["machine", "sampling", "systemd", "fingerprint", "宿主", "采样"],
   },
   {
     slug: "build-deploy-sop",

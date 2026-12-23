@@ -122,8 +122,6 @@ func (c *doagentToolTraceCollector) askFailureResponse(id interface{}) *api.JSON
 		switch name {
 		case "Bash":
 			description = "doagent_native_command_failed: " + description
-		case "mcp_dosql_read", "dosql_read":
-			description = "dosql_query_failed: " + description
 		}
 		if trace.policyDenial != "" {
 			description += ": " + trace.policyDenial

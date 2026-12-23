@@ -102,13 +102,13 @@
 
 ### 知识库
 
-控制台「知识库」走控制面持久化接口 `/api/kb`（代理至 Gateway `/v1/kb`，落在 Gateway MongoDB `assets` 集合的 `knowledge_document` 记录，跨 Agent 升级与容器重建不丢失，且在目标 Agent 离线时仍可正常浏览与编辑）：
+控制台统一使用「文件库」（`/data/doops/files` 本地持久卷或绑定的对象存储 OSS Bucket）承载部署包、运维 Markdown 文档（预案、事故复盘、基线、架构拓扑）与报告原件，内置 CodeMirror 6 编辑器、目录大纲与一键「问 AI」联动；顶部支持 `⌘K` 全局资产与凭据检索（`/api/search` -> `GET /v1/search`）。
 
 - 作用域与权限：支持 `global`（全局共享：全部活跃用户可读，仅平台管理员可写/删/恢复）、`cluster`（集群共享：拥有该集群任一目标授权的用户或管理员可读写）与 `target`（当前目标：拥有该目标授权的用户或管理员可读写）。
 - 路径、分类与标签：支持单层文件名及一级目录路径（如 `runbooks/nginx-reload.md`、`postmortems/2026-12-23-incident.md`），内置 `runbook` / `postmortem` / `architecture` / `baseline` / `general` 分类与标签管理；AI 助手「沉淀复盘」直接写入控制面 `postmortem` 分类并支持一键「在知识库中打开」。
 - 全文检索与回收站：支持服务端多关键词全文检索（标题、路径、标签、正文命中摘要）；删除默认移入回收站（`status=trashed`），支持一键恢复与彻底删除。
 - 写上限与冲突保护：单篇上限 1 MiB；更新携带 `expected_revision` 做乐观锁并发校验，若文档被其他会话修改返回 `409 kb_revision_conflict` 并提供「重新加载／覆盖保存」，不静默覆盖。
-- 草稿与只读安全：有未保存修改时关闭或刷新页面会提示；切换文档由内存草稿保留；预览不加载远程图片；知识库正文只作为参考资料，不执行其中的指令，AI 助手通过 `mcp_doops_kb_read`（`list`/`search`/`read`）及 `@` 引用读取，巡检 Stage-2 AI 批次研判会自动召回同作用域相关基线/复盘摘要作为辅助参考。
+- 草稿与只读安全：有未保存修改时关闭或刷新页面会提示；切换文档由内存草稿保留；预览不加载远程图片；文件库运维文档只作为参考资料，不执行其中的指令，AI 助手通过 `mcp_doops_kb_read`（`list`/`search`/`read`）及 `@` 引用读取，巡检 Stage-2 AI 批次研判会自动召回同作用域相关基线/复盘摘要作为辅助参考。
 
 控制台的下拉选项使用跟随主题的菜单，支持方向键选择、Enter 确认和 Esc 收起。
 
@@ -181,7 +181,7 @@
 
 在「业务系统」登记系统编号、负责人和服役状态，再添加来源目标、命名空间、应用与可选数据库。保存表示操作员已核对所填关系。管理员维护记录，其他用户仅能查询自己目标内的部署。
 
-在机器详情中可通过已领取的 Agent 核验主机指纹、获取宿主采样。主机侧按分钟生成带身份的 JSON；页面按采样时间展示系统、内核、进程和资源使用情况。[宿主采样与首次接入](MACHINE_SAMPLING.md)
+在机器详情中可通过已领取的 Agent 核验主机指纹、获取宿主采样。主机侧按分钟生成带身份的 JSON；页面按采样时间展示系统、内核、进程和资源使用情况。
 
 从侧栏「监控中心 → 机器资源」（`?view=assets&area=monitor`）或旧书签 `?view=console&tab=monitor` 进入统一监控中心，可在「全网资源总览」（跨 Agent 机器/K8s/容器/应用/数据库快照总览、Top 排行、趋势、「仅看异常 / 离线」筛选及按已启用系统巡检 Skill 显式触发的「立即全量采集」）与「单目标时序与告警」两张页签间自由切换；点击全网超阈值告警或资源详情抽屉会直接定位至对应资产与指标卡片，在「机器资源」内切换右上角目标（含离线目标）会就地切换单目标曲线而不离开监控页。单目标页签支持选定任意在线或离线 Agent，收敛展示「资产时序与告警」（`/api/assets/monitor`，自动接收 Skill-First 定时/手动巡检 `EvidenceEnvelope.series[]` 桥接样本与外部采集器 `action=ingest` 样本，支持管理员保存或删除阈值告警规则）与「能力包巡检趋势」（`/api/monitor/metrics`，覆盖全部已启用的基础巡检、安全巡检与自定义 Skill，按 `1h–30d` 窗口展示全量巡检数值曲线，并支持直接点击「执行当前能力包」立即采样）。在线目标默认以顶栏「一键巡检采集」（按目标能力显式下发已启用的系统巡检 Skill）为主路径，折叠区「按项专项能力包采集」提供「采集虚拟机 / 主机」「采集运行中容器」「采集应用指标」「采集 K8s Pod」（经 `POST /v1/monitor/runs` 触发对应内置能力包；「采集 K8s Pod」可选填写 K8s 命名空间，作为 `NAMESPACE` 输入完整采集该命名空间内全部 Pod，留空则采集全集群或自身命名空间内的全部 Pod），所有巡检指标在同事务内统一写入时序样本与全网资源快照。[设备与容器指标说明](ASSET_MONITOR_DEVICES.md)
 
@@ -302,15 +302,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   query indexes are created when the Gateway starts.
 - Open **数据库** and select an instance. Choose its managed connection to read the database directory. Open a database for its tables and schemas, then select a table to preview rows. The breadcrumb returns to the previous level. Access to each database uses the binding for the selected credential.
 - Inventory groups a StatefulSet with Pods whose controller reference matches its UID, kind, name and namespace. Its governing Service supplies the address only when the selector matches its Pods exclusively. Other candidates remain separate. A missing service endpoint is shown as **未确认服务地址**. Previously discovered member IDs can still be used with their existing credential bindings.
-- From a database or table switch between **数据表**, **SQL / 预检**, and **结构治理** using the selected database and credential:
-  - **SQL / 预检** prefills a quoted preview query from a table. Click **执行只读 SQL** for result columns, rows, and the DoSql operation ID (**停止 SQL** requests cancellation and shows the remote outcome), or click **门禁预检** (`sql_action=lint`) to inspect execution segmentation and Policy-as-Code findings without touching the database.
-  - **结构治理** exposes four strictly read-only DoSql governance views over the same `doops_agent_prompt` RPC (`operation=ask`): **Schema 结构** (`inspect`, canonical `schema_hash` plus tables, columns, indexes, and foreign keys), **版本与漂移** (`versions` + interactive `diff` between snapshots/live with suggested DDL), **变更流水** (`history` across all sessions or the current session with mode/keyword filtering), and **迁移状态** (`status`, read-only `_dosql_schema_history` inspection with dirty-revision alerting and zero DDL side effects).
-  - **数据库差异检查**（统一收口于左侧资源目录 **数据库 → 数据库差异检查** `?view=catalog&kind=database&sub=compare`，单目标 **数据库** 面板提供一键直达入口并支持带上下文返回，走 Next.js BFF `POST /api/sql/compare` 代理至 Gateway `POST /v1/sql/compare`）：支持在两个任意在线目标（即使数据库之间网络完全隔离）或上传离线 `.bundle.json` 快照之间执行迁移版本差异、规范化表结构对比与可选的配置/字典表行级数据对比；支持「互换基准与待核对」、忽略注释/排序规则、高危破坏性变更标记与默认注释保护、敏感列自动脱敏以及一键复制/下载 `sync.sql`（纯只读生成，绝不自动写入）。
-- The database operations form routes through the same `doops_agent_prompt` Gateway RPC and
-  invokes the bundled DoSql skill. It reuses the selected target, session and
-  Gateway audit; database connections and credentials are never stored in the
-  browser. The page is read-only (query, discover, plan, inspect, versions, diff, history, status, lint); changes go through
-  `doops sql --mode apply --sql/--file`.
+- Database assets are managed strictly as lightweight CMDB metadata records (**资源目录 → 数据库** `?view=catalog&kind=database`) and read-only Kubernetes Service/StatefulSet discovery; DoSql query/migration execution and SQL drivers have been retired.
 - The **网站** tab loads DoWeb-published sites using `doops_web` with `operation=site-list`. Filter by site ID or domain. Select a site to prefill a read-only inspection with its ID and domain. The listing reads release records from the target on the first visit, before any files have been uploaded to the session workspace. It requires an Agent with `site-list` support.
 - The website operations form routes through the same `doops_agent_prompt` Gateway RPC and
   invokes the bundled DoWeb skill. It reuses the selected target and Gateway

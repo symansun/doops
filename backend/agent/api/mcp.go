@@ -353,54 +353,6 @@ type AgentPromptParams struct {
 	CredentialMode     string                   `json:"credential_mode,omitempty"`
 	CredentialRefs     []string                 `json:"credential_refs,omitempty"`
 	CredentialBindings []AgentCredentialBinding `json:"credential_bindings,omitempty"`
-	// A dosql prompt carrying SQL is executed verbatim by the Agent without the
-	// model; the instruction is only an audit description.
-	SQL             string `json:"sql,omitempty"`
-	SQLVerification string `json:"sql_verification,omitempty"`
-	SQLDatabase     string `json:"sql_database,omitempty"`
-	SQLDryRun       bool   `json:"sql_dry_run,omitempty"`
-	// SQLAction selects non-SQL direct actions: versions, history, inspect, lint, diff, status, migrate.
-	SQLAction                 string          `json:"sql_action,omitempty"`
-	SQLStatementTimeout       string          `json:"sql_statement_timeout,omitempty"`
-	SQLLockTimeout            string          `json:"sql_lock_timeout,omitempty"`
-	SQLReleaseTag             string          `json:"sql_release_tag,omitempty"`
-	SQLPolicy                 string          `json:"sql_policy,omitempty"`
-	SQLOverrideRules          []string        `json:"sql_override_rules,omitempty"`
-	SQLOverrideReason         string          `json:"sql_override_reason,omitempty"`
-	SQLDiffFrom               string          `json:"sql_diff_from,omitempty"`
-	SQLDiffTo                 string          `json:"sql_diff_to,omitempty"`
-	SQLTables                 []string        `json:"sql_tables,omitempty"`
-	SQLMigrations             string          `json:"sql_migrations,omitempty"`
-	SQLBaseline               int64           `json:"sql_baseline,omitempty"`
-	SQLResume                 bool            `json:"sql_resume,omitempty"`
-	SQLBackfillTable          string          `json:"sql_backfill_table,omitempty"`
-	SQLBackfillKey            string          `json:"sql_backfill_key,omitempty"`
-	SQLBackfillSet            string          `json:"sql_backfill_set,omitempty"`
-	SQLBackfillWhere          string          `json:"sql_backfill_where,omitempty"`
-	SQLBackfillBatch          int64           `json:"sql_backfill_batch,omitempty"`
-	SQLBackfillThrottle       string          `json:"sql_backfill_throttle,omitempty"`
-	SQLBackfillStartID        int64           `json:"sql_backfill_start_id,omitempty"`
-	SQLDataDiffSource         string          `json:"sql_datadiff_source,omitempty"`
-	SQLDataDiffTable          string          `json:"sql_datadiff_table,omitempty"`
-	SQLDataDiffKey            string          `json:"sql_datadiff_key,omitempty"`
-	SQLDataDiffColumns        []string        `json:"sql_datadiff_columns,omitempty"`
-	SQLDataDiffChunk          int64           `json:"sql_datadiff_chunk,omitempty"`
-	SQLDataDiffFix            bool            `json:"sql_datadiff_fix,omitempty"`
-	SQLDataDiffIncludeDeletes bool            `json:"sql_datadiff_include_deletes,omitempty"`
-	SQLDataDiffPayload        json.RawMessage `json:"sql_datadiff_payload,omitempty"`
-	SQLAllSessions            bool            `json:"sql_all_sessions,omitempty"`
-	SQLSummaryOnly            bool            `json:"sql_summary_only,omitempty"`
-	SQLExploreKeywords        []string        `json:"sql_explore_keywords,omitempty"`
-	SQLExploreMaxTables       int             `json:"sql_explore_max_tables,omitempty"`
-	SQLExploreSampleRows      int             `json:"sql_explore_sample_rows,omitempty"`
-	SQLDatabaseAssetID        string          `json:"sql_database_asset_id,omitempty"`
-	// SQLCredential names one database credential bound to the target (resource
-	// name or credential ID). The Gateway then binds only that credential.
-	SQLCredential string `json:"sql_credential,omitempty"`
-	// SQLCopyFrom names the source database; SQLDatabase is the destination.
-	// The Agent copies SQLCopyTables between the two bound databases itself.
-	SQLCopyFrom   string   `json:"sql_copy_from,omitempty"`
-	SQLCopyTables []string `json:"sql_copy_tables,omitempty"`
 }
 
 // AgentPromptAttachment is a browser-uploaded conversation document. The
@@ -604,7 +556,7 @@ type MonitorInspectAssetResult struct {
 	AssetName       string                      `json:"asset_name,omitempty"`
 	AssetKind       string                      `json:"asset_kind"`
 	Strategy        string                      `json:"strategy"`
-	CollectorMethod string                      `json:"collector_method"` // agent_local | ssh | k8s_api | http_probe | dosql | tcp_probe
+	CollectorMethod string                      `json:"collector_method"` // agent_local | ssh | k8s_api | http_probe | tcp_probe
 	Status          string                      `json:"status"`           // pass | warning | critical | error | skipped
 	Reason          string                      `json:"reason,omitempty"`
 	CollectedAtMs   int64                       `json:"collected_at_ms"`

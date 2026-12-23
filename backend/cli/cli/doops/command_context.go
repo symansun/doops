@@ -1,38 +1,10 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"strings"
 )
-
-func resolveAdminTargetFlags(name string, args []string, servers []Server, configErr error, opID *string) (Server, string) {
-	var target string
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
-	if opID != nil {
-		fs.StringVar(opID, "id", "", "Active operation id to request cancellation for; acknowledgment does not confirm it has stopped")
-	}
-	fs.Parse(args)
-	if strings.TrimSpace(target) == "" {
-		fmt.Println("Error: --target is required")
-		fs.Usage()
-		os.Exit(1)
-	}
-	requireConfig(configErr)
-	server := findServer(servers, target)
-	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
-		os.Exit(1)
-	}
-	if opID != nil && strings.TrimSpace(*opID) == "" {
-		fmt.Println("Error: --id is required")
-		fs.Usage()
-		os.Exit(1)
-	}
-	return *server, mustResolveToken(*server)
-}
 
 func requireConfig(err error) {
 	if err == nil {

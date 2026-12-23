@@ -237,16 +237,6 @@
           "pattern": "^/.+$"
         }
       }
-    },
-    "dosql": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "stateDir": {
-          "type": "string",
-          "pattern": "^(|/.*)$"
-        }
-      }
     }
   }
 }

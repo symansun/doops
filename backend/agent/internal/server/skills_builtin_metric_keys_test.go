@@ -1,13 +1,13 @@
 package server
 
 import (
+	"gopkg.in/yaml.v3"
 	"io/fs"
 	"path"
 	"sort"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
 )
 
 // builtinPluginDeclaredMetricKeys collects every metric key a builtin plugin.yaml

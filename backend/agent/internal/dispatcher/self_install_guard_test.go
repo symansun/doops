@@ -134,3 +134,16 @@ func TestAgentSelfInstallGuardSessionConfirmationOverUnixSocket(t *testing.T) {
 		t.Fatal("unconfirmed sessionB must remain blocked")
 	}
 }
+
+// resetSelfInstallGuardForTest clears in-memory confirmations and closes active
+// test listeners (used only by unit tests).
+func resetSelfInstallGuardForTest() {
+	selfInstallGuardMu.Lock()
+	defer selfInstallGuardMu.Unlock()
+	selfInstallConfirmedMap = map[string]struct{}{}
+	for path, ln := range selfInstallListeners {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		delete(selfInstallListeners, path)
+	}
+}

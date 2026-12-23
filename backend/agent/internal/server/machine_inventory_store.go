@@ -1,8 +1,6 @@
 package server
 
 import (
-	"encoding/json"
-
 	"math"
 	"net"
 	"net/http"
@@ -35,7 +33,6 @@ type inventoryMachine struct {
 	TargetStatus  string                       `json:"target_status"`
 	LastSeen      string                       `json:"last_seen,omitempty"`
 	LastSampleMs  *int64                       `json:"last_sample_ms,omitempty"`
-	LoginAccounts json.RawMessage              `json:"login_accounts,omitempty"`
 	SSHCredential *machineSSHCredentialBinding `json:"ssh_credential,omitempty"`
 }
 

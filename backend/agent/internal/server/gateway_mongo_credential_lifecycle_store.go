@@ -224,7 +224,6 @@ func (s *MongoGatewayStore) ActiveModelProviderBindings(cluster, instance string
 			{Key: "kind", Value: "credential"},
 			{Key: "credential.state", Value: string(CredentialStateActive)},
 			{Key: "credential.type", Value: string(CredentialTypeModelProvider)},
-			{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 		},
 		options.Find().SetSort(bson.D{{Key: "credential.id", Value: 1}}),
 	)
@@ -438,7 +437,6 @@ func (s *MongoGatewayStore) ListCredentialAccess(actorID, cluster, instance stri
 		bson.D{
 			{Key: "kind", Value: "credential"},
 			{Key: "credential.state", Value: string(CredentialStateActive)},
-			{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 		},
 		options.Find().SetSort(bson.D{{Key: "credential.created_at", Value: -1}}),
 	)
@@ -1764,103 +1762,6 @@ func (s *MongoGatewayStore) AuthorizeCredentialUse(req CredentialUseRequest) (Au
 	return AuthorizedCredentialUse{Resource: resource, Version: version, Grant: grant}, nil
 }
 
-// HasUnpromotedDatabaseBinding reports whether the target has an active opaque
-// database grant whose credential still lacks an active version.
-func (s *MongoGatewayStore) HasUnpromotedDatabaseBinding(cluster, instance string) (bool, error) {
-	if s == nil || s.database == nil {
-		return false, errors.New("gateway_mongodb_store_uninitialized")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	creds := s.Collection("credentials")
-	verCursor, err := creds.Find(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "credential_version"},
-			{Key: "version.state", Value: string(CredentialVersionActive)},
-		},
-		options.Find().SetProjection(bson.D{{Key: "version.credential_id", Value: 1}}),
-	)
-	if err != nil {
-		return false, err
-	}
-	hasActiveVer := make(map[string]struct{})
-	for verCursor.Next(ctx) {
-		var doc mongoCredentialAggregateDoc
-		if err := verCursor.Decode(&doc); err != nil {
-			verCursor.Close(ctx)
-			return false, err
-		}
-		hasActiveVer[doc.Version.CredentialID] = struct{}{}
-	}
-	if err := verCursor.Err(); err != nil {
-		verCursor.Close(ctx)
-		return false, err
-	}
-	_ = verCursor.Close(ctx)
-
-	credCursor, err := creds.Find(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "credential"},
-			{Key: "credential.state", Value: string(CredentialStateActive)},
-			{Key: "credential.type", Value: string(CredentialTypeOpaque)},
-		},
-		options.Find().SetProjection(bson.D{{Key: "credential.id", Value: 1}}),
-	)
-	if err != nil {
-		return false, err
-	}
-	var unpromotedIDs bson.A
-	for credCursor.Next(ctx) {
-		var doc mongoCredentialAggregateDoc
-		if err := credCursor.Decode(&doc); err != nil {
-			credCursor.Close(ctx)
-			return false, err
-		}
-		if _, ok := hasActiveVer[doc.Credential.ID]; !ok && doc.Credential.ID != "" {
-			unpromotedIDs = append(unpromotedIDs, doc.Credential.ID)
-		}
-	}
-	if err := credCursor.Err(); err != nil {
-		credCursor.Close(ctx)
-		return false, err
-	}
-	_ = credCursor.Close(ctx)
-	if len(unpromotedIDs) == 0 {
-		return false, nil
-	}
-
-	grantCursor, err := creds.Find(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "credential_grant"},
-			{Key: "grant.credential_id", Value: bson.D{{Key: "$in", Value: unpromotedIDs}}},
-			{Key: "grant.state", Value: string(CredentialStateActive)},
-		},
-	)
-	if err != nil {
-		return false, err
-	}
-	defer grantCursor.Close(ctx)
-
-	for grantCursor.Next(ctx) {
-		var doc mongoCredentialLifecycleDoc
-		if err := grantCursor.Decode(&doc); err != nil {
-			return false, err
-		}
-		var scope CredentialGrantScope
-		if err := json.Unmarshal([]byte(doc.Grant.ScopeJSON), &scope); err != nil {
-			return false, err
-		}
-		scope = normalizeCredentialGrantScope(scope)
-		if scope.Cluster == cluster && scope.Instance == instance && scope.Use == CredentialUseDatabase {
-			return true, nil
-		}
-	}
-	return false, grantCursor.Err()
-}
 
 // RecordCredentialMaterializationIntent writes a pending materialization intent
 // only while both the credential and grant remain active.

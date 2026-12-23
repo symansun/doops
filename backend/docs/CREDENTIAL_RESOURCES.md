@@ -595,7 +595,7 @@ doops-gateway secret-key rotate
 连接目标由环境变量 `DOOPS_GATEWAY_MONGODB_URI` / `DOOPS_GATEWAY_MONGODB_DATABASE` 指定（历史 `-db` 参数已废弃并忽略）。成功时只输出计数与 marker：
 
 ```
-secret-key rotate: credential_versions=3 machine_login_vault=2 skipped=0 already_primary=0
+secret-key rotate: credential_versions=3 skipped=0 already_primary=0
 secret-key marker: rotated
 ```
 
@@ -606,7 +606,7 @@ doops-gateway secret-key rotate -dry-run
 ```
 
 ```
-secret-key rotate: dry_run=true credential_versions=3 machine_login_vault=2 skipped=0 already_primary=0
+secret-key rotate: dry_run=true credential_versions=3 skipped=0 already_primary=0
 secret-key marker: unchanged (dry-run)
 ```
 
@@ -639,7 +639,7 @@ previous 的行数，`-dry-run` 可随时复核剩余计数。只要 `skipped` �
    同时把 `inventory_machine_login_key.key_mac` 一起改到 primary。即使本次 0 行需要
    轮换，这一步也会执行——它正是"所有行都换完、就差 marker"那次崩溃的恢复路径。
 
-`SecretRotationReport` 只含计数：`CredentialVersions`、`MachineLoginVault`、
+`SecretRotationReport` 只含计数：`CredentialVersions`、
 `Skipped`、`AlreadyPrimary`。没有 ID、digest、密文或明文。
 
 ### 回滚
@@ -656,7 +656,7 @@ export DOOPS_GATEWAY_SECRET_KEY_PREVIOUS=<新密钥>
 `DOOPS_GATEWAY_SECRET_KEY_PREVIOUS` 之前，需要用对调后的环境变量再跑一次
 `doops-gateway secret-key rotate -db <path>` 把所有行写回旧密钥，否则删掉窗口键后这批用新密钥
 加密的行读不出来。删 previous 之前先 `-dry-run` 确认是
-`credential_versions=0 machine_login_vault=0`。
+`credential_versions=0`。
 
 ### 崩溃后如何继续
 

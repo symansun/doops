@@ -33,12 +33,9 @@ func (h *GatewayHub) resolveExplicitCredentials(
 	names []string,
 	action GatewayAction,
 	skill string,
-	credentialMode string,
-	sqlCredential string,
 ) ([]authorizedCredentialMaterialization, error) {
-	autoDatabase := skill == "dosql" && strings.TrimSpace(credentialMode) == "auto"
-	autoHelm := !autoDatabase && automaticHelmCredentialEligible(action, skill)
-	if len(names) == 0 && !autoDatabase && !autoHelm {
+	autoHelm := automaticHelmCredentialEligible(action, skill)
+	if len(names) == 0 && !autoHelm {
 		return nil, nil
 	}
 	if !h.credentialStore.UserCanUseTarget(auth.UserID, cluster, instance) {
@@ -82,42 +79,6 @@ func (h *GatewayHub) resolveExplicitCredentials(
 	if credentialScalarContainsInlineMaterial(instruction) {
 		return nil, ErrInlineCredentialMaterial
 	}
-	// DoSql binds the target's database credentials by stable ID, so same-named
-	// resources owned by different users cannot make the selection ambiguous.
-	// A named selection (doops sql --credential) narrows that set to one
-	// credential, e.g. a migration account beside the application account.
-	if autoDatabase {
-		entries, err := loadTargetEntries()
-		if err != nil {
-			return nil, err
-		}
-		if selected := strings.TrimSpace(sqlCredential); selected != "" {
-			matched := databaseCredentialEntries(credentialEntriesNamed(entries, selected))
-			names = credentialEntryIDs(matched)
-			switch len(names) {
-			case 0:
-				return nil, ErrDoSQLCredentialNotBound
-			case 1:
-			default:
-				// Two owners use the same name; the credential ID tells them apart.
-				return nil, ambiguousCredentialReferenceError(matched)
-			}
-		} else {
-			names = databaseCredentialIDs(entries)
-		}
-		if len(names) == 0 {
-			// Discovery only lists promoted credentials; report an unpromoted
-			// database binding as a lifecycle gap, not a missing binding.
-			unpromoted, err := h.credentialStore.HasUnpromotedDatabaseBinding(cluster, instance)
-			if err != nil {
-				return nil, err
-			}
-			if unpromoted {
-				return nil, ErrCredentialVersionNotFound
-			}
-			return nil, ErrDoSQLDatabaseBindingMissing
-		}
-	}
 	names = uniqueCredentialReferences(names)
 	authorized := make([]authorizedCredentialMaterialization, 0, len(names))
 	seenHelmIDs := make(map[string]struct{}, len(names))
@@ -149,7 +110,7 @@ func (h *GatewayHub) resolveExplicitCredentials(
 			seenHelmIDs[resolved.Resource.ID] = struct{}{}
 		}
 		use := credentialUseForType(resolved.Resource.Type)
-		if skill == "dosql" {
+		if resolved.Resource.Type == CredentialTypeOpaque && resolved.Grant.Scope.Use == CredentialUseDatabase {
 			use = CredentialUseDatabase
 		}
 		if err := credentialTypeAllowsUse(resolved.Resource.Type, use); err != nil {
@@ -186,15 +147,15 @@ func uniqueCredentialReferences(names []string) []string {
 // target's bound Helm credential without the caller naming it.
 //
 // Only a change task qualifies (ActionExec is what an apply prompt resolves
-// to), and only the deployment form: dosql owns its own automatic database
-// selection, and doweb reaches apply for website changes that pull no Chart.
+// to), and only the deployment form: doweb reaches apply for website changes
+// that pull no Chart.
 // The automatic set is limited to helmPull because materializing one opens a
 // process-local broker socket and touches no cluster object, while a registry,
 // TLS or opaque credential writes a Secret into the namespace; creating one of
 // those still requires the operator to ask for it by name.
 func automaticHelmCredentialEligible(action GatewayAction, skill string) bool {
 	switch strings.TrimSpace(skill) {
-	case "dosql", "doweb":
+	case "doweb":
 		return false
 	}
 	return action == ActionExec
@@ -251,42 +212,6 @@ func credentialReferencesIncludeHelm(names []string, entries []CredentialListEnt
 	return false
 }
 
-func databaseCredentialEntries(entries []CredentialListEntry) []CredentialListEntry {
-	seen := make(map[string]struct{}, len(entries))
-	matched := make([]CredentialListEntry, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Type != CredentialTypeOpaque || entry.State != CredentialStateActive {
-			continue
-		}
-		for _, binding := range entry.Grants {
-			use := binding.Scope.Use
-			if use == "" {
-				use = credentialUseForType(entry.Type)
-			}
-			if use != CredentialUseDatabase {
-				continue
-			}
-			if _, exists := seen[entry.ID]; !exists {
-				matched = append(matched, entry)
-				seen[entry.ID] = struct{}{}
-			}
-			break
-		}
-	}
-	return matched
-}
-
-func credentialEntryIDs(entries []CredentialListEntry) []string {
-	ids := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		ids = append(ids, entry.ID)
-	}
-	return ids
-}
-
-func databaseCredentialIDs(entries []CredentialListEntry) []string {
-	return credentialEntryIDs(databaseCredentialEntries(entries))
-}
 
 // ambiguousCredentialReferenceError wraps ErrCredentialAmbiguous with only the
 // public, non-sensitive identifiers of credentials already authorized and

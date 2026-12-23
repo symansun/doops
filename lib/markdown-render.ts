@@ -58,7 +58,7 @@ function stripInlineMarkdown(text: string): string {
     .trim()
 }
 
-/** Extract heading outline (`#`..`####`) outside fenced code blocks for Knowledge Base navigation. */
+/** Extract heading outline (`#`..`####`) outside fenced code blocks for Markdown document outline navigation. */
 export function extractMarkdownToc(markdown: string): MarkdownTocItem[] {
   if (!markdown) return []
   const items: MarkdownTocItem[] = []
@@ -194,33 +194,3 @@ export function remarkDropHtml() {
     prune(tree)
   }
 }
-
-export interface KbTargetCache<M extends string = string> {
-  docs: string[]
-  openDoc: string | null
-  content: string
-  dirty: boolean
-  mode: M
-  drafts: Map<string, string>
-}
-
-export function createKbSessionStore<M extends string = string>(defaultMode: M) {
-  const bySession = new WeakMap<object, Map<string, KbTargetCache<M>>>()
-  return {
-    get(session: object, targetKey: string): KbTargetCache<M> {
-      let byTarget = bySession.get(session)
-      if (!byTarget) {
-        byTarget = new Map()
-        bySession.set(session, byTarget)
-      }
-      let cache = byTarget.get(targetKey)
-      if (!cache) {
-        cache = { docs: [], openDoc: null, content: "", dirty: false, mode: defaultMode, drafts: new Map() }
-        byTarget.set(targetKey, cache)
-      }
-      return cache
-    },
-  }
-}
-
-export const kbSessionStore = createKbSessionStore<"edit" | "split" | "preview">("split")

@@ -5,16 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/user/doops/agent/api"
 )
 
-const (
-	machineLoginSyntheticGrantID = "cgr_machine_login"
-	maxSSHJumpHops               = 4
+const maxSSHJumpHops = 4
+
+var (
+	errMachineSSHCredentialNotBound = errors.New("machine_login_not_found")
+	errMachineTargetAddressMissing  = errors.New("machine_address_missing")
+	errMachineTargetNotFound        = errors.New("machine_not_found")
 )
 
 type sshLoginResolveRequest struct {
@@ -46,16 +48,14 @@ func sshLoginErrorCategory(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, errMachineLoginTargetUnavailable):
+	case errors.Is(err, errMachineTargetNotFound):
 		return "machine_not_found"
 	case errors.Is(err, errMachineTargetAddressMissing):
 		return "machine_address_missing"
-	case errors.Is(err, errMachineLoginNotFound):
+	case errors.Is(err, errMachineSSHCredentialNotBound):
 		return "machine_login_not_found"
-	case errors.Is(err, errMachineLoginUsernameRequired):
-		return err.Error()
 	case errors.Is(err, ErrSecretKeyUnavailable):
-		return "machine_login_key_unavailable"
+		return "credential_key_unavailable"
 	case errors.Is(err, ErrCredentialTargetUnenrolled):
 		return "credential_target_unenrolled"
 	default:
@@ -95,7 +95,7 @@ func (h *GatewayHub) prepareSSHRuntimeAuth(
 	}
 
 	if machineID != "" {
-		return h.prepareMachineVaultSSHAuth(ctx, auth, cluster, instance, sessionID, req)
+		return h.prepareMachineSSHAuth(ctx, auth, cluster, instance, sessionID, req)
 	}
 	return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, req)
 }
@@ -166,115 +166,37 @@ func (h *GatewayHub) prepareManagedCredentialSSHAuth(
 	}, nil
 }
 
-func (h *GatewayHub) prepareMachineVaultSSHAuth(
+func (h *GatewayHub) prepareMachineSSHAuth(
 	ctx context.Context,
 	auth TokenAuth,
 	cluster, instance, sessionID string,
 	req sshLoginResolveRequest,
 ) (*preparedSSHAuth, error) {
-	// Prefer a managed opaque credential bound in inventory_machine_credentials
-	// so 1-to-N credential reuse, rotation, and revocation flow through the
-	// standard Credentials Center lifecycle.
-	if managed, mErr := h.runtimeStore.resolveMachineManagedSSHCredential(auth, req.MachineID); mErr != nil {
-		return nil, mErr
-	} else if managed != nil {
-		host := strings.TrimSpace(req.Host)
-		if host == "" {
-			host = managed.Address
-		}
-		port := req.Port
-		if port <= 0 {
-			port = managed.SSHPort
-		}
-		username := strings.TrimSpace(req.Username)
-		if username == "" {
-			username = managed.Username
-		}
-		return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, sshLoginResolveRequest{
-			Host:         host,
-			Port:         port,
-			Username:     username,
-			CredentialID: managed.CredentialID,
-		})
-	}
-
-	login, err := h.runtimeStore.resolveMachineLogin(auth, req.MachineID, req.Username)
+	managed, err := h.runtimeStore.resolveMachineManagedSSHCredential(auth, req.MachineID)
 	if err != nil {
 		return nil, err
 	}
-	if agent := h.getAgent(cluster, instance); agent != nil && agent.TokenID == "" && !h.opts.AllowUnenrolledCredentialDelivery {
-		return nil, fmt.Errorf("%w: target %s", ErrCredentialTargetUnenrolled, tunnelKey(cluster, instance))
+	if managed == nil {
+		return nil, errMachineSSHCredentialNotBound
 	}
-
-	data := map[string]string{
-		"username": login.Username,
-		"password": login.Password,
-	}
-	payloadBytes, err := json.Marshal(map[string]map[string]string{"data": data})
-	if err != nil {
-		return nil, err
-	}
-	defer clear(payloadBytes)
-
-	requiredKeys := []string{"password", "username"}
-	sort.Strings(requiredKeys)
-	scope := CredentialGrantScope{
-		Cluster:      cluster,
-		Instance:     instance,
-		Namespace:    "doops",
-		Use:          CredentialUseOpaqueSecret,
-		RequiredKeys: requiredKeys,
-	}
-	matReq := CredentialMaterializeRequest{
-		SessionID:      sessionID,
-		Cluster:        cluster,
-		Instance:       instance,
-		CredentialID:   login.CredentialID,
-		GrantID:        machineLoginSyntheticGrantID,
-		VersionID:      login.VersionID,
-		CredentialType: CredentialTypeOpaque,
-		Scope:          scope,
-		RequiredKeys:   requiredKeys,
-		Payload:        json.RawMessage(payloadBytes),
-		RuntimeEnvOnly: true,
-	}
-	toolArgs, err := credentialToolArguments(matReq)
-	if err != nil {
-		return nil, errors.New("credential_request_encode_failed")
-	}
-	resultText, err := h.RunInternalToolCall(ctx, cluster, instance, "doops_credential_materialize", toolArgs)
-	if err != nil {
-		return nil, err
-	}
-	var mat CredentialMaterialization
-	if err := json.Unmarshal([]byte(strings.TrimSpace(resultText)), &mat); err != nil {
-		return nil, errors.New("credential_materialization_result_invalid")
-	}
-	if mat.CredentialID != login.CredentialID || mat.VersionID != login.VersionID ||
-		mat.Status != "verified" || mat.ContextKind != runtimeOpaqueContextKind ||
-		!validRuntimeOpaqueEnvPath(mat.ContextSocket) {
-		_ = h.cleanupRuntimeOpaqueVersion(withoutReconnectWait(context.WithoutCancel(ctx)), matReq)
-		return nil, errors.New("runtime_opaque_materialization_invalid")
-	}
-	cleanup := func() {
-		cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.WithoutCancel(ctx)), 10*time.Second)
-		defer cancel()
-		if h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq) == nil {
-			_ = h.runtimeStore.MarkCredentialMaterializationCleaned(matReq)
-		}
-	}
-
 	host := strings.TrimSpace(req.Host)
 	if host == "" {
-		host = login.Address
+		host = managed.Address
 	}
-	return &preparedSSHAuth{
-		Host:       host,
-		Port:       req.Port,
-		Username:   login.Username,
-		AuthHandle: mat.ContextSocket,
-		cleanup:    cleanup,
-	}, nil
+	port := req.Port
+	if port <= 0 {
+		port = managed.SSHPort
+	}
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
+		username = managed.Username
+	}
+	return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, sshLoginResolveRequest{
+		Host:         host,
+		Port:         port,
+		Username:     username,
+		CredentialID: managed.CredentialID,
+	})
 }
 
 func validateClientSSHJumpHops(hops []api.SSHJumpHop) error {

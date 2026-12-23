@@ -46,11 +46,8 @@ func TestDomainCLIsShareGatewayLoginAndPropagateFailure(t *testing.T) {
 				t.Errorf("wrong domain RPC: %#v", params)
 			}
 			skill, _ := arguments["skill"].(string)
-			if skill != "nginx-ops" && skill != "dosql" {
+			if skill != "nginx-ops" {
 				t.Errorf("wrong domain skill: %q", skill)
-			}
-			if skill == "dosql" && arguments["credential_mode"] != "auto" {
-				t.Errorf("sql must use automatic credential mode: %#v", arguments)
 			}
 			calls.Add(1)
 			instruction, _ := arguments["instruction"].(string)
@@ -74,7 +71,7 @@ func TestDomainCLIsShareGatewayLoginAndPropagateFailure(t *testing.T) {
 	if err := auth.Save(); err != nil {
 		t.Fatal(err)
 	}
-	for _, domain := range []string{"web", "sql"} {
+	for _, domain := range []string{"web"} {
 		for _, failed := range []bool{false, true} {
 			request := "check the requested domain"
 			if failed {
@@ -89,7 +86,7 @@ func TestDomainCLIsShareGatewayLoginAndPropagateFailure(t *testing.T) {
 			}
 		}
 	}
-	if calls.Load() != 4 {
+	if calls.Load() != 2 {
 		t.Fatalf("expected one RPC per operation, got %d", calls.Load())
 	}
 }

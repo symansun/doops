@@ -228,6 +228,3 @@ export async function uploadFileToFileLibrary({
 
   return { workspacePath: destPath, relativePath: relPath, filename: file.name, fileLibraryRoot: libRoot }
 }
-
-/** @deprecated 请使用 uploadFileToFileLibrary */
-export const uploadFileToKnowledgeBase = uploadFileToFileLibrary

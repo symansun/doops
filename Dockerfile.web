@@ -5,7 +5,6 @@ ARG DOOPS_RELEASE_TAG=dev
 ARG DOOPS_SOURCE_COMMIT=missing-source-commit
 WORKDIR /src
 COPY backend/agent ./agent
-COPY backend/dosqlir ./dosqlir
 COPY backend/gateway ./gateway
 COPY backend/tunnel-gateway ./tunnel-gateway
 RUN mkdir -p /out \

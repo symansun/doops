@@ -56,7 +56,7 @@ func TestResolveExplicitCredentialsAmbiguousListsOnlyAuthorizedTargetCandidates(
 			t.Fatal(err)
 		}
 		_, err = f.hub.resolveExplicitCredentials(
-			operatorAuth, "dev", "local", "release app in apps", []string{"shared-helm"}, ActionExec, "", "", "",
+			operatorAuth, "dev", "local", "release app in apps", []string{"shared-helm"}, ActionExec, "",
 		)
 		if !errors.Is(err, ErrCredentialAmbiguous) {
 			t.Fatalf("error = %v, want ErrCredentialAmbiguous", err)
@@ -83,7 +83,7 @@ func TestResolveExplicitCredentialsAmbiguousListsOnlyAuthorizedTargetCandidates(
 
 		// Disambiguating with a listed credential ID succeeds uniquely.
 		authorized, err := f.hub.resolveExplicitCredentials(
-			operatorAuth, "dev", "local", "release app in apps", []string{second.ID}, ActionExec, "", "", "",
+			operatorAuth, "dev", "local", "release app in apps", []string{second.ID}, ActionExec, "",
 		)
 		if err != nil {
 			t.Fatalf("resolve by credential ID: %v", err)
@@ -99,7 +99,7 @@ func TestResolveExplicitCredentialsAmbiguousListsOnlyAuthorizedTargetCandidates(
 			t.Fatal(err)
 		}
 		_, err = f.hub.resolveExplicitCredentials(
-			outsiderAuth, "dev", "local", "release app in apps", []string{"shared-helm"}, ActionExec, "", "", "",
+			outsiderAuth, "dev", "local", "release app in apps", []string{"shared-helm"}, ActionExec, "",
 		)
 		if !errors.Is(err, ErrCredentialForbidden) {
 			t.Fatalf("outsider error = %v, want ErrCredentialForbidden", err)
@@ -109,48 +109,4 @@ func TestResolveExplicitCredentialsAmbiguousListsOnlyAuthorizedTargetCandidates(
 		}
 	})
 
-	t.Run("dosql named ambiguity lists deterministic visible database candidates without leaking other targets", func(t *testing.T) {
-		t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("d", 32))
-		f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-		database := CredentialGrantScope{Cluster: "dev", Instance: "local", Namespace: "apps", Use: CredentialUseDatabase}
-		otherTarget := CredentialGrantScope{Cluster: "dev", Instance: "other", Namespace: "apps", Use: CredentialUseDatabase}
-
-		secondOwner := f.user(t, "second-db-owner", ScopeGrant{Cluster: "*", Instance: "*"})
-		thirdOwner := f.user(t, "third-db-owner", ScopeGrant{Cluster: "*", Instance: "*"})
-		first, _ := namedDatabaseCredential(t, f, f.admin, "shared-db", database)
-		second, _ := namedDatabaseCredential(t, f, secondOwner, "shared-db", database)
-		unrelated, _ := namedDatabaseCredential(t, f, f.admin, "other-db", database)
-		elsewhere, _ := namedDatabaseCredential(t, f, thirdOwner, "shared-db", otherTarget)
-
-		auth, err := f.store.VerifyUserToken(f.admin.Plaintext)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = f.hub.resolveExplicitCredentials(
-			auth, "dev", "local", "SELECT 1", nil, ActionAsk, "dosql", "auto", "shared-db",
-		)
-		if !errors.Is(err, ErrCredentialAmbiguous) {
-			t.Fatalf("error = %v, want ErrCredentialAmbiguous", err)
-		}
-		if got := credentialErrorCategory(err); got != "credential_reference_ambiguous" {
-			t.Fatalf("category = %q, want credential_reference_ambiguous", got)
-		}
-		expectedIDs := []string{first.ID, second.ID}
-		sort.Strings(expectedIDs)
-		wantCandidates := fmt.Sprintf("shared-db [%s], shared-db [%s]", expectedIDs[0], expectedIDs[1])
-		if !strings.Contains(err.Error(), "candidates: "+wantCandidates) {
-			t.Fatalf("error %q missing deterministic candidates %q", err.Error(), wantCandidates)
-		}
-		for _, forbidden := range []string{
-			unrelated.ID,
-			"other-db",
-			elsewhere.ID,
-			credentialTargetPermissionCanary,
-			"postgres://",
-			second.OwnerID,
-			first.OwnerID,
-		} {
-			assertCredentialCanaryNotInText(t, "dosql reference ambiguity", err.Error(), forbidden)
-		}
-	})
 }

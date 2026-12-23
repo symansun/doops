@@ -313,10 +313,6 @@ def extract_resource(text, fallback_kind=""):
     if m_fw:
         return f"文件 {m_fw.group(1)}"
 
-    m_kb = re.match(r"^doops_kb\s+\w+\s+(.+)$", s)
-    if m_kb:
-        return f"知识库文档 {m_kb.group(1).strip()}"
-
     m_dk8s = re.search(r"\bdoops_k8s\b", s)
     if m_dk8s:
         ns_m = re.search(r"\b(?:ns|namespace)=([a-z0-9-]+)", s)
@@ -436,7 +432,7 @@ def infer_channel_label(ua, token_name, summary=""):
         return "SSH/SFTP"
     if "doops_k8s" in s_low:
         return "K8s 治理"
-    if "doops_file_" in s_low or "doops_workspace_" in s_low or "doops_kb" in s_low:
+    if "doops_file_" in s_low or "doops_workspace_" in s_low:
         return "文件/工作区"
     ua_low = (ua or "").lower()
     tn_low = (token_name or "").lower()
@@ -456,8 +452,6 @@ def friendly_gateway_op(action, summary, resource):
         return "上传并提交工作区文件"
     if s.startswith("doops_clean_workspace"):
         return "清理工作区目录"
-    if s.startswith("doops_kb"):
-        return f"更新 {resource}"
     if s.startswith("doops_agent_upgrade"):
         return "执行 Agent 版本升级"
     if s.startswith("doops_ssh_sftp"):
@@ -526,7 +520,7 @@ for ev in gw_events:
         status in ("blocked", "forbidden")
         or any(summary.startswith(pfx) for pfx in (
             "doops_k8s", "doops_file_write", "doops_workspace_commit", "doops_clean_workspace",
-            "doops_kb", "doops_agent_upgrade", "git-",
+            "doops_agent_upgrade", "git-",
         ))
         or action in ("write", "push", "clean", "agent:upgrade")
     )

@@ -161,29 +161,6 @@ func TestK8SMCPStdioRejectsKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 	}
 }
 
-func TestK8SMCPStdioExposesIndependentDoSQLTools(t *testing.T) {
-	input := strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n",
-	)
-	var output bytes.Buffer
-	if err := RunK8SMCPStdioDomainContext(t.Context(), input, &output, mcpDomainDoSQL); err != nil {
-		t.Fatalf("run DoSQL MCP server: %v", err)
-	}
-	var response map[string]interface{}
-	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
-		t.Fatalf("decode MCP response: %v", err)
-	}
-	result, _ := response["result"].(map[string]interface{})
-	tools, _ := result["tools"].([]interface{})
-	names := make([]string, 0, len(tools))
-	for _, value := range tools {
-		tool, _ := value.(map[string]interface{})
-		names = append(names, tool["name"].(string))
-	}
-	if strings.Join(names, ",") != "read,exec" {
-		t.Fatalf("unexpected DoSQL tools: %#v", names)
-	}
-}
 
 func TestK8SMCPStdioHelmToolDoesNotAddASecondConfirmationGate(t *testing.T) {
 	input := strings.NewReader(

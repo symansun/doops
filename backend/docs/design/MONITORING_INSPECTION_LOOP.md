@@ -42,7 +42,7 @@
   按资源、按指标的权限维度。
 - 一台机器有三个标识：`asset_id`（台账）、`cluster/instance`（可授权的 Agent 目标）、
   `host_sha256`（宿主 machine-id 的指纹）。首次绑定须由平台管理员核验指纹
-  （[宿主采样](../MACHINE_SAMPLING.md)）。
+  。
 - 资产与目标的关系只存在 Gateway 的台账里。Agent 不知道自己对应哪些资产。
 
 ### 2.3 Agent 能看到什么

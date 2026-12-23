@@ -249,7 +249,6 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 }
 
 func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/ws", HandleRetiredInboundWS)
 	mux.HandleFunc("/v1/auth/login", h.HandleAuthLogin)
 	mux.HandleFunc("/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		handleGatewayAuthLogout(h, w, r)
@@ -289,16 +288,12 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/clusters", h.resourceCatalogHandler(h.HandleClusterInventory))
 	mux.HandleFunc("/v1/assets/node-links", h.HandleAssetNodeLinks)
 	mux.HandleFunc("/v1/assets/dashboard", h.HandleAssetDashboard)
-	mux.HandleFunc("/v1/assets/machine-diagnostics", h.resourceCatalogHandler(h.HandleMachineDiagnostics))
 	mux.HandleFunc("/v1/assets/systems", h.resourceCatalogHandler(h.HandleBusinessInventory))
 	mux.HandleFunc("/v1/assets/topology", h.HandleAssetTopology)
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
 	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
 	mux.HandleFunc("/v1/search", newInventorySearchHandler(h).Handle)
-	kbHandler := newKnowledgeBaseHTTPHandler(h)
-	mux.HandleFunc("/v1/kb", kbHandler.Handle)
-	mux.HandleFunc("/v1/kb/", kbHandler.Handle)
 	flHandler := newFileLibraryHTTPHandler(h)
 	mux.HandleFunc("/v1/file-library/", flHandler.Handle)
 	cosRelayHandler := newCOSRelayHTTPHandler()
@@ -315,7 +310,6 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/control-plane/ai/execute", cpAI.HandleExecute)
 	tunnelBridge := newTunnelGatewayBridge(h)
 	mux.HandleFunc("/v1/tunnels/", tunnelBridge.Handle)
-	mux.HandleFunc("/v1/sql/compare", h.HandleSQLCompare)
 	mux.HandleFunc("/v1/executions/", h.HandleExecution)
 	mux.HandleFunc("/v1/credential-bundles", h.resourceCatalogHandler(h.HandleCredentialBundles))
 	mux.HandleFunc("/v1/credentials", h.resourceCatalogHandler(h.HandleCredentials))

@@ -23,7 +23,6 @@
         "doops.security",
         "doops.k8s",
         "doops.delivery",
-        "doops.database",
         "doops.website",
         "doops.image",
         "doops.cmdb",
@@ -51,7 +50,6 @@
         "doops.security",
         "doops.k8s",
         "doops.delivery",
-        "doops.database",
         "doops.website",
         "doops.image",
         "doops.automation"
@@ -149,23 +147,6 @@
       ]
     },
     {
-      "id": "doops.database",
-      "tier": "builtin",
-      "name": "数据库治理",
-      "description": "受管数据库资产目录与 DoSql 查询、Schema 对比、迁移工作台。",
-      "category": "data",
-      "nav_ids": [
-        "database"
-      ],
-      "target_tabs": [
-        "database"
-      ],
-      "required_skills": [],
-      "required_mcp": [
-        "dosql"
-      ]
-    },
-    {
       "id": "doops.website",
       "tier": "builtin",
       "name": "业务系统与网站",
@@ -207,7 +188,8 @@
       "category": "infrastructure",
       "access": "platform_admin",
       "nav_ids": [
-        "ledger-machines"
+        "ledger-machines",
+        "database"
       ],
       "target_tabs": [],
       "required_skills": [

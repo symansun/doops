@@ -272,7 +272,7 @@ func inspectFileLibraryMount(rootPath string) fileLibraryMountStatus {
 			return status
 		}
 	}
-	status.Persistent = knowledgeBaseOnVolume(rootPath)
+	status.Persistent = fileLibraryOnVolume(rootPath)
 	return status
 }
 
@@ -323,14 +323,14 @@ func detectLinuxMountFSType(targetPath string) (string, bool) {
 // listFileLibraryTextDocuments walks the persistent file library recursively
 // for Markdown/text documents so AI tools (mcp_doops_kb_read) can read and
 // search files stored across knowledge/, security-reports/, etc.
-func listFileLibraryTextDocuments(rootPath string) ([]knowledgeBaseEntry, error) {
+func listFileLibraryTextDocuments(rootPath string) ([]fileLibraryDocEntry, error) {
 	if _, err := os.Stat(rootPath); err != nil {
 		if os.IsNotExist(err) {
-			return []knowledgeBaseEntry{}, nil
+			return []fileLibraryDocEntry{}, nil
 		}
 		return nil, err
 	}
-	entries := make([]knowledgeBaseEntry, 0)
+	entries := make([]fileLibraryDocEntry, 0)
 	err := filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -357,7 +357,7 @@ func listFileLibraryTextDocuments(rootPath string) ([]knowledgeBaseEntry, error)
 		if err != nil {
 			return nil
 		}
-		entries = append(entries, knowledgeBaseEntry{
+		entries = append(entries, fileLibraryDocEntry{
 			Name:     filepath.ToSlash(rel),
 			Size:     info.Size(),
 			Modified: info.ModTime().UTC().Format(time.RFC3339),
@@ -375,4 +375,31 @@ func listFileLibraryTextDocuments(rootPath string) ([]knowledgeBaseEntry, error)
 		return entries[i].Name < entries[j].Name
 	})
 	return entries, nil
+}
+
+type fileLibraryDocEntry struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Modified string `json:"modified"`
+	Kind     string `json:"kind"`
+}
+
+func fileLibraryOnVolume(rootPath string) bool {
+	rootInfo, err := os.Stat(rootPath)
+	if err != nil {
+		return false
+	}
+	parentInfo, err := os.Stat(filepath.Dir(rootPath))
+	if err != nil {
+		return false
+	}
+	rootStat, ok := rootInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	parentStat, ok := parentInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return rootStat.Dev != parentStat.Dev
 }

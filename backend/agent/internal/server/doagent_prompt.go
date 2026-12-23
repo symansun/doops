@@ -74,15 +74,6 @@ func hasHelmCredentialBinding(bindings []api.AgentCredentialBinding) bool {
 	return false
 }
 
-func hasDatabaseCredentialBinding(bindings []api.AgentCredentialBinding) bool {
-	for _, binding := range bindings {
-		if binding.Use == string(CredentialUseDatabase) {
-			return true
-		}
-	}
-	return false
-}
-
 func doagentModeForPrompt(operation, executionMode string) (string, error) {
 	operation = strings.ToLower(strings.TrimSpace(operation))
 	executionMode = strings.ToLower(strings.TrimSpace(executionMode))

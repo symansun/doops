@@ -11,7 +11,6 @@ import {
   type AutomationSubTab,
   type CatalogKind,
   type ConsoleView,
-  type DatabaseCatalogSubTab,
   type DeploySection,
   type ExtensionArea,
   type ExtensionPage,
@@ -41,7 +40,6 @@ export interface ConsoleRouteState {
   extensionPage: ExtensionPage
   deploySection: DeploySection
   catalogKind: CatalogKind
-  catalogSub?: DatabaseCatalogSubTab
   imageCatalogSub?: ImageCatalogSubTab
   pluginId?: string
 }
@@ -73,7 +71,6 @@ const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary"])
 const VALID_AUTOMATION_SUBS = new Set<AutomationSubTab>(["schedules", "runs", "trends", "bg"])
 const VALID_DEPLOY = new Set<DeploySection>(DEPLOY_SECTIONS.map((item) => item.id))
 const VALID_CATALOG = new Set<string>(Object.keys(assetKinds))
-const VALID_DB_CATALOG_SUBS = new Set<DatabaseCatalogSubTab>(["catalog", "compare"])
 const VALID_IMAGE_CATALOG_SUBS = new Set<ImageCatalogSubTab>(["projects", "registries", "schedules", "manual"])
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const SAFE_TARGET_SEG = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
@@ -295,14 +292,6 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   }
 
   const rawCatalogSub = params.get("sub")
-  const catalogSub: DatabaseCatalogSubTab | undefined =
-    view === "catalog" &&
-    catalogKind === "database" &&
-    rawCatalogSub &&
-    VALID_DB_CATALOG_SUBS.has(rawCatalogSub as DatabaseCatalogSubTab) &&
-    rawCatalogSub !== "catalog"
-      ? (rawCatalogSub as DatabaseCatalogSubTab)
-      : undefined
   const imageCatalogSub: ImageCatalogSubTab | undefined =
     view === "catalog" &&
     catalogKind === "image" &&
@@ -337,7 +326,6 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     extensionPage,
     deploySection,
     catalogKind,
-    ...(catalogSub ? { catalogSub } : {}),
     ...(imageCatalogSub ? { imageCatalogSub } : {}),
     ...(pluginId ? { pluginId } : {}),
   }
@@ -370,9 +358,7 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
   } else if (state.view === "catalog") {
     next.set("view", "catalog")
     next.set("kind", state.catalogKind)
-    if (state.catalogKind === "database" && state.catalogSub === "compare") {
-      next.set("sub", "compare")
-    } else if (state.catalogKind === "image" && state.imageCatalogSub && state.imageCatalogSub !== "projects") {
+    if (state.catalogKind === "image" && state.imageCatalogSub && state.imageCatalogSub !== "projects") {
       next.set("sub", state.imageCatalogSub)
     }
   } else if (state.view === "deploy") {

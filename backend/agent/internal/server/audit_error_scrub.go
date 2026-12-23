@@ -62,13 +62,3 @@ func (c *ClientService) recordProxyFinish(opID string, finish AuditFinish) {
 	}
 	c.activeOpsMu.Unlock()
 }
-
-// finishProxyAudit is the proxy tunnel's audit write boundary: the tunnel relays
-// the Agent's http.Client.Do error text, which stringifies the whole upstream
-// target, so the terminal error is de-credentialed before it can reach
-// audit_events.error. Status, byte counts and every other field pass through
-// untouched, as does the part of the error text that is not a URL.
-func (c *ClientService) finishProxyAudit(id int64, finish AuditFinish) error {
-	finish.Error = scrubURLCredentials(finish.Error)
-	return c.finishExecutionAudit(id, finish)
-}

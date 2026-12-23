@@ -27,16 +27,6 @@ type PlatformModelPolicy struct {
 	UpdatedAt             string `json:"updated_at,omitempty"`
 }
 
-// TargetModelPolicy describes whether one Agent target inherits the platform
-// shared modelProvider when no dedicated target-bound platform model exists.
-type TargetModelPolicy struct {
-	Cluster          string `json:"cluster"`
-	Instance         string `json:"instance"`
-	UsePlatformModel bool   `json:"use_platform_model"`
-	UpdatedBy        string `json:"updated_by,omitempty"`
-	UpdatedAt        string `json:"updated_at,omitempty"`
-}
-
 // ResolvedModelProvider is the single converged result of resolving which
 // modelProvider applies to (userID, cluster, instance).
 type ResolvedModelProvider struct {

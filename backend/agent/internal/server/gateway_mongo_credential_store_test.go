@@ -100,9 +100,6 @@ func TestGatewayMongoCredentialStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.AuthorizeCredentialUse(CredentialUseRequest{ActorID: "usr_1", CredentialID: "cred_1"}); err == nil {
 		t.Fatal("nil MongoGatewayStore AuthorizeCredentialUse must fail closed")
 	}
-	if _, err := nilStore.HasUnpromotedDatabaseBinding("prod", "main"); err == nil {
-		t.Fatal("nil MongoGatewayStore HasUnpromotedDatabaseBinding must fail closed")
-	}
 	if _, err := nilStore.RecordCredentialMaterializationIntent(CredentialMaterializeRequest{CredentialID: "cred_1"}); err == nil {
 		t.Fatal("nil MongoGatewayStore RecordCredentialMaterializationIntent must fail closed")
 	}

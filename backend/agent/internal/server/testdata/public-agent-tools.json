@@ -8,7 +8,6 @@
   "doops_file_read",
   "doops_file_write",
   "doops_k8s",
-  "doops_kb",
   "doops_node_info",
   "doops_shell",
   "doops_ssh",

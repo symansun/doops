@@ -486,10 +486,6 @@ func (c *sftpClient) lstat(p string) (sftpAttrs, error) {
 	return c.statOp(sshFXPLstat, p)
 }
 
-func (c *sftpClient) stat(p string) (sftpAttrs, error) {
-	return c.statOp(sshFXPStat, p)
-}
-
 func (c *sftpClient) statOp(pkt byte, p string) (sftpAttrs, error) {
 	id := c.allocID()
 	var b sftpBuf

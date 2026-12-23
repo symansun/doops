@@ -3,7 +3,6 @@ import type { AssetPage } from "../components/asset-inventory"
 import type {
   AutomationSubTab,
   CatalogKind,
-  DatabaseCatalogSubTab,
   ObservabilityPage,
   SecurityPage,
 } from "./console-views"
@@ -15,7 +14,7 @@ export type ReturnOrigin =
   | { view: "security"; page: SecurityPage; vulnId?: string; label?: string }
   | { view: "tasks"; sub: AutomationSubTab; runId?: string; label?: string }
   | { view: "plugin"; pluginId: string; label: string }
-  | { view: "catalog"; kind: CatalogKind; dbView?: DatabaseCatalogSubTab; label?: string }
+  | { view: "catalog"; kind: CatalogKind; label?: string }
   | { view: "files"; path?: string; label?: string }
   | { view: "overview"; label?: string }
 

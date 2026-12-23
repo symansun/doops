@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import { Button } from "./ui"
 
-type ModeId = "terminal" | "deploy" | "dosql" | "inspect"
+type ModeId = "terminal" | "deploy" | "search" | "inspect"
 
 const MODES: {
   id: ModeId
@@ -56,16 +56,16 @@ const MODES: {
     docLabel: "交付契约",
   },
   {
-    id: "dosql",
-    label: "DoSql 数据治理",
-    shortLabel: "DoSql",
+    id: "search",
+    label: "全局检索与文件库",
+    shortLabel: "检索与文件库",
     icon: Database,
-    target: "prod-db / pg-primary",
-    session: "mig-orders-18",
+    target: "prod-admin / cluster-01",
+    session: "search-portal-01",
     auditId: "aud_7d3c50",
-    cliCmd: "doops -session mig-18 sql --target prod-db --mode migrate --database orders --dir .dosql/migrations",
-    docHref: "/docs/dosql",
-    docLabel: "DoSql 规范",
+    cliCmd: "doops search --target prod-admin --kinds system,machine,database 门户",
+    docHref: "/docs/webui",
+    docLabel: "控制台文档",
   },
   {
     id: "inspect",
@@ -294,28 +294,28 @@ export function LandingWorkbench() {
           </div>
         )}
 
-        {active === "dosql" && (
+        {active === "search" && (
           <div className="space-y-2.5 font-mono text-xs">
             <div className="grid gap-2.5 sm:grid-cols-2">
               <div className="rounded-lg bg-card/50 p-3">
                 <div className="mb-1.5 flex items-center justify-between font-sans text-2xs font-medium text-foreground">
-                  <span>Policy-as-Code 门禁 (.dosql/policy.yaml)</span>
-                  <span className="font-mono text-accent">credential_mode=auto</span>
+                  <span>授权范围资产检索 (/v1/search)</span>
+                  <span className="font-mono text-accent">zero plaintext</span>
                 </div>
                 <ul className="space-y-1 text-2xs text-muted-foreground">
-                  <li className="text-success">✓ disallow_drop_table: PASS</li>
-                  <li className="text-success">✓ require_concurrent_index (PostgreSQL 16): PASS</li>
-                  <li className="text-success">✓ max_lock_timeout (5s): PASS</li>
+                  <li className="text-success">✓ system: 统一门户 (ops-team)</li>
+                  <li className="text-success">✓ database: app-pg (catalog metadata)</li>
+                  <li className="text-success">✓ credential: prod-db-ref (metadata only)</li>
                 </ul>
               </div>
               <div className="rounded-lg bg-card/50 p-3">
                 <div className="mb-1.5 font-sans text-2xs font-medium text-foreground">
-                  哈希链版本日志 (Hash-Chained Journal)
+                  统一文件库 (/data/doops/files)
                 </div>
                 <div className="space-y-1 text-2xs text-muted-foreground">
-                  <div>rev: <span className="text-foreground">v2026.11.26-04 · 0014_add_orders_idx.sql</span></div>
-                  <div>prev: <span className="text-muted-foreground/80">sha256:31fe…89a0</span></div>
-                  <div>curr: <span className="text-accent">sha256:88c4…f102 (非事务 CONCURRENTLY 分段完成 · 410ms)</span></div>
+                  <div>runbook: <span className="text-foreground">knowledge/runbooks/ingress-drain.md</span></div>
+                  <div>tool: <span className="text-accent">mcp_doops_kb_read (read-only)</span></div>
+                  <div>isolation: <span className="text-muted-foreground/80">relative path verified</span></div>
                 </div>
               </div>
             </div>

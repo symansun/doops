@@ -143,10 +143,6 @@ spec:
               value: {{ $persistMountPath | quote }}
             - name: DOOPS_FILE_LIBRARY_ROOT
               value: {{ printf "%s/files" (trimSuffix "/" $persistMountPath) | quote }}
-            {{- if and .Values.dosql .Values.dosql.stateDir }}
-            - name: DOOPS_DOSQL_STATE_DIR
-              value: {{ .Values.dosql.stateDir | quote }}
-            {{- end }}
             - name: KUBECONFIG
               value: /root/.kube/config
             - name: DOOPS_KUBECONFIG_SOURCE

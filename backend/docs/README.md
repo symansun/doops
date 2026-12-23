@@ -13,7 +13,6 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | --- | --- |
 | **新用户与运维（首次必读）** | [DoOps 用户手册](USER_MANUAL.md) → [Web 控制台指南](DOOPS_WEBUI.md) → [受管凭据资源](CREDENTIAL_RESOURCES.md) |
 | **开发者（5 分钟接入）** | [DoOps 用户手册](USER_MANUAL.md) → [集群接入指南](CLUSTER_INSTALL_GUIDE.md) → [CLI 使用指南](DOOPS_USAGE_GUIDE.md) → [自然语言业务发布](NATURAL_LANGUAGE_DEPLOYMENT.md) |
-| **后端 / DBA（数据治理）** | [统一运维工作台](UNIFIED_OPERATIONS_WORKBENCH.md) → [DoSql 引擎规范](design/DOSQL_ENGINE_SPEC.md) → [受管凭据资源](CREDENTIAL_RESOURCES.md) |
 | **平台管理员（部署与纳管）** | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) → [配置文件与环境变量参考](CONFIGURATION.md) → [Gateway 隧道与生命周期](DOOPS_GATEWAY_TUNNEL.md) |
 | **安全与架构审查** | [受管凭据资源](CREDENTIAL_RESOURCES.md) → [Agent 双层命令过滤](design/COMMAND_FILTER.md) → [运行时超时与限额](RUNTIME_LIMITS.md) |
 | **巡检与扩展开发** | [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) → [业务能力包编写与集成](SKILL_INTEGRATION_GUIDE.md) → [出站 Webhook 通知](design/DOOPS_WEBHOOKS.md) |
@@ -37,7 +36,6 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | --- | --- | --- |
 | [CLI 使用指南](DOOPS_USAGE_GUIDE.md) | 命令选择、session 工作区、代码同步、后台任务、DoSql/DoWeb 与管理命令 | 现行权威 |
 | [自然语言业务发布](NATURAL_LANGUAGE_DEPLOYMENT.md) | `ask --apply` 结构化 Helm 交付契约、凭据隔离与实测回读验收 | 现行权威 |
-| [DoSql 统一 Go 数据治理引擎规范](design/DOSQL_ENGINE_SPEC.md) | 五引擎数据库 `inspect`/`diff`/`datadiff`/`migrate`/`backfill` 与策略门禁 | 生效中规范 |
 | [DoWeb 工作台集成](DOWEB_INTEGRATION.md) | SiteSpec 驱动的 Nginx 配置渲染、校验、重载、健康检查与回滚 | 现行权威 |
 | [业务能力包编写与接入](SKILL_INTEGRATION_GUIDE.md) | 编写团队专属 `SKILL.md`，固化发布规范与排障 SOP | 现行权威 |
 | [全栈场景化插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md) | 5 套内置场景包、8 个内置功能插件、14 个内置 L2 声明式 `plugin.yaml` Skill 与外部 `.zip` 插件热插拔规范 | 权威架构规范 |
@@ -63,8 +61,6 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) | 14 个内置系统 Skill 包、File-First 产物、图表可视化、趋势对比与保留清理 | 权威架构规范 |
 | [出站 Webhook 通知](design/DOOPS_WEBHOOKS.md) | Outbox 事件投递、HMAC-SHA256 签名、SSRF 防护与管理员配置接口 | P0 已实现 / 设计 |
 | [宿主采样与设备监控曲线](ASSET_MONITOR_DEVICES.md) | 宿主 CPU、磁盘 I/O、网卡、挂载点与 GPU 时序指标采集 | 运维手册 |
-| [宿主机采样与机器详情](MACHINE_SAMPLING.md) | 只读宿主采样服务部署、`machine-id` 指纹核验与机器详情绑定 | 运维手册 |
-| [机器详情的宿主试采](MACHINE_DIAGNOSTICS.md) | 宿主诊断绑定、区间 CPU/内存计算口径与只读挂载兼容说明 | 运维手册 |
 | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) | CLI、Gateway、Agent 与 Web 的不可变镜像构建、发布与回滚流程 | 强制 SOP |
 
 ### 五、草案与演进中设计

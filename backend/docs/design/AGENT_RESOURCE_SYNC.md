@@ -105,7 +105,7 @@
 
 | 引用名 | 登记来源 | 观测来源 |
 | :--- | :--- | :--- |
-| `machine/<asset_id>` | `inventory_machines` | 宿主指纹（`machine_diagnostic_bindings`） |
+| `machine/<asset_id>` | `inventory_machines` | 主机管理地址与受管 SSH 凭据绑定 |
 | `cluster/<asset_id>` | `cluster_inventory_sources` | API 可达性、`kube-system` UID |
 | `namespace/<cluster>/<name>` | `cluster_inventory_namespaces` | 命名空间列表 |
 | `system/<asset_id>` | `inventory_business_deployments` | 无 |

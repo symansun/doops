@@ -220,10 +220,6 @@ func doagentUIStringsWithFallback(source map[string]interface{}, fields []string
 	return public, nil
 }
 
-func doagentUIContent(value interface{}) (interface{}, error) {
-	return doagentUIContentWithFallback(value, false)
-}
-
 func doagentUIContentWithFallback(value interface{}, withholdOnRedactErr bool) (interface{}, error) {
 	redactContentText := func(text string) (string, error) {
 		redacted, err := redactDoagentUIText(text)
@@ -393,7 +389,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 		}
 		return "", displaySummary, "", nil
 
-	case "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_k8s_read", "mcp_doops_helm", "mcp_doops_kb_read", "mcp_dosql_read", "mcp_dosql_exec":
+	case "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_k8s_read", "mcp_doops_helm", "mcp_doops_kb_read":
 		safeKeys := []string{"query", "operation", "action", "sql_action", "kind", "cluster", "instance", "namespace", "name", "resource", "output", "selector", "container", "release", "site_id", "domain", "database", "table"}
 		var parts []string
 		for _, k := range safeKeys {

@@ -118,7 +118,7 @@ export function AgentUiPanel({
   onOpenCredentials,
   onDispatchToTargetChat,
   onOpenAutomationRun,
-  onOpenKBDoc,
+  onOpenInFiles,
   reconnectNonce = 0,
   onSessionChange,
   controlPlanePlan,
@@ -143,7 +143,7 @@ export function AgentUiPanel({
   onOpenCredentials?: () => void
   onDispatchToTargetChat?: (target: Target, prompt: string) => void
   onOpenAutomationRun?: (runId: string) => void
-  onOpenKBDoc?: (docId: string) => void
+  onOpenInFiles?: (filePath: string) => void
   reconnectNonce?: number
   onSessionChange?: (id: string) => void
   controlPlanePlan?: { id: string; message: string; result: ControlPlaneAIPlanResponse } | null
@@ -724,7 +724,7 @@ export function AgentUiPanel({
               icon={splitMode}
               disabled={busy}
               onClick={() => setPostmortemOpen(true)}
-              title="将当前排障对话脱敏整理为复盘文档并写入知识库"
+              title="将当前排障对话脱敏整理为复盘文档并写入文件库"
               type="button"
             >
               <BookOpen aria-hidden="true" className="size-3.5" />
@@ -848,7 +848,7 @@ export function AgentUiPanel({
       target={target}
       sessionId={sessionId}
       items={snapshot.items as readonly PostmortemTimelineItem[]}
-      onOpenInKB={onOpenKBDoc}
+      onOpenInFiles={onOpenInFiles}
     />
     <ControlPlaneAssistantSheet
       open={assetSheetOpen}

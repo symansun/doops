@@ -359,15 +359,3 @@ func verifyHelmReleaseState(ctx context.Context, command helmCommand) (string, e
 	}
 	return fmt.Sprintf("release deployed: revision %d", status.Version), nil
 }
-
-func sameStringList(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
-}

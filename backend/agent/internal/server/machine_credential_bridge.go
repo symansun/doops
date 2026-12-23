@@ -81,7 +81,7 @@ type resolvedManagedMachineSSH struct {
 // resolveMachineManagedSSHCredential checks whether a visible inventory machine
 // is bound to an active managed opaque credential in inventory_machine_credentials.
 // Returns (nil, nil) when no managed binding exists so callers can fall back to
-// legacy inventory_machine_login_accounts.
+// single-machine credential bindings.
 
 // Internal Gateway monitor schedules execute on behalf of their creator
 // without an HTTP bearer token; still fail closed if the user is disabled/deleted.

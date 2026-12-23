@@ -1,6 +1,7 @@
 package server
 
 import (
+	"gopkg.in/yaml.v3"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,7 +16,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -1219,8 +1219,8 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		if !skillSlugPattern.MatchString(ms.Slug) {
 			return m, &pluginManifestError{Field: "mcp_server.slug", Reason: "MCP server slug 格式无效"}
 		}
-		if ms.Slug == mcpDomainDoops || ms.Slug == mcpDomainDoSQL {
-			return m, &pluginManifestError{Field: "mcp_server.slug", Reason: "禁止覆盖平台内置 MCP server（doops / dosql）"}
+		if ms.Slug == mcpDomainDoops {
+			return m, &pluginManifestError{Field: "mcp_server.slug", Reason: "禁止覆盖平台内置 MCP server（doops）"}
 		}
 		if ms.Name == "" {
 			ms.Name = m.Plugin.Name + " MCP"

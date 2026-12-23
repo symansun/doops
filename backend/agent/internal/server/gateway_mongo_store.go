@@ -475,14 +475,6 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Options: options.Index().SetName("node_link_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_node_link"}}),
 			},
 			mongo.IndexModel{
-				Keys:    bson.D{{Key: "binding.asset_id", Value: 1}},
-				Options: options.Index().SetName("machine_diagnostic_binding_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "machine_diagnostic_binding"}}),
-			},
-			mongo.IndexModel{
-				Keys:    bson.D{{Key: "binding.host_sha256", Value: 1}},
-				Options: options.Index().SetName("machine_diagnostic_binding_host_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "machine_diagnostic_binding"}}),
-			},
-			mongo.IndexModel{
 				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "snapshot.namespace", Value: 1}},
 				Options: options.Index().SetName("asset_runtime_snapshot_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_runtime_snapshot"}}),
 			},
@@ -568,10 +560,6 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "binding.asset_id", Value: 1}},
 				Options: options.Index().SetName("inventory_machine_credential_asset_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_machine_credential"}}),
-			},
-			mongo.IndexModel{
-				Keys:    bson.D{{Key: "account.asset_id", Value: 1}, {Key: "account.username", Value: 1}},
-				Options: options.Index().SetName("inventory_machine_login_account_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_machine_login_account"}}),
 			},
 		)
 	case "runs":

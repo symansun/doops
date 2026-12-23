@@ -14,10 +14,6 @@ func credentialGrantDenialCategory(err error) (string, bool) {
 		return "credential_binding_target_mismatch", true
 	case errors.Is(err, ErrCredentialBindingScopeInvalid):
 		return "credential_binding_scope_invalid", true
-	case errors.Is(err, ErrDoSQLDatabaseBindingMissing):
-		return "dosql_database_binding_missing", true
-	case errors.Is(err, ErrDoSQLCredentialNotBound):
-		return "dosql_credential_not_bound", true
 	case errors.Is(err, ErrCredentialGrantDenied):
 		return "credential_grant_denied", true
 	}

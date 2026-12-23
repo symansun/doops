@@ -403,25 +403,6 @@ func TestPublicDoagentUINotificationProjectsRedactedCommandAndExitCode(t *testin
 		t.Fatalf("private file fields escaped: %s", raw)
 	}
 
-	dosqlPublic := decodeDoagentUIEvent(t, map[string]interface{}{
-		"sessionUpdate": "tool_call",
-		"turnId":        "turn-cmd",
-		"toolCallId":    "call-sql-1",
-		"toolName":      "mcp_dosql_read",
-		"status":        "in_progress",
-		"input": map[string]interface{}{
-			"sql_action": "inspect",
-			"database":   "orders",
-			"password":   "SQL_PASS_CANARY",
-			"sql":        "SELECT * FROM secrets_canary",
-		},
-	})
-	if dosqlPublic["displaySummary"] != "sql_action=inspect database=orders" {
-		t.Fatalf("unexpected dosql displaySummary: %#v", dosqlPublic["displaySummary"])
-	}
-	if raw, _ := json.Marshal(dosqlPublic); strings.Contains(string(raw), "canary") || strings.Contains(string(raw), "CANARY") {
-		t.Fatalf("private dosql fields escaped: %s", raw)
-	}
 
 	// JSON-string rawInput (emitted by some ACP providers) also projects command safely while dropping secrets.
 	jsonStrBash := decodeDoagentUIEvent(t, map[string]interface{}{

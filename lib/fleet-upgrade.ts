@@ -310,11 +310,6 @@ export async function createFleetRollout(
   return res.rollout
 }
 
-export async function fetchFleetRollout(session: Session, id: string): Promise<FleetRollout> {
-  const res = await upgradeReq<{ rollout: FleetRollout }>(session, `/rollouts/${encodeURIComponent(id)}`)
-  return res.rollout
-}
-
 export async function resumeFleetRollout(session: Session, id: string): Promise<FleetRollout> {
   const res = await upgradeReq<{ rollout: FleetRollout }>(session, `/rollouts/${encodeURIComponent(id)}/resume`, {
     method: "POST",

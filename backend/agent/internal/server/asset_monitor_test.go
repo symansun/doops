@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"log"
 	"net/http"
@@ -29,21 +28,29 @@ func monitorFixture(t *testing.T) *executionLifecycleFixture {
 	f.server = srv
 	return f
 }
-func monitorExporter(t *testing.T, f *executionLifecycleFixture, defaults ...string) func(CreatedToken, ...string) error {
+func monitorExporter(t *testing.T, f *executionLifecycleFixture, count int) func(CreatedToken) error {
 	t.Helper()
 	tls := httptest.NewTLSServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
 	t.Cleanup(tls.Close)
-	caFile := filepath.Join(t.TempDir(), "test-ca.pem")
-	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	return func(token CreatedToken, args ...string) error {
-		cmd := exec.Command("python3", append([]string{"../../../scripts/asset_monitor_collector.py", "--cluster", "dev", "--instance", "local", "--gateway", tls.URL}, append(defaults, args...)...)...)
-		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caFile)
-		cmd.Stdin = strings.NewReader(token.Plaintext + "\n")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("collector: %s", out)
+	client := tls.Client()
+	return func(token CreatedToken) error {
+		base := time.Now().Add(-time.Duration(count+2) * time.Second).UnixMilli()
+		for i := 0; i < count; i++ {
+			body := fmt.Sprintf(`{"action":"ingest","cluster":"dev","instance":"local","samples":[{"type":"app","asset_id":"test-volume","origin":"exporter","metric":"storage","device_id":"/","unit":"bytes","at_ms":%d,"status":"ok","value":%d}]}`, base+int64(i)*1000, 1048576*(i+1))
+			req, err := http.NewRequest(http.MethodPost, tls.URL+monitorPath, strings.NewReader(body))
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+token.Plaintext)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("ingest status %d", resp.StatusCode)
+			}
 		}
 		return nil
 	}
@@ -59,17 +66,17 @@ func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	}
 	operator := f.user(t, "monitor-reader", ScopeGrant{Cluster: "dev", Instance: "local"})
 	f.http(t, operator, "GET", monitorPath+"?cluster=dev&instance=private", "", 403)
-	collect := monitorExporter(t, f, "--asset-id", "test-volume", "--type", "app", "--mount", "/")
-	if err := collect(operator); err == nil || !strings.Contains(err.Error(), "403") {
+	collect1 := monitorExporter(t, f, 1)
+	if err := collect1(operator); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("untrusted writer: %v", err)
 	}
-	if err := collect(f.admin); err != nil {
+	if err := collect1(f.admin); err != nil {
 		t.Fatal(err)
 	}
 	rule := `{"action":"rule","cluster":"dev","instance":"local","type":"app","asset_id":"test-volume","origin":"exporter","metric":"storage","device_id":"/","threshold":0,"duration_seconds":1}`
 	f.http(t, operator, "POST", monitorPath, rule, 403)
 	f.http(t, f.admin, "POST", monitorPath, rule, 200)
-	if err := collect(f.admin, "--interval-seconds", "1", "--count", "3"); err != nil {
+	if err := monitorExporter(t, f, 3)(f.admin); err != nil {
 		t.Fatal(err)
 	}
 	query := monitorPath + "?cluster=dev&instance=local&type=app&asset_id=test-volume&origin=exporter&range=1h&metric=storage&device_id=%2F"
@@ -292,7 +299,71 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 	}, time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
-	return f, monitorExporter(t, f, "--type", "app", "--asset-id", "dual-host")
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
+	t.Cleanup(tlsSrv.Close)
+	client := tlsSrv.Client()
+	return f, func(token CreatedToken, args ...string) error {
+		t.Helper()
+		firstGPU := os.Getenv("FIRST_GPU")
+		secondGPU := os.Getenv("SECOND_GPU")
+		dropB := os.Getenv("DROP_B") != ""
+		count := 1
+		gpuArgs := []string{}
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--count" && i+1 < len(args) {
+				_, _ = fmt.Sscanf(args[i+1], "%d", &count)
+				i++
+			} else if args[i] == "--gpu" && i+1 < len(args) {
+				gpuArgs = append(gpuArgs, args[i+1])
+				i++
+			}
+		}
+		base := time.Now().Add(-time.Duration(count+2) * time.Second).UnixMilli()
+		for c := 0; c < count; c++ {
+			var samples []monitorInput
+			for _, g := range gpuArgs {
+				id := g
+				if g == "0" && firstGPU != "" {
+					id = firstGPU
+				} else if g == "1" && secondGPU != "" {
+					id = secondGPU
+				}
+				if dropB && id == gpuB {
+					samples = append(samples, monitorInput{
+						monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
+						Metric: "gpu", DeviceID: id, Unit: "%",
+						monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "missing"},
+					})
+					continue
+				}
+				val := 12.0
+				if id == gpuA {
+					val = 81.0
+				}
+				samples = append(samples, monitorInput{
+					monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
+					Metric: "gpu", DeviceID: id, Unit: "%",
+					monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "ok", Value: &val},
+				})
+			}
+			body, _ := json.Marshal(map[string]any{"action": "ingest", "cluster": "dev", "instance": "local", "samples": samples})
+			req, err := http.NewRequest(http.MethodPost, tlsSrv.URL+monitorPath, bytes.NewReader(body))
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+token.Plaintext)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("ingest status %d", resp.StatusCode)
+			}
+		}
+		return nil
+	}
 }
 func monitorGPUSeries(t *testing.T, f *executionLifecycleFixture, device string) []monitorSeries {
 	t.Helper()

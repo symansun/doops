@@ -79,33 +79,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32602, err.Error()))
 			return nil
 		}
-		if promptArgs.CredentialMode != "" && promptArgs.CredentialMode != "auto" {
+		if promptArgs.CredentialMode != "" {
 			writeJSON(buildErrorResponse(req.ID, -32602, "unsupported credential mode"))
 			return nil
 		}
-		if promptArgs.CredentialMode == "auto" && promptArgs.Skill != "dosql" {
-			writeJSON(buildErrorResponse(req.ID, -32602, "automatic credential mode is only supported by dosql"))
-			return nil
-		}
-		// DoSql only uses the target's database bindings; a caller-chosen
-		// reference would reintroduce the second selection path.
-		if promptArgs.Skill == "dosql" && len(promptArgs.CredentialRefs) != 0 {
-			writeJSON(buildErrorResponse(req.ID, -32602, "dosql_credential_refs_unsupported: pick one bound database credential with sql_credential (doops sql --credential <name>)"))
-			return nil
-		}
-		// sql_credential narrows the automatic set to one bound credential by
-		// name or ID; it never adds a credential the target has not bound.
-		if promptArgs.SQLCredential != "" {
-			if promptArgs.Skill != "dosql" || promptArgs.CredentialMode != "auto" {
-				writeJSON(buildErrorResponse(req.ID, -32602, "sql_credential requires skill dosql with automatic credential mode"))
-				return nil
-			}
-			if !validCredentialMetadataToken(promptArgs.SQLCredential, 128) {
-				writeJSON(buildErrorResponse(req.ID, -32602, "credential reference name is invalid"))
-				return nil
-			}
-		}
-		if err := validatePromptCredentialAccess(operation, len(promptArgs.CredentialRefs) != 0 || promptArgs.CredentialMode == "auto"); err != nil {
+		if err := validatePromptCredentialAccess(operation, len(promptArgs.CredentialRefs) != 0); err != nil {
 			writeJSON(buildErrorResponse(req.ID, -32602, err.Error()))
 			return nil
 		}
@@ -400,14 +378,12 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	var err error
 	var authorizedCredentials []authorizedCredentialMaterialization
 	if params.Name == "doops_agent_prompt" && (len(promptArgs.CredentialRefs) != 0 ||
-		(promptArgs.Skill == "dosql" && promptArgs.CredentialMode == "auto") ||
 		// A change task resolves the Helm credential already bound to the target
 		// without naming it; resolution returns nothing when none is bound.
 		automaticHelmCredentialEligible(action, promptArgs.Skill)) {
 		authorizedCredentials, err = h.hub.resolveExplicitCredentials(
 			auth, cluster, instance,
-			promptArgs.Instruction, promptArgs.CredentialRefs, action, promptArgs.Skill, promptArgs.CredentialMode,
-			promptArgs.SQLCredential,
+			promptArgs.Instruction, promptArgs.CredentialRefs, action, promptArgs.Skill,
 		)
 		if err != nil {
 			category := credentialErrorCategory(err)
@@ -947,10 +923,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				response.Error.Data = details
 			}
 			finalResponse, _ = json.Marshal(response)
-		} else if errors.Is(err, errDoSQLReadCanceled) {
-			finalStatus = "canceled"
-			finalErr = doSQLReadCanceledCategory
-			finalResponse, _ = json.Marshal(buildErrorResponse(req.ID, -32007, errDoSQLReadCanceled.Error()))
+
 		} else if errors.Is(err, errGatewayClientDisconnected) {
 			finalStatus = "canceled"
 			finalErr = "gateway_client_disconnected"

@@ -36,7 +36,6 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/dosqlir/go.mod
             backend/agent/go.sum
             backend/gateway/go.sum
             backend/cli/go.sum
@@ -45,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
+          for mod in backend/agent backend/gateway backend/cli; do
             unformatted=$(cd "${mod}" && gofmt -l .)
             if [ -n "${unformatted}" ]; then
               echo "::error::gofmt found unformatted Go files in ${mod}; run gofmt -w on them"
@@ -60,7 +59,7 @@ jobs:
       - name: Vet Go modules
         run: |
           set -euo pipefail
-          for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
+          for mod in backend/agent backend/gateway backend/cli; do
             (cd "${mod}" && go vet ./...)
           done
 
@@ -79,10 +78,6 @@ jobs:
           eval "${mongo_env}"
           test -n "${DOOPS_GATEWAY_MONGODB_TEST_URI}"
           echo "DOOPS_GATEWAY_MONGODB_TEST_URI=${DOOPS_GATEWAY_MONGODB_TEST_URI}" >> "${GITHUB_ENV}"
-
-      - name: Test dosqlir
-        working-directory: backend/dosqlir
-        run: go test -timeout 5m ./...
 
       - name: Test agent
         working-directory: backend/agent
@@ -120,7 +115,6 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/dosqlir/go.mod
             backend/agent/go.sum
             backend/gateway/go.sum
 
@@ -157,9 +151,6 @@ jobs:
       - name: Test web console
         run: pnpm test:console
 
-      - name: Test DoSql
-        run: pnpm test:dosql
-
       - name: Typecheck web console
         run: pnpm exec tsc --noEmit
 
@@ -186,7 +177,6 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/dosqlir/go.mod
             backend/agent/go.sum
             backend/gateway/go.sum
             backend/cli/go.sum

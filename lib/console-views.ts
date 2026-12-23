@@ -3,16 +3,12 @@
 export const CONSOLE_HOME = "home"
 export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "observability" | "security" | "extensions" | "deploy" | "admin" | "catalog" | "plugin"
 
-export const CORE_TARGET_TABS = ["overview", "ask", "terminal", "files", "credentials", "audit"] as const
-export const BUILTIN_PLUGIN_TARGET_TABS = ["tasks", "database", "website", "k8s", "image", "assets", "monitor"] as const
-
 // Per-target tools. The list is the single source for their order and labels.
 export const TARGET_TABS = [
   "overview",
   "ask",
   "terminal",
   "tasks",
-  "database",
   "website",
   "k8s",
   "image",
@@ -39,7 +35,6 @@ export type PlatformMonitorTab = "overview" | "agents" | "usage" | "operations"
 export type SituationSubTab = "dashboard" | "topology"
 export type AgentOverviewSubTab = "summary"
 export type AutomationSubTab = "schedules" | "runs" | "trends" | "bg"
-export type DatabaseCatalogSubTab = "catalog" | "compare"
 export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manual"
 
 // Top-level domain areas (S2 split):
@@ -145,7 +140,7 @@ export interface ConsoleNavEntry {
     | { view: "security"; area?: SecurityArea }
     | { view: "extensions"; area: ExtensionArea; sub?: PluginCenterSubTab; slug?: string }
     | { view: "deploy"; section: DeploySection }
-    | { view: "catalog"; kind: CatalogKind; sub?: DatabaseCatalogSubTab | ImageCatalogSubTab }
+    | { view: "catalog"; kind: CatalogKind; sub?: ImageCatalogSubTab }
     | { view: "plugin"; pluginId: string }
     | { view: "admin" }
 }

@@ -33,7 +33,7 @@ DoSecurity 是 DoOps 平台内置的**第一方安全子模块（`doops.security
 | **2. 巡检历史与跨轮对比** | `mcp_doops_monitor_read` | `runs` 与 `run_detail` 均支持 `offset`/`next_offset` 分页（`runs` 支持 `before_ms`/`before_id` 游标，单页最大 `500`）；排查告警时必查最新轮次与历史轮次对比，区分「24h 窗口」与「无时间窗历史累计」 |
 | **3. 跨主机只读 SSH 取证** | `mcp_doops_ssh_exec` | 传入 `machine`（`asset_id`/IP/精确名称）与只读 `command`/`argv`；核验真实日志时间戳、`Accepted` 成功登录、`logrotate` 阈值、尾窗旧行占比、`btmp` 起点、并发 PID 规律、时钟三核（`CST+UTC+RTC`）、`UID=0` `wtmp` 与回环监听进程 |
 | **4. 边界设备/安全插件联动** | `mcp_doops_skill_exec` | 若当前会话挂载防火墙、上网行为审计或反代等只读查询脚本，按其受管凭据名做历史出向会话旁证；缺失时写入 `coverage_gaps` |
-| **5. 知识库对照** | `mcp_doops_kb_read` | `search`/`list`/`read` 核对控制面持久化知识库中的既往复盘、处置口径、白名单基线与运维自动化清单 |
+| **5. 知识库对照** | `mcp_doops_kb_read` | `search`/`list`/`read` 核对节点持久化文件库（/data/doops/files）中的既往复盘、处置口径、白名单基线与运维自动化清单 |
 | **6. 双轨 PDF/HTML 交付** | `render-html-report-pdf.py` | 见下方内置脚本；产出后必须用 `ls -lh` 验证文件真实存在，禁止未验证就声称已落盘 |
 
 ## 安全红线

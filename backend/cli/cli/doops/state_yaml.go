@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gopkg.in/yaml.v3"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,6 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
 )
 
 const (

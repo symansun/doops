@@ -30,19 +30,6 @@ type AgentStatus struct {
 	ArchivedBy          string
 }
 
-type AgentConnectionEvent struct {
-	ID            int64
-	Cluster       string
-	Instance      string
-	Generation    uint64
-	Event         string
-	ReleaseCommit string
-	Remote        string
-	Enrolled      bool
-	OccurredAtMs  int64
-	OccurredAt    time.Time
-}
-
 type PlatformLoadSample struct {
 	AtMs           int64 `json:"at_ms"`
 	OnlineAgents   int   `json:"online_agents"`

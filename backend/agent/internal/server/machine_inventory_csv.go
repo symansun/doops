@@ -96,11 +96,6 @@ func decodeInventoryReceipt(receipt, batchID string, attemptID int64) (inventory
 	result := inventoryCredentialResult{Saved: -1}
 	if json.Unmarshal(stored.Scope, &scope) == nil && json.Unmarshal(stored.CredentialResult, &result) == nil {
 		switch scope {
-		case machineLoginScope:
-			if validMachineLoginReceipt(result, stored.Rows) {
-				batch.Scope, batch.CredentialResult = scope, result
-				return batch, nil
-			}
 		case machineMetadataScope:
 			if result == batch.CredentialResult && !hasInventoryCredentialRows(stored.Rows) {
 				return batch, nil
@@ -119,27 +114,6 @@ func hasInventoryCredentialRows(rows []inventoryRowResult) bool {
 	return false
 }
 
-func validMachineLoginReceipt(result inventoryCredentialResult, rows []inventoryRowResult) bool {
-	if result.Status != "saved" || result.Expected == nil || result.Existing == nil {
-		return false
-	}
-	var saved, existing int
-	for _, row := range rows {
-		if row.Status != "imported" && row.Status != "duplicate" {
-			return false
-		}
-		switch row.CredentialStatus {
-		case "saved":
-			saved++
-		case "existing":
-			existing++
-		case "duplicate":
-		default:
-			return false
-		}
-	}
-	return saved+existing > 0 && saved == result.Saved && saved == *result.Expected && existing == *result.Existing
-}
 
 func parseInventoryCSV(text string) ([]inventoryCSVRow, error) {
 	if len(text) > inventoryCSVBytes {

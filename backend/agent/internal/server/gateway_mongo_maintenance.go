@@ -101,11 +101,7 @@ func (r mongoSecretRotator) preview(ctx context.Context) (SecretRotationPreview,
 			continue
 		}
 		if requiresPrevious {
-			if row.table == secretRotationTableVault {
-				preview.MachineLoginVault++
-			} else {
-				preview.CredentialVersions++
-			}
+			preview.CredentialVersions++
 		} else {
 			preview.AlreadyPrimary++
 		}
@@ -135,49 +131,32 @@ func (r mongoSecretRotator) rotate(ctx context.Context, opts SecretRotationOptio
 	if err != nil {
 		return report, err
 	}
-	var credRows, vaultRows []secretPayloadRow
-	for _, row := range allRows {
-		if row.table == secretRotationTableVault {
-			vaultRows = append(vaultRows, row)
-		} else {
-			credRows = append(credRows, row)
-		}
-	}
-
 	batch := 0
-	for _, group := range []struct {
-		rows    []secretPayloadRow
-		counter *int
-	}{
-		{credRows, &report.CredentialVersions},
-		{vaultRows, &report.MachineLoginVault},
-	} {
-		for offset := 0; offset < len(group.rows); offset += batchSize {
-			if err := ctx.Err(); err != nil {
+	for offset := 0; offset < len(allRows); offset += batchSize {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		end := offset + batchSize
+		if end > len(allRows) {
+			end = len(allRows)
+		}
+		chunk := allRows[offset:end]
+		if opts.BeforeBatchRewrite != nil {
+			if err := opts.BeforeBatchRewrite(batch + 1); err != nil {
 				return report, err
 			}
-			end := offset + batchSize
-			if end > len(group.rows) {
-				end = len(group.rows)
-			}
-			chunk := group.rows[offset:end]
-			if opts.BeforeBatchRewrite != nil {
-				if err := opts.BeforeBatchRewrite(batch + 1); err != nil {
-					return report, err
-				}
-			}
-			rewritten, skipped, already, err := r.rewritePayloadBatch(ctx, ring, chunk)
-			*group.counter += rewritten
-			report.Skipped += skipped
-			report.AlreadyPrimary += already
-			if err != nil {
+		}
+		rewritten, skipped, already, err := r.rewritePayloadBatch(ctx, ring, chunk)
+		report.CredentialVersions += rewritten
+		report.Skipped += skipped
+		report.AlreadyPrimary += already
+		if err != nil {
+			return report, err
+		}
+		batch++
+		if opts.AfterBatchCommit != nil {
+			if err := opts.AfterBatchCommit(batch); err != nil {
 				return report, err
-			}
-			batch++
-			if opts.AfterBatchCommit != nil {
-				if err := opts.AfterBatchCommit(batch); err != nil {
-					return report, err
-				}
 			}
 		}
 	}
@@ -238,30 +217,6 @@ func (r mongoSecretRotator) loadPayloadRows(ctx context.Context) ([]secretPayloa
 	}
 	_ = cur.Close(ctx)
 
-	// Load machine login account bindings (read-only) for vault AAD resolution.
-	vaultByVersion := map[string]mongoMachineLoginAccountRecord{}
-	vaultCur, err := credsColl.Find(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_account"}})
-	if err != nil {
-		return nil, err
-	}
-	for vaultCur.Next(ctx) {
-		var doc struct {
-			Account mongoMachineLoginAccountRecord `bson:"account"`
-		}
-		if err := vaultCur.Decode(&doc); err != nil {
-			_ = vaultCur.Close(ctx)
-			return nil, err
-		}
-		if doc.Account.VersionID != "" {
-			vaultByVersion[doc.Account.VersionID] = doc.Account
-		}
-	}
-	if err := vaultCur.Err(); err != nil {
-		_ = vaultCur.Close(ctx)
-		return nil, err
-	}
-	_ = vaultCur.Close(ctx)
-
 	// Load all non-empty credential_version documents in version.id order.
 	verCur, err := credsColl.Find(
 		ctx,
@@ -284,22 +239,6 @@ func (r mongoSecretRotator) loadPayloadRows(ctx context.Context) ([]secretPayloa
 		}
 		meta, ok := credMeta[doc.Version.CredentialID]
 		if !ok {
-			continue
-		}
-		if meta.Scope == string(machineVaultScope) {
-			acct, hasAcct := vaultByVersion[doc.Version.ID]
-			if !hasAcct {
-				continue
-			}
-			out = append(out, secretPayloadRow{
-				table:        secretRotationTableVault,
-				versionID:    doc.Version.ID,
-				credentialID: doc.Version.CredentialID,
-				assetID:      acct.AssetID,
-				username:     acct.Username,
-				ciphertext:   doc.Version.PayloadCiphertext,
-				digest:       doc.Version.PayloadDigest,
-			})
 			continue
 		}
 		out = append(out, secretPayloadRow{

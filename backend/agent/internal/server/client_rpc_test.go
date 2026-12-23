@@ -501,7 +501,6 @@ func TestGatewayRPCRejectsInternalToolsFromUserClients(t *testing.T) {
 		{"doops_credential_materialize", -32003, "credential control-plane tools are internal only"},
 		{"doops_credential_cleanup", -32003, "credential control-plane tools are internal only"},
 		{"doops_cos_sync", -32003, "cos_sync_internal"},
-		{diagnosticReadTool, -32601, "unknown doops action for tool: " + diagnosticReadTool},
 		{"doops_unknown", -32601, "unknown doops action for tool: doops_unknown"},
 	} {
 		tool := tc.tool

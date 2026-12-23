@@ -36,14 +36,6 @@ var coreMCPContracts = []coreMCPContract{
 			{Name: sshExecMCPToolName},
 		},
 	},
-	{
-		ServerSlug: "dosql",
-		Domain:     mcpDomainDoSQL,
-		Tools: []coreMCPToolContract{
-			{Name: doSQLReadMCPToolName, ReadOnly: true},
-			{Name: doSQLExecMCPToolName},
-		},
-	},
 }
 
 func coreMCPContractForDomain(domain string) (coreMCPContract, bool) {
@@ -125,10 +117,6 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 			tools = append(tools, skillExecMCPToolDefinition())
 		case sshExecMCPToolName:
 			tools = append(tools, sshExecMCPToolDefinition())
-		case doSQLReadMCPToolName:
-			tools = append(tools, doSQLMCPToolDefinition(doSQLReadMCPToolName, doSQLReadOperations, "Run a Gateway-authorized, read-only DoSql operation (discover, query, inspect schema, versions, history, lint) through the unified Go database engine."))
-		case doSQLExecMCPToolName:
-			tools = append(tools, doSQLMCPToolDefinition(doSQLExecMCPToolName, doSQLExecOperations, "Execute a Gateway-authorized DoSql schema/data mutation (apply, lint) through the unified Go database engine with policy enforcement, auto-segmentation, timeouts, and automatic recording."))
 		default:
 			return nil, fmt.Errorf("core MCP contract %s declares unknown tool %q", domain, name)
 		}

@@ -322,7 +322,7 @@ func TestInspectionMetricBridgeSkipsExistingSnapshot(t *testing.T) {
 
 // The optional top-level "series_points" array in an artifact JSON bridges into
 // asset_monitor_series/asset_monitor_samples so skill inspections (e.g. the
-// dosql-backed database skill) feed the same metric timeline as collectors.
+// custom monitoring skills) feed the same metric timeline as probes.
 func TestInspectionSeriesPointsBridgeToAssetMonitor(t *testing.T) {
 	store, _ := openMetricTestStore(t)
 	ctx := context.Background()

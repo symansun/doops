@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -232,4 +233,25 @@ func (c *edgeConn) shouldCloseWrite() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closeWrite
+}
+
+type edgeFakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newEdgeFakeClock(now time.Time) *edgeFakeClock {
+	return &edgeFakeClock{now: now}
+}
+
+func (c *edgeFakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *edgeFakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }

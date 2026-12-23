@@ -357,7 +357,7 @@ export function pluginOwningExtensionArea(_area: ExtensionArea): PluginOwnerRef 
 export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | null {
   let id: string | null = null
   switch (kind) {
-    case "database": id = "doops.database"; break
+    case "database": id = "doops.cmdb"; break
     case "k8s": id = "doops.k8s"; break
     case "image": id = "doops.image"; break
     case "repository": id = "doops.delivery"; break

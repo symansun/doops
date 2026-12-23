@@ -25,8 +25,6 @@ var (
 	// 403 status, but report which binding precondition failed.
 	ErrCredentialBindingTargetMismatch = fmt.Errorf("%w: credential is bound to another target", ErrCredentialGrantDenied)
 	ErrCredentialBindingScopeInvalid   = fmt.Errorf("%w: target binding scope is invalid", ErrCredentialGrantDenied)
-	ErrDoSQLDatabaseBindingMissing     = fmt.Errorf("%w: target has no database binding", ErrCredentialGrantDenied)
-	ErrDoSQLCredentialNotBound         = fmt.Errorf("%w: named credential has no active database binding on this target", ErrCredentialGrantDenied)
 )
 
 // credentialGrantDenialCategory must run before the generic grant-denied case.

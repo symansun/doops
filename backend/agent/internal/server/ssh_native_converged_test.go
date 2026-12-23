@@ -464,58 +464,61 @@ func TestNativeSSHManagedCredentialPasswordAndKeyboardInteractive(t *testing.T) 
 	})
 }
 
-func seedMongoMachineLoginForTest(t *testing.T, store *testMongoStore, assetID, username, password, actorID string) {
+func seedMongoManagedMachineSSHForTest(t *testing.T, store *testMongoStore, assetID, cluster, instance, username, password, actorID string) {
 	t.Helper()
-	ctx := context.Background()
-	now := time.Now().UTC()
-	nowText := formatTime(now)
-	credID := "mcred_" + assetID + "_" + username
-	versionID := "mver_" + assetID + "_" + username
 	payload, err := json.Marshal(map[string]map[string]string{
 		"data": {"username": username, "password": password},
 	})
 	if err != nil {
-		t.Fatalf("marshal machine login payload: %v", err)
+		t.Fatalf("marshal managed machine ssh payload: %v", err)
 	}
-	digest := credentialPayloadDigest(payload)
-	ciphertext, err := store.encryptSecretWithAAD(string(payload), machineLoginAAD(credID, versionID, digest, assetID, username))
+	res, err := store.CreateCredential(CredentialCreateRequest{
+		Name:      "managed-ssh-" + assetID + "-" + username,
+		Scope:     CredentialScopePlatform,
+		OwnerID:   actorID,
+		Type:      CredentialTypeOpaque,
+		CreatedBy: actorID,
+	})
 	if err != nil {
-		t.Fatalf("encrypt machine login payload: %v", err)
+		t.Fatalf("create managed machine ssh credential: %v", err)
 	}
-	if _, err := store.Collection("credentials").InsertMany(ctx, []any{
-		buildMongoCredentialDoc(CredentialResource{
-			ID:        credID,
-			Name:      "machine-vault-" + assetID + "-" + username,
-			Scope:     CredentialScope(machineVaultScope),
-			OwnerID:   actorID,
-			Type:      CredentialTypeOpaque,
-			State:     CredentialStateActive,
-			CreatedBy: actorID,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}),
-		buildMongoCredentialVersionDoc(CredentialVersion{
-			ID:            versionID,
-			CredentialID:  credID,
-			PayloadDigest: digest,
-			State:         CredentialVersionActive,
-			CreatedBy:     actorID,
-			CreatedAt:     now,
-			PromotedAt:    &now,
-		}, ciphertext, now),
-		mongoMachineLoginAccountDoc{
-			ID:        "inventory_machine_login_account:" + assetID + ":" + username,
-			Kind:      "inventory_machine_login_account",
-			UpdatedAt: nowText,
-			Account: mongoMachineLoginAccountRecord{
-				AssetID:      assetID,
-				Username:     username,
-				CredentialID: credID,
-				VersionID:    versionID,
-			},
+	ver, err := store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: res.ID,
+		Payload:      json.RawMessage(payload),
+		CreatedBy:    actorID,
+	})
+	if err != nil {
+		t.Fatalf("put managed machine ssh version: %v", err)
+	}
+	if err := store.PromoteCredentialVersion(res.ID, ver.ID, actorID); err != nil {
+		t.Fatalf("promote managed machine ssh version: %v", err)
+	}
+	if _, err := store.CreateCredentialGrant(CredentialGrantCreateRequest{
+		CredentialID: res.ID,
+		Scope: CredentialGrantScope{
+			Cluster:  cluster,
+			Instance: instance,
+			Use:      CredentialUseOpaqueSecret,
+		},
+		CreatedBy: actorID,
+	}); err != nil {
+		t.Fatalf("grant managed machine ssh credential: %v", err)
+	}
+	nowText := formatTime(time.Now().UTC())
+	if _, err := store.Collection("credentials").InsertOne(context.Background(), mongoMachineCredentialDoc{
+		ID:        "inventory_machine_credential:" + assetID,
+		Kind:      "inventory_machine_credential",
+		UpdatedAt: nowText,
+		Binding: mongoMachineCredentialRecord{
+			AssetID:      assetID,
+			CredentialID: res.ID,
+			SSHPort:      22,
+			Username:     username,
+			UpdatedBy:    actorID,
+			UpdatedAt:    nowText,
 		},
 	}); err != nil {
-		t.Fatalf("seed machine login vault for %s/%s: %v", assetID, username, err)
+		t.Fatalf("bind managed machine ssh credential: %v", err)
 	}
 }
 
@@ -564,8 +567,8 @@ func TestNativeSSHMachineVaultLoginEndToEndAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	seedMongoMachineLoginForTest(t, f.store, "asset-ssh-01", "root", canaryPass, adminID)
-	seedMongoMachineLoginForTest(t, f.store, "asset-other", "root", "OtherSecret!@#", adminID)
+	seedMongoManagedMachineSSHForTest(t, f.store, "asset-ssh-01", "dev", "local", "root", canaryPass, adminID)
+	seedMongoManagedMachineSSHForTest(t, f.store, "asset-other", "other", "isolated", "root", "OtherSecret!@#", adminID)
 
 	port := startPasswordTestSSHServer(t, "root", canaryPass, false, func(ch ssh.Channel, command string) {
 		_, _ = io.WriteString(ch, "VAULT_OK "+command+"\n")

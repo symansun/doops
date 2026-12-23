@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -85,10 +84,6 @@ type sensitiveFilterFile struct {
 	Whitelist []SensitiveWhitelistEntry `json:"whitelist"`
 }
 
-type sensitiveFilterState struct {
-	file sensitiveFilterFile
-}
-
 // ListSensitiveFilter returns a snapshot for the admin console.
 
 // SetSensitiveFilterEnabled is the global switch. New installations default to
@@ -109,8 +104,7 @@ type sensitiveFilterSegment struct {
 
 // sensitiveFilterSegmentsForTool extracts only user-originated text from a
 // client tool call. Structured tools and internal calls are outside this
-// boundary. A dosql prompt carries SQL outside its instruction, so that SQL is
-// treated as command text instead of bypassing the filter.
+// boundary.
 func sensitiveFilterSegmentsForTool(tool string, arguments json.RawMessage) []sensitiveFilterSegment {
 	switch tool {
 	case "doops_agent_prompt":
@@ -118,16 +112,10 @@ func sensitiveFilterSegmentsForTool(tool string, arguments json.RawMessage) []se
 		if json.Unmarshal(arguments, &params) != nil {
 			return nil
 		}
-		segments := make([]sensitiveFilterSegment, 0, 3)
-		if strings.TrimSpace(params.Instruction) != "" {
-			segments = append(segments, sensitiveFilterSegment{text: params.Instruction, scope: sensitiveScopePrompt})
+		if strings.TrimSpace(params.Instruction) == "" {
+			return nil
 		}
-		for _, sql := range []string{params.SQL, params.SQLVerification} {
-			if strings.TrimSpace(sql) != "" {
-				segments = append(segments, sensitiveFilterSegment{text: sql, scope: sensitiveScopeCommand})
-			}
-		}
-		return segments
+		return []sensitiveFilterSegment{{text: params.Instruction, scope: sensitiveScopePrompt}}
 	case "doops_shell", "doops_bg":
 		var params api.ShellParams
 		if json.Unmarshal(arguments, &params) != nil {
@@ -161,55 +149,6 @@ func sensitiveFilterSegmentsForTool(tool string, arguments json.RawMessage) []se
 	default:
 		return nil
 	}
-}
-
-func normalizeSensitiveFilter(file *sensitiveFilterFile) {
-	now := time.Now().UTC()
-	rules := make([]SensitiveRule, 0, len(file.Rules))
-	seen := make(map[string]bool, len(file.Rules))
-	for _, rule := range file.Rules {
-		if !normalizeSensitiveRule(&rule, now) {
-			continue
-		}
-		key := sensitiveRuleKey(rule.Text, rule.Scope)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if len(rules) >= sensitiveRuleLimit {
-			break
-		}
-		rules = append(rules, rule)
-	}
-	sort.SliceStable(rules, func(left, right int) bool {
-		return rules[left].CreatedAt.Before(rules[right].CreatedAt)
-	})
-	file.Rules = rules
-
-	whitelist := make([]SensitiveWhitelistEntry, 0, len(file.Whitelist))
-	whitelistSeen := make(map[string]bool, len(file.Whitelist))
-	for _, entry := range file.Whitelist {
-		entry.Kind = strings.ToLower(strings.TrimSpace(entry.Kind))
-		entry.UserID = strings.TrimSpace(entry.UserID)
-		entry.Cluster = strings.TrimSpace(entry.Cluster)
-		entry.Instance = strings.TrimSpace(entry.Instance)
-		if !validSensitiveWhitelistEntry(entry) {
-			continue
-		}
-		key := sensitiveWhitelistKey(entry.Kind, entry.UserID, entry.Cluster, entry.Instance)
-		if whitelistSeen[key] {
-			continue
-		}
-		whitelistSeen[key] = true
-		if entry.CreatedAt.IsZero() {
-			entry.CreatedAt = now
-		}
-		if len(whitelist) >= sensitiveWhitelistLimit {
-			break
-		}
-		whitelist = append(whitelist, entry)
-	}
-	file.Whitelist = whitelist
 }
 
 func normalizeSensitiveRule(rule *SensitiveRule, now time.Time) bool {

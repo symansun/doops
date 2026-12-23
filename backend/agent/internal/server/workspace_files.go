@@ -43,8 +43,7 @@ func handleFileWrite(argBytes json.RawMessage) (string, error) {
 		if isPathInFileLibrary(rawPath) {
 			return writeFileLibraryFile(args.SessionID, rawPath, payload)
 		}
-		// Legacy knowledge-base root compatibility when DOOPS_KB_ROOT points elsewhere.
-		return writeKnowledgeBaseFile(args.SessionID, rawPath, string(payload))
+		return "", fmt.Errorf("unsafe workspace path: %q", rawPath)
 	}
 	path, err := resolveWorkspaceFilePath(args.SessionID, args.Path)
 	if err != nil {
@@ -89,7 +88,7 @@ func handleFileRead(argBytes json.RawMessage) (string, error) {
 		if isPathInFileLibrary(rawPath) {
 			return readFileLibraryFile(args.SessionID, rawPath)
 		}
-		return readKnowledgeBaseFile(args.SessionID, rawPath)
+		return "", fmt.Errorf("unsafe workspace path: %q", rawPath)
 	}
 	path, err := resolveWorkspaceFilePath(args.SessionID, args.Path)
 	if err != nil {

@@ -21,7 +21,7 @@ func TestPreviewSecretRotationCountsWithoutWriting(t *testing.T) {
 	beforeGatewayMAC := storedSecretKeyMAC(t, store)
 
 	requirePreview(t, mustPreviewSecretRotation(t, store), SecretRotationPreview{
-		CredentialVersions: 3, MachineLoginVault: 2, AlreadyPrimary: 0,
+		CredentialVersions: 3, AlreadyPrimary: 0,
 	})
 	if after := snapshotCiphertexts(t, store); !sameCiphertextSnapshot(beforeCiphertexts, after) {
 		t.Fatalf("preview rewrote stored ciphertext")
@@ -35,7 +35,7 @@ func TestPreviewSecretRotationCountsWithoutWriting(t *testing.T) {
 	concurrent := reopenTestGatewayStore(t, store, true)
 	defer concurrent.Close()
 	requirePreview(t, mustPreviewSecretRotation(t, concurrent), SecretRotationPreview{
-		CredentialVersions: 3, MachineLoginVault: 2, AlreadyPrimary: 0,
+		CredentialVersions: 3, AlreadyPrimary: 0,
 	})
 	if after := snapshotCiphertexts(t, store); !sameCiphertextSnapshot(beforeCiphertexts, after) {
 		t.Fatalf("concurrent preview rewrote stored ciphertext")
@@ -47,7 +47,7 @@ func TestPreviewSecretRotationCountsWithoutWriting(t *testing.T) {
 	if report, err := store.RotateSecretKey(ctx, SecretRotationOptions{}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	} else {
-		requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3, MachineLoginVault: 2})
+		requireRotationReport(t, report, SecretRotationReport{CredentialVersions: 3})
 	}
 	afterRotateCiphertexts := snapshotCiphertexts(t, store)
 	afterRotateMAC := storedSecretKeyMAC(t, store)
@@ -57,7 +57,7 @@ func TestPreviewSecretRotationCountsWithoutWriting(t *testing.T) {
 
 	reopened := reopenTestGatewayStore(t, store, true)
 	defer reopened.Close()
-	requirePreview(t, mustPreviewSecretRotation(t, reopened), SecretRotationPreview{AlreadyPrimary: 5})
+	requirePreview(t, mustPreviewSecretRotation(t, reopened), SecretRotationPreview{AlreadyPrimary: 3})
 	if after := snapshotCiphertexts(t, reopened); !sameCiphertextSnapshot(afterRotateCiphertexts, after) {
 		t.Fatalf("post-rotation preview rewrote stored ciphertext")
 	}

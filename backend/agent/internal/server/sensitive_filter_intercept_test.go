@@ -40,16 +40,6 @@ func TestSensitiveFilterBlocksGatewayToolCalls(t *testing.T) {
 		t.Fatalf("expected prompt denial: %#v", response)
 	}
 
-	// A dosql prompt carries SQL outside the instruction; command rules still apply.
-	lifecycleSend(t, client, 4, "doops_agent_prompt", "sensitive-session", map[string]any{
-		"instruction": "apply the migration", "skill": "dosql", "sql": "DROP CANARY_TABLE",
-	})
-	response = readK8SFunctionalResponse(t, client, 4)
-	rpcError, _ = response["error"].(map[string]any)
-	if rpcError == nil || rpcError["code"] != float64(-32003) || rpcError["message"] != "sensitive_command_blocked" {
-		t.Fatalf("expected dosql command denial: %#v", response)
-	}
-
 	// The whitelisted user is exempt even though the same text matches a rule.
 	if _, err := fixture.store.AddSensitiveWhitelist(SensitiveWhitelistInput{Kind: "user", UserID: auth.UserID}); err != nil {
 		t.Fatalf("whitelist admin: %v", err)

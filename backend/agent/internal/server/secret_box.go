@@ -42,14 +42,6 @@ var (
 	ErrCredentialCiphertextInvalid = errors.New("credential ciphertext could not be decrypted")
 )
 
-func encryptSecret(plaintext string) (string, error) {
-	return encryptSecretEnvelope(plaintext, nil, secretEnvelopePrefixV1)
-}
-
-func decryptSecret(ciphertext string) (string, error) {
-	return decryptSecretEnvelope(ciphertext, nil, secretEnvelopePrefixV1)
-}
-
 func encryptSecretWithAAD(plaintext string, aad []byte) (string, error) {
 	return encryptSecretEnvelope(plaintext, aad, secretEnvelopePrefixV2)
 }

@@ -115,7 +115,7 @@ func webhookScenarioDisplayLabel(scenario string) string {
 	case "ai_ops":
 		return "AI 助手运维"
 	case "database":
-		return "数据库治理 (DoSql)"
+		return "数据库资产"
 	case "website":
 		return "网站与边缘路由"
 	case "host_shell":
@@ -230,18 +230,12 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		skill := strings.ToLower(sanitizeWebhookMetaToken(getStr("skill"), 48))
 		op := strings.ToLower(getStr("operation"))
 		scenario := "ai_ops"
-		switch skill {
-		case "dosql":
-			scenario = "database"
-		case "doweb":
+		if skill == "doweb" {
 			scenario = "website"
 		}
 		var targetParts []string
 		if skill != "" {
 			targetParts = append(targetParts, "skill="+skill)
-		}
-		if sqlCred := sanitizeWebhookMetaToken(getStr("sql_credential"), 64); sqlCred != "" {
-			targetParts = append(targetParts, "db="+sqlCred)
 		}
 		if rawRefs, ok := m["credential_refs"].([]any); ok && len(rawRefs) > 0 {
 			refs := make([]string, 0, len(rawRefs))
@@ -259,9 +253,7 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		target := strings.Join(targetParts, " ")
 		if op == "apply" || action == ActionExec {
 			label := "AI 变更执行 (--apply)"
-			if scenario == "database" {
-				label = "数据库 AI 变更 (DoSql)"
-			} else if scenario == "website" {
+			if scenario == "website" {
 				label = "网站 AI 运维变更 (DoWeb)"
 			}
 			return webhookActivityMeta{
@@ -273,9 +265,7 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 			}
 		}
 		label := "AI 诊断问答"
-		if scenario == "database" {
-			label = "数据库查询分析 (DoSql)"
-		} else if scenario == "website" {
+		if scenario == "website" {
 			label = "网站状态诊断 (DoWeb)"
 		}
 		return webhookActivityMeta{
@@ -454,26 +444,6 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 			Operation:      "workspace:clean",
 			OperationLabel: "清理目标工作区",
 			RiskLevel:      "mutate",
-		}
-
-	case "doops_kb":
-		op := strings.ToLower(getStr("operation"))
-		docName := sanitizeWebhookMetaPath(getStr("name"), 120)
-		risk := "read"
-		label := "读取知识库文档"
-		if op == "write" {
-			risk = "mutate"
-			label = "更新知识库文档"
-		} else if op == "delete" {
-			risk = "high_risk"
-			label = "删除知识库文档"
-		}
-		return webhookActivityMeta{
-			Scenario:       "workspace",
-			Operation:      "kb:" + nonEmptyOr(op, "read"),
-			OperationLabel: label,
-			RiskLevel:      risk,
-			TargetResource: docName,
 		}
 
 	case "doops_agent_upgrade":

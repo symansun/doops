@@ -95,7 +95,6 @@
 | `DOOPS_MONITOR_METRIC_RETENTION_DAYS` | 否 | `90` | 正整数（天） | `inspection_metric_points` 趋势指标保留天数（通常大于产物保留期，保证曲线连续）。 |
 | `DOOPS_MONITOR_ARTIFACT_KEEP_RUNS` | 否 | `50` | 正整数（条） | 每个定时巡检计划至少保留最近 N 次运行产物，不受过期天数影响。 |
 | `DOOPS_AGENT_RESOURCE_MISS_THRESHOLD` | 否 | `3` | 整数 `1..10000` | 目标资源同步连续缺失多少次完整观测后标记为失联/清理。非法值导致同步事务报错 `invalid DOOPS_AGENT_RESOURCE_MISS_THRESHOLD`。 |
-| `DOOPS_MACHINE_DIAGNOSTICS_ROOT` | 否 | 空 | 本地只读宿主诊断样本根目录（绝对路径） | 仅用于网关侧挂载只读宿主诊断目录的场景；非空时 `bind`/`refresh` 远程采集动作返回 `409 diagnostic_mount_read_only`。 |
 
 ### 2.7 Edge 隧道限额与缓冲（仅启用 `-edge-listen` 时生效）
 
@@ -183,11 +182,7 @@
 | `DOOPS_DATA_DIR` | 否（生产建议配 PVC） | `/data/doops` | 非根绝对路径 | Agent 统一持久化数据根目录（对应 Helm `persistence.mountPath`）；相对路径或 `/` 将被拒绝。 |
 | `DOOPS_FILE_LIBRARY_ROOT` | 否 | `<DOOPS_DATA_DIR>/files`（默认 `/data/doops/files`） | 非根绝对路径 | Agent 跨会话持久化文件库根目录（存放 `knowledge/`、`security-reports/{host,code,web}/`、`exports/`、`shared/` 等真实文件，不入库）；相对路径或 `/` 将被拒绝。 |
 | `DOOPS_INVENTORY_SEARCH_SOCK` | 否 | `<DOOPS_WORKSPACE_ROOT>/.inventory-search.sock`（路径超 95 字节自动回退 `/tmp/doops-inv-<hash>.sock`） | Unix Domain Socket 路径 | Agent 本地 `0600` 权限全局资产只读检索代理 Socket，仅转发会话绑定临时令牌至 Gateway `gateway/inventory/search`。 |
-| `DOOPS_KB_ROOT` | 否 | `/root/kb` | 非根绝对路径 | 兼容旧版 Agent 本地知识库文档根目录；相对路径或 `/` 将被拒绝。 |
 | `DOOPS_AGENT_SKILLS_ROOT` | 否 | `/root/.agent/skills` | 目录路径 | Gateway 同步下发的平台/自定义 Skill 在 Agent 内的落盘根目录。 |
-| `DOOPS_DOSQL_STATE_DIR` | 否（生产建议配 PVC） | `<dirname(DOOPS_WORKSPACE_ROOT)>/.doops-dosql-versions` | 绝对路径（如 `/var/lib/doops-dosql`） | 统一存放 DoSql 哈希链版本日志、SQL 历史、SchemaIR 快照与外置驱动（对应 Helm `dosql.stateDir`）。设相对路径报 `dosql_state_dir_invalid`。 |
-| `DOOPS_DOSQL_DRIVER_DIR` | 否 | `<DOOPS_DOSQL_STATE_DIR>/drivers` 或 `<dirname(workspaceRoot)>/.doops-dosql-drivers` | 目录路径 | 单独覆盖 DoSql 外置数据库驱动可执行文件目录（`dosql-driver-<scheme>`）。 |
-| `DOOPS_AGENT_MACHINE_DIAGNOSTICS_ROOT` | 否 | 空（禁用宿主样本采集） | 目录路径（如 `/var/lib/doops-host-samples`） | 宿主机只读定时采样服务（`doops-host-sample.service`）输出目录挂载点，详见 [宿主机采样](MACHINE_SAMPLING.md)。 |
 
 ### 3.4 传输体积与消息上限
 

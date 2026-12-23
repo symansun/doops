@@ -143,13 +143,6 @@ func (h *sshKeepAliveHandle) Degraded() bool {
 	return h.degraded.Load()
 }
 
-func (h *sshKeepAliveHandle) PingCount() int64 {
-	if h == nil {
-		return 0
-	}
-	return h.pingCount.Load()
-}
-
 func (h *sshKeepAliveHandle) SkipCount() int64 {
 	if h == nil {
 		return 0

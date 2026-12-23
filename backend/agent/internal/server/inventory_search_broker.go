@@ -81,11 +81,8 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/search", handleLocalInventorySearchBrokerHTTP)
 	mux.HandleFunc("/monitor-read", handleLocalMonitorReadBrokerHTTP)
-	mux.HandleFunc("/kb-read", handleLocalKBReadBrokerHTTP)
 	mux.HandleFunc("/skill-exec", handleLocalSkillExecBrokerHTTP)
 	mux.HandleFunc("/ssh-exec", handleLocalSSHExecBrokerHTTP)
-	mux.HandleFunc("/dosql-read-acquire", handleLocalDoSQLReadAcquireBrokerHTTP)
-	mux.HandleFunc("/dosql-read-release", handleLocalDoSQLReadReleaseBrokerHTTP)
 	srv := &http.Server{Handler: mux}
 	inventorySearchBroker.socketPath = sockPath
 	inventorySearchBroker.listener = listener
@@ -206,7 +203,7 @@ func callLocalInventorySearchBroker(ctx context.Context, boundSessionID string, 
 func inventorySearchMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        inventorySearchMCPToolName,
-		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, knowledge base documents, and non-secret credential metadata (including credential remarks/description, bound machines, and machine SSH reachability status) within the current logged-in user's authorized global scope. Never returns secret payloads. Tip: pass active_only=true, ssh_reachable=true (or has_ssh_credential=true) to skip offline/unmanaged hosts, include_related=true to expand system/website -> related machines & databases in ONE call, and match_mode='or' for multi-synonym queries (automatic OR fallback also runs when strict AND yields 0 results).",
+		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, and non-secret credential metadata (including credential remarks/description, bound machines, and machine SSH reachability status) within the current logged-in user's authorized global scope. Never returns secret payloads. Tip: pass active_only=true, ssh_reachable=true (or has_ssh_credential=true) to skip offline/unmanaged hosts, include_related=true to expand system/website -> related machines & databases in ONE call, and match_mode='or' for multi-synonym queries (automatic OR fallback also runs when strict AND yields 0 results).",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -216,7 +213,7 @@ func inventorySearchMCPToolDefinition() map[string]interface{} {
 				},
 				"kinds": map[string]interface{}{
 					"type":        "array",
-					"description": "Optional resource kinds filter: credential, machine, website, system, cluster, repository, database, image, knowledge.",
+					"description": "Optional resource kinds filter: credential, machine, website, system, cluster, repository, database, image.",
 					"items": map[string]interface{}{
 						"type": "string",
 						"enum": inventorySearchAllKinds,

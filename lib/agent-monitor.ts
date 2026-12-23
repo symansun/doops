@@ -4,6 +4,7 @@ import {
   BUILTIN_L2_MANIFESTS,
   builtinSkillSlugFromManifest,
   findBuiltinL2ManifestBySlug,
+  resolveCoreTargetInspectionSkillMap,
 } from "./plugins/types.ts"
 
 const LOWER_SNAKE_CODE = /^[a-z][a-z0-9_]{0,63}$/
@@ -146,11 +147,10 @@ export const MONITOR_RANGE_MS: Record<AgentMonitorRange, number> = {
 
 export const SKILL_TREND_RANGES: readonly SkillTrendRange[] = ["1h", "6h", "24h", "7d", "30d"]
 
-export const CORE_TARGET_INSPECTION_SKILLS = [
-  "inspect-host",
-  "inspect-app-web",
-  "inspect-k8s-cluster",
-] as const
+const CORE_INSPECTION_SKILL_MAP = resolveCoreTargetInspectionSkillMap()
+
+export const CORE_TARGET_INSPECTION_SKILLS: readonly [string, string, string] =
+  CORE_INSPECTION_SKILL_MAP.ordered
 
 export const SKILL_TREND_LABELS: Record<string, string> = Object.fromEntries(
   BUILTIN_L2_MANIFESTS.map((manifest) => [
@@ -275,11 +275,11 @@ export function monitorDeviceLabel(metric: string, id?: string): string {
 
 export type TargetMonitorCollectMode = "host" | "containers" | "apps" | "k8s_pods"
 
-const MODE_INSPECTION_SKILLS: Record<TargetMonitorCollectMode, (typeof CORE_TARGET_INSPECTION_SKILLS)[number]> = {
-  host: CORE_TARGET_INSPECTION_SKILLS[0],
-  containers: CORE_TARGET_INSPECTION_SKILLS[0],
-  apps: CORE_TARGET_INSPECTION_SKILLS[1],
-  k8s_pods: CORE_TARGET_INSPECTION_SKILLS[2],
+const MODE_INSPECTION_SKILLS: Record<TargetMonitorCollectMode, string> = {
+  host: CORE_INSPECTION_SKILL_MAP.host,
+  containers: CORE_INSPECTION_SKILL_MAP.host,
+  apps: CORE_INSPECTION_SKILL_MAP.apps,
+  k8s_pods: CORE_INSPECTION_SKILL_MAP.k8s,
 }
 
 export function resolveModeInspectionSkill(mode: TargetMonitorCollectMode): string {

@@ -216,7 +216,7 @@ func TestApplyCorrectionRequiresLaterTrustedSuccessForSameHelmTarget(t *testing.
 		{name: "different session", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) {
 			next.CanonicalScope["runtimeSessionId"] = "other"
 		}},
-		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_dosql_query" }},
+		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_doops_monitor_read" }},
 		{name: "success before failure", reverse: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -844,7 +844,7 @@ func TestSQLReadToolFailureCannotBecomeSuccessfulPrompt(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			collector := newDoagentToolTraceCollector(false)
 			collector.calls["sql"] = doagentToolTrace{
-				ToolName: "mcp_dosql_read", Status: test.status, resultJSON: json.RawMessage(test.result),
+				ToolName: "mcp_doops_monitor_read", Status: test.status, resultJSON: json.RawMessage(test.result),
 			}
 			if (collector.askFailureResponse(1) != nil) != test.failed {
 				t.Fatalf("SQL tool failure state was lost: status=%s result=%s", test.status, test.result)

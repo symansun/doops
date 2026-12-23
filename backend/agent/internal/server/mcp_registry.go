@@ -77,20 +77,6 @@ var builtinSystemMCPServers = []platformMCPServerRecord{
 		OwnerID:         "system",
 		OwnerName:       "system",
 	},
-	{
-		Slug:            "dosql",
-		Name:            "DoSql 数据库查询 MCP",
-		Description:     "Agent 原生内置数据库 MCP Server（stdio），提供受控 MySQL / PostgreSQL / MongoDB 只读查询与审计留痕工具。",
-		Scope:           "system",
-		Transport:       "stdio",
-		Command:         "/app/doops-agent",
-		Args:            []string{"mcp-stdio", "--domain", "dosql"},
-		Enabled:         true,
-		AutoStart:       true,
-		ToolTimeoutSecs: mcpToolTimeoutSeconds(),
-		OwnerID:         "system",
-		OwnerName:       "system",
-	},
 }
 
 // The caller skipped the insert when the slug already exists, so slug
@@ -270,9 +256,9 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("invalid_mcp_slug")
 			return nil, "invalid_mcp_slug", "MCP 标识须为小写字母、数字、下划线或连字符（1–48 位）", 400
 		}
-		if slug == "doops" || slug == "dosql" {
+		if slug == "doops" {
 			finish("builtin_mcp_immutable")
-			return nil, "builtin_mcp_immutable", "内置系统 MCP（doops / dosql）由 Agent 镜像托管，不可覆盖", 409
+			return nil, "builtin_mcp_immutable", "内置系统 MCP（doops）由 Agent 镜像托管，不可覆盖", 409
 		}
 		existing, existErr := h.skillsStore.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
 		if existErr == nil {

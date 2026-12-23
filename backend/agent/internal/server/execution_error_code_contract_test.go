@@ -41,7 +41,6 @@ var gatewayErrorCodePrefixes = map[int][]string{
 	-32601: {"target_resource_sync_requires_gateway"},
 	-32602: {
 		"doagent_apply_mutation_context_invalid",
-		"dosql_credential_refs_unsupported",
 		"target_manifest_is_gateway_managed",
 		"target_resource_sync_requires_gateway",
 	},

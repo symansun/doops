@@ -107,7 +107,7 @@ func readCustomMCPServers() []agentMCPServerEntry {
 		return nil
 	}
 	out := make([]agentMCPServerEntry, 0, len(entries))
-	seen := map[string]bool{"doops": true, "dosql": true}
+	seen := map[string]bool{"doops": true}
 	for _, e := range entries {
 		name := strings.ToLower(strings.TrimSpace(e.Name))
 		if !mcpSlugPattern.MatchString(name) || seen[name] {
@@ -122,7 +122,7 @@ func readCustomMCPServers() []agentMCPServerEntry {
 
 func writeCustomMCPServers(entries []agentMCPServerEntry) error {
 	clean := make([]agentMCPServerEntry, 0, len(entries))
-	seen := map[string]bool{"doops": true, "dosql": true}
+	seen := map[string]bool{"doops": true}
 	for _, e := range entries {
 		name := strings.ToLower(strings.TrimSpace(e.Name))
 		if !mcpSlugPattern.MatchString(name) || seen[name] {
@@ -272,7 +272,7 @@ func mcpServerSupportsTargetMode(declared []string, targetMode string) bool {
 }
 
 func effectiveDoagentPermissions() map[string]any {
-	allow := []string{"mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_dosql_read"}
+	allow := []string{"mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read"}
 	allow = append(allow, k8sExternalMCPRuntimeToolNames()...)
 	allow = append(allow, customSyncedMCPAllowedTools()...)
 	return map[string]any{
@@ -401,7 +401,7 @@ func probeMCPServer(ctx context.Context, entry agentMCPServerEntry) mcpInspectSe
 	started := time.Now()
 	res := mcpInspectServerResult{
 		Name:            entry.Name,
-		Builtin:         entry.Name == "doops" || entry.Name == "dosql",
+		Builtin:         entry.Name == "doops",
 		Transport:       entry.Transport,
 		Command:         entry.Command,
 		Args:            entry.Args,
@@ -723,7 +723,7 @@ func readActiveSettingsMCPServers() []agentMCPServerEntry {
 		}
 	}
 	if len(out) == 0 {
-		for _, domain := range []string{"doops", "dosql"} {
+		for _, domain := range []string{"doops"} {
 			out = append(out, agentMCPServerEntry{
 				Name:            domain,
 				Transport:       "stdio",
@@ -745,7 +745,7 @@ func (gw *Gateway) handleToolMCPSync(call toolInvocation) {
 		return
 	}
 	clean := make([]agentMCPServerEntry, 0, len(params.Servers))
-	seen := map[string]bool{"doops": true, "dosql": true}
+	seen := map[string]bool{"doops": true}
 	for i := range params.Servers {
 		entry := params.Servers[i]
 		if err := validateMCPServerEntry(&entry); err != nil {
@@ -866,7 +866,7 @@ func (gw *Gateway) handleToolMCPInspect(call toolInvocation) {
 		for i, e := range entries {
 			results[i] = mcpInspectServerResult{
 				Name:            e.Name,
-				Builtin:         e.Name == "doops" || e.Name == "dosql",
+				Builtin:         e.Name == "doops",
 				Transport:       e.Transport,
 				Command:         e.Command,
 				Args:            e.Args,

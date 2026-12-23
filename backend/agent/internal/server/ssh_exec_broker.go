@@ -155,7 +155,7 @@ type sshExecResponse struct {
 func sshExecMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        sshExecMCPToolName,
-		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns passwords, private keys, or secret payloads. Combine multiple read-only probes into ONE shell script per host instead of sending many sequential commands. Never retry a host that already failed with ssh_connection_reset/refused/no_route/machine_login_not_found (repeated calls short-circuit immediately). Reading local password files (.kbpass, .pgpass, .my.cnf, id_rsa, /etc/shadow) is blocked; use mcp_dosql_read for managed database queries.",
+		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns passwords, private keys, or secret payloads. Combine multiple read-only probes into ONE shell script per host instead of sending many sequential commands. Never retry a host that already failed with ssh_connection_reset/refused/no_route/machine_login_not_found (repeated calls short-circuit immediately). Reading local password files (.kbpass, .pgpass, .my.cnf, id_rsa, /etc/shadow) is blocked; use managed DoOps credentials instead.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -227,7 +227,7 @@ func normalizeSSHExecRequest(req sshExecRequest) (sshExecRequest, []string, erro
 		req.TimeoutSeconds = sshExecMaxTimeoutSec
 	}
 	if blockedFile, blocked := inspectShellCredentialFileRead(req.Command, req.Argv); blocked {
-		return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials or mcp_dosql_read instead", blockedFile)
+		return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials instead", blockedFile)
 	}
 	return req, cmd, nil
 }

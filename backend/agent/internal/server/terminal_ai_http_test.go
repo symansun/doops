@@ -959,3 +959,9 @@ func TestTerminalAIBurstRateLimit(t *testing.T) {
 	}
 	_ = aliceID
 }
+
+func resetTerminalAIBurstLimiter() {
+	terminalAIBurstLimiter.mu.Lock()
+	terminalAIBurstLimiter.hits = map[string][]time.Time{}
+	terminalAIBurstLimiter.mu.Unlock()
+}

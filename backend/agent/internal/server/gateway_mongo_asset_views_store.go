@@ -92,14 +92,6 @@ func (s *MongoGatewayStore) listMongoVisibleMachines(ctx context.Context, auth T
 		return nil, nil, err
 	}
 
-	var logins map[string]json.RawMessage
-	if isAdmin {
-		logins, err = s.loadMongoLoginAccountsMap(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-
 	out := make([]inventoryMachine, 0, len(recs))
 	for _, rec := range recs {
 		if !isAdmin {
@@ -128,7 +120,7 @@ func (s *MongoGatewayStore) listMongoVisibleMachines(ctx context.Context, auth T
 				}
 			}
 		}
-		out = append(out, s.machineFromMongoDoc(ctx, rec, statuses, logins, isAdmin))
+		out = append(out, s.machineFromMongoDoc(ctx, rec, statuses))
 	}
 	return out, inactive, nil
 }

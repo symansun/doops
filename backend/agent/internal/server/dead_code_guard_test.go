@@ -35,7 +35,6 @@ var deadSymbolsRemovedByINT78 = []string{
 	"isResidualProcessesTerminated",
 	"parseCOSSecret",
 	"hasUnresolvedMutation",
-	"doSQLVersionUnfinished",
 }
 
 func TestRemovedDeadSymbolsStayOutOfProductionSources(t *testing.T) {
@@ -107,6 +106,25 @@ var (
 		"storeMongoMachineLogin",
 		"planMachineLoginBatch",
 		"importMachineLoginBatch",
+	"resolveMachineLogin",
+	"machineLoginAAD",
+	"machineLoginMAC",
+	"HandleMachineDiagnostics",
+	"ReadMachineDiagnostic",
+		// Batch 3 zombie cleanup & File-Library-only convergence:
+		"gatewayAuditStorageMode",
+		"HandleRetiredInboundWS",
+		"newKnowledgeBaseHTTPHandler",
+		"recallKnowledgeBaseForMonitorRun",
+		"searchControlPlaneKnowledgeItems",
+		"finishProxyAudit",
+		"runDoSQLStatement",
+		"webMCPToolDefinition",
+		"k8sMCPToolDefinition",
+		"marshalModelProviderStatus",
+		"normalizeSensitiveFilter",
+		"resolveWebhookHost",
+		"containsWebString",
 	}
 	deadToolLiteralsRemovedByArchBatch1 = []string{
 		"doops_ssh_inspect",

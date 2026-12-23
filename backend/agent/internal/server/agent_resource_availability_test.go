@@ -13,7 +13,7 @@ func TestDatabaseEndpointAvailabilityRecordsResolvedServiceEndpoint(t *testing.T
 	}
 	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
-	got, reason := databaseEndpointAvailability(context.Background(), doSQLDatabaseCandidate{
+	got, reason := databaseEndpointAvailability(context.Background(), databaseCandidate{
 		Host: "127.0.0.1",
 		Port: port,
 	})
@@ -23,7 +23,7 @@ func TestDatabaseEndpointAvailabilityRecordsResolvedServiceEndpoint(t *testing.T
 }
 
 func TestDatabaseEndpointAvailabilityRecordsMissingServiceEndpoint(t *testing.T) {
-	got, reason := databaseEndpointAvailability(context.Background(), doSQLDatabaseCandidate{Host: "caas-mysql.caas-system.svc"})
+	got, reason := databaseEndpointAvailability(context.Background(), databaseCandidate{Host: "caas-mysql.caas-system.svc"})
 	if got != "endpoint_unavailable" || reason != "service_endpoint_or_port_unresolved" {
 		t.Fatalf("availability = %q, reason = %q", got, reason)
 	}
@@ -36,7 +36,7 @@ func TestDatabaseEndpointAvailabilityRecordsConnectionFailure(t *testing.T) {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	got, reason := databaseEndpointAvailability(context.Background(), doSQLDatabaseCandidate{
+	got, reason := databaseEndpointAvailability(context.Background(), databaseCandidate{
 		Host: "127.0.0.1",
 		Port: port,
 	})

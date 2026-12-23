@@ -166,23 +166,7 @@ func (s *MongoGatewayStore) proveMongoSecretKey(ctx context.Context, key []byte)
 		if err != nil {
 			return err
 		}
-		var aad []byte
-		if credDoc.Credential.Scope == string(machineVaultScope) {
-			var acctDoc mongoMachineLoginAccountDoc
-			err = s.Collection("credentials").FindOne(ctx, bson.D{
-				{Key: "kind", Value: "inventory_machine_login_account"},
-				{Key: "account.version_id", Value: verDoc.Version.ID},
-			}).Decode(&acctDoc)
-			if errors.Is(err, mongo.ErrNoDocuments) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			aad = machineLoginAAD(credDoc.Credential.ID, verDoc.Version.ID, verDoc.Version.PayloadDigest, acctDoc.Account.AssetID, acctDoc.Account.Username)
-		} else {
-			aad = credentialPayloadAAD(credDoc.Credential.ID, verDoc.Version.ID, CredentialType(credDoc.Credential.Type), verDoc.Version.PayloadDigest)
-		}
+		aad := credentialPayloadAAD(credDoc.Credential.ID, verDoc.Version.ID, CredentialType(credDoc.Credential.Type), verDoc.Version.PayloadDigest)
 		plain, openErr := openSecretEnvelopeWithKey(key, verDoc.Version.PayloadCiphertext, aad)
 		if openErr != nil {
 			return ErrSecretKeyMismatch

@@ -78,7 +78,7 @@ and `inventory_image_repository` aggregates in `assets` plus
 and `monitor_resource_snapshot` in `runs`, `inspection_metric_point` in
 `observations`, plus `RecordPlatformSkillRun` and `ListMonitorTargetsByTags`),
 and `runtimePersistence` (`ListAuditFiltered` on `audit_events`,
-`ActiveRegistryBindings`, `resolveMachineLogin`, and
+`ActiveRegistryBindings`, and
 `resolveMachineManagedSSHCredential` on `assets`/`credentials`, `ProxyRoute`
 operations on `targets`, and `SensitiveFilter` configuration in `system_state`),
 and `adminPersistence` (`startMutationAudit`/`LoadManifestAudit` on `audit_events`,

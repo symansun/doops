@@ -17,6 +17,7 @@ DoOps architecture, security, release, and verification boundaries.
 | Gateway + Agent runtime | `backend/agent/internal/server/` | One shared package; see its `README.md` for the file-prefix index |
 | Gateway entrypoint | `backend/gateway/main.go` | 11-line wrapper that calls `backend/agent/pkg/gatewaycmd` |
 | Agent entrypoint | `backend/agent/cmd/agent/` | Imports `internal/server`, which drives `internal/dispatcher` |
+| Edge / Preview tunnel gateway | `backend/tunnel-gateway/` | Builds `tunnel-agent` binary and `/v1/tunnels/` shared tunnel server bridged by `tunnel_gateway_bridge.go` |
 | CLI | `backend/cli/cli/doops/` | Separate Go module named `doops` |
 | Agent-side skills | `skills/agent/` | Copied into the Agent image (`/app/skills`); includes `dosql/` and `doweb/` |
 | Operator Skill | `skills/doops/SKILL.md` + `backend/docs/*.md` | Installed into projects by `backend/scripts/install.sh` |

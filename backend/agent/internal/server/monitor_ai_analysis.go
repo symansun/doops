@@ -580,9 +580,6 @@ func runBatchMonitorAIAnalysis(
 		timeout = monitorAIAnalysisHealthyTimeout
 	}
 	digest := buildMonitorBatchAnalysisDigest(run, items)
-	if kbContext := recallKnowledgeBaseForMonitorRun(ctx, h, plan.Auth, cluster, instance, run, items); kbContext != "" {
-		digest += "\n" + kbContext
-	}
 	instruction := buildMonitorBatchAnalysisInstruction(run, digest)
 
 	auditItem := monitorRunItemRecord{

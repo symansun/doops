@@ -1,3 +1,4 @@
+import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "./plugins/types.ts"
 import { apiRequest } from "./api-client.ts"
 import type { Session } from "./client.ts"
 import type { MonitorRunDiff } from "./monitor-metrics.ts"
@@ -351,7 +352,12 @@ export const COLLECTOR_METHOD_LABELS: Record<string, string> = {
 }
 
 export const STRATEGY_LABELS: Record<string, string> = {
-  "inspect-host": "主机资源与安全基线巡检",
+  ...Object.fromEntries(
+    BUILTIN_L2_MANIFESTS.map((manifest) => [
+      builtinSkillSlugFromManifest(manifest),
+      manifest.plugin.name,
+    ]),
+  ),
   vm_host: "主机资源与安全基线巡检",
   ssh_host: "主机资源与安全基线巡检",
   k8s_cluster: "K8s 集群巡检",

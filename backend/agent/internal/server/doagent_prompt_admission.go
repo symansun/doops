@@ -57,8 +57,6 @@ type promptAdmission struct {
 	detail         string
 }
 
-func (a promptAdmission) admitted() bool { return a.kind == promptAdmissionAccepted }
-
 // classifyDoagentPromptAdmission maps a session/prompt JSON-RPC response to the
 // admission state. A nil response or one without a usable result is malformed;
 // the caller still owns what that means on the wire, because only it knows

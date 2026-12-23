@@ -1,5 +1,7 @@
 "use client"
 
+import { resolvePrimaryHostObservabilitySkillSlug } from "@/lib/plugins/types"
+
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { CalendarClock, ChevronDown, ChevronRight, Download, Pencil, Play, Plus, Trash2, Upload } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
@@ -229,8 +231,9 @@ export function MonitorTaskWorkspace({
         const fetchedSkills = skillsRes.skills || []
         setPlatformSkills(fetchedSkills)
         if (!quickSkillsInitialized && fetchedSkills.length > 0) {
+          const primaryHostSlug = resolvePrimaryHostObservabilitySkillSlug()
           const defaultSkill =
-            fetchedSkills.find((s) => s.enabled && s.slug === "inspect-host") ||
+            fetchedSkills.find((s) => s.enabled && s.slug === primaryHostSlug) ||
             fetchedSkills.find((s) => s.enabled)
           setQuickSkills(defaultSkill ? [defaultSkill.slug] : [])
           setQuickSkillsInitialized(true)
@@ -1662,7 +1665,7 @@ export function MonitorTaskWorkspace({
               rows={8}
               aria-label="MonitorSchedule YAML 内容"
               className="w-full font-mono text-xs"
-              placeholder={"apiVersion: doops.sh/v1alpha1\nkind: MonitorSchedule\nmetadata:\n  name: 示例巡检\nspec:\n  interval: 15m\n  skills:\n    - inspect-host"}
+              placeholder={`apiVersion: doops.sh/v1alpha1\nkind: MonitorSchedule\nmetadata:\n  name: 示例巡检\nspec:\n  interval: 15m\n  skills:\n    - ${platformSkills.find((s) => s.enabled)?.slug ?? resolvePrimaryHostObservabilitySkillSlug()}`}
               value={yamlImportText}
               onChange={(e) => {
                 setYamlImportText(e.target.value)

@@ -825,12 +825,6 @@ func terminalAIBurstLimited(userID string, now time.Time) (int, bool) {
 	return terminalAIBurstLimiter.limited(userID, now)
 }
 
-func resetTerminalAIBurstLimiter() {
-	terminalAIBurstLimiter.mu.Lock()
-	terminalAIBurstLimiter.hits = map[string][]time.Time{}
-	terminalAIBurstLimiter.mu.Unlock()
-}
-
 func (l *terminalAIRateLimiter) limited(userID string, now time.Time) (int, bool) {
 	limit := terminalAIRatePerMinute()
 	if l == nil || limit <= 0 || strings.TrimSpace(userID) == "" {

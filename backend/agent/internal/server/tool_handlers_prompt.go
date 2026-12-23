@@ -4,7 +4,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/user/doops/agent/api"
@@ -53,64 +52,6 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 			}
 			defer cleanup()
 		}
-		if hasDatabaseCredentialBinding(args.CredentialBindings) {
-			cleanup, err := bindDoSQLCredentialsForPrompt(sessionID, args.CredentialBindings)
-			if err != nil {
-				writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
-				return
-			}
-			defer cleanup()
-			if strings.EqualFold(strings.TrimSpace(args.Skill), "dosql") && !doSQLDirectRequested(args) &&
-				(strings.TrimSpace(args.SQLDatabase) != "" || strings.TrimSpace(args.SQLCredential) != "" ||
-					strings.TrimSpace(args.SQLDatabaseAssetID) != "" || args.SQLDryRun || operation == "apply") {
-				resolution, hint, resolveErr := resolveDoSQLPromptResolutionWithOptions(ctx, args.CredentialBindings,
-					doSQLPromptResolutionOptions{
-						CredentialRef:   args.SQLCredential,
-						Database:        args.SQLDatabase,
-						DatabaseAssetID: args.SQLDatabaseAssetID,
-						Operation:       operation,
-						ForceDryRun:     args.SQLDryRun,
-					}, readDoSQLSecretData, discoverDatabaseCandidateList)
-				if resolveErr != nil {
-					writeJSON(buildToolErrorResponse(reqID, sanitizeSecretText(resolveErr.Error())))
-					return
-				}
-				args.Instruction += "\n\n" + hint
-				cleanupResolution, writeErr := writeDoSQLResolution(sessionID, resolution)
-				if writeErr != nil {
-					writeJSON(buildErrorResponse(reqID, -32603, "dosql_resolution_write_failed: "+sanitizeSecretText(writeErr.Error())))
-					return
-				}
-				defer cleanupResolution()
-			}
-		}
-	}
-	if doSQLDirectRequested(args) || doSQLCopyRequested(args) {
-		handle := handleDirectDoSQLPrompt
-		if doSQLCopyRequested(args) {
-			handle = handleDoSQLCopy
-		}
-		result, err := handle(ctx, sessionID, args)
-		if err != nil {
-			if errors.Is(err, errExecutionOutcomeUnknown) {
-				writeJSON(buildErrorResponse(reqID, -32008, sanitizeSecretText(err.Error())))
-				return
-			}
-			if errors.Is(err, errDoSQLReadCanceled) {
-				reply := buildErrorResponse(reqID, -32007, errDoSQLReadCanceled.Error())
-				reply.Error.Data = map[string]string{"sqlstate": "57014", "category": doSQLReadCanceledCategory}
-				writeJSON(reply)
-				return
-			}
-			if ctx.Err() != nil {
-				writeJSON(buildErrorResponse(reqID, -32603, errExecutionOutcomeUnknown.Error()))
-				return
-			}
-			writeJSON(buildToolErrorResponse(reqID, sanitizeSecretText(err.Error())))
-			return
-		}
-		writeJSON(buildSuccessResponse(reqID, result))
-		return
 	}
 	nativeMode, err := doagentModeForPrompt(operation, "")
 	if err != nil {

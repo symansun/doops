@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -325,7 +324,6 @@ func (s *MongoGatewayStore) ActiveRegistryBindings(cluster, instance string) ([]
 			{Key: "kind", Value: "credential"},
 			{Key: "credential.state", Value: string(CredentialStateActive)},
 			{Key: "credential.type", Value: string(CredentialTypeRegistry)},
-			{Key: "credential.scope", Value: bson.D{{Key: "$ne", Value: machineVaultScope}}},
 		},
 		options.Find().SetSort(bson.D{{Key: "credential.id", Value: 1}}),
 	)
@@ -394,7 +392,7 @@ func (s *MongoGatewayStore) resolveVisibleMachineAddress(ctx context.Context, au
 		return "", err
 	}
 	if !active && !(allowSystemUID && strings.TrimSpace(auth.UserID) == "system") {
-		return "", errMachineLoginTargetUnavailable
+		return "", errMachineTargetNotFound
 	}
 	if strings.TrimSpace(auth.UserID) == "system" && allowSystemUID {
 		isAdmin = true
@@ -412,7 +410,7 @@ func (s *MongoGatewayStore) resolveVisibleMachineAddress(ctx context.Context, au
 		{Key: "machine.asset_id", Value: assetID},
 	}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return "", errMachineLoginTargetUnavailable
+		return "", errMachineTargetNotFound
 	}
 	if err != nil {
 		return "", err
@@ -421,7 +419,7 @@ func (s *MongoGatewayStore) resolveVisibleMachineAddress(ctx context.Context, au
 		c := strings.TrimSpace(doc.Machine.Cluster)
 		inst := strings.TrimSpace(doc.Machine.Instance)
 		if c == "" || inst == "" || !s.UserCanUseTarget(auth.UserID, c, inst) {
-			return "", errMachineLoginTargetUnavailable
+			return "", errMachineTargetNotFound
 		}
 	}
 	address := strings.TrimSpace(doc.Machine.Address)
@@ -431,140 +429,6 @@ func (s *MongoGatewayStore) resolveVisibleMachineAddress(ctx context.Context, au
 	return address, nil
 }
 
-func (s *MongoGatewayStore) resolveMachineLogin(auth TokenAuth, assetID, requestedUser string) (*resolvedMachineLogin, error) {
-	if s == nil || s.database == nil {
-		return nil, errors.New("gateway_mongodb_store_uninitialized")
-	}
-	assetID = strings.TrimSpace(assetID)
-	requestedUser = strings.TrimSpace(requestedUser)
-	if !safeMachineID(assetID) {
-		return nil, errMachineLoginTargetUnavailable
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	address, err := s.resolveVisibleMachineAddress(ctx, auth, assetID, false)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.secretGCM(); err != nil {
-		return nil, err
-	}
-
-	credsCol := s.Collection("credentials")
-	acctFilter := bson.D{
-		{Key: "kind", Value: "inventory_machine_login_account"},
-		{Key: "account.asset_id", Value: assetID},
-	}
-	if requestedUser != "" {
-		acctFilter = append(acctFilter, bson.E{Key: "account.username", Value: requestedUser})
-	}
-	cursor, err := credsCol.Find(ctx, acctFilter, options.Find().SetSort(bson.D{{Key: "account.username", Value: 1}}))
-	if err != nil {
-		return nil, err
-	}
-	defer cursor.Close(ctx)
-
-	type acctMatch struct {
-		username  string
-		credID    string
-		versionID string
-	}
-	var matched []acctMatch
-	for cursor.Next(ctx) {
-		var doc struct {
-			Account struct {
-				Username     string `bson:"username"`
-				CredentialID string `bson:"credential_id"`
-				VersionID    string `bson:"version_id"`
-			} `bson:"account"`
-		}
-		if err := cursor.Decode(&doc); err != nil {
-			return nil, err
-		}
-		matched = append(matched, acctMatch{
-			username:  doc.Account.Username,
-			credID:    doc.Account.CredentialID,
-			versionID: doc.Account.VersionID,
-		})
-	}
-	if err := cursor.Err(); err != nil {
-		return nil, err
-	}
-	if len(matched) == 0 {
-		return nil, errMachineLoginNotFound
-	}
-	if len(matched) > 1 {
-		names := make([]string, len(matched))
-		for i, m := range matched {
-			names[i] = m.username
-		}
-		return nil, fmt.Errorf("%w: specify username (%s)", errMachineLoginUsernameRequired, strings.Join(names, ", "))
-	}
-
-	chosen := matched[0]
-	var vaultCred, vaultVer mongoCredentialAggregateDoc
-	if err := credsCol.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential"},
-		{Key: "credential.id", Value: chosen.credID},
-		{Key: "credential.scope", Value: machineVaultScope},
-		{Key: "credential.type", Value: string(CredentialTypeOpaque)},
-		{Key: "credential.state", Value: string(CredentialStateActive)},
-	}).Decode(&vaultCred); err != nil {
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, ErrCredentialPayloadInvalid
-		}
-		return nil, err
-	}
-	if err := credsCol.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential_version"},
-		{Key: "version.id", Value: chosen.versionID},
-		{Key: "version.credential_id", Value: chosen.credID},
-		{Key: "version.state", Value: string(CredentialVersionActive)},
-	}).Decode(&vaultVer); err != nil {
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, ErrCredentialPayloadInvalid
-		}
-		return nil, err
-	}
-
-	var keyDoc mongoMachineLoginKeyDoc
-	keyErr := credsCol.FindOne(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_key"}}).Decode(&keyDoc)
-	if keyErr == nil && keyDoc.KeyMAC != "" {
-		mac, macErr := machineLoginMAC("vault-key", "v1")
-		if macErr != nil {
-			return nil, macErr
-		}
-		if !hmac.Equal([]byte(keyDoc.KeyMAC), []byte(mac)) {
-			return nil, ErrSecretKeyUnavailable
-		}
-	} else if keyErr != nil && !errors.Is(keyErr, mongo.ErrNoDocuments) {
-		return nil, keyErr
-	}
-
-	plain, err := s.decryptSecretWithAAD(
-		vaultVer.Version.PayloadCiphertext,
-		machineLoginAAD(chosen.credID, chosen.versionID, vaultVer.Version.PayloadDigest, assetID, chosen.username),
-	)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Data map[string]string `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(plain), &payload); err != nil || payload.Data["username"] != chosen.username || payload.Data["password"] == "" {
-		return nil, ErrCredentialPayloadInvalid
-	}
-	return &resolvedMachineLogin{
-		AssetID:      assetID,
-		Address:      address,
-		Username:     chosen.username,
-		Password:     payload.Data["password"],
-		CredentialID: chosen.credID,
-		VersionID:    chosen.versionID,
-	}, nil
-}
 
 func (s *MongoGatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetID string) (*resolvedManagedMachineSSH, error) {
 	if s == nil || s.database == nil {
@@ -572,7 +436,7 @@ func (s *MongoGatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, a
 	}
 	assetID = strings.TrimSpace(assetID)
 	if !safeMachineID(assetID) {
-		return nil, errMachineLoginTargetUnavailable
+		return nil, errMachineTargetNotFound
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
