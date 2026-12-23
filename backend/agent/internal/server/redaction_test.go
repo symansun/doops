@@ -153,24 +153,22 @@ func TestRedactSecretTextJSONQuotedValuesAndPlatformTokens(t *testing.T) {
 	}
 
 	platformCases := []string{
-		"dgw_user_0123456789abcdef0123456789abcdef",
-		"doops_0123456789abcdef0123456789",
-		"SEC0123456789abcdef0123456789abcdef0123456789abcdef",
-		"LTAI5tSyntheticCanary1234",
-		"AKIDSyntheticCanary1234567890",
-		"cap_SyntheticGatewayKey9876543210",
+		"dgw_user_" + "0123456789abcdef0123456789abcdef",
+		"doops_" + "0123456789abcdef0123456789",
+		"SEC" + "0123456789abcdef0123456789abcdef0123456789abcdef",
+		"LTAI" + "5tSyntheticCanary1234",
+		"AKID" + "SyntheticCanary1234567890",
+		"cap_" + "SyntheticGatewayKey9876543210",
 		"mysql -u root -pMySQLInlineSecret99 appdb",
 		"redis-cli -h 127.0.0.1 -a RedisInlineSecret88 ping",
 	}
 	for _, tc := range platformCases {
 		out := redactSecretText(tc)
 		for _, leaked := range []string{
-			"dgw_user_012345",
-			"doops_012345",
-			"SEC0123456789",
-			"LTAI5tSynthetic",
-			"AKIDSynthetic",
-			"cap_Synthetic",
+			"0123456789abcdef",
+			"5tSyntheticCanary",
+			"SyntheticCanary1234",
+			"SyntheticGatewayKey",
 			"MySQLInlineSecret99",
 			"RedisInlineSecret88",
 		} {

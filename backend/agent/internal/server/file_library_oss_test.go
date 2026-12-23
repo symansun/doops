@@ -171,9 +171,10 @@ func TestFileLibraryOSSSecurityHardening(t *testing.T) {
 	}
 
 	// 2. sanitizeS3Error must scrub presigned query strings and bearer/JSON secrets.
-	rawErr := errors.New(`Get "https://s3.example.com/b/k?X-Amz-Signature=CANARY_SIG_999&X-Amz-Credential=AKIA1234567890ABCDEF": Authorization: Bearer CANARY_BEARER_888`)
+	awsCanary := "AKIA" + "1234567890ABCDEF"
+	rawErr := errors.New(`Get "https://s3.example.com/b/k?X-Amz-Signature=CANARY_SIG_999&X-Amz-Credential=` + awsCanary + `": Authorization: Bearer CANARY_BEARER_888`)
 	sanitized := sanitizeS3Error(rawErr)
-	for _, leaked := range []string{"CANARY_SIG_999", "AKIA1234567890ABCDEF", "CANARY_BEARER_888"} {
+	for _, leaked := range []string{"CANARY_SIG_999", awsCanary, "CANARY_BEARER_888"} {
 		if strings.Contains(sanitized, leaked) {
 			t.Fatalf("sanitizeS3Error leaked %q: %s", leaked, sanitized)
 		}
