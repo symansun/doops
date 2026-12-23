@@ -46,6 +46,7 @@ import {
   type FileLibraryStatus,
 } from "@/lib/file-library"
 import {
+  buildFileLibraryDownloadUrl,
   fetchFileLibraryBinding,
   listFileLibraryObjects,
   mutateFileLibraryBinding,
@@ -651,7 +652,10 @@ export function FilesPanel({
               path,
               size: info.size,
               kind,
-              presignedUrl: kind === "image" || kind === "pdf" ? info.url : undefined,
+              presignedUrl:
+                kind === "image" || kind === "pdf"
+                  ? buildFileLibraryDownloadUrl({ cluster: target.cluster, instance: target.instance, path: rel })
+                  : undefined,
               loading: false,
             })
           } catch (err) {
@@ -1251,18 +1255,17 @@ export function FilesPanel({
       if (isOssMode) {
         const rel = relativePathUnderRoot(activeRoot, path)
         if (!rel) throw new Error("文件路径无效")
-        const info = await presignFileLibraryGet({
+        const anchor = document.createElement("a")
+        anchor.href = buildFileLibraryDownloadUrl({
           cluster: target.cluster,
           instance: target.instance,
           path: rel,
           download: true,
         })
-        const anchor = document.createElement("a")
-        anchor.href = info.url
         anchor.download = name
         anchor.rel = "noopener"
         anchor.click()
-        setStatus({ kind: "ok", text: `已开始直链下载 ${name}` })
+        setStatus({ kind: "ok", text: `已开始下载 ${name}` })
         return
       }
       const { bytes } = await fetchRemoteBytes(path, MAX_TRANSFER_BYTES)

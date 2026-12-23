@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.298] — 2026-12-23
+
+### Fixed
+
+- **对象存储文件库支持内网/受限反代场景下的同源流式分片上传与下载兜底**：新增 `/v1/file-library/upload/part` 与 `/v1/file-library/download` 及 BFF 原始二进制流透传；当外部浏览器无法直连 S3/MinIO 域名或被 WAF/CORS 拦截（如返回 403/483）时，1 GiB 并发分片上传、在线预览与下载自动无感切换为同源流式经 Gateway 内网直达对象存储，内网与外网访问 100% 畅通。
+
 ## [0.3.297] — 2026-12-23
 
 ### Added

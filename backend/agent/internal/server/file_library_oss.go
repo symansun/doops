@@ -110,12 +110,16 @@ func (f *fileLibraryHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) 
 		f.handleListObjects(w, r, auth)
 	case rel == "upload/init" && r.Method == http.MethodPost:
 		f.handleUploadInit(w, r, auth)
+	case rel == "upload/part" && r.Method == http.MethodPost:
+		f.handleUploadPartRelay(w, r, auth)
 	case rel == "upload/complete" && r.Method == http.MethodPost:
 		f.handleUploadComplete(w, r, auth)
 	case rel == "upload/abort" && r.Method == http.MethodPost:
 		f.handleUploadAbort(w, r, auth)
 	case rel == "presign-get" && r.Method == http.MethodPost:
 		f.handlePresignGet(w, r, auth)
+	case rel == "download" && r.Method == http.MethodGet:
+		f.handleDownloadRelay(w, r, auth)
 	case rel == "object/action" && r.Method == http.MethodPost:
 		f.handleObjectAction(w, r, auth)
 	case rel == "sync-to-agent" && r.Method == http.MethodPost:
@@ -531,6 +535,144 @@ func (f *fileLibraryHTTPHandler) handleUploadInit(w http.ResponseWriter, r *http
 		"part_size": partSize,
 		"parts":     parts,
 	})
+}
+
+func (f *fileLibraryHTTPHandler) handleUploadPartRelay(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
+	q := r.URL.Query()
+	cluster, instance, ok := f.authorizeTarget(w, auth, q.Get("cluster"), q.Get("instance"))
+	if !ok {
+		return
+	}
+	relPath, err := normalizeFileLibraryObjectPath(q.Get("path"))
+	if err != nil {
+		writeFileLibraryError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	binding, _, serverClient, _, err := f.loadBoundClients(r.Context(), auth, cluster, instance)
+	if err != nil {
+		writeFileLibraryError(w, http.StatusBadRequest, "oss_unavailable", err.Error())
+		return
+	}
+	fullKey := joinS3Key(binding.Prefix, relPath)
+	mode := strings.ToLower(strings.TrimSpace(q.Get("mode")))
+	if mode == "" {
+		mode = "multipart"
+	}
+	maxPartBytes := fileLibraryPartSize + (1 << 20)
+	if r.ContentLength > maxPartBytes {
+		writeFileLibraryError(w, http.StatusRequestEntityTooLarge, "part_too_large", "单个分片体积超过上限")
+		return
+	}
+	// Read one bounded 16 MiB part into a seekable bytes.Reader so AWS SDK v2 can compute ContentLength cleanly.
+	partBytes, err := io.ReadAll(io.LimitReader(r.Body, maxPartBytes+1))
+	if err != nil {
+		writeFileLibraryError(w, http.StatusBadRequest, "part_read_failed", "读取上传分片失败")
+		return
+	}
+	if int64(len(partBytes)) > maxPartBytes {
+		writeFileLibraryError(w, http.StatusRequestEntityTooLarge, "part_too_large", "单个分片体积超过上限")
+		return
+	}
+
+	if mode == "single" {
+		ct := strings.TrimSpace(q.Get("content_type"))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		out, pErr := serverClient.PutObject(r.Context(), &s3.PutObjectInput{
+			Bucket:        aws.String(binding.Bucket),
+			Key:           aws.String(fullKey),
+			Body:          bytes.NewReader(partBytes),
+			ContentLength: aws.Int64(int64(len(partBytes))),
+			ContentType:   aws.String(ct),
+		})
+		if pErr != nil {
+			f.recordAudit(auth, cluster, instance, ActionWrite, "file-library upload relay single path="+relPath, "error", sanitizeS3Error(pErr))
+			writeFileLibraryError(w, http.StatusBadGateway, "s3_put_failed", sanitizeS3Error(pErr))
+			return
+		}
+		f.recordAudit(auth, cluster, instance, ActionWrite, "file-library upload relay single path="+relPath, "success", "")
+		writeFileLibraryJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"part_number": 1,
+			"size":        len(partBytes),
+			"etag":        strings.Trim(aws.ToString(out.ETag), `"`),
+		})
+		return
+	}
+
+	uploadID := strings.TrimSpace(q.Get("upload_id"))
+	partNum, pErr := strconv.Atoi(strings.TrimSpace(q.Get("part_number")))
+	if uploadID == "" || pErr != nil || partNum < 1 || partNum > 10000 {
+		writeFileLibraryError(w, http.StatusBadRequest, "invalid_part_params", "multipart 中转需要合法的 upload_id 与 part_number")
+		return
+	}
+	out, uErr := serverClient.UploadPart(r.Context(), &s3.UploadPartInput{
+		Bucket:        aws.String(binding.Bucket),
+		Key:           aws.String(fullKey),
+		UploadId:      aws.String(uploadID),
+		PartNumber:    aws.Int32(int32(partNum)),
+		Body:          bytes.NewReader(partBytes),
+		ContentLength: aws.Int64(int64(len(partBytes))),
+	})
+	if uErr != nil {
+		writeFileLibraryError(w, http.StatusBadGateway, "s3_upload_part_failed", sanitizeS3Error(uErr))
+		return
+	}
+	writeFileLibraryJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"part_number": partNum,
+		"size":        len(partBytes),
+		"etag":        strings.Trim(aws.ToString(out.ETag), `"`),
+	})
+}
+
+func (f *fileLibraryHTTPHandler) handleDownloadRelay(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
+	q := r.URL.Query()
+	cluster, instance, ok := f.authorizeTarget(w, auth, q.Get("cluster"), q.Get("instance"))
+	if !ok {
+		return
+	}
+	relPath, err := normalizeFileLibraryObjectPath(q.Get("path"))
+	if err != nil {
+		writeFileLibraryError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	binding, _, serverClient, _, err := f.loadBoundClients(r.Context(), auth, cluster, instance)
+	if err != nil {
+		writeFileLibraryError(w, http.StatusBadRequest, "oss_unavailable", err.Error())
+		return
+	}
+	fullKey := joinS3Key(binding.Prefix, relPath)
+	obj, err := serverClient.GetObject(r.Context(), &s3.GetObjectInput{
+		Bucket: aws.String(binding.Bucket),
+		Key:    aws.String(fullKey),
+	})
+	if err != nil {
+		writeFileLibraryError(w, http.StatusNotFound, "object_not_found", sanitizeS3Error(err))
+		return
+	}
+	defer obj.Body.Close()
+
+	ct := strings.TrimSpace(aws.ToString(obj.ContentType))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if obj.ContentLength != nil && *obj.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(*obj.ContentLength, 10))
+	}
+	if et := strings.TrimSpace(aws.ToString(obj.ETag)); et != "" {
+		w.Header().Set("ETag", et)
+	}
+	if q.Get("download") == "1" || q.Get("download") == "true" {
+		filename := strings.ReplaceAll(path.Base(relPath), `"`, "_")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, obj.Body)
 }
 
 func (f *fileLibraryHTTPHandler) handleUploadComplete(w http.ResponseWriter, r *http.Request, auth TokenAuth) {

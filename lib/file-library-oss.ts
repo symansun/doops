@@ -144,43 +144,90 @@ export async function syncFileLibraryObjectToAgent(payload: {
   })
 }
 
-async function putBlobWithRetry(
+export function buildFileLibraryDownloadUrl(params: {
+  cluster: string
+  instance: string
+  path: string
+  download?: boolean
+}): string {
+  const qs = new URLSearchParams({
+    cluster: params.cluster,
+    instance: params.instance,
+    path: params.path,
+    ...(params.download ? { download: "1" } : {}),
+  })
+  return `/api/file-library/download?${qs.toString()}`
+}
+
+async function putBlobDirect(
   url: string,
   body: Blob,
   contentType: string | undefined,
   signal?: AbortSignal,
 ): Promise<string> {
+  const headers: Record<string, string> = {}
+  if (contentType) headers["Content-Type"] = contentType
+  const resp = await fetch(url, {
+    method: "PUT",
+    body,
+    headers,
+    signal,
+  })
+  if (!resp.ok) {
+    throw new Error(`DIRECT_S3_HTTP_${resp.status}`)
+  }
+  return (resp.headers.get("etag") || "").trim()
+}
+
+async function postPartViaGatewayRelay(params: {
+  cluster: string
+  instance: string
+  path: string
+  mode: "single" | "multipart"
+  uploadId?: string
+  partNumber: number
+  contentType?: string
+  body: Blob
+  signal?: AbortSignal
+}): Promise<string> {
+  const qs = new URLSearchParams({
+    cluster: params.cluster,
+    instance: params.instance,
+    path: params.path,
+    mode: params.mode,
+    part_number: String(params.partNumber),
+    ...(params.uploadId ? { upload_id: params.uploadId } : {}),
+    ...(params.contentType ? { content_type: params.contentType } : {}),
+  })
   let lastErr: Error | null = null
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (signal?.aborted) throw new Error("已取消上传")
+    if (params.signal?.aborted) throw new Error("已取消上传")
     try {
-      const headers: Record<string, string> = {}
-      if (contentType) headers["Content-Type"] = contentType
-      const resp = await fetch(url, {
-        method: "PUT",
-        body,
-        headers,
-        signal,
+      const resp = await fetch(`/api/file-library/upload/part?${qs.toString()}`, {
+        method: "POST",
+        body: params.body,
+        headers: { "Content-Type": "application/octet-stream" },
+        signal: params.signal,
       })
       if (!resp.ok) {
-        throw new Error(`对象存储返回 HTTP ${resp.status}`)
+        const errText = await resp.text().catch(() => "")
+        throw new Error(errText || `分片中转返回 HTTP ${resp.status}`)
       }
-      return (resp.headers.get("etag") || "").trim()
+      const data = (await resp.json().catch(() => ({}))) as { etag?: string }
+      return (data.etag || "").trim()
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err))
-      if (signal?.aborted) throw new Error("已取消上传")
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
-      }
+      if (params.signal?.aborted) throw new Error("已取消上传")
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
     }
   }
   throw lastErr || new Error("分片上传失败")
 }
 
 /**
- * 浏览器直传文件到该 Agent 关联的 OSS/S3 Bucket：
- * - ≤16 MiB 单次预签名 PutObject
- * - >16 MiB（支持 1 GiB～5 GiB）按 16 MiB 切片 4 路并发 Multipart 直传，零 Gateway 内存开销
+ * 上传文件到该 Agent 关联的 OSS/S3 Bucket（支持 1 GiB～5 GiB 并发分片）：
+ * - 优先浏览器直传对象存储预签名 URL
+ * - 若目标 S3 端点仅内网可达或被 WAF/CORS 拦截（如 403/483/网络失败），自动无感切换为同源流式分片中转（经 Gateway 内网直写对象存储）
  * - 取消或异常自动调用 abort 清理对象存储碎片
  */
 export async function uploadFileToOSS({
@@ -222,10 +269,27 @@ export async function uploadFileToOSS({
   })
 
   const startedAt = Date.now()
+  let useRelay = false
+
   if (init.mode === "single") {
     const part = init.parts[0]
     if (!part) throw new Error("未收到上传地址")
-    const etag = await putBlobWithRetry(part.url, file, contentType, signal)
+    let etag = ""
+    try {
+      etag = await putBlobDirect(part.url, file, contentType, signal)
+    } catch {
+      if (signal?.aborted) throw new Error("已取消上传")
+      etag = await postPartViaGatewayRelay({
+        cluster,
+        instance,
+        path: init.path,
+        mode: "single",
+        partNumber: 1,
+        contentType,
+        body: file,
+        signal,
+      })
+    }
     const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000)
     onProgress?.({
       uploadedBytes: file.size,
@@ -255,7 +319,36 @@ export async function uploadFileToOSS({
         const start = idx * partSize
         const end = Math.min(start + partSize, file.size)
         const slice = file.slice(start, end)
-        const etag = await putBlobWithRetry(part.url, slice, undefined, signal)
+        let etag = ""
+        if (!useRelay) {
+          try {
+            etag = await putBlobDirect(part.url, slice, undefined, signal)
+          } catch {
+            if (signal?.aborted) throw new Error("已取消上传")
+            useRelay = true
+            etag = await postPartViaGatewayRelay({
+              cluster,
+              instance,
+              path: init.path,
+              mode: "multipart",
+              uploadId,
+              partNumber: part.part_number,
+              body: slice,
+              signal,
+            })
+          }
+        } else {
+          etag = await postPartViaGatewayRelay({
+            cluster,
+            instance,
+            path: init.path,
+            mode: "multipart",
+            uploadId,
+            partNumber: part.part_number,
+            body: slice,
+            signal,
+          })
+        }
         completed[idx] = { part_number: part.part_number, etag }
         doneParts++
         uploadedBytes += end - start
