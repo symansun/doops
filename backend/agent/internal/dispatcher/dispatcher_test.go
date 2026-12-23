@@ -169,30 +169,3 @@ blocked_command(marker): next: stop now; matched: "DENIED_MARKER"` + "\n"
 		}
 	}
 }
-
-func TestReadAgentModelSettingsIsBlockedByDefault(t *testing.T) {
-	blocked := []string{
-		"cat /root/.agent/settings.json",
-		"base64 ~/.agent/settings.json",
-		"cat $HOME/.agent/model-providers.json",
-		"cat ${HOME}/.agent/model-providers.pending.json",
-		`python3 -c 'print(open("/root/.agent/settings.json").read())'`,
-		"cat .agent/.settings.json.tmp",
-	}
-	for _, cmd := range blocked {
-		denied, ok := Check(cmd).(*BlockedError)
-		if !ok || denied.Rule != "read_agent_model_settings" {
-			t.Fatalf("Check(%q) = %#v, want BlockedError(read_agent_model_settings)", cmd, Check(cmd))
-		}
-	}
-	allowed := []string{
-		"cat /app/settings.json",
-		"ls -la /root/ws/demo",
-		"kubectl get pods -A",
-	}
-	for _, cmd := range allowed {
-		if err := Check(cmd); err != nil {
-			t.Fatalf("Check(%q) unexpectedly blocked: %v", cmd, err)
-		}
-	}
-}

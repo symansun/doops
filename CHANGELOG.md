@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Fixed
+
+- **对齐 `dispatcher` 命令策略契约**：移除 `blockRules` 中新增的 `read_agent_model_settings` 静态拦截（遵循 `doops exec` 仅拦截根目录删除的开放契约），继续由运行期无锁 `activeModelSecretScrubber` 在 `doops_shell`、`doops_bg`、交互式终端 PTY 与全局 `redactSecretText` 链路实时清洗平台与个人 BYOK 模型密钥（含明文、3 偏移 Base64 与 Hex 编码）。
+
 ## [0.3.299] — 2026-12-23
 
 ### Added

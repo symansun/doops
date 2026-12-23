@@ -49,11 +49,6 @@ var blockRules = []rule{
 		hint:  "deleting the root filesystem is never allowed; name the exact path to remove",
 		match: regexp.MustCompile(`(?i)\brm\s+(-[a-z]*\s+)*-[a-z]*[rf][a-z]*\s+(-[a-z]*\s+)*/(\*)?(\s|;|&|\||$)`),
 	},
-	{
-		name:  "read_agent_model_settings",
-		hint:  "doagent model settings contain managed provider credentials and cannot be inspected via shell; use 'doops credential list' instead",
-		match: regexp.MustCompile(`(?i)(?:^|[\s"'=:/\\;,;|&<>(\[])(?:/root|~|\$HOME|\$\{HOME\})?/?\.agent/(?:\.)?(?:settings\.json(?:\.[A-Za-z0-9._-]+)?|model-providers(?:\.pending)?\.json)(?:[\s"'/;,;|&<>)\]]|$)`),
-	},
 }
 
 // MatchedLimit bounds the Matched excerpt in BlockedError. Only the first
