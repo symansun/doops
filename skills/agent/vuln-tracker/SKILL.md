@@ -25,11 +25,11 @@ description: 解析外部渗透测试、上级安全通报或第三方漏扫报�
 ```doops-vuln-import
 [
   {
-    "title": "jw.zjcm.edu.cn Spring Actuator 未授权访问",
+    "title": "jw.example.edu Spring Actuator 未授权访问",
     "severity": "high",
     "status": "open",
     "cve_id": "CVE-2024-0000",
-    "asset_name": "jw.zjcm.edu.cn",
+    "asset_name": "jw.example.edu",
     "asset_kind": "website",
     "business_system": "教务管理系统",
     "owner": "",

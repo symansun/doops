@@ -2280,12 +2280,12 @@ func queryMongoRecentAbnormalRunsForCluster(
 }
 
 type skillCategoryPillarMeta struct {
-	Slug       string
-	Name       string
-	Category   string
-	Pillar     string
-	Enabled    bool
-	IsDigest   bool
+	Slug     string
+	Name     string
+	Category string
+	Pillar   string
+	Enabled  bool
+	IsDigest bool
 }
 
 func cleanDigestAssetLabel(raw string) string {

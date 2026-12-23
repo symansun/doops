@@ -40,10 +40,10 @@ var catalogAttributeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}
 var catalogProbePath = regexp.MustCompile(`^/[A-Za-z0-9._~/@-]{0,160}$`)
 
 const (
-	catalogMaxAttributeDepth       = 4
-	catalogMaxAttributeEntries     = 128
-	catalogMaxStoredBytes          = 3072
-	catalogMaxVulnerabilityBytes   = 8192
+	catalogMaxAttributeDepth     = 4
+	catalogMaxAttributeEntries   = 128
+	catalogMaxStoredBytes        = 3072
+	catalogMaxVulnerabilityBytes = 8192
 )
 
 func catalogFieldsFor(kind string, schema *SkillPluginCatalogSchema) map[string]bool {
