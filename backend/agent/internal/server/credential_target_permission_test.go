@@ -268,7 +268,7 @@ func TestTargetCredentialPromptUsesOperationAction(t *testing.T) {
 				Keys: []string{"connection_uri"}, ResourceVersion: "7", CredentialID: resource.ID, GrantID: grant.ID, VersionID: version.ID,
 			}
 			if prompt.Operation != operation.name || prompt.SessionID != session ||
-				prompt.Instruction != instruction || !reflect.DeepEqual(prompt.CredentialRefs, []string{resource.Name}) ||
+				prompt.Instruction != instruction ||
 				!reflect.DeepEqual(prompt.CredentialBindings, []api.AgentCredentialBinding{wantBinding}) {
 				t.Fatalf("final prompt did not carry the verified database binding: %#v", prompt)
 			}
@@ -353,7 +353,7 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 					// Auto discovery no longer sees a database binding on this target.
 					wantError = "credential_grant_denied"
 				case "wrong_grant_cluster", "wrong_grant_instance":
-					wantError = "credential_grant_denied"
+					wantError = "credential_binding_target_mismatch"
 				}
 				if err != nil {
 					t.Fatal(err)

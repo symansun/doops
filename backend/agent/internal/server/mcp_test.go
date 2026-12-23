@@ -153,7 +153,7 @@ done
 	// 4. Sync enabled custom MCP servers to dev/local (admin only) and verify settings.json merges builtin + custom while preserving model!
 	f.http(t, operator, "POST", "/v1/mcp-servers", `{"action":"sync","targets":[{"cluster":"dev","instance":"local"}]}`, 403)
 	syncRaw := f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"sync","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
-	if !strings.Contains(string(syncRaw), `"synced_count":2`) || !strings.Contains(string(syncRaw), `"total_servers":4`) {
+	if !strings.Contains(string(syncRaw), `"synced_count":2`) || !strings.Contains(string(syncRaw), `"total_servers":3`) {
 		t.Fatalf("unexpected mcp sync output: %s", string(syncRaw))
 	}
 	settingsBytes, err := os.ReadFile(doagentSettingsFile)

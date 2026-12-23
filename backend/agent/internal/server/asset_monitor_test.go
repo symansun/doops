@@ -36,7 +36,7 @@ func monitorExporter(t *testing.T, f *executionLifecycleFixture, count int) func
 	return func(token CreatedToken) error {
 		base := time.Now().Add(-time.Duration(count+2) * time.Second).UnixMilli()
 		for i := 0; i < count; i++ {
-			body := fmt.Sprintf(`{"action":"ingest","cluster":"dev","instance":"local","samples":[{"type":"app","asset_id":"test-volume","origin":"exporter","metric":"storage","device_id":"/","unit":"bytes","at_ms":%d,"status":"ok","value":%d}]}`, base+int64(i)*1000, 1048576*(i+1))
+			body := fmt.Sprintf(`{"action":"ingest","cluster":"dev","instance":"local","samples":[{"type":"app","asset_id":"test-volume","metric":"storage","device_id":"/","unit":"bytes","at_ms":%d,"status":"ok","value":%d}]}`, base+int64(i)*1000, 1048576*(i+1))
 			req, err := http.NewRequest(http.MethodPost, tls.URL+monitorPath, strings.NewReader(body))
 			if err != nil {
 				return err
@@ -302,6 +302,7 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
 	t.Cleanup(tlsSrv.Close)
 	client := tlsSrv.Client()
+	nextAt := time.Now().Add(-60 * time.Second).UnixMilli()
 	return f, func(token CreatedToken, args ...string) error {
 		t.Helper()
 		firstGPU := os.Getenv("FIRST_GPU")
@@ -318,8 +319,8 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 				i++
 			}
 		}
-		base := time.Now().Add(-time.Duration(count+2) * time.Second).UnixMilli()
 		for c := 0; c < count; c++ {
+			nextAt += 1000
 			var samples []monitorInput
 			for _, g := range gpuArgs {
 				id := g
@@ -332,7 +333,7 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 					samples = append(samples, monitorInput{
 						monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
 						Metric:       "gpu", DeviceID: id, Unit: "%",
-						monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "missing"},
+						monitorPoint: monitorPoint{At: nextAt, Status: "missing"},
 					})
 					continue
 				}
@@ -343,7 +344,7 @@ func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedTo
 				samples = append(samples, monitorInput{
 					monitorAsset: monitorAsset{Type: "app", AssetID: "dual-host"},
 					Metric:       "gpu", DeviceID: id, Unit: "%",
-					monitorPoint: monitorPoint{At: base + int64(c)*1000, Status: "ok", Value: &val},
+					monitorPoint: monitorPoint{At: nextAt, Status: "ok", Value: &val},
 				})
 			}
 			body, _ := json.Marshal(map[string]any{"action": "ingest", "cluster": "dev", "instance": "local", "samples": samples})

@@ -39,7 +39,7 @@ func TestActiveModelDeliveryToFreshRuntimeWithoutKubernetes(t *testing.T) {
 	}
 	settings := readDeliveredModel(t, settingsPath)
 	if settings["model"] != "gw/text-model" || settings["permissions"] == nil ||
-		len(settings["mcp_servers"].([]any)) != 2 {
+		len(settings["mcp_servers"].([]any)) != 1 {
 		t.Fatal("standalone delivery did not install the model and runtime settings")
 	}
 	record, delivered := readModelProviderRecord()

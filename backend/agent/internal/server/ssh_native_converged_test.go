@@ -496,9 +496,10 @@ func seedMongoManagedMachineSSHForTest(t *testing.T, store *testMongoStore, asse
 	if _, err := store.CreateCredentialGrant(CredentialGrantCreateRequest{
 		CredentialID: res.ID,
 		Scope: CredentialGrantScope{
-			Cluster:  cluster,
-			Instance: instance,
-			Use:      CredentialUseOpaqueSecret,
+			Cluster:   cluster,
+			Instance:  instance,
+			Namespace: "default",
+			Use:       CredentialUseOpaqueSecret,
 		},
 		CreatedBy: actorID,
 	}); err != nil {

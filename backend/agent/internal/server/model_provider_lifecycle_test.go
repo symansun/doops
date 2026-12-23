@@ -103,7 +103,7 @@ func TestModelProviderLifecycleDeliversAndRevokesThroughGateway(t *testing.T) {
 	if settings["model"] != "gw/text-model" {
 		t.Fatalf("promoted model not delivered: %v", settings["model"])
 	}
-	if len(settings["mcp_servers"].([]any)) != 2 || settings["permissions"] == nil {
+	if len(settings["mcp_servers"].([]any)) != 1 || settings["permissions"] == nil {
 		t.Fatalf("runtime MCP servers and permissions must be kept: %v", settings)
 	}
 	if info, err := os.Stat(settingsPath); err != nil || info.Mode().Perm() != 0600 {

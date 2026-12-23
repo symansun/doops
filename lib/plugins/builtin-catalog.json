@@ -188,8 +188,7 @@
       "category": "infrastructure",
       "access": "platform_admin",
       "nav_ids": [
-        "ledger-machines",
-        "database"
+        "ledger-machines"
       ],
       "target_tabs": [],
       "required_skills": [

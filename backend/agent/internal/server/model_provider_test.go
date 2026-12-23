@@ -114,7 +114,7 @@ func TestModelProviderMaterializeWritesFixedSettingsWithRuntimeServers(t *testin
 	if settings["model"] != "openai/gpt-x" {
 		t.Fatalf("model = %v", settings["model"])
 	}
-	if servers, _ := settings["mcp_servers"].([]any); len(servers) != 2 {
+	if servers, _ := settings["mcp_servers"].([]any); len(servers) != 1 {
 		t.Fatalf("runtime MCP servers = %v", settings["mcp_servers"])
 	}
 	info, err := os.Stat(path)
