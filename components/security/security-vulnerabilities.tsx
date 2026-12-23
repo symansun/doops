@@ -18,6 +18,7 @@ import {
   EmptyState,
   FilterBar,
   Input,
+  SegmentedControl,
   Select,
   Sheet,
   SheetContent,
@@ -35,6 +36,7 @@ import { formatDateTime } from "@/lib/format"
 import type { FindingSeverity } from "@/lib/inspection-scoring"
 import { SEVERITY_LABELS } from "@/lib/security/security-center"
 import {
+  VULN_CATEGORY_META,
   VULN_SOURCE_LABELS,
   VULN_STATUS_META,
   buildVulnReportImportPrompt,
@@ -42,11 +44,14 @@ import {
   deleteVulnerability,
   fetchVulnerabilities,
   isVulnerabilityOverdue,
+  resolveVulnerabilityCategory,
   upsertVulnerability,
+  vulnCategoryToAssetKind,
+  type VulnerabilityCategory,
   type VulnerabilityRecord,
   type VulnerabilityStatus,
 } from "@/lib/security/vulnerabilities"
-import { uploadFileToAgentWorkspace } from "@/lib/workspace-upload"
+import { uploadFileToKnowledgeBase } from "@/lib/workspace-upload"
 
 const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" | "default"> = {
   critical: "danger",
@@ -86,6 +91,7 @@ export function SecurityVulnerabilitiesView({
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
 
+  const [categoryFilter, setCategoryFilter] = useState<"all" | VulnerabilityCategory>("all")
   const [statusFilter, setStatusFilter] = useState<string>("active")
   const [severityFilter, setSeverityFilter] = useState<string>("all")
   const [sourceFilter, setSourceFilter] = useState<string>("all")
@@ -102,6 +108,7 @@ export function SecurityVulnerabilitiesView({
 
   // Detail & status transition sheet state
   const [activeVuln, setActiveVuln] = useState<VulnerabilityRecord | null>(null)
+  const [editCategory, setEditCategory] = useState<VulnerabilityCategory>("web")
   const [editStatus, setEditStatus] = useState<VulnerabilityStatus>("open")
   const [editOwner, setEditOwner] = useState("")
   const [editDueDate, setEditDueDate] = useState("")
@@ -140,6 +147,7 @@ export function SecurityVulnerabilitiesView({
 
   const openDetail = useCallback((record: VulnerabilityRecord) => {
     setActiveVuln(record)
+    setEditCategory(resolveVulnerabilityCategory(record.asset_kind))
     setEditStatus(record.status)
     setEditOwner(record.owner)
     setEditDueDate(record.due_date)
@@ -148,12 +156,26 @@ export function SecurityVulnerabilitiesView({
     setEditNote("")
   }, [])
 
+  const categoryCounts = useMemo(() => {
+    let host = 0
+    let code = 0
+    let web = 0
+    for (const r of rows) {
+      const cat = resolveVulnerabilityCategory(r.asset_kind)
+      if (cat === "host") host++
+      else if (cat === "code") code++
+      else web++
+    }
+    return { all: rows.length, host, code, web }
+  }, [rows])
+
   const kpis = useMemo(() => {
     let highOpen = 0
     let overdue = 0
     let pendingVerify = 0
     let resolved = 0
     for (const r of rows) {
+      if (categoryFilter !== "all" && resolveVulnerabilityCategory(r.asset_kind) !== categoryFilter) continue
       if (r.status === "closed" || r.status === "waived") {
         resolved++
         continue
@@ -163,11 +185,12 @@ export function SecurityVulnerabilitiesView({
       if (r.status === "pending_verify") pendingVerify++
     }
     return { highOpen, overdue, pendingVerify, resolved }
-  }, [rows])
+  }, [rows, categoryFilter])
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase()
     return rows.filter((r) => {
+      if (categoryFilter !== "all" && resolveVulnerabilityCategory(r.asset_kind) !== categoryFilter) return false
       if (statusFilter === "active" && (r.status === "closed" || r.status === "waived")) return false
       if (statusFilter === "overdue" && !isVulnerabilityOverdue(r)) return false
       if (statusFilter !== "all" && statusFilter !== "active" && statusFilter !== "overdue" && r.status !== statusFilter) {
@@ -181,7 +204,7 @@ export function SecurityVulnerabilitiesView({
       }
       return true
     })
-  }, [rows, statusFilter, severityFilter, sourceFilter, search])
+  }, [rows, categoryFilter, statusFilter, severityFilter, sourceFilter, search])
 
   const handleUploadAndAnalyze = useCallback(async () => {
     if (!uploadFile) {
@@ -199,14 +222,14 @@ export function SecurityVulnerabilitiesView({
     }
     setUploadBusy(true)
     setError("")
-    setUploadProgress("正在上传报告到 Agent 工作区…")
+    setUploadProgress("正在上传报告到持久化知识库…")
     try {
       const importSessionId = `vuln-import-${Date.now().toString(36)}`
-      const uploaded = await uploadFileToAgentWorkspace({
+      const uploaded = await uploadFileToKnowledgeBase({
         session,
         target,
         sessionId: importSessionId,
-        relativeDir: ".doops/vuln-reports",
+        subdir: "security-reports",
         file: uploadFile,
         onProgress: setUploadProgress,
       })
@@ -249,6 +272,7 @@ export function SecurityVulnerabilitiesView({
         session,
         {
           title: activeVuln.title,
+          asset_kind: vulnCategoryToAssetKind(editCategory),
           status: editStatus,
           owner: editOwner,
           due_date: editDueDate,
@@ -269,7 +293,7 @@ export function SecurityVulnerabilitiesView({
     } finally {
       setBusy(false)
     }
-  }, [activeVuln, editStatus, editOwner, editDueDate, editVerifiedRunId, editWaiveReason, editNote, session, loadRows])
+  }, [activeVuln, editCategory, editStatus, editOwner, editDueDate, editVerifiedRunId, editWaiveReason, editNote, session, loadRows])
 
   const handleDelete = useCallback(
     async (record: VulnerabilityRecord) => {
@@ -339,6 +363,14 @@ export function SecurityVulnerabilitiesView({
               </div>
             </div>
           )
+        },
+      },
+      {
+        id: "category",
+        header: "分类",
+        cell: ({ row }) => {
+          const meta = VULN_CATEGORY_META[resolveVulnerabilityCategory(row.original.asset_kind)]
+          return <Badge variant={meta.variant}>{meta.label}</Badge>
         },
       },
       {
@@ -426,7 +458,7 @@ export function SecurityVulnerabilitiesView({
         <div className="space-y-0.5">
           <h2 className="text-sm font-semibold text-foreground">漏洞台账与闭环跟踪</h2>
           <p className="text-xs text-muted-foreground">
-            支持上传渗透测试、上级通报或漏扫报告，由 AI 对话解析对齐资产后确认入库，并统一跟踪整改与复测关闭。
+            报告统一归档至持久化知识库（<code className="font-mono">/root/kb/security-reports/</code>），由 AI 解析并按「主机漏洞 / 代码漏洞 / 网站漏洞」三大类入库管理。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -437,7 +469,7 @@ export function SecurityVulnerabilitiesView({
             onClick={() => setUploadOpen(true)}
           >
             <Upload className="size-3.5" aria-hidden="true" />
-            上传报告（AI 解析入库）
+            上传报告至知识库（AI 分析）
           </Button>
           <Button
             size="sm"
@@ -457,6 +489,18 @@ export function SecurityVulnerabilitiesView({
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
+
+      <SegmentedControl<"all" | VulnerabilityCategory>
+        ariaLabel="漏洞分类筛选"
+        value={categoryFilter}
+        onChange={setCategoryFilter}
+        options={[
+          { value: "all", label: `全部 (${categoryCounts.all})` },
+          { value: "host", label: `主机漏洞 (${categoryCounts.host})` },
+          { value: "code", label: `代码漏洞 (${categoryCounts.code})` },
+          { value: "web", label: `网站漏洞 (${categoryCounts.web})` },
+        ]}
+      />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <button
@@ -547,9 +591,9 @@ export function SecurityVulnerabilitiesView({
       <Dialog open={uploadOpen} onOpenChange={(open) => !uploadBusy && setUploadOpen(open)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>上传漏洞报告并交由 AI 对话解析</DialogTitle>
+            <DialogTitle>上传漏洞报告到知识库并由 AI 分析</DialogTitle>
             <DialogDescription>
-              报告将上传到目标 Agent 工作区，随后自动进入 AI 对话完成内容抽取、资产对齐与去重核对；确认后一键写入漏洞库。
+              报告将持久化保存至目标 Agent 知识库目录 <code className="font-mono">/root/kb/security-reports/</code>，随后自动进入 AI 对话按「主机漏洞 / 代码漏洞 / 网站漏洞」解析归类，确认后一键入库。
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-3">
@@ -683,6 +727,18 @@ export function SecurityVulnerabilitiesView({
               <div className="space-y-3 border-t pt-3">
                 <div className="text-xs font-semibold text-foreground">生命周期流转与责任分配</div>
                 <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-2xs text-muted-foreground">漏洞分类</label>
+                    <Select
+                      scale="sm"
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value as VulnerabilityCategory)}
+                    >
+                      <option value="host">主机漏洞</option>
+                      <option value="code">代码漏洞</option>
+                      <option value="web">网站漏洞</option>
+                    </Select>
+                  </div>
                   <div className="space-y-1">
                     <label className="text-2xs text-muted-foreground">当前状态</label>
                     <Select

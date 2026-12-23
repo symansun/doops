@@ -104,3 +104,62 @@ export async function uploadFileToAgentWorkspace({
 
   return { workspacePath: dest, relativePath, filename: file.name }
 }
+
+/**
+ * 上传文件到 Agent 持久化知识库目录（默认 `/root/kb/security-reports/`），
+ * 避免会话工作区清理后原始报告丢失，同时便于跨会话通过知识库与 AI 持续检索。
+ */
+export async function uploadFileToKnowledgeBase({
+  session,
+  target,
+  sessionId,
+  subdir = "security-reports",
+  file,
+  onProgress,
+  signal,
+}: {
+  session: Session
+  target: Target
+  sessionId: string
+  subdir?: string
+  file: File
+  onProgress?: (detail: string) => void
+  signal?: AbortSignal
+}): Promise<{ workspacePath: string; relativePath: string; filename: string }> {
+  const staged = await uploadFileToAgentWorkspace({
+    session,
+    target,
+    sessionId,
+    relativeDir: ".doops/kb-staging",
+    file,
+    onProgress,
+    signal,
+  })
+  const cleanSub = subdir.replace(/^\/+|\/+$/g, "").replace(/\.\./g, "")
+  const safeBase = staged.relativePath.split("/").pop() || sanitizeReportFilename(file.name)
+  const kbRel = cleanSub ? `${cleanSub}/${safeBase}` : safeBase
+  const kbDir = cleanSub ? `/root/kb/${cleanSub}` : "/root/kb"
+  const kbDest = `/root/kb/${kbRel}`
+
+  onProgress?.("正在归档到持久化知识库…")
+  let error: string | undefined
+  await callTool(
+    session,
+    {
+      cluster: target.cluster,
+      instance: target.instance,
+      tool: TOOLS.shell,
+      arguments: {
+        session_id: sessionId,
+        command: `mkdir -p ${shq(kbDir)} && mv -f ${shq(staged.workspacePath)} ${shq(kbDest)} && ls -lh ${shq(kbDest)}`,
+      },
+      signal,
+    },
+    (ev) => {
+      if (ev.type === "error") error = ev.error
+    },
+  )
+  if (error) throw new Error(`归档到知识库失败：${error}`)
+
+  return { workspacePath: kbDest, relativePath: kbRel, filename: file.name }
+}

@@ -9,6 +9,8 @@ export type VulnerabilityStatus =
   | "closed"
   | "waived"
 
+export type VulnerabilityCategory = "host" | "code" | "web"
+
 export type VulnerabilitySourceType = "external_report" | "internal_scan" | "manual"
 
 export interface VulnerabilityTimelineEntry {
@@ -90,6 +92,26 @@ export const VULN_STATUS_META: Record<
   pending_verify: { label: "待复测", variant: "primary" },
   closed: { label: "已关闭", variant: "success" },
   waived: { label: "已豁免", variant: "outline" },
+}
+
+export const VULN_CATEGORY_META: Record<
+  VulnerabilityCategory,
+  { label: string; assetKind: string; variant: "primary" | "warning" | "outline" }
+> = {
+  host: { label: "主机漏洞", assetKind: "machine", variant: "warning" },
+  code: { label: "代码漏洞", assetKind: "repository", variant: "primary" },
+  web: { label: "网站漏洞", assetKind: "website", variant: "outline" },
+}
+
+export function resolveVulnerabilityCategory(assetKind?: string): VulnerabilityCategory {
+  const k = (assetKind || "").trim().toLowerCase()
+  if (k === "repository" || k === "code" || k === "repo" || k === "source") return "code"
+  if (k === "website" || k === "web" || k === "domain" || k === "url") return "web"
+  return "host"
+}
+
+export function vulnCategoryToAssetKind(category: VulnerabilityCategory): string {
+  return VULN_CATEGORY_META[category].assetKind
 }
 
 export const VULN_SOURCE_LABELS: Record<VulnerabilitySourceType, string> = {
@@ -279,14 +301,20 @@ export function buildVulnReportImportPrompt({
   userNote?: string
   target: Target
 }): string {
+  const isKb = workspacePath.startsWith("/root/kb/")
+  const locationLabel = isKb ? "持久化知识库路径" : "工作区路径"
   const lines = [
-    `我刚刚上传了一份漏洞报告《${filename}》，保存在当前工作区路径：\`${relativePath}\`（绝对路径 \`${workspacePath}\`，目标 ${target.cluster}/${target.instance}）。`,
+    `我刚刚将漏洞报告《${filename}》上传到${locationLabel}：\`${workspacePath}\`（相对路径 \`${relativePath}\`，目标 ${target.cluster}/${target.instance}）。`,
     "",
-    "请按 `vuln-tracker` 规范帮我完成以下分析与整理（严禁执行变更或输出任何凭据明文）：",
-    "1. 读取并完整解析该漏洞报告中的每一条漏洞（标题、严重等级、CVE/通报号、影响资产/URL/组件、漏洞简述与整改建议）。",
-    "2. 调用 `mcp_doops_inventory_search` 对照 DoOps 现有资产台账（网站、主机、K8s、镜像、代码库），补全归属资产与业务系统，并标出疑似误报或已下线资产。",
-    "3. 用清晰表格列出待入库预览清单供我核对与对话微调。",
-    "4. 在回复末尾输出标准 ` ```doops-vuln-import ` JSON 代码块（含 `title`, `severity`, `status`, `cve_id`, `asset_name`, `asset_kind`, `business_system`, `owner`, `due_date`, `summary`, `remediation`, `source_report`, `workspace_path`），方便我确认后一键写入系统漏洞库。",
+    "请按 `vuln-tracker` 规范帮我完成分析、分类并准备归档至「安全中心 → 漏洞管理」（严禁执行变更或输出任何凭据明文）：",
+    "1. 读取并完整解析该报告中的每一条漏洞（标题、严重等级、CVE/编号、影响资产/URL/仓库/主机、漏洞简述与整改建议）。",
+    "2. 将每一条漏洞严格归入以下三大分类之一，并正确填写 `asset_kind`：",
+    "   - **主机漏洞**：`asset_kind = \"machine\"`（操作系统、中间件端口、内网 IP、网络设备、SSH/DNS/TLS 等）",
+    "   - **代码漏洞**：`asset_kind = \"repository\"`（源码审计、依赖漏洞、硬编码凭据、CI/部署脚本风险等）",
+    "   - **网站漏洞**：`asset_kind = \"website\"`（Web 应用、域名、SQL 注入、XSS、越权、Swagger/Actuator 等）",
+    "3. 调用 `mcp_doops_inventory_search` 对照 DoOps 现有资产台账补全归属资产与业务系统，并标出疑似误报或已下线资产。",
+    "4. 用清晰表格列出待入库预览清单（含漏洞分类列）供我核对与微调。",
+    "5. 在回复末尾输出标准 ` ```doops-vuln-import ` JSON 代码块（含 `title`, `severity`, `status`, `cve_id`, `asset_name`, `asset_kind`, `business_system`, `owner`, `due_date`, `summary`, `remediation`, `source_report`, `workspace_path`），方便我确认后一键写入系统漏洞管理库。",
   ]
   if (userNote?.trim()) {
     lines.push("", `补充说明：${userNote.trim()}`)
@@ -296,9 +324,10 @@ export function buildVulnReportImportPrompt({
 
 export function buildVulnerabilityCsv(rows: readonly VulnerabilityRecord[]): string {
   const esc = (v: string) => `"${(v || "").replace(/"/g, '""')}"`
-  const header = ["编号", "标题", "等级", "状态", "CVE/通报号", "关联资产", "业务系统", "负责人", "截止日期", "来源", "来源报告", "复测RunID", "更新时间"]
+  const header = ["编号", "分类", "标题", "等级", "状态", "CVE/通报号", "关联资产", "业务系统", "负责人", "截止日期", "来源", "来源报告", "知识库路径", "复测RunID", "更新时间"]
   const body = rows.map((r) => [
     r.id,
+    VULN_CATEGORY_META[resolveVulnerabilityCategory(r.asset_kind)].label,
     r.title,
     r.severity,
     VULN_STATUS_META[r.status]?.label || r.status,
@@ -309,6 +338,7 @@ export function buildVulnerabilityCsv(rows: readonly VulnerabilityRecord[]): str
     r.due_date,
     VULN_SOURCE_LABELS[r.source_type] || r.source_type,
     r.source_report,
+    r.workspace_path,
     r.verified_run_id,
     r.updated_at,
   ].map(esc).join(","))
