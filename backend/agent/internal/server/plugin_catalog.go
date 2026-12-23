@@ -30,6 +30,7 @@ var pluginCoreEntryIDs = []string{
 	"terminal",
 	"files",
 	"credentials",
+	"database",
 	"audit",
 	"plugin-center",
 	"deploy-onboard",

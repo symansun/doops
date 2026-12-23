@@ -240,8 +240,8 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 	if err := json.Unmarshal(adminRec.Body.Bytes(), &adminState); err != nil {
 		t.Fatalf("unmarshal admin response: %v", err)
 	}
-	if len(adminState.Plugins) != 15 {
-		t.Fatalf("admin got %d plugins, want 15 (9 L1 + 6 Core builtin L2+)", len(adminState.Plugins))
+	if len(adminState.Plugins) != 14 {
+		t.Fatalf("admin got %d plugins, want 14 (8 L1 + 6 Core builtin L2+)", len(adminState.Plugins))
 	}
 }
 
