@@ -263,14 +263,14 @@ func TestDoSQLMySQLConnectionURIKeysAndParamAliases(t *testing.T) {
 	}
 
 	var p1 doSQLParams
-	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":"vehicle,visit, 预约 车辆","limit":20,"sql":"SELECT 1"}`), &p1); err != nil {
-		t.Fatalf("unmarshal string keywords + sql/limit aliases failed: %v", err)
+	if err := json.Unmarshal([]byte(`{"operation":"explore","credential_ref":"db-1","keywords":"vehicle,visit, 预约 车辆","limit":20,"statement":"SELECT 1"}`), &p1); err != nil {
+		t.Fatalf("unmarshal string keywords + limit failed: %v", err)
 	}
 	if len(p1.Keywords) != 4 || p1.Keywords[0] != "vehicle" || p1.Keywords[3] != "车辆" {
 		t.Fatalf("unexpected parsed keywords: %#v", p1.Keywords)
 	}
-	if p1.SQL != "SELECT 1" || p1.Limit != 20 {
-		t.Fatalf("expected sql/limit aliases decoded, got sql=%q limit=%d", p1.SQL, p1.Limit)
+	if p1.Statement != "SELECT 1" || p1.Limit != 20 {
+		t.Fatalf("expected statement/limit decoded, got statement=%q limit=%d", p1.Statement, p1.Limit)
 	}
 
 	var p2 doSQLParams

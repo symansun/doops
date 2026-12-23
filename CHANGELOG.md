@@ -6,13 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [0.3.307] — 2026-12-23
+## [0.3.308] — 2026-12-23
 
 ### Fixed
 
 - **修复 MySQL `connection_uri` 数据库凭据在 `mcp_dosql_read`/`mcp_dosql_exec` 误报 `dosql_credential_keys_invalid` 并增强 `explore` / `discover` 易用性**：
   - `validDatabaseCredentialKeys("mysql", ...)` 同时兼容标准 `connection_uri` 与传统 `SPRING_DATASOURCE_*` 键集合，解除在线 MySQL 受管凭据的只读与变更阻断。
-  - `mcp_dosql_read` 的 `operation=explore` 支持省略 `engine`/`database_name`（自动按凭据 URI 推导，无需猜测 `information_schema`），`keywords` 同时兼容数组与逗号/空格分隔字符串，并兼容 `sql`（`statement` 别名）与 `limit` 参数；`operation=discover` 优先压缩冗余 K8s 候选行避免结果超限截断。
+  - `mcp_dosql_read` 的 `operation=explore` 支持省略 `engine`/`database_name`（自动按凭据 URI 推导，无需猜测 `information_schema`），`keywords` 同时兼容数组与逗号/空格分隔字符串，并在误传 `unknown field "sql"` 时直接提示改用 `statement` 字段；`operation=discover` 优先压缩冗余 K8s 候选行避免结果超限截断。
 
 ## [0.3.306] — 2026-12-23
 

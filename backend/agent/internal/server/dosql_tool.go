@@ -78,7 +78,6 @@ type doSQLParams struct {
 	Engine           string          `json:"engine"`
 	DatabaseName     string          `json:"database_name"`
 	Statement        string          `json:"statement,omitempty"`
-	SQL              string          `json:"sql,omitempty"`
 	Limit            int             `json:"limit,omitempty"`
 	Verification     string          `json:"verification,omitempty"`
 	DryRun           bool            `json:"dry_run,omitempty"`
@@ -145,8 +144,7 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 			"description": "Database engine type (kingbase/opengauss use the PostgreSQL wire driver).",
 		},
 		"database_name": map[string]interface{}{"type": "string", "description": "Target database/schema name."},
-		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations (alias: sql)."},
-		"sql":           map[string]interface{}{"type": "string", "description": "Alias for statement when running SQL queries."},
+		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations (use 'statement', not 'sql')."},
 		"limit":         map[string]interface{}{"type": "integer", "description": "Optional row limit hint (server still caps read queries at 200 rows)."},
 		"verification":  map[string]interface{}{"type": "string", "description": "Optional read-only SQL query run after apply to verify the change."},
 		"dry_run":       map[string]interface{}{"type": "boolean", "description": "Preview apply/backfill without committing changes."},
@@ -368,7 +366,11 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return "", fmt.Errorf("invalid SQL request: %s", sanitizeSecretText(err.Error()))
+		msg := sanitizeSecretText(err.Error())
+		if strings.Contains(msg, `unknown field "sql"`) {
+			msg += `; use field "statement" for SQL text`
+		}
+		return "", fmt.Errorf("invalid SQL request: %s", msg)
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
 		return "", fmt.Errorf("invalid SQL request: trailing data after JSON object")
@@ -378,9 +380,6 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	}
 	if params.Operation == "discover" {
 		return discoverDatabaseCandidatesForSession(ctx, params.SessionID)
-	}
-	if strings.TrimSpace(params.Statement) == "" && strings.TrimSpace(params.SQL) != "" {
-		params.Statement = strings.TrimSpace(params.SQL)
 	}
 	if params.Operation != "" {
 		applyDoSQLResolution(&params)
