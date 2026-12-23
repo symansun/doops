@@ -191,6 +191,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [tab, setTab] = useState<Tab>("overview")
   const [tasksSub, setTasksSub] = useState<AutomationSubTab>("schedules")
   const [tasksRunId, setTasksRunId] = useState("")
+  const [kbInitialDocId, setKbInitialDocId] = useState<string | null>(null)
   const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined)
   const [adminGrantContext, setAdminGrantContext] = useState<AdminGrantFilterContext | null>(null)
   const [skillTargetFocus, setSkillTargetFocus] = useState("")
@@ -2605,7 +2606,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               <StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群。</StatusBanner>
               <Button size="sm" onClick={() => selectTab("overview")}>返回 Agent 概览</Button>
             </ConsolePage>
-          ) : !onlineSelected && tab !== "terminal" ? (
+          ) : !onlineSelected && tab !== "terminal" && tab !== "kb" ? (
             <ConsolePage variant="prose">
               <div className="card-surface space-y-3 p-5">
                 <h2 className="font-semibold">{targetTabLabel(tab)}</h2>
@@ -2677,6 +2678,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     session={session}
                     target={selected}
                     sessionId={sessionId}
+                    initialDocId={kbInitialDocId}
+                    onInitialDocConsumed={() => setKbInitialDocId(null)}
                     onRunningChange={setSkillRunning}
                   />
                 )}
@@ -2835,6 +2838,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openView("console")
               selectTab("tasks")
             } : undefined}
+            onOpenKBDoc={(docId) => {
+              setKbInitialDocId(docId)
+              openView("console")
+              selectTab("kb")
+            }}
             reconnectNonce={agentReconnectNonce}
             onSessionChange={changeSession}
             controlPlanePlan={pendingControlPlanePlan}

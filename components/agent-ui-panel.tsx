@@ -118,6 +118,7 @@ export function AgentUiPanel({
   onOpenCredentials,
   onDispatchToTargetChat,
   onOpenAutomationRun,
+  onOpenKBDoc,
   reconnectNonce = 0,
   onSessionChange,
   controlPlanePlan,
@@ -142,6 +143,7 @@ export function AgentUiPanel({
   onOpenCredentials?: () => void
   onDispatchToTargetChat?: (target: Target, prompt: string) => void
   onOpenAutomationRun?: (runId: string) => void
+  onOpenKBDoc?: (docId: string) => void
   reconnectNonce?: number
   onSessionChange?: (id: string) => void
   controlPlanePlan?: { id: string; message: string; result: ControlPlaneAIPlanResponse } | null
@@ -846,6 +848,7 @@ export function AgentUiPanel({
       target={target}
       sessionId={sessionId}
       items={snapshot.items as readonly PostmortemTimelineItem[]}
+      onOpenInKB={onOpenKBDoc}
     />
     <ControlPlaneAssistantSheet
       open={assetSheetOpen}

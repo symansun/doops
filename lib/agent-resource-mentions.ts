@@ -1,10 +1,10 @@
 import type { AgentComposerReference, AgentComposerReferenceKind, AgentComposerReferenceSource } from "@agent-cloud/agent-ui"
-import { callTool, extractText, type Session, type Target } from "./client.ts"
-import { TOOLS } from "./gateway.ts"
+import type { Session, Target } from "./client.ts"
 import { assetGet, type ManifestResource, type TargetManifestResponse } from "./assets.ts"
 import { listCredentials, type CredentialResource, type CredentialType, type CredentialUse } from "./credentials.ts"
 import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skills-registry.ts"
 import { formatCatalogAssetAddress, formatManifestAttributes } from "./asset-agent-link.ts"
+import { formatKBScopeTag, listKnowledgeDocs, normalizeKBPathInput, type KBDocument } from "./kb-client.ts"
 import { resourceKindLabel as manifestKindLabel } from "./target-manifest.ts"
 import type { MonitorTargetRef } from "./monitor-engine.ts"
 
@@ -189,6 +189,10 @@ function cleanField(value?: string): string {
   return (value ?? "").replace(/[\r\n\t]+/g, " ").trim()
 }
 
+export type KnowledgeDocumentMentionInput =
+  | string
+  | Pick<KBDocument, "id" | "path" | "scope" | "cluster" | "instance" | "title" | "category" | "summary" | "tags">
+
 export function buildResourceOptionsFromSnapshot(input: {
   currentTarget: MonitorTargetRef
   catalog?: readonly ResourceCatalogRecordLike[]
@@ -198,7 +202,7 @@ export function buildResourceOptionsFromSnapshot(input: {
   manifest?: readonly ManifestResource[]
   credentials?: readonly CredentialResource[]
   skills?: readonly PlatformSkillRecord[]
-  knowledgeDocuments?: readonly string[]
+  knowledgeDocuments?: readonly KnowledgeDocumentMentionInput[]
 }): AgentResourceOption[] {
   const { currentTarget } = input
   const currentKey = targetRefKey(currentTarget)
@@ -498,19 +502,28 @@ export function buildResourceOptionsFromSnapshot(input: {
     })
   }
 
-  for (const rawName of input.knowledgeDocuments ?? []) {
-    const name = cleanField(rawName)
-    if (!name || name.includes("/") || name.includes("..")) continue
+  for (const entry of input.knowledgeDocuments ?? []) {
+    const rawPath = typeof entry === "string" ? cleanField(entry) : cleanField(entry.path)
+    const checked = normalizeKBPathInput(rawPath)
+    if (checked.error || !checked.path || !/\.md$/i.test(rawPath)) continue
+    const docPath = checked.path
+    const docId = typeof entry === "string" ? "" : cleanField(entry.id)
+    const title = typeof entry === "string" ? "" : cleanField(entry.title)
+    const scopeLabel = typeof entry === "string" ? "当前目标" : formatKBScopeTag(entry)
+    const summary = typeof entry === "string" ? "" : cleanField(entry.summary)
+    const tags = typeof entry === "string" ? "" : (entry.tags ?? []).join(" ")
+    const idSegment = docId ? `ID=${docId} | ` : ""
+    const scopeSegment = typeof entry === "string" ? currentKey : (entry.scope === "global" ? "global" : entry.scope === "cluster" ? (entry.cluster || currentTarget.cluster) : `${entry.cluster || currentTarget.cluster}/${entry.instance || currentTarget.instance}`)
     push({
-      id: `kb:${name}`,
+      id: docId ? `kb:${docId}` : `kb:${docPath}`,
       resourceKind: "knowledge",
       mentionKind: "knowledge",
-      name,
-      label: `${RESOURCE_KIND_LABELS.knowledge} · ${name}`,
-      description: name,
-      sourceLabel: "当前目标",
-      modelText: `[引用知识库] 文档=${name} | 归属=${currentKey} | 读取请使用 doops_kb，不要臆造正文`,
-      searchText: `${RESOURCE_KIND_ALIASES.knowledge} ${name} ${currentKey}`.toLowerCase(),
+      name: title || docPath,
+      label: `${RESOURCE_KIND_LABELS.knowledge} · ${title || docPath}`,
+      description: summary ? `${docPath} · ${summary}` : docPath,
+      sourceLabel: scopeLabel,
+      modelText: `[引用知识库] ${idSegment}文档=${docPath} | 作用域=${scopeSegment} | 读取请使用 mcp_doops_kb_read，不要臆造正文`,
+      searchText: `${RESOURCE_KIND_ALIASES.knowledge} ${title} ${docPath} ${tags} ${summary} ${scopeSegment}`.toLowerCase(),
       targets: [currentTarget],
       onCurrentTarget: true,
     })
@@ -1007,24 +1020,20 @@ interface CacheEntry {
 const resourceCache = new Map<string, CacheEntry>()
 const CACHE_TTL_MS = 30_000
 
-async function listKnowledgeDocumentNames(session: Session, target: Target, signal?: AbortSignal): Promise<string[]> {
-  let buf = ""
-  await callTool(
-    session,
+async function listKnowledgeDocumentMentions(
+  target: Target,
+  signal?: AbortSignal,
+): Promise<KnowledgeDocumentMentionInput[]> {
+  const listed = await listKnowledgeDocs(
     {
       cluster: target.cluster,
       instance: target.instance,
-      tool: TOOLS.kb,
-      signal,
-      arguments: { session_id: "mention-kb", operation: "list" },
+      status: "active",
+      limit: 100,
     },
-    (event) => {
-      if (event.type === "output") buf += event.data
-      else if (event.type === "result") buf += extractText(event.result)
-    },
+    signal,
   )
-  const listed = JSON.parse(buf) as { documents?: { name?: string }[] }
-  return (listed.documents ?? []).map((doc) => (doc.name ?? "").trim()).filter(Boolean)
+  return listed.documents ?? []
 }
 
 export function clearAgentResourceCache() {
@@ -1065,7 +1074,7 @@ export async function loadAgentResourceCatalog(
     assetGet<TargetManifestResponse>("target-manifest", manifestQuery, signal),
     listCredentials(session, target, "target"),
     fetchPlatformSkills(session, {}, signal),
-    listKnowledgeDocumentNames(session, target, signal),
+    listKnowledgeDocumentMentions(target, signal),
   ])
 
   const catalog: ResourceCatalogRecordLike[] = []

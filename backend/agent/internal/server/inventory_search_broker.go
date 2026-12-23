@@ -81,6 +81,7 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/search", handleLocalInventorySearchBrokerHTTP)
 	mux.HandleFunc("/monitor-read", handleLocalMonitorReadBrokerHTTP)
+	mux.HandleFunc("/kb-read", handleLocalKBReadBrokerHTTP)
 	mux.HandleFunc("/skill-exec", handleLocalSkillExecBrokerHTTP)
 	mux.HandleFunc("/ssh-exec", handleLocalSSHExecBrokerHTTP)
 	srv := &http.Server{Handler: mux}
@@ -202,7 +203,7 @@ func callLocalInventorySearchBroker(ctx context.Context, boundSessionID string, 
 func inventorySearchMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        inventorySearchMCPToolName,
-		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, and non-secret credential metadata (including credential remarks/description and bound machines) within the current logged-in user's authorized global scope. Never returns secret payloads.",
+		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, knowledge base documents, and non-secret credential metadata (including credential remarks/description and bound machines) within the current logged-in user's authorized global scope. Never returns secret payloads.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -212,7 +213,7 @@ func inventorySearchMCPToolDefinition() map[string]interface{} {
 				},
 				"kinds": map[string]interface{}{
 					"type":        "array",
-					"description": "Optional resource kinds filter: credential, machine, website, system, cluster, repository, database, image.",
+					"description": "Optional resource kinds filter: credential, machine, website, system, cluster, repository, database, image, knowledge.",
 					"items": map[string]interface{}{
 						"type": "string",
 						"enum": inventorySearchAllKinds,

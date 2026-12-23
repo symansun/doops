@@ -12,6 +12,7 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Need | Command | Notes |
 | :--- | :--- | :--- |
 | Find inventory machines | `doops machines --target <gateway-target> [--tag <tag>]` | Repeat `--tag` for exact AND matching. The route selects the Gateway login, not a destination host. JSON output is machine metadata only: asset metadata visible to the current login plus its `created_at`; login passwords are never fetched. |
+| Manage control-plane knowledge base | `doops kb list --target <gateway-target> [--scope all\|global\|cluster\|target] [--q <query>]` | Persistent control-plane Markdown knowledge base (MongoDB-backed, works when the Agent is offline). Also supports `doops kb get --target <t> --id <doc-id> [--raw]`, `doops kb write --target <t> --path <path.md> [--scope target\|cluster\|global] [--file <local.md>\|--stdin] [--upsert]`, `doops kb delete --target <t> --id <doc-id> [--permanent]`, and `doops kb restore --target <t> --id <doc-id>`. |
 | List configured targets | `doops list` | Local config only; not live gateway state. |
 | Review local operation history | `doops history` | Reads only the local `history.jsonl`; it holds no ask or exec body text. |
 | Copy newly online targets into local routes | `doops sync [--target <gateway-target>]` | Adds live targets this login can use and that are missing locally. Does not rename existing routes or remove offline ones. |

@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.291] — 2026-12-23
+
+### Added
+
+- **控制面持久化运维知识库全链路闭环**：
+  - **控制面持久化与三级作用域（零新增集合）**：知识库文档从 Agent 容器临时本地目录 `/root/kb` 升级为 Gateway MongoDB `assets` 集合（`kind=knowledge_document`）持久化存储，支持 `global`（全局共享：全员可读、平台管理员可写）、`cluster`（集群共享）与 `target`（当前目标）三级作用域鉴权，跨 Agent 升级与容器重建不丢失，且在目标 Agent 离线时控制台与 CLI 仍可正常浏览、检索与编辑。
+  - **完整 REST API、CLI 与回收站恢复**：新增 Gateway `/v1/kb`、`/{id}`、`/{id}/restore` 与 BFF `/api/kb` 接口及 `doops kb`（`list`/`get`/`write`/`delete`/`restore`）子命令，支持安全一级目录路径（如 `postmortems/...`、`runbooks/...`）、分类（运行手册/故障复盘/架构说明/基线白名单/通用）、标签、服务端多关键词全文检索（含命中摘要）、乐观锁并发冲突校验（`expected_revision` / `409 kb_revision_conflict`）与回收站一键恢复。
+  - **AI 助手、全局搜索与巡检研判全面打通**：通过反向通道 `gateway/kb/read` 将 `mcp_doops_kb_read` 升级为控制面 `list`/`search`/`read`（保留离线单机本地回退），将 `knowledge` 纳入 `mcp_doops_inventory_search` 全局检索，修复对话「沉淀复盘」嵌套路径写入失败并支持写入后一键「在知识库中打开」、修复 `@` 引用工具名与目录路径校验，并在自动化巡检 Stage-2 AI 批次研判自动召回同作用域相关基线/复盘摘要作为辅助参考。
+
 ## [0.3.290] — 2026-12-23
 
 ### Added

@@ -32,6 +32,7 @@ var inventorySearchAllKinds = []string{
 	"repository",
 	"database",
 	"image",
+	"knowledge",
 }
 
 var inventorySearchAllowedKinds = map[string]bool{
@@ -43,6 +44,7 @@ var inventorySearchAllowedKinds = map[string]bool{
 	"repository": true,
 	"database":   true,
 	"image":      true,
+	"knowledge":  true,
 }
 
 type inventorySearchRequest struct {
@@ -161,6 +163,10 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 		}
 		if method == gatewayMonitorReadMethod {
 			handleGatewayMonitorReadReverseRPC(h, agent, id, rawParams)
+			return
+		}
+		if method == gatewayKBReadMethod {
+			handleGatewayKBReadReverseRPC(h, agent, id, rawParams)
 			return
 		}
 		if method == gatewaySSHExecMethod {
@@ -349,6 +355,8 @@ func normalizeInventorySearchKinds(raw []string) (map[string]bool, error) {
 			norm = "database"
 		case "images":
 			norm = "image"
+		case "kb", "knowledge_base", "knowledge-base", "doc", "docs", "runbook", "postmortem":
+			norm = "knowledge"
 		}
 		if !inventorySearchAllowedKinds[norm] {
 			return nil, fmt.Errorf("unsupported search kind: %s", k)
@@ -1168,6 +1176,19 @@ func executeUserScopedInventorySearch(
 				}
 			}
 			markSourceOK("credential")
+		}
+	}
+
+	// 6. Control-Plane Knowledge Base (global + cluster + target scoped)
+	if kindSet["knowledge"] {
+		kbItems, kbStatus, kbErr := searchControlPlaneKnowledgeItems(ctx, h, auth, terms, filterCluster, filterInstance)
+		if kbErr != nil {
+			recordSourceIssue("knowledge", kbStatus, kbErr)
+		} else {
+			for _, item := range kbItems {
+				addItem(item)
+			}
+			markSourceOK("knowledge")
 		}
 	}
 

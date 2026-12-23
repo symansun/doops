@@ -18,7 +18,8 @@
 
 | 接口 | 请求和回执 |
 | --- | --- |
-| `GET /v1/search` | 按当前登录用户全局授权范围执行跨资产只读全文检索（`q` 多关键词、`kinds=credential,machine,website,system,cluster,repository,database,image`、`cluster`、`instance`、`limit` 默认 20 上限 100）。管理员可见全平台资产及平台与本人个人凭据；普通用户仅可见已获 `target grant` 授权目标关联的资产、本人个人凭据及绑定至授权目标的活跃凭据（且抹除 `owner_id`/`created_by` 管理字段，机器反查仅限本人可见机器）。绝不返回任何凭据 payload 明文；同时供 Agent 会话内的 `mcp_doops_inventory_search` 经反向通道与会话级临时令牌复验调用身份后使用。 |
+| `GET /v1/search` | 按当前登录用户全局授权范围执行跨资产只读全文检索（`q` 多关键词、`kinds=credential,machine,website,system,cluster,repository,database,image,knowledge`、`cluster`、`instance`、`limit` 默认 20 上限 100）。管理员可见全平台资产及平台与本人个人凭据；普通用户仅可见已获 `target grant` 授权目标关联的资产、本人个人凭据及绑定至授权目标的活跃凭据（且抹除 `owner_id`/`created_by` 管理字段，机器反查仅限本人可见机器）。绝不返回任何凭据 payload 明文；同时供 Agent 会话内的 `mcp_doops_inventory_search` 经反向通道与会话级临时令牌复验调用身份后使用。 |
+| `GET/POST /v1/kb`、`GET/PUT/DELETE /v1/kb/{id}`、`POST /v1/kb/{id}/restore` | 控制面持久化运维知识库接口（存储于 MongoDB `assets` 集合 `kind=knowledge_document`，Agent 离线或升级重建不丢失）。支持 `global` / `cluster` / `target` 三级作用域鉴权（`global` 全员可读、仅管理员可写）、一级目录安全 `.md` 路径（如 `postmortems/...`）、`runbook`/`postmortem`/`architecture`/`baseline`/`general` 分类、标签、服务端多关键词全文检索（`?q=` 返回 `snippet`）、乐观锁版本号（`expected_revision` 冲突返回 `409 kb_revision_conflict`）、软删除回收站（`?status=trashed`、`POST /v1/kb/{id}/restore`、`DELETE ?permanent=true`）及经由反向通道 `gateway/kb/read` 为 Agent `mcp_doops_kb_read` 提供 `list`/`search`/`read`。 |
 | `GET /v1/assets/workspace` | `view=directory` 的 `targets` 数组列出当前用户获授权、未归档的 Agent，包含 `cluster`、`instance` 和已上报的 `mode`、`kubernetes_available`；离线仍可查上次报告的身份。按 `cluster,instance` 查询工作区，返回台账直接关联及平台分配的资产元数据。管理员可用 `view=targets` 选择目标，再以 `view=manage` 和具体目标核对全台账分配状态。 |
 | `POST /v1/assets/workspace` | 平台管理员提交具体 `cluster,instance,kind,asset_id,assigned`。类型为 `machine`、`cluster` 或 `system`。逐资产分配和撤销与成功审计在同一事务提交。凭据使用仍由目标已有绑定决定。 |
 | `GET /v1/assets/machines` | `machines` 数组包含资产编号、规格、宿主、目标和版本。管理员用 `?batch_id=…` 查最近一次 CSV 确认的回执，以 `attempt_id` 指定历史回执。 |

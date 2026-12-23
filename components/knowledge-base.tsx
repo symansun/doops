@@ -2,10 +2,44 @@
 
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { BookOpenText, Check, FileText, ListTree, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react"
-import { callTool, extractText, type Session, type Target } from "@/lib/client"
+import {
+  Archive,
+  BookOpenText,
+  Check,
+  Database,
+  FileText,
+  Globe,
+  Layers,
+  ListTree,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Server,
+  Tag,
+  Trash2,
+} from "lucide-react"
+import type { Session, Target } from "@/lib/client"
 import { cn } from "@/lib/cn"
-import { TOOLS } from "@/lib/gateway"
+import {
+  createKnowledgeDoc,
+  deleteKnowledgeDoc,
+  formatKBScopeTag,
+  getKnowledgeDoc,
+  KB_CATEGORY_LABELS,
+  KB_MAX_BYTES,
+  KB_SCOPE_LABELS,
+  KBAPIError,
+  listKnowledgeDocs,
+  normalizeKBPathInput,
+  parseTagsInput,
+  restoreKnowledgeDoc,
+  updateKnowledgeDoc,
+  type KBCategory,
+  type KBDocument,
+  type KBScope,
+} from "@/lib/kb-client"
 import { extractMarkdownToc, kbSessionStore } from "@/lib/markdown-render"
 import type { EditorCursorStats } from "./kb-markdown-editor"
 import { Markdown } from "./markdown"
@@ -17,6 +51,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
   SegmentedControl,
+  Select,
 } from "./ui"
 
 const KbMarkdownEditor = dynamic(() => import("./kb-markdown-editor").then((m) => m.KbMarkdownEditor), {
@@ -28,13 +63,6 @@ const KbMarkdownEditor = dynamic(() => import("./kb-markdown-editor").then((m) =
   ),
 })
 
-// 知识库根目录（持久化，不随会话工作区清理）
-const KB_ROOT = "/root/kb"
-
-// 知识库文档会被读回会话，所以写上限必须等于 Agent 侧的读上限（maxFileReadBytes）；
-// 写进去却读不回来的文档等于丢失。
-const KB_MAX_BYTES = 1 << 20
-
 function formatDocSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < KB_MAX_BYTES) return `${(bytes / 1024).toFixed(1)} KB`
@@ -42,6 +70,18 @@ function formatDocSize(bytes: number) {
 }
 
 type Mode = "edit" | "split" | "preview"
+type ScopeFilter = "all" | KBScope
+
+interface DraftMeta {
+  scope: KBScope
+  cluster?: string
+  instance?: string
+  path: string
+  category: KBCategory
+  tags: string[]
+}
+
+const NEW_DRAFT_PREFIX = "draft:"
 
 function DocumentPreviewPane({
   content,
@@ -115,52 +155,71 @@ function DocumentPreviewPane({
   )
 }
 
+function ScopeIcon({ scope }: { scope: KBScope }) {
+  if (scope === "global") return <Globe aria-hidden="true" className="size-3 shrink-0 text-primary" />
+  if (scope === "cluster") return <Layers aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+  return <Server aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+}
+
 export function KnowledgeBase({
   session,
   target,
-  sessionId,
+  initialDocId,
+  onInitialDocConsumed,
   onRunningChange,
 }: {
   session: Session
   target: Target
-  sessionId: string
+  sessionId?: string
+  initialDocId?: string | null
+  onInitialDocConsumed?: () => void
   onRunningChange?: (running: boolean) => void
 }) {
   const cache = useMemo(() => kbSessionStore.get(session, target.key), [session, target.key])
-  const [docs, setDocs] = useState<string[]>(() => cache.docs)
+  const [docs, setDocs] = useState<KBDocument[]>([])
+  const [canWriteGlobal, setCanWriteGlobal] = useState(false)
+  const [trashedCount, setTrashedCount] = useState(0)
   const [listBusy, setListBusy] = useState(false)
   const [listErr, setListErr] = useState("")
-  const [filterQuery, setFilterQuery] = useState("")
 
-  const [openDoc, setOpenDoc] = useState<string | null>(() => cache.openDoc)
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all")
+  const [categoryFilter, setCategoryFilter] = useState<"" | KBCategory>("")
+  const [statusView, setStatusView] = useState<"active" | "trashed">("active")
+  const [searchInput, setSearchInput] = useState("")
+  const [activeQuery, setActiveQuery] = useState("")
+
+  const [openKey, setOpenKey] = useState<string | null>(() => cache.openDoc)
+  const [openRecord, setOpenRecord] = useState<KBDocument | null>(null)
   const [content, setContent] = useState(() => cache.content)
   const [dirty, setDirty] = useState(() => cache.dirty)
+  const [editCategory, setEditCategory] = useState<KBCategory>("general")
+  const [editTagsText, setEditTagsText] = useState("")
   const drafts = useRef(cache.drafts)
   drafts.current = cache.drafts
+  const draftMetas = useRef<Map<string, DraftMeta>>(new Map())
+
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [mode, setMode] = useState<Mode>(() => cache.mode)
   const [showToc, setShowToc] = useState(true)
   const [status, setStatus] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null)
   const [stats, setStats] = useState<EditorCursorStats | null>(null)
-  const [conflict, setConflict] = useState(false)
-  // 最近一次确认过的远端内容；名字对不上（新文档、换了文档）时跳过冲突检测。
-  const baseline = useRef<{ name: string; content: string } | null>(null)
+  const [conflictRevision, setConflictRevision] = useState<number | null>(null)
+  const loadedRevisionRef = useRef<number>(0)
 
   useEffect(() => {
-    cache.docs = docs
-    cache.openDoc = openDoc
+    cache.docs = docs.map((d) => d.id)
+    cache.openDoc = openKey
     cache.content = content
     cache.dirty = dirty
     cache.mode = mode
-  }, [cache, docs, openDoc, content, dirty, mode])
+  }, [cache, docs, openKey, content, dirty, mode])
 
   useEffect(() => {
     onRunningChange?.(busy)
     return () => onRunningChange?.(false)
   }, [busy, onRunningChange])
 
-  // 草稿只存在内存里，刷新或关页会丢，所以有未保存修改时拦住离开。
   useEffect(() => {
     if (!dirty) return
     const warn = (event: BeforeUnloadEvent) => {
@@ -171,112 +230,131 @@ export function KnowledgeBase({
     return () => window.removeEventListener("beforeunload", warn)
   }, [dirty])
 
+  // Debounce server-side full-text search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setActiveQuery(searchInput.trim())
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [searchInput])
+
   const nameRef = useRef<HTMLInputElement>(null)
   const [draftName, setDraftName] = useState("")
+  const [newScope, setNewScope] = useState<KBScope>("target")
+  const [newCategory, setNewCategory] = useState<KBCategory>("runbook")
   const [naming, setNaming] = useState(false)
   const [nameErr, setNameErr] = useState("")
   const [autoFocusEditor, setAutoFocusEditor] = useState(false)
-
-  const documentNames = [...new Set([...docs, ...drafts.current.keys()])].sort((a, b) => a.localeCompare(b))
-  const filteredDocumentNames = useMemo(() => {
-    const q = filterQuery.trim().toLowerCase()
-    if (!q) return documentNames
-    return documentNames.filter((name) => name.toLowerCase().includes(q))
-  }, [documentNames, filterQuery])
 
   const tocCount = useMemo(() => extractMarkdownToc(content).length, [content])
   const lineCount = useMemo(() => (content ? content.split("\n").length : 0), [content])
   const byteLength = useMemo(() => new TextEncoder().encode(content).length, [content])
   const overLimit = byteLength > KB_MAX_BYTES
 
-  // 根目录由 doops_kb list 返回：Agent 可以用 DOOPS_KB_ROOT 改变它，控制台不该写死。
-  const [kbRoot, setKbRoot] = useState(KB_ROOT)
-
   const refresh = useCallback(async () => {
     setListBusy(true)
     setListErr("")
-    let buf = ""
     try {
-      await callTool(
-        session,
-        {
-          cluster: target.cluster,
-          instance: target.instance,
-          tool: TOOLS.kb,
-          arguments: { session_id: sessionId, operation: "list" },
-        },
-        (ev) => {
-          if (ev.type === "output") buf += ev.data
-          else if (ev.type === "result") buf += extractText(ev.result)
-          else if (ev.type === "error") setListErr(ev.error)
-        },
-      )
-      const listed = JSON.parse(buf) as { root?: string; documents?: { name: string }[] }
-      if (listed.root) setKbRoot(listed.root)
-      const names = (listed.documents ?? []).map((doc) => doc.name).filter(Boolean)
-      setDocs(names.sort((a, b) => a.localeCompare(b)))
+      const resp = await listKnowledgeDocs({
+        scope: scopeFilter,
+        cluster: target.cluster,
+        instance: target.instance,
+        category: categoryFilter,
+        q: activeQuery,
+        status: statusView,
+        limit: 200,
+      })
+      setDocs(resp.documents ?? [])
+      setCanWriteGlobal(Boolean(resp.can_write_global))
+      setTrashedCount(resp.usage?.trashed ?? 0)
     } catch (err) {
       setListErr((err as Error).message)
     } finally {
       setListBusy(false)
     }
-  }, [session, target.cluster, target.instance, sessionId])
+  }, [scopeFilter, target.cluster, target.instance, categoryFilter, activeQuery, statusView])
 
   useEffect(() => {
-    refresh()
+    void refresh()
   }, [refresh])
 
-  async function openFile(name: string) {
-    if (busyRef.current) return
-    setAutoFocusEditor(false)
-    const draft = drafts.current.get(name)
-    if (draft !== undefined) {
-      if (baseline.current?.name !== name) baseline.current = null
-      setOpenDoc(name)
-      setContent(draft)
-      setDirty(true)
+  const openDocumentById = useCallback(
+    async (docId: string, knownDoc?: KBDocument) => {
+      if (busyRef.current) return
+      setAutoFocusEditor(false)
+      const draft = drafts.current.get(docId)
+      if (draft !== undefined) {
+        setOpenKey(docId)
+        if (knownDoc) {
+          setOpenRecord(knownDoc)
+          setEditCategory(knownDoc.category)
+          setEditTagsText((knownDoc.tags ?? []).join(", "))
+          loadedRevisionRef.current = knownDoc.revision
+        }
+        setContent(draft)
+        setDirty(true)
+        setStatus(null)
+        setConflictRevision(null)
+        return
+      }
+      busyRef.current = true
+      setBusy(true)
       setStatus(null)
-      setConflict(false)
-      return
+      setListErr("")
+      try {
+        const fetched = await getKnowledgeDoc(docId)
+        loadedRevisionRef.current = fetched.revision
+        setOpenKey(fetched.id)
+        setOpenRecord(fetched)
+        setEditCategory(fetched.category)
+        setEditTagsText((fetched.tags ?? []).join(", "))
+        setContent(fetched.content ?? "")
+        setDirty(false)
+        setConflictRevision(null)
+      } catch (err) {
+        const text = (err as Error).message
+        setStatus({ kind: "err", text })
+        setListErr(text)
+      } finally {
+        busyRef.current = false
+        setBusy(false)
+      }
+    },
+    [],
+  )
+
+  // Support deep-linking from "沉淀复盘 -> 在知识库中打开"
+  useEffect(() => {
+    if (!initialDocId) return
+    setStatusView("active")
+    setScopeFilter("all")
+    void openDocumentById(initialDocId)
+    onInitialDocConsumed?.()
+  }, [initialDocId, openDocumentById, onInitialDocConsumed])
+
+  // Sync openRecord metadata when remounted with cached openKey
+  useEffect(() => {
+    if (!openKey || openRecord?.id === openKey || openKey.startsWith(NEW_DRAFT_PREFIX)) return
+    const match = docs.find((d) => d.id === openKey)
+    if (match) {
+      setOpenRecord(match)
+      setEditCategory(match.category)
+      setEditTagsText((match.tags ?? []).join(", "))
+      loadedRevisionRef.current = match.revision
     }
-    busyRef.current = true
-    setBusy(true)
-    setStatus(null)
-    setListErr("")
-    let buf = ""
-    try {
-      await callTool(
-        session,
-        {
-          cluster: target.cluster,
-          instance: target.instance,
-          tool: TOOLS.kb,
-          arguments: { session_id: sessionId, operation: "read", name },
-        },
-        (ev) => {
-          if (ev.type === "output") buf += ev.data
-          else if (ev.type === "result") buf += extractText(ev.result)
-          else if (ev.type === "error") setStatus({ kind: "err", text: ev.error })
-        },
-      )
-      baseline.current = { name, content: buf }
-      setOpenDoc(name)
-      setContent(buf)
-      setDirty(false)
-      setConflict(false)
-    } catch (err) {
-      const text = (err as Error).message
-      setStatus({ kind: "err", text })
-      setListErr(text)
-    } finally {
-      busyRef.current = false
-      setBusy(false)
-    }
-  }
+  }, [docs, openKey, openRecord?.id])
+
+  const isOpenNewDraft = Boolean(openKey && openKey.startsWith(NEW_DRAFT_PREFIX))
+  const openDraftMeta = isOpenNewDraft && openKey ? draftMetas.current.get(openKey) ?? null : null
+  const activeDocScope: KBScope = openRecord?.scope ?? openDraftMeta?.scope ?? "target"
+  const activeDocPath = openRecord?.path ?? openDraftMeta?.path ?? (openKey?.replace(NEW_DRAFT_PREFIX, "") ?? "")
+  const isReadOnlyDoc =
+    Boolean(openRecord && openRecord.status === "trashed") ||
+    (activeDocScope === "global" && !canWriteGlobal)
 
   const save = useCallback(
     async (force = false) => {
-      if (!openDoc || busyRef.current || !dirty) return
+      if (!openKey || busyRef.current || !dirty || isReadOnlyDoc) return
       const bytes = new TextEncoder().encode(content).length
       if (bytes > KB_MAX_BYTES) {
         setStatus({
@@ -289,74 +367,76 @@ export function KnowledgeBase({
       setBusy(true)
       setStatus(null)
       try {
-        // 协议没有版本号，保存前读一次远端比对基线，避免静默覆盖别人的修改。
-        const known = baseline.current?.name === openDoc ? baseline.current.content : null
-        if (!force && known !== null) {
-          let remote = ""
-          let failure = ""
-          await callTool(
-            session,
-            {
-              cluster: target.cluster,
-              instance: target.instance,
-              tool: TOOLS.kb,
-              arguments: { session_id: sessionId, operation: "read", name: openDoc },
-            },
-            (ev) => {
-              if (ev.type === "output") remote += ev.data
-              else if (ev.type === "result") remote += extractText(ev.result)
-              else if (ev.type === "error") failure = ev.error
-            },
-          )
-          if (failure) {
-            setStatus({ kind: "err", text: `无法确认文档的最新内容，未保存：${failure}` })
-            return
-          }
-          if (remote !== known) {
-            setConflict(true)
-            setStatus({ kind: "warn", text: "文档已被其他会话修改；覆盖会丢掉对方的修改" })
-            return
-          }
+        const parsedTags = parseTagsInput(editTagsText)
+        if (openKey.startsWith(NEW_DRAFT_PREFIX)) {
+          const meta = draftMetas.current.get(openKey)
+          const docPath = meta?.path ?? openKey.slice(NEW_DRAFT_PREFIX.length)
+          const scope = meta?.scope ?? "target"
+          const created = await createKnowledgeDoc({
+            scope,
+            cluster: scope === "global" ? undefined : (meta?.cluster ?? target.cluster),
+            instance: scope === "target" ? (meta?.instance ?? target.instance) : undefined,
+            path: docPath,
+            category: editCategory,
+            tags: parsedTags,
+            content,
+            upsert: false,
+          })
+          drafts.current.delete(openKey)
+          draftMetas.current.delete(openKey)
+          loadedRevisionRef.current = created.revision
+          setOpenKey(created.id)
+          setOpenRecord(created)
+          setEditCategory(created.category)
+          setEditTagsText((created.tags ?? []).join(", "))
+          setDirty(false)
+          setConflictRevision(null)
+          setStatus({ kind: "ok", text: `已保存到控制面（v${created.revision}）` })
+          await refresh()
+          return
         }
-        await callTool(
-          session,
-          {
-            cluster: target.cluster,
-            instance: target.instance,
-            tool: TOOLS.kb,
-            arguments: { session_id: sessionId, operation: "write", name: openDoc, content },
-          },
-          (ev) => {
-            if (ev.type === "error") setStatus({ kind: "err", text: ev.error })
-            else if (ev.type === "result") {
-              baseline.current = { name: openDoc, content }
-              setStatus({ kind: "ok", text: "已保存" })
-              setConflict(false)
-              drafts.current.delete(openDoc)
-              setDirty(false)
-            }
-          },
-        )
-        if (!docs.includes(openDoc)) await refresh()
+
+        const updated = await updateKnowledgeDoc(openKey, {
+          category: editCategory,
+          tags: parsedTags,
+          content,
+          expected_revision: force ? undefined : (loadedRevisionRef.current || undefined),
+        })
+        loadedRevisionRef.current = updated.revision
+        drafts.current.delete(openKey)
+        setOpenRecord(updated)
+        setEditCategory(updated.category)
+        setEditTagsText((updated.tags ?? []).join(", "))
+        setDirty(false)
+        setConflictRevision(null)
+        setStatus({ kind: "ok", text: `已保存（v${updated.revision}）` })
+        await refresh()
       } catch (err) {
-        setStatus({ kind: "err", text: (err as Error).message })
+        if (err instanceof KBAPIError && err.status === 409 && err.code === "kb_revision_conflict") {
+          setConflictRevision(err.currentRevision ?? loadedRevisionRef.current + 1)
+          setStatus({ kind: "warn", text: err.message })
+        } else {
+          setStatus({ kind: "err", text: (err as Error).message })
+        }
       } finally {
         busyRef.current = false
         setBusy(false)
       }
     },
-    [openDoc, dirty, session, target.cluster, target.instance, sessionId, content, docs, refresh],
+    [openKey, dirty, isReadOnlyDoc, content, editTagsText, editCategory, target.cluster, target.instance, refresh],
   )
 
-  async function reloadDoc(name: string) {
-    drafts.current.delete(name)
-    setConflict(false)
-    await openFile(name)
+  async function reloadDoc(docId: string) {
+    drafts.current.delete(docId)
+    setConflictRevision(null)
+    await openDocumentById(docId)
   }
 
   function beginNewDoc() {
     if (busyRef.current) return
     setNameErr("")
+    setNewScope(scopeFilter === "global" && canWriteGlobal ? "global" : scopeFilter === "cluster" ? "cluster" : "target")
+    setNewCategory(categoryFilter || "runbook")
     setNaming(true)
     setTimeout(() => nameRef.current?.focus(), 0)
   }
@@ -369,74 +449,186 @@ export function KnowledgeBase({
 
   function createNamedDoc(raw: string) {
     if (busyRef.current) return
-    let name = raw.trim()
-    if (!name) {
-      setNameErr("请填写文档名称")
+    const checked = normalizeKBPathInput(raw)
+    if (checked.error || !checked.path) {
+      setNameErr(checked.error ?? "文档路径不合法")
       return
     }
-    if (!/\.md$/i.test(name)) name += ".md"
-    if (!/^[^\\/\u0000]+\.md$/i.test(name) || name === ".md" || name.includes("..")) {
-      setNameErr("文档名只能是单层 Markdown 文件名，不能包含路径")
-      return
-    }
+    const normalizedPath = checked.path
+    const effectiveScope: KBScope = newScope === "global" && !canWriteGlobal ? "target" : newScope
     cancelNewDoc()
-    if (docs.includes(name) || drafts.current.has(name)) {
-      openFile(name)
+
+    const existing = docs.find(
+      (d) =>
+        d.status === "active" &&
+        d.scope === effectiveScope &&
+        d.path.toLowerCase() === normalizedPath.toLowerCase(),
+    )
+    if (existing) {
+      void openDocumentById(existing.id, existing)
       return
     }
-    const draft = `# ${name.replace(/\.md$/i, "")}\n\n`
-    drafts.current.set(name, draft)
-    setOpenDoc(name)
-    setContent(draft)
+
+    const draftKey = `${NEW_DRAFT_PREFIX}${normalizedPath}`
+    const titleStem = normalizedPath.split("/").pop()?.replace(/\.md$/i, "") ?? normalizedPath
+    const initialContent = `# ${titleStem}\n\n`
+    draftMetas.current.set(draftKey, {
+      scope: effectiveScope,
+      cluster: effectiveScope === "global" ? undefined : target.cluster,
+      instance: effectiveScope === "target" ? target.instance : undefined,
+      path: normalizedPath,
+      category: newCategory,
+      tags: [],
+    })
+    drafts.current.set(draftKey, initialContent)
+    loadedRevisionRef.current = 0
+    setStatusView("active")
+    setOpenKey(draftKey)
+    setOpenRecord(null)
+    setEditCategory(newCategory)
+    setEditTagsText("")
+    setContent(initialContent)
     setDirty(true)
+    setConflictRevision(null)
     setMode("split")
     setAutoFocusEditor(true)
-    setStatus({ kind: "ok", text: "编辑后点击保存（或按 ⌘S）即可创建" })
+    setStatus({ kind: "ok", text: "编辑后点击保存（或按 ⌘S）即可持久化到控制面" })
   }
 
   const handleEditorChange = useCallback(
     (next: string) => {
-      if (!openDoc) return
-      drafts.current.set(openDoc, next)
+      if (!openKey || isReadOnlyDoc) return
+      drafts.current.set(openKey, next)
       setContent(next)
       setDirty(true)
     },
-    [openDoc],
+    [openKey, isReadOnlyDoc],
   )
+
+  async function deleteDoc(doc: KBDocument, permanent = false) {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setStatus(null)
+    try {
+      await deleteKnowledgeDoc(doc.id, permanent)
+      drafts.current.delete(doc.id)
+      if (openKey === doc.id) {
+        loadedRevisionRef.current = 0
+        setConflictRevision(null)
+        setOpenKey(null)
+        setOpenRecord(null)
+        setContent("")
+        setDirty(false)
+        setStats(null)
+      }
+      setStatus({
+        kind: "ok",
+        text: permanent ? `已彻底删除 ${doc.path}` : `已移入回收站：${doc.path}`,
+      })
+      await refresh()
+    } catch (err) {
+      setStatus({ kind: "err", text: (err as Error).message })
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function restoreDoc(doc: KBDocument) {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setStatus(null)
+    try {
+      const restored = await restoreKnowledgeDoc(doc.id)
+      setStatus({ kind: "ok", text: `已恢复文档：${restored.path}` })
+      if (openKey === doc.id) {
+        setOpenRecord(restored)
+        loadedRevisionRef.current = restored.revision
+      }
+      await refresh()
+    } catch (err) {
+      setStatus({ kind: "err", text: (err as Error).message })
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const pendingNewDraftKeys = useMemo(() => {
+    const out: string[] = []
+    for (const key of drafts.current.keys()) {
+      if (key.startsWith(NEW_DRAFT_PREFIX)) out.push(key)
+    }
+    return out
+  }, [openKey, content, dirty])
 
   const newDocForm = (compact: boolean) => (
     <form
-      className={compact ? "border-b bg-card/50 p-2.5" : "flex w-full max-w-xs flex-col gap-2.5 text-left"}
+      className={compact ? "space-y-2 border-b bg-card/50 p-2.5" : "flex w-full max-w-sm flex-col gap-2.5 text-left"}
       onSubmit={(event) => {
         event.preventDefault()
         createNamedDoc(draftName)
       }}
     >
-      <label htmlFor="kb-new-doc" className="block text-xs text-muted-foreground">
-        文档名称（自动补全 .md）
-      </label>
-      <Input
-        id="kb-new-doc"
-        ref={nameRef}
-        scale={compact ? "sm" : "default"}
-        value={draftName}
-        aria-invalid={Boolean(nameErr)}
-        onChange={(event) => {
-          setDraftName(event.target.value)
-          setNameErr("")
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && openDoc) {
-            event.preventDefault()
-            cancelNewDoc()
-          }
-        }}
-        placeholder="运行手册"
-        className="w-full"
-      />
+      <div className="space-y-1">
+        <label htmlFor="kb-new-doc" className="block text-xs text-muted-foreground">
+          文档路径（支持一级目录，自动补全 .md）
+        </label>
+        <Input
+          id="kb-new-doc"
+          ref={nameRef}
+          scale={compact ? "sm" : "default"}
+          value={draftName}
+          aria-invalid={Boolean(nameErr)}
+          onChange={(event) => {
+            setDraftName(event.target.value)
+            setNameErr("")
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && openKey) {
+              event.preventDefault()
+              cancelNewDoc()
+            }
+          }}
+          placeholder="例如 runbooks/nginx-reload.md"
+          className="w-full"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <span className="block text-2xs text-muted-foreground">作用域</span>
+          <Select
+            scale="sm"
+            aria-label="新建文档作用域"
+            value={newScope}
+            onChange={(e) => setNewScope(e.target.value as KBScope)}
+          >
+            <option value="target">{KB_SCOPE_LABELS.target}</option>
+            <option value="cluster">{KB_SCOPE_LABELS.cluster}</option>
+            {canWriteGlobal && <option value="global">{KB_SCOPE_LABELS.global}</option>}
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <span className="block text-2xs text-muted-foreground">分类</span>
+          <Select
+            scale="sm"
+            aria-label="新建文档分类"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value as KBCategory)}
+          >
+            {(Object.keys(KB_CATEGORY_LABELS) as KBCategory[]).map((cat) => (
+              <option key={cat} value={cat}>
+                {KB_CATEGORY_LABELS[cat]}
+              </option>
+            ))}
+          </Select>
+        </div>
+      </div>
       {nameErr && <p className="text-xs text-destructive">{nameErr}</p>}
       <div className="flex justify-end gap-1.5">
-        {openDoc && (
+        {openKey && (
           <Button type="button" size="sm" onClick={cancelNewDoc}>
             取消
           </Button>
@@ -448,52 +640,15 @@ export function KnowledgeBase({
     </form>
   )
 
-  async function deleteDoc(name: string) {
-    if (busyRef.current) return
-    busyRef.current = true
-    setBusy(true)
-    try {
-      let toolErr = ""
-      await callTool(
-        session,
-        {
-          cluster: target.cluster,
-          instance: target.instance,
-          tool: TOOLS.kb,
-          arguments: { session_id: sessionId, operation: "delete", name },
-        },
-        (ev) => {
-          if (ev.type === "error") toolErr = ev.error
-        },
-      )
-      if (toolErr) throw new Error(toolErr)
-      drafts.current.delete(name)
-      if (openDoc === name) {
-        baseline.current = null
-        setConflict(false)
-        setOpenDoc(null)
-        setContent("")
-        setDirty(false)
-        setStats(null)
-      }
-      await refresh()
-    } catch (err) {
-      setStatus({ kind: "err", text: (err as Error).message })
-    } finally {
-      busyRef.current = false
-      setBusy(false)
-    }
-  }
-
   return (
     <div className="flex h-full min-h-0">
-      {/* 左侧文档目录栏 */}
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-card/40 sm:w-60">
+      {/* 左侧文档目录与检索栏 */}
+      <aside className="flex w-64 shrink-0 flex-col border-r bg-card/40 sm:w-72">
         <div className="flex items-center justify-between gap-1 border-b px-3 py-2">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <BookOpenText aria-hidden="true" className="size-3.5 text-primary" />
             知识库
-            {documentNames.length > 0 && <Badge variant="outline">{documentNames.length}</Badge>}
+            {docs.length > 0 && <Badge variant="outline">{docs.length}</Badge>}
           </span>
           <div className="flex items-center gap-0.5">
             <Button
@@ -513,7 +668,7 @@ export function KnowledgeBase({
               variant="ghost"
               size="sm"
               icon
-              onClick={refresh}
+              onClick={() => void refresh()}
               disabled={listBusy}
               title="刷新文档列表"
               aria-label="刷新文档列表"
@@ -523,42 +678,84 @@ export function KnowledgeBase({
           </div>
         </div>
 
-        {openDoc && naming && newDocForm(true)}
-
-        {documentNames.length > 2 && (
-          <div className="border-b px-2.5 py-2">
-            <div className="relative flex items-center">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-              <Input
-                scale="sm"
-                value={filterQuery}
-                onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder="筛选文档…"
-                aria-label="筛选知识库文档"
-                className="w-full pl-8"
-              />
-            </div>
+        {/* 持久化状态提示 + 作用域/回收站切换 */}
+        <div className="space-y-2 border-b px-2.5 py-2">
+          <div className="flex items-center justify-between gap-1.5 text-2xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1 truncate">
+              <Database aria-hidden="true" className="size-3 text-success" />
+              控制面持久化 · 跨升级不丢失
+            </span>
+            <button
+              type="button"
+              onClick={() => setStatusView((v) => (v === "active" ? "trashed" : "active"))}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs transition-colors",
+                statusView === "trashed"
+                  ? "bg-warning/15 text-warning"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+              title="切换回收站视图"
+            >
+              <Archive aria-hidden="true" className="size-3" />
+              回收站{trashedCount > 0 ? ` (${trashedCount})` : ""}
+            </button>
           </div>
-        )}
 
-        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
-          {listErr ? (
-            <p role="alert" className="px-2 py-3 text-xs text-destructive">
-              {listErr}
-            </p>
-          ) : documentNames.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-muted-foreground">
-              {listBusy ? "加载中…" : "暂无文档，点击右上角 + 新建"}
-            </p>
-          ) : filteredDocumentNames.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-muted-foreground">无匹配的文档名称</p>
-          ) : (
-            filteredDocumentNames.map((name) => {
-              const hasDraft = drafts.current.has(name)
-              const active = openDoc === name
+          <div className="grid grid-cols-2 gap-1.5">
+            <Select
+              scale="sm"
+              aria-label="按作用域筛选知识库"
+              value={scopeFilter}
+              onChange={(e) => setScopeFilter(e.target.value as ScopeFilter)}
+            >
+              <option value="all">全部作用域</option>
+              <option value="global">{KB_SCOPE_LABELS.global}</option>
+              <option value="cluster">{KB_SCOPE_LABELS.cluster}</option>
+              <option value="target">{KB_SCOPE_LABELS.target}</option>
+            </Select>
+            <Select
+              scale="sm"
+              aria-label="按分类筛选知识库"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as "" | KBCategory)}
+            >
+              <option value="">全部分类</option>
+              {(Object.keys(KB_CATEGORY_LABELS) as KBCategory[]).map((cat) => (
+                <option key={cat} value={cat}>
+                  {KB_CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="relative flex items-center">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              scale="sm"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  setActiveQuery(searchInput.trim())
+                }
+              }}
+              placeholder="全文搜索标题、路径、标签或正文…"
+              aria-label="全文搜索知识库"
+              className="w-full pl-8"
+            />
+          </div>
+        </div>
+
+        {openKey && naming && newDocForm(true)}
+
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
+          {statusView === "active" &&
+            pendingNewDraftKeys.map((draftKey) => {
+              const meta = draftMetas.current.get(draftKey)
+              const active = openKey === draftKey
               return (
                 <div
-                  key={name}
+                  key={draftKey}
                   className={cn(
                     "group flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm transition-colors",
                     active ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -566,30 +763,118 @@ export function KnowledgeBase({
                 >
                   <button
                     type="button"
-                    onClick={() => openFile(name)}
-                    disabled={busy}
+                    onClick={() => {
+                      setOpenKey(draftKey)
+                      setOpenRecord(null)
+                      setContent(drafts.current.get(draftKey) ?? "")
+                      setDirty(true)
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <FileText aria-hidden="true" className={cn("size-3.5 shrink-0", active && "text-primary")} />
-                    <span className="truncate">{name.replace(/\.md$/i, "")}</span>
-                    {hasDraft && (
-                      <span
-                        className="size-1.5 shrink-0 rounded-full bg-warning"
-                        title="存在未保存修改"
-                        aria-label="存在未保存修改"
-                      />
+                    <FileText aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+                    <span className="truncate">{meta?.path ?? draftKey.replace(NEW_DRAFT_PREFIX, "")}</span>
+                    <Badge variant="warning">草稿</Badge>
+                  </button>
+                </div>
+              )
+            })}
+
+          {listErr ? (
+            <p role="alert" className="px-2 py-3 text-xs text-destructive">
+              {listErr}
+            </p>
+          ) : docs.length === 0 && pendingNewDraftKeys.length === 0 ? (
+            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+              {listBusy
+                ? "加载中…"
+                : statusView === "trashed"
+                  ? "回收站为空"
+                  : activeQuery
+                    ? "未检索到匹配的知识库文档"
+                    : "暂无文档，点击右上角 + 新建"}
+            </p>
+          ) : (
+            docs.map((doc) => {
+              const hasDraft = drafts.current.has(doc.id)
+              const active = openKey === doc.id
+              const canDelete = doc.scope !== "global" || canWriteGlobal
+              return (
+                <div
+                  key={doc.id}
+                  className={cn(
+                    "group flex flex-col gap-1 rounded-md px-2 py-1.5 transition-colors",
+                    active ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void openDocumentById(doc.id, doc)}
+                      disabled={busy}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm"
+                    >
+                      <ScopeIcon scope={doc.scope} />
+                      <span className="truncate font-medium">{doc.title || doc.path.replace(/\.md$/i, "")}</span>
+                      {hasDraft && (
+                        <span
+                          className="size-1.5 shrink-0 rounded-full bg-warning"
+                          title="存在未保存修改"
+                          aria-label="存在未保存修改"
+                        />
+                      )}
+                    </button>
+                    {statusView === "trashed" ? (
+                      canDelete && (
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void restoreDoc(doc)}
+                            disabled={busy}
+                            className="rounded p-0.5 text-muted-foreground hover:text-success disabled:opacity-50"
+                            title={`恢复 ${doc.path}`}
+                            aria-label={`恢复 ${doc.path}`}
+                          >
+                            <RotateCcw aria-hidden="true" className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteDoc(doc, true)}
+                            disabled={busy}
+                            className="rounded p-0.5 text-muted-foreground hover:text-destructive disabled:opacity-50"
+                            title={`彻底删除 ${doc.path}`}
+                            aria-label={`彻底删除 ${doc.path}`}
+                          >
+                            <Trash2 aria-hidden="true" className="size-3.5" />
+                          </button>
+                        </div>
+                      )
+                    ) : (
+                      canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void deleteDoc(doc, false)}
+                          disabled={busy}
+                          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                          title={`删除 ${doc.path}`}
+                          aria-label={`删除 ${doc.path}`}
+                        >
+                          <Trash2 aria-hidden="true" className="size-3.5" />
+                        </button>
+                      )
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void deleteDoc(name)}
-                    disabled={busy}
-                    className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50"
-                    title={`删除 ${name}`}
-                    aria-label={`删除 ${name}`}
-                  >
-                    <Trash2 aria-hidden="true" className="size-3.5" />
-                  </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 pl-4 text-2xs text-muted-foreground">
+                    <span className="truncate font-mono">{doc.path}</span>
+                    <span>·</span>
+                    <span>{KB_CATEGORY_LABELS[doc.category] ?? doc.category}</span>
+                    <span>·</span>
+                    <span>{formatKBScopeTag(doc)}</span>
+                  </div>
+                  {doc.snippet && (
+                    <p className="line-clamp-2 pl-4 text-2xs text-muted-foreground/90">
+                      {doc.snippet}
+                    </p>
+                  )}
                 </div>
               )
             })
@@ -599,18 +884,28 @@ export function KnowledgeBase({
 
       {/* 右侧主工作区 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {openDoc ? (
+        {openKey ? (
           <>
             {/* 顶部文档操作条 */}
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card px-3 py-2">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="truncate text-sm font-semibold text-foreground">
-                  {openDoc.replace(/\.md$/i, "")}
+                  {openRecord?.title || activeDocPath.replace(/\.md$/i, "")}
                 </span>
                 <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground md:inline">
-                  {kbRoot}/{openDoc}
+                  {activeDocPath}
                 </code>
-                {dirty ? <Badge variant="warning">未保存</Badge> : <Badge variant="success">已同步</Badge>}
+                <Badge variant="outline">{formatKBScopeTag({ scope: activeDocScope, cluster: openRecord?.cluster ?? target.cluster, instance: openRecord?.instance ?? target.instance })}</Badge>
+                {openRecord && <Badge variant="outline">v{openRecord.revision}</Badge>}
+                {openRecord?.status === "trashed" ? (
+                  <Badge variant="warning">回收站</Badge>
+                ) : isReadOnlyDoc ? (
+                  <Badge variant="outline">只读</Badge>
+                ) : dirty ? (
+                  <Badge variant="warning">未保存</Badge>
+                ) : (
+                  <Badge variant="success">已持久化</Badge>
+                )}
               </div>
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -640,15 +935,26 @@ export function KnowledgeBase({
                   </Button>
                 )}
 
-                {conflict && dirty ? (
+                {openRecord?.status === "trashed" ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void restoreDoc(openRecord)}
+                    disabled={busy}
+                  >
+                    <RotateCcw aria-hidden="true" className="size-3.5" />
+                    <span>恢复文档</span>
+                  </Button>
+                ) : conflictRevision !== null && dirty ? (
                   <>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => void reloadDoc(openDoc)}
+                      onClick={() => void reloadDoc(openKey)}
                       disabled={busy}
-                      title="放弃本地修改，重新读取节点上的最新版本"
+                      title="放弃本地修改，重新读取最新版本"
                     >
                       <RefreshCw aria-hidden="true" className="size-3.5" />
                       <span>重新加载</span>
@@ -658,8 +964,8 @@ export function KnowledgeBase({
                       variant="danger"
                       size="sm"
                       onClick={() => void save(true)}
-                      disabled={busy || overLimit}
-                      title="忽略冲突，用自己的版本覆盖节点上的文档"
+                      disabled={busy || overLimit || isReadOnlyDoc}
+                      title={`忽略版本冲突（服务端 v${conflictRevision}），覆盖保存`}
                     >
                       <Save aria-hidden="true" className="size-3.5" />
                       <span>{busy ? "保存中…" : "覆盖保存"}</span>
@@ -671,8 +977,8 @@ export function KnowledgeBase({
                     variant="primary"
                     size="sm"
                     onClick={() => void save()}
-                    disabled={busy || !dirty || overLimit}
-                    title={`保存到节点 ${kbRoot} (⌘S)，单篇上限 ${formatDocSize(KB_MAX_BYTES)}`}
+                    disabled={busy || !dirty || overLimit || isReadOnlyDoc}
+                    title={`保存到控制面知识库 (⌘S)，单篇上限 ${formatDocSize(KB_MAX_BYTES)}`}
                   >
                     <Save aria-hidden="true" className="size-3.5" />
                     <span>{busy ? "保存中…" : "保存"}</span>
@@ -681,12 +987,56 @@ export function KnowledgeBase({
               </div>
             </div>
 
+            {/* 文档分类与标签元数据条 */}
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card/40 px-3 py-1.5 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">分类</span>
+                <Select
+                  scale="sm"
+                  aria-label="文档分类"
+                  value={editCategory}
+                  disabled={busy || isReadOnlyDoc}
+                  onChange={(e) => {
+                    setEditCategory(e.target.value as KBCategory)
+                    setDirty(true)
+                  }}
+                  className="w-28"
+                >
+                  {(Object.keys(KB_CATEGORY_LABELS) as KBCategory[]).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {KB_CATEGORY_LABELS[cat]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <Tag aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <Input
+                  scale="sm"
+                  value={editTagsText}
+                  disabled={busy || isReadOnlyDoc}
+                  onChange={(e) => {
+                    setEditTagsText(e.target.value)
+                    setDirty(true)
+                  }}
+                  placeholder="标签（逗号分隔，如 redis, 安全基线, 复盘）"
+                  aria-label="文档标签"
+                  className="max-w-md"
+                />
+              </div>
+              {openRecord?.updated_by_name && (
+                <span className="hidden text-2xs text-muted-foreground xl:inline">
+                  最近更新：{openRecord.updated_by_name}
+                </span>
+              )}
+            </div>
+
             {/* 编辑 / 可拖拽分栏 / 预览画布 */}
             <div className="min-h-0 flex-1 overflow-hidden">
               {mode === "edit" && (
                 <KbMarkdownEditor
                   value={content}
-                  disabled={busy}
+                  disabled={busy || isReadOnlyDoc}
                   autoFocus={autoFocusEditor}
                   onChange={handleEditorChange}
                   onSave={() => void save()}
@@ -699,7 +1049,7 @@ export function KnowledgeBase({
                   <ResizablePanel defaultSize={50} minSize={25} className="min-h-0 min-w-0">
                     <KbMarkdownEditor
                       value={content}
-                      disabled={busy}
+                      disabled={busy || isReadOnlyDoc}
                       autoFocus={autoFocusEditor}
                       onChange={handleEditorChange}
                       onSave={save}
@@ -759,9 +1109,9 @@ export function KnowledgeBase({
               <BookOpenText aria-hidden="true" className="size-6" />
             </div>
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-foreground">节点运维知识库</h2>
-              <p className="max-w-sm text-pretty text-sm text-muted-foreground">
-                在 <code className="font-mono text-foreground">{target.instance}</code> 上在线维护 Markdown 运行手册，支持代码高亮、Mermaid 架构图、公式与实时分栏预览
+              <h2 className="text-base font-semibold text-foreground">控制面运维知识库</h2>
+              <p className="max-w-md text-pretty text-sm text-muted-foreground">
+                统一持久化存储全局、集群与 <code className="font-mono text-foreground">{target.instance}</code> 的运行手册、故障复盘与安全基线，支持全文检索、AI 助手与巡检自动召回，Agent 升级重建不丢失。
               </p>
             </div>
             {newDocForm(false)}

@@ -50,6 +50,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   apply       按拓扑依赖顺序将声明式 YAML（Credential/Machine/BusinessSystem/CatalogAsset/MonitorSchedule）幂等同步到线上
   asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
   machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
+  kb          管理控制面运维知识库（全局/集群/目标 Markdown 文档的列表、全文检索、读取、写入、回收站删除与恢复）
   monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
   skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --credential KEY=credName 临时注入 opaqueSecret）
   targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
@@ -222,6 +223,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 	case "machines":
 		if err := runMachines(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+	case "kb":
+		if err := runKBCommand(cmdArgs, servers, configErr, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
