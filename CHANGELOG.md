@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.305] — 2026-12-23
+
+### Fixed
+
+- **增强 AI 运维助手断连自动恢复能力（覆盖 Gateway 重启与 Agent 闪断重连窗口）**：
+  - 修复 `isRecoverableStreamDisconnect` 未将 Gateway `-32004`（`target offline` 空格格式）与 `Gateway 拒绝连接` 判为可恢复错误导致重连提前中止的问题，并将默认自动重连窗口从 `22.2s` 扩展至约 `75s`（完整覆盖 Gateway 重启 + Agent 隧道重连周期）。
+  - 普通问答消息若在送达 Agent 前撞上瞬时 `502/503/504`，重连后经 `attach` 确认 `not_active` 时自动无感重发一次（`apply` 变更操作仍严格 fail-closed 不重放）；会话打开阶段 `metadata` 同步增加瞬时 503 自动退避重试。
+
 ## [0.3.304] — 2026-12-23
 
 ### Fixed

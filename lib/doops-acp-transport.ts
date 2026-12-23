@@ -35,9 +35,14 @@ export const MAX_AGENT_ATTACHMENT_BYTES = 25 * 1024 * 1024
 const MAX_PENDING_ATTACHMENTS = 4
 const MAX_PENDING_BYTES = 100 * 1024 * 1024
 const MAX_PROMPT_CHARS = 64_000
+const GATEWAY_RPC_TARGET_OFFLINE_CODE = -32004
 const GATEWAY_RPC_CANCELLED_CODE = -32007
 const GATEWAY_RPC_OUTCOME_UNKNOWN_CODE = -32008
-const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [400, 800, 1500, 2500, 3000, 4000, 5000, 5000]
+// Cover full Gateway restart + Agent WS tunnel reconnect (~25-45s) and transient
+// campus/Wi-Fi drops (~75s total) without aborting live AI turns.
+const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [
+  400, 800, 1500, 2000, 3000, 3500, 4000, 4500, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000,
+]
 const APPLY_EXTENSION = {
   namespace: "doops.operations",
   semanticType: "apply",
@@ -104,10 +109,11 @@ export function isRecoverableStreamDisconnect(params: {
     return false
   }
   return (
+    params.rpcErrorCode === GATEWAY_RPC_TARGET_OFFLINE_CODE ||
     params.rpcErrorCode === GATEWAY_RPC_OUTCOME_UNKNOWN_CODE ||
     params.rpcErrorCode === -32009 ||
     params.rpcErrorCode === -32010 ||
-    /Gateway 连接已结束|连接错误|gateway_draining|target_offline|attach_stream_lagged|execution_outcome_unknown|502|503|504|ECONNRESET|ECONNREFUSED|EOF|network/i.test(
+    /Gateway 连接已结束|Gateway 拒绝连接|Gateway 暂时不可用|服务暂不可用|连接错误|连接中断|Agent 离线|gateway_draining|target[_ ]offline|attach_stream_lagged|execution_outcome_unknown|502|503|504|ECONNRESET|ECONNREFUSED|EOF|network|Failed to fetch|fetch failed|Load failed/i.test(
       params.rpcError,
     )
   )
@@ -878,6 +884,7 @@ export function createDoopsAcpTransport(options: {
     let currentSkipReplay = Boolean(params.initialSkipReplay)
     let allowResultWithoutTurnFinished = Boolean(params.initialSkipReplay)
     let confirmedStarted = Boolean(params.initialConfirmedStarted)
+    let replayedUndeliveredAsk = false
     let rpcResult: RpcStreamResult | undefined
     let thrownError: string | undefined
     let lastDisconnectError: string | undefined
@@ -964,6 +971,26 @@ export function createDoopsAcpTransport(options: {
 
         if (pipeline.getLastSeq() > seqBeforeReconnect) {
           retryAttempt = 0
+        } else if (
+          rpcResult &&
+          !rpcResult.error &&
+          isAttachNotActiveResult(rpcResult.text) &&
+          !confirmedStarted &&
+          !params.isExtension &&
+          !replayedUndeliveredAsk
+        ) {
+          // Gateway + Agent are both back online and Agent confirmed this ask turn
+          // was never received before the transient 502/503/504 disconnect: safely
+          // re-dispatch the original prompt once instead of surfacing a false error.
+          replayedUndeliveredAsk = true
+          rpcResult = undefined
+          thrownError = undefined
+          try {
+            rpcResult = await params.startStream(onUpdate)
+          } catch (cause) {
+            thrownError = cause instanceof Error ? cause.message : "智能体执行失败"
+          }
+          retryAttempt = pipeline.getLastSeq() > seqBeforeReconnect ? 0 : retryAttempt + 1
         } else {
           retryAttempt += 1
         }
@@ -1114,15 +1141,42 @@ export function createDoopsAcpTransport(options: {
     },
 
     async loadHistory(): Promise<SimpleAgentSessionSeed> {
-      const metaRpc = await callAskRpc(
-        { mode: "metadata" },
-        {
-          requestId: randomRequestId("meta"),
-          sessionIdOverride: metadataSessionId(sessionId),
-        },
-      )
-      if (metaRpc.error) {
-        throw new Error(metaRpc.error)
+      let metaRpc: RpcStreamResult | undefined
+      let metaErr: unknown
+      const metaMaxRetries = Math.min(4, reconnectDelaysMs.length)
+      for (let attempt = 0; attempt <= metaMaxRetries; attempt += 1) {
+        metaRpc = undefined
+        metaErr = undefined
+        try {
+          metaRpc = await callAskRpc(
+            { mode: "metadata" },
+            {
+              requestId: randomRequestId("meta"),
+              sessionIdOverride: metadataSessionId(sessionId),
+            },
+          )
+        } catch (cause) {
+          metaErr = cause
+        }
+        const transient = isRecoverableStreamDisconnect({
+          aborted: false,
+          canceled: false,
+          turnFinished: false,
+          receivedTerminal: metaRpc?.receivedTerminal,
+          rpcError: metaRpc?.error,
+          rpcErrorCode: metaRpc?.errorCode,
+          thrownError: metaErr instanceof Error ? metaErr.message : metaErr ? String(metaErr) : undefined,
+        })
+        if (!transient || attempt >= metaMaxRetries) {
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, reconnectDelaysMs[attempt]))
+      }
+      if (metaErr) {
+        throw metaErr instanceof Error ? metaErr : new Error(String(metaErr))
+      }
+      if (!metaRpc || metaRpc.error) {
+        throw new Error(metaRpc?.error || "获取智能体元信息失败")
       }
       let metadata: Record<string, unknown>
       try {
