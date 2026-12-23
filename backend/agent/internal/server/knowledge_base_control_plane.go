@@ -454,15 +454,21 @@ func kbActorCanWriteScope(ctx context.Context, s *MongoGatewayStore, active, isA
 }
 
 func scoreKBDocument(terms []string, rec mongoKnowledgeDocumentRecord) (int, bool) {
+	return scoreKBDocumentWithMode(terms, "and", rec)
+}
+
+func scoreKBDocumentWithMode(terms []string, mode string, rec mongoKnowledgeDocumentRecord) (int, bool) {
 	if len(terms) == 0 {
 		return 10, true
 	}
+	orMode := strings.EqualFold(strings.TrimSpace(mode), "or")
 	lowTitle := strings.ToLower(rec.Title)
 	lowPath := strings.ToLower(rec.Path)
 	lowTags := strings.ToLower(strings.Join(rec.Tags, " "))
 	lowCat := strings.ToLower(rec.Category)
 	lowContent := strings.ToLower(rec.Content)
 	score := 0
+	matchedTerms := 0
 	for _, term := range terms {
 		matched := false
 		if strings.Contains(lowTitle, term) {
@@ -482,8 +488,18 @@ func scoreKBDocument(terms []string, rec mongoKnowledgeDocumentRecord) (int, boo
 			matched = true
 		}
 		if !matched {
-			return 0, false
+			if !orMode {
+				return 0, false
+			}
+			continue
 		}
+		matchedTerms++
+	}
+	if matchedTerms == 0 {
+		return 0, false
+	}
+	if orMode {
+		score += matchedTerms * 120
 	}
 	return score, true
 }
@@ -558,6 +574,7 @@ func kbListDocumentsMongo(ctx context.Context, s *MongoGatewayStore, auth TokenA
 
 	usage := kbUsageSummary{MaxDocument: maxKnowledgeBaseDocumentBytes}
 	matched := make([]mongoKnowledgeDocumentRecord, 0)
+	orFallback := make([]mongoKnowledgeDocumentRecord, 0)
 	for cursor.Next(ctx) {
 		var env mongoKnowledgeDocumentEnvelope
 		if err := cursor.Decode(&env); err != nil {
@@ -633,18 +650,29 @@ func kbListDocumentsMongo(ctx context.Context, s *MongoGatewayStore, auth TokenA
 			}
 		}
 		score, ok := scoreKBDocument(terms, rec)
-		if !ok {
+		if ok {
+			if len(terms) > 0 {
+				rec.Score = score
+				rec.Snippet = buildKBSnippet(rec.Content, terms)
+			}
+			rec.Content = ""
+			matched = append(matched, rec)
 			continue
 		}
-		if len(terms) > 0 {
-			rec.Score = score
-			rec.Snippet = buildKBSnippet(rec.Content, terms)
+		if len(terms) > 1 {
+			if orScore, orOK := scoreKBDocumentWithMode(terms, "or", rec); orOK {
+				rec.Score = orScore
+				rec.Snippet = buildKBSnippet(rec.Content, terms)
+				rec.Content = ""
+				orFallback = append(orFallback, rec)
+			}
 		}
-		rec.Content = ""
-		matched = append(matched, rec)
 	}
 	if err := cursor.Err(); err != nil {
 		return kbListResponse{}, err
+	}
+	if len(matched) == 0 && len(orFallback) > 0 {
+		matched = orFallback
 	}
 
 	sort.SliceStable(matched, func(i, j int) bool {

@@ -16,6 +16,7 @@ type capabilityToolSpec struct {
 
 var builtinCapabilityToolSpecs = map[string]capabilityToolSpec{
 	"": {
+		ReadTools:                     []string{doSQLReadMCPToolName},
 		MutationTools:                 []string{helmMCPToolName},
 		RequiresKubernetes:            true,
 		RequiresStructuredMutationMCP: true,
@@ -107,7 +108,11 @@ func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode s
 	if spec, ok := builtinCapabilityToolSpecs[skill]; ok {
 		if len(spec.ReadTools) > 0 {
 			for _, tool := range spec.ReadTools {
-				tools = append(tools, coreMCPRuntimeToolName(coreMCPDomainForSkill(skill), tool))
+				domain := coreMCPDomainForSkill(skill)
+				if tool == doSQLReadMCPToolName {
+					domain = mcpDomainDoSQL
+				}
+				tools = append(tools, coreMCPRuntimeToolName(domain, tool))
 			}
 		}
 		if apply && len(spec.MutationTools) > 0 && (!spec.RequiresKubernetes || kubernetes) {

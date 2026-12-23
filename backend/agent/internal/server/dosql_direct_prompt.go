@@ -244,6 +244,9 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		out, _ := json.MarshalIndent(payload, "", "  ")
 		return string(out), nil
 
+	case "explore":
+		return handleDoSQLExplore(ctx, binding, target, args.SQLExploreKeywords, args.SQLExploreMaxTables, args.SQLExploreSampleRows)
+
 	case "inspect":
 		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
 		if err != nil {

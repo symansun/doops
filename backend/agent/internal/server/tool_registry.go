@@ -179,6 +179,7 @@ func shellCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if cmd == "" {
 		return ""
 	}
+	cmd = redactSecretText(redactShellCommandSecrets(cmd))
 	sudoFlag, _ := m["sudo"].(bool)
 	if !sudoFlag {
 		return trimTail(cmd, 512)

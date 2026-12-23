@@ -10,6 +10,8 @@ import (
 // share that engine's code path instead of getting a second implementation.
 var doSQLSchemeEngine = map[string]string{
 	"postgres": "postgres", "postgresql": "postgres",
+	"kingbase": "postgres", "kingbase8": "postgres",
+	"opengauss": "postgres", "gaussdb": "postgres",
 	"mysql": "mysql", "mariadb": "mysql", "tidb": "mysql",
 	"oracle":    "oracle",
 	"sqlserver": "mssql", "mssql": "mssql",

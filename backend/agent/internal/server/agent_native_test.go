@@ -49,13 +49,13 @@ func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 
 func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	ordinary := doagentAllowedTools(false, "", true, "")
-	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec"}
+	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_dosql_read"}
 	if !reflect.DeepEqual(ordinary, wantOrdinary) {
 		t.Fatalf("ordinary prompt tool directory = %#v, want %#v", ordinary, wantOrdinary)
 	}
 
 	apply := doagentAllowedTools(true, "", true, "")
-	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_doops_helm"}
+	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_monitor_read", "mcp_doops_kb_read", "mcp_doops_skill_exec", "mcp_doops_ssh_exec", "mcp_dosql_read", "mcp_doops_helm"}
 	if !reflect.DeepEqual(apply, wantApply) {
 		t.Fatalf("apply prompt tool directory = %#v, want %#v", apply, wantApply)
 	}

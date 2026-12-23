@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -27,7 +28,13 @@ type doSQLTarget struct {
 
 // readDoSQLSecretData reads the Gateway-materialized Secret only after its
 // credential identity labels prove it is the binding this operation was granted.
+// When materialized via runtimeOpaqueContextKind (ephemeral 0600 env.json used
+// by on-demand read-only MCP leases or non-K8s targets), it reads that verified
+// runtime file directly without invoking kubectl.
 func readDoSQLSecretData(ctx context.Context, binding api.AgentCredentialBinding) (map[string]string, error) {
+	if binding.ContextKind == runtimeOpaqueContextKind && validRuntimeOpaqueEnvPath(binding.ContextSocket) {
+		return readRuntimeDoSQLSecretFile(binding)
+	}
 	output, err := exec.CommandContext(ctx, "kubectl", "get", "secret", binding.ResourceName,
 		"-n", binding.Namespace, "-o", "json").Output()
 	if err != nil {
@@ -53,6 +60,31 @@ func readDoSQLSecretData(ctx context.Context, binding api.AgentCredentialBinding
 			return nil, errors.New("dosql_credential_secret_invalid")
 		}
 		data[key] = string(decoded)
+	}
+	return data, nil
+}
+
+func readRuntimeDoSQLSecretFile(binding api.AgentCredentialBinding) (map[string]string, error) {
+	info, err := os.Lstat(binding.ContextSocket)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return nil, errors.New("dosql_credential_secret_unavailable")
+	}
+	raw, err := os.ReadFile(binding.ContextSocket)
+	if err != nil {
+		return nil, errors.New("dosql_credential_secret_unavailable")
+	}
+	defer clear(raw)
+	var all map[string]string
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, errors.New("dosql_credential_secret_invalid")
+	}
+	data := make(map[string]string, len(binding.Keys))
+	for _, key := range binding.Keys {
+		val, ok := all[key]
+		if !ok {
+			return nil, errors.New("dosql_credential_secret_key_missing")
+		}
+		data[key] = val
 	}
 	return data, nil
 }
@@ -152,9 +184,13 @@ func doSQLURITarget(engine, driver, databaseName, raw string, schemes []string, 
 	if database != databaseName {
 		return doSQLTarget{}, fmt.Errorf("dosql_database_name_mismatch: credential points to %q, request names %q", database, databaseName)
 	}
+	effectiveDefaultPort := defaultPort
+	if parsed.Scheme == "kingbase" || parsed.Scheme == "kingbase8" {
+		effectiveDefaultPort = "54321"
+	}
 	port := parsed.Port()
 	if port == "" {
-		port = defaultPort
+		port = effectiveDefaultPort
 	}
 	address := net.JoinHostPort(parsed.Hostname(), port)
 	if engine == "mongodb" || engine == "postgres" {
@@ -170,7 +206,7 @@ func doSQLURITarget(engine, driver, databaseName, raw string, schemes []string, 
 			}
 			port := endpoint.Port()
 			if port == "" {
-				port = defaultPort
+				port = effectiveDefaultPort
 			}
 			endpoints = append(endpoints, net.JoinHostPort(endpoint.Hostname(), port))
 		}

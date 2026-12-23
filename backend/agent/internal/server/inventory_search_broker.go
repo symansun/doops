@@ -84,6 +84,8 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 	mux.HandleFunc("/kb-read", handleLocalKBReadBrokerHTTP)
 	mux.HandleFunc("/skill-exec", handleLocalSkillExecBrokerHTTP)
 	mux.HandleFunc("/ssh-exec", handleLocalSSHExecBrokerHTTP)
+	mux.HandleFunc("/dosql-read-acquire", handleLocalDoSQLReadAcquireBrokerHTTP)
+	mux.HandleFunc("/dosql-read-release", handleLocalDoSQLReadReleaseBrokerHTTP)
 	srv := &http.Server{Handler: mux}
 	inventorySearchBroker.socketPath = sockPath
 	inventorySearchBroker.listener = listener
@@ -119,6 +121,7 @@ func bindSessionInventorySearch(sessionID, searchToken string, caller gatewayRev
 			delete(inventorySearchBroker.bySession, sessionID)
 		}
 		inventorySearchBroker.Unlock()
+		clearSSHExecSessionFailures(sessionID)
 	}
 }
 
@@ -203,13 +206,13 @@ func callLocalInventorySearchBroker(ctx context.Context, boundSessionID string, 
 func inventorySearchMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        inventorySearchMCPToolName,
-		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, knowledge base documents, and non-secret credential metadata (including credential remarks/description and bound machines) within the current logged-in user's authorized global scope. Never returns secret payloads.",
+		"description": "Search DoOps platform assets, websites, machines, clusters, repositories, databases, images, knowledge base documents, and non-secret credential metadata (including credential remarks/description, bound machines, and machine SSH reachability status) within the current logged-in user's authorized global scope. Never returns secret payloads. Tip: pass active_only=true, ssh_reachable=true (or has_ssh_credential=true) to skip offline/unmanaged hosts, include_related=true to expand system/website -> related machines & databases in ONE call, and match_mode='or' for multi-synonym queries (automatic OR fallback also runs when strict AND yields 0 results).",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"query": map[string]interface{}{
 					"type":        "string",
-					"description": "Space-separated keywords (AND match) matching name, credential description/remark, IP address, domain, URL, tag, machine name, or target cluster/instance. Empty string lists top visible items.",
+					"description": "Space-separated keywords matching name, credential description/remark, IP address, domain, URL, tag, machine name, owner, or target cluster/instance. Empty string lists top visible items.",
 				},
 				"kinds": map[string]interface{}{
 					"type":        "array",
@@ -230,6 +233,27 @@ func inventorySearchMCPToolDefinition() map[string]interface{} {
 				"limit": map[string]interface{}{
 					"type":        "integer",
 					"description": "Maximum number of results to return (default 20, max 50).",
+				},
+				"active_only": map[string]interface{}{
+					"type":        "boolean",
+					"description": "When true, exclude inactive machines, systems, and websites.",
+				},
+				"has_ssh_credential": map[string]interface{}{
+					"type":        "boolean",
+					"description": "When true, only return machines that have a bound SSH credential.",
+				},
+				"ssh_reachable": map[string]interface{}{
+					"type":        "boolean",
+					"description": "When true, only return active machines with a bound SSH credential that are not marked unreachable in recent monitoring.",
+				},
+				"include_related": map[string]interface{}{
+					"type":        "boolean",
+					"description": "When true, enrich matched systems and websites with 1-hop related_machines (including ssh_status) and related_databases in a single call.",
+				},
+				"match_mode": map[string]interface{}{
+					"type":        "string",
+					"enum":        []string{"and", "or"},
+					"description": "Keyword matching mode: 'and' (default, with automatic OR fallback when multi-term AND returns 0) or 'or' (union ranked by term overlap).",
 				},
 			},
 			"additionalProperties": false,

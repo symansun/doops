@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/user/doops/agent/api"
@@ -30,6 +31,101 @@ type sshExecRequest struct {
 	Sudo           bool     `json:"sudo,omitempty"`
 	SudoUser       string   `json:"sudo_user,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	ForceRetry     bool     `json:"force_retry,omitempty"`
+}
+
+type sshExecFailureEntry struct {
+	Machine   string
+	Name      string
+	Address   string
+	Error     string
+	ExpiresAt time.Time
+}
+
+const sshExecFailureCacheTTL = 15 * time.Minute
+
+var sshExecSessionFailures = struct {
+	sync.Mutex
+	byKey map[string]sshExecFailureEntry
+}{byKey: make(map[string]sshExecFailureEntry)}
+
+func sshExecFailureCacheKey(sessionID, machine string) string {
+	return strings.TrimSpace(sessionID) + "\x00" + strings.ToLower(strings.TrimSpace(machine))
+}
+
+func isSSHExecCacheableFailure(errMsg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(errMsg))
+	for _, code := range []string{
+		"ssh_connection_reset",
+		"ssh_connection_refused",
+		"ssh_no_route",
+		"ssh_timeout",
+		"ssh_auth_failed",
+		"machine_login_not_found",
+		"machine_not_found",
+		"target_offline",
+		"machine_address_missing",
+	} {
+		if strings.Contains(lower, code) {
+			return true
+		}
+	}
+	return false
+}
+
+func lookupSSHExecSessionFailure(sessionID, machine string) (sshExecFailureEntry, bool) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(machine) == "" {
+		return sshExecFailureEntry{}, false
+	}
+	key := sshExecFailureCacheKey(sessionID, machine)
+	now := time.Now().UTC()
+	sshExecSessionFailures.Lock()
+	defer sshExecSessionFailures.Unlock()
+	entry, ok := sshExecSessionFailures.byKey[key]
+	if !ok {
+		return sshExecFailureEntry{}, false
+	}
+	if now.After(entry.ExpiresAt) {
+		delete(sshExecSessionFailures.byKey, key)
+		return sshExecFailureEntry{}, false
+	}
+	return entry, true
+}
+
+func recordSSHExecSessionFailure(sessionID string, selectors []string, entry sshExecFailureEntry) {
+	if strings.TrimSpace(sessionID) == "" || !isSSHExecCacheableFailure(entry.Error) {
+		return
+	}
+	now := time.Now().UTC()
+	entry.ExpiresAt = now.Add(sshExecFailureCacheTTL)
+	sshExecSessionFailures.Lock()
+	defer sshExecSessionFailures.Unlock()
+	if len(sshExecSessionFailures.byKey) > 256 {
+		for k, v := range sshExecSessionFailures.byKey {
+			if now.After(v.ExpiresAt) {
+				delete(sshExecSessionFailures.byKey, k)
+			}
+		}
+	}
+	for _, sel := range selectors {
+		if strings.TrimSpace(sel) != "" {
+			sshExecSessionFailures.byKey[sshExecFailureCacheKey(sessionID, sel)] = entry
+		}
+	}
+}
+
+func clearSSHExecSessionFailures(sessionID string) {
+	prefix := strings.TrimSpace(sessionID) + "\x00"
+	if prefix == "\x00" {
+		return
+	}
+	sshExecSessionFailures.Lock()
+	defer sshExecSessionFailures.Unlock()
+	for k := range sshExecSessionFailures.byKey {
+		if strings.HasPrefix(k, prefix) {
+			delete(sshExecSessionFailures.byKey, k)
+		}
+	}
 }
 
 type localSSHExecBrokerRequest struct {
@@ -43,22 +139,23 @@ type gatewayReverseSSHExecParams struct {
 }
 
 type sshExecResponse struct {
-	OK         bool   `json:"ok"`
-	Machine    string `json:"machine"`
-	Name       string `json:"name,omitempty"`
-	Address    string `json:"address"`
-	Cluster    string `json:"cluster"`
-	Instance   string `json:"instance"`
-	DurationMs int64  `json:"duration_ms"`
-	Output     string `json:"output"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	Error      string `json:"error,omitempty"`
+	OK            bool   `json:"ok"`
+	Machine       string `json:"machine"`
+	Name          string `json:"name,omitempty"`
+	Address       string `json:"address"`
+	Cluster       string `json:"cluster"`
+	Instance      string `json:"instance"`
+	DurationMs    int64  `json:"duration_ms"`
+	Output        string `json:"output"`
+	Truncated     bool   `json:"truncated,omitempty"`
+	CachedFailure bool   `json:"cached_failure,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 func sshExecMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        sshExecMCPToolName,
-		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns passwords, private keys, or secret payloads. Prefer explicit argv when passing structured arguments, or pass command for shell pipelines. Honor the user's request scope (e.g., strictly read-only commands when asked to investigate read-only).",
+		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns passwords, private keys, or secret payloads. Combine multiple read-only probes into ONE shell script per host instead of sending many sequential commands. Never retry a host that already failed with ssh_connection_reset/refused/no_route/machine_login_not_found (repeated calls short-circuit immediately). Reading local password files (.kbpass, .pgpass, .my.cnf, id_rsa, /etc/shadow) is blocked; use mcp_dosql_read for managed database queries.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -68,7 +165,7 @@ func sshExecMCPToolDefinition() map[string]interface{} {
 				},
 				"command": map[string]interface{}{
 					"type":        "string",
-					"description": "Remote shell command string (executed via sh -c). Provide either command or argv.",
+					"description": "Remote shell command string (executed via sh -c). Batch related read-only checks into one script. Provide either command or argv.",
 				},
 				"argv": map[string]interface{}{
 					"type":        "array",
@@ -86,6 +183,10 @@ func sshExecMCPToolDefinition() map[string]interface{} {
 				"timeout_seconds": map[string]interface{}{
 					"type":        "integer",
 					"description": "Optional command timeout in seconds (default 60, max 300).",
+				},
+				"force_retry": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Optional override to bypass the per-session unreachable-host short-circuit cache.",
 				},
 			},
 			"required": []string{"machine"},
@@ -124,6 +225,9 @@ func normalizeSSHExecRequest(req sshExecRequest) (sshExecRequest, []string, erro
 	}
 	if req.TimeoutSeconds > sshExecMaxTimeoutSec {
 		req.TimeoutSeconds = sshExecMaxTimeoutSec
+	}
+	if blockedFile, blocked := inspectShellCredentialFileRead(req.Command, req.Argv); blocked {
+		return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials or mcp_dosql_read instead", blockedFile)
 	}
 	return req, cmd, nil
 }
@@ -193,6 +297,21 @@ func handleLocalSSHExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if !norm.ForceRetry {
+		if cached, hit := lookupSSHExecSessionFailure(sessionID, norm.Machine); hit {
+			resp := sshExecResponse{
+				OK:            false,
+				Machine:       cached.Machine,
+				Name:          cached.Name,
+				Address:       cached.Address,
+				CachedFailure: true,
+				Error:         cached.Error + " (cached_in_session: host already unreachable in this session; do not retry — pick an active machine with ssh_status=ok via inventory_search)",
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(norm.TimeoutSeconds+20)*time.Second)
 	defer cancel()
 	raw, err := binding.callGateway(ctx, gatewaySSHExecMethod, gatewayReverseSSHExecParams{
@@ -200,8 +319,24 @@ func handleLocalSSHExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 		sshExecRequest: norm,
 	})
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		errText := sanitizeSecretText(err.Error())
+		if isSSHExecCacheableFailure(errText) {
+			recordSSHExecSessionFailure(sessionID, []string{norm.Machine}, sshExecFailureEntry{
+				Machine: norm.Machine,
+				Error:   errText,
+			})
+		}
+		http.Error(w, errText, http.StatusBadGateway)
 		return
+	}
+	var parsed sshExecResponse
+	if json.Unmarshal(raw, &parsed) == nil && !parsed.OK && isSSHExecCacheableFailure(parsed.Error) {
+		recordSSHExecSessionFailure(sessionID, []string{norm.Machine, parsed.Machine, parsed.Address}, sshExecFailureEntry{
+			Machine: parsed.Machine,
+			Name:    parsed.Name,
+			Address: parsed.Address,
+			Error:   parsed.Error,
+		})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(raw)

@@ -53,6 +53,11 @@ type inventorySearchRequest struct {
 	Cluster           string   `json:"cluster,omitempty"`
 	Instance          string   `json:"instance,omitempty"`
 	Limit             int      `json:"limit,omitempty"`
+	ActiveOnly        bool     `json:"active_only,omitempty"`
+	HasSSHCredential  bool     `json:"has_ssh_credential,omitempty"`
+	SSHReachable      bool     `json:"ssh_reachable,omitempty"`
+	IncludeRelated    bool     `json:"include_related,omitempty"`
+	MatchMode         string   `json:"match_mode,omitempty"`
 	IncludeRevoked    bool     `json:"include_revoked,omitempty"`
 	unboundedInternal bool
 }
@@ -75,6 +80,7 @@ type inventorySearchItem struct {
 
 type inventorySearchResponse struct {
 	Query          string                      `json:"query"`
+	MatchMode      string                      `json:"match_mode,omitempty"`
 	Scope          inventorySearchScopeSummary `json:"scope"`
 	Total          int                         `json:"total"`
 	Returned       int                         `json:"returned"`
@@ -179,6 +185,10 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 		}
 		if method == gatewayOpaqueReleaseMethod {
 			handleGatewayOpaqueReleaseReverseRPC(h, agent, id, rawParams)
+			return
+		}
+		if method == gatewayDoSQLReadAcquireMethod {
+			handleGatewayDoSQLReadAcquireReverseRPC(h, agent, id, rawParams)
 			return
 		}
 		if method != gatewayInventorySearchMethod {
@@ -295,6 +305,9 @@ type searchMachineRow struct {
 	Cluster       string   `json:"cluster"`
 	Instance      string   `json:"instance"`
 	Active        *bool    `json:"active,omitempty"`
+	TargetStatus  string   `json:"target_status,omitempty"`
+	LastSeen      string   `json:"last_seen,omitempty"`
+	LastSampleMs  *int64   `json:"last_sample_ms,omitempty"`
 	Tags          []string `json:"tags,omitempty"`
 	SSHCredential *struct {
 		CredentialID   string `json:"credential_id,omitempty"`
@@ -302,6 +315,85 @@ type searchMachineRow struct {
 		Username       string `json:"username,omitempty"`
 		SSHPort        int    `json:"ssh_port,omitempty"`
 	} `json:"ssh_credential,omitempty"`
+}
+
+type inventoryMonitorSnapshotLister interface {
+	ListLatestMonitorResourceSnapshots(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter, kindFilter string) ([]monitorResourceSnapshot, error)
+}
+
+func loadMachineMonitorStatuses(ctx context.Context, h *GatewayHub, auth TokenAuth, isAdmin bool, clusterFilter string) map[string]monitorResourceSnapshot {
+	out := map[string]monitorResourceSnapshot{}
+	if h == nil || h.monitorStore == nil {
+		return out
+	}
+	lister, ok := any(h.monitorStore).(inventoryMonitorSnapshotLister)
+	if !ok {
+		return out
+	}
+	snaps, err := lister.ListLatestMonitorResourceSnapshots(ctx, auth, isAdmin, clusterFilter, "")
+	if err != nil {
+		return out
+	}
+	for _, snap := range snaps {
+		if snap.AssetKind != "vm" && snap.AssetKind != "physical" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(snap.AssetID))
+		if key == "" {
+			continue
+		}
+		if prev, exists := out[key]; !exists || snap.CollectedAtMs > prev.CollectedAtMs {
+			out[key] = snap
+		}
+	}
+	return out
+}
+
+func deriveMachineSSHStatus(m searchMachineRow, snapByAsset map[string]monitorResourceSnapshot) (sshStatus string, hasCred bool, snap *monitorResourceSnapshot) {
+	active := true
+	if m.Active != nil {
+		active = *m.Active
+	}
+	hasCred = m.SSHCredential != nil && (strings.TrimSpace(m.SSHCredential.CredentialName) != "" || strings.TrimSpace(m.SSHCredential.CredentialID) != "")
+	if s, ok := snapByAsset[strings.ToLower(strings.TrimSpace(m.AssetID))]; ok {
+		cp := s
+		snap = &cp
+	}
+	if !active {
+		return "inactive", hasCred, snap
+	}
+	if !hasCred {
+		return "no_credential", false, snap
+	}
+	if snap != nil {
+		switch strings.ToLower(strings.TrimSpace(snap.Status)) {
+		case "ok", "warning", "critical":
+			return "ok", true, snap
+		case "failed", "error", "unreachable", "offline", "timeout":
+			return "unreachable", true, snap
+		}
+	}
+	if m.LastSampleMs != nil && *m.LastSampleMs > 0 {
+		return "ok", true, snap
+	}
+	return "unverified", true, snap
+}
+
+func machineSSHStatusRankBonus(sshStatus string) int {
+	switch sshStatus {
+	case "ok":
+		return 30
+	case "unverified":
+		return 10
+	case "no_credential":
+		return -10
+	case "unreachable":
+		return -25
+	case "inactive":
+		return -40
+	default:
+		return 0
+	}
 }
 
 func credentialTypeSearchLabel(t CredentialType) string {
@@ -389,17 +481,27 @@ func normalizeSearchTerms(query string) ([]string, error) {
 }
 
 func scoreInventoryMatch(terms []string, primary, secondary, full string) (int, bool) {
+	return scoreInventoryMatchWithMode(terms, "and", primary, secondary, full)
+}
+
+func scoreInventoryMatchWithMode(terms []string, mode, primary, secondary, full string) (int, bool) {
 	if len(terms) == 0 {
 		return 10, true
 	}
 	lowPrimary := strings.ToLower(primary)
 	lowSecondary := strings.ToLower(secondary)
 	lowFull := strings.ToLower(full)
+	orMode := strings.EqualFold(strings.TrimSpace(mode), "or")
 	score := 0
+	matchedTerms := 0
 	for _, term := range terms {
 		if !strings.Contains(lowFull, term) {
-			return 0, false
+			if !orMode {
+				return 0, false
+			}
+			continue
 		}
+		matchedTerms++
 		switch {
 		case lowPrimary == term:
 			score += 100
@@ -412,6 +514,12 @@ func scoreInventoryMatch(terms []string, primary, secondary, full string) (int, 
 		default:
 			score += 25
 		}
+	}
+	if matchedTerms == 0 {
+		return 0, false
+	}
+	if orMode {
+		score += matchedTerms * 100
 	}
 	return score, true
 }
@@ -638,6 +746,39 @@ func executeUserScopedInventorySearch(
 	auth TokenAuth,
 	req inventorySearchRequest,
 ) (inventorySearchResponse, error) {
+	mode := strings.ToLower(strings.TrimSpace(req.MatchMode))
+	if mode != "" && mode != "and" && mode != "or" {
+		return inventorySearchResponse{}, fmt.Errorf("unsupported match_mode: %s (use 'and' or 'or')", req.MatchMode)
+	}
+	effectiveMode := "and"
+	if mode == "or" {
+		effectiveMode = "or"
+	}
+	resp, err := runUserScopedInventorySearch(ctx, h, auth, req, effectiveMode)
+	if err != nil {
+		return resp, err
+	}
+	// Automatic OR fallback when a multi-keyword AND query returns zero hits.
+	terms, _ := normalizeSearchTerms(req.Query)
+	if mode == "" && len(terms) > 1 && resp.Total == 0 {
+		if fallback, fbErr := runUserScopedInventorySearch(ctx, h, auth, req, "or"); fbErr == nil && fallback.Total > 0 {
+			fallback.MatchMode = "or_fallback"
+			return fallback, nil
+		}
+	}
+	if mode == "or" {
+		resp.MatchMode = "or"
+	}
+	return resp, nil
+}
+
+func runUserScopedInventorySearch(
+	ctx context.Context,
+	h *GatewayHub,
+	auth TokenAuth,
+	req inventorySearchRequest,
+	matchMode string,
+) (inventorySearchResponse, error) {
 	if h == nil || h.targetStore == nil {
 		return inventorySearchResponse{}, errors.New("inventory_search_unavailable")
 	}
@@ -716,12 +857,16 @@ func executeUserScopedInventorySearch(
 		items = append(items, item)
 	}
 
-	// Load user-visible machines once (also used to cross-link bound machines onto credentials).
+	// Load user-visible machines once (also used to cross-link bound machines onto credentials and related systems/websites).
 	var visibleMachines []searchMachineRow
 	var machineStatus string
 	var machineErr error
-	if kindSet["machine"] || kindSet["credential"] {
+	var machineSnapshots map[string]monitorResourceSnapshot
+	if kindSet["machine"] || kindSet["credential"] || (req.IncludeRelated && (kindSet["system"] || kindSet["website"])) {
 		visibleMachines, machineStatus, machineErr = loadUserAuthorizedMachines(ctx, h, auth)
+		if machineErr == nil && (kindSet["machine"] || req.IncludeRelated) {
+			machineSnapshots = loadMachineMonitorStatuses(ctx, h, auth, isAdmin, filterCluster)
+		}
 	}
 
 	// 1. Machines
@@ -741,6 +886,16 @@ func executeUserScopedInventorySearch(
 				if !active {
 					state = "inactive"
 				}
+				sshStatus, hasCred, snap := deriveMachineSSHStatus(m, machineSnapshots)
+				if req.ActiveOnly && !active {
+					continue
+				}
+				if req.HasSSHCredential && !hasCred {
+					continue
+				}
+				if req.SSHReachable && (!active || !hasCred || sshStatus == "unreachable") {
+					continue
+				}
 				targetStr := ""
 				if m.Cluster != "" && m.Instance != "" {
 					targetStr = m.Cluster + "/" + m.Instance
@@ -753,11 +908,14 @@ func executeUserScopedInventorySearch(
 				}
 				primary := m.Name + " " + m.Address
 				secondary := m.AssetID + " " + strings.Join(m.Tags, " ") + " " + credName
-				full := strings.Join([]string{primary, secondary, targetStr, m.Kind, state, sshUser}, " ")
-				if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+				full := strings.Join([]string{primary, secondary, targetStr, m.Kind, state, sshUser, sshStatus}, " ")
+				if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
+					score += machineSSHStatusRankBonus(sshStatus)
 					attrs := map[string]any{
-						"address": m.Address,
-						"active":  active,
+						"address":            m.Address,
+						"active":             active,
+						"has_ssh_credential": hasCred,
+						"ssh_status":         sshStatus,
 					}
 					if m.Kind != "" {
 						attrs["machine_type"] = m.Kind
@@ -771,6 +929,11 @@ func executeUserScopedInventorySearch(
 					if sshUser != "" {
 						attrs["ssh_username"] = sshUser
 					}
+					if snap != nil && snap.CollectedAtMs > 0 {
+						attrs["last_probe_ms"] = snap.CollectedAtMs
+					} else if m.LastSampleMs != nil && *m.LastSampleMs > 0 {
+						attrs["last_probe_ms"] = *m.LastSampleMs
+					}
 					addItem(inventorySearchItem{
 						Kind:       "machine",
 						ID:         m.AssetID,
@@ -783,6 +946,16 @@ func executeUserScopedInventorySearch(
 				}
 			}
 			markSourceOK("machine")
+		}
+	}
+
+	// Pre-load database catalog rows when include_related is requested for system/website expansion.
+	var relatedCatalogDBs []catalogRow
+	if req.IncludeRelated && (kindSet["system"] || kindSet["website"]) {
+		if cs := resolveResourceCatalogStore(h); cs != nil {
+			if rows, dbErr := cs.ListCatalogRows(ctx, auth, "database", nil); dbErr == nil {
+				relatedCatalogDBs = rows
+			}
 		}
 	}
 
@@ -805,6 +978,9 @@ func executeUserScopedInventorySearch(
 			}
 		} else {
 			for _, sys := range systems {
+				if req.ActiveOnly && !sys.Active {
+					continue
+				}
 				if kindSet["system"] {
 					sysTarget := ""
 					deploySummaries := make([]string, 0, len(sys.Deployments))
@@ -838,7 +1014,7 @@ func executeUserScopedInventorySearch(
 						primary := sys.Name
 						secondary := sys.AssetID + " " + sys.Owner + " " + strings.Join(siteURLs, " ")
 						full := primary + " " + secondary + " " + strings.Join(deploySummaries, " ")
-						if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+						if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 							state := "active"
 							if !sys.Active {
 								state = "inactive"
@@ -854,6 +1030,9 @@ func executeUserScopedInventorySearch(
 								} else {
 									attrs["websites"] = siteURLs
 								}
+							}
+							if req.IncludeRelated {
+								attachRelatedAssetsForSystem(attrs, sys, "", visibleMachines, machineSnapshots, relatedCatalogDBs)
 							}
 							addItem(inventorySearchItem{
 								Kind:       "system",
@@ -884,7 +1063,7 @@ func executeUserScopedInventorySearch(
 						primary := siteName + " " + w.Domain
 						secondary := canonical + " " + sys.Name + " " + strings.Join(w.Tags, " ")
 						full := strings.Join([]string{primary, secondary, sys.AssetID, sys.Owner, targetStr, w.Environment}, " ")
-						if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+						if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 							attrs := map[string]any{
 								"url":         canonical,
 								"domain":      w.Domain,
@@ -899,6 +1078,9 @@ func executeUserScopedInventorySearch(
 							}
 							if len(w.Tags) > 0 {
 								attrs["tags"] = w.Tags
+							}
+							if req.IncludeRelated {
+								attachRelatedAssetsForSystem(attrs, sys, w.Domain, visibleMachines, machineSnapshots, relatedCatalogDBs)
 							}
 							addItem(inventorySearchItem{
 								Kind:       "website",
@@ -942,7 +1124,7 @@ func executeUserScopedInventorySearch(
 				primary := cl.Name + " " + cl.AssetID
 				secondary := targetStr + " " + strings.Join(nsNames, " ")
 				full := primary + " " + secondary + " " + cl.Status + " " + cl.Scope
-				if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+				if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 					attrs := map[string]any{
 						"scope":            cl.Scope,
 						"namespaces_count": len(cl.Namespaces),
@@ -1050,7 +1232,7 @@ func executeUserScopedInventorySearch(
 			primary := row.Name
 			secondary := row.ID + " " + strings.Join(extra, " ")
 			full := primary + " " + secondary
-			if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+			if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 				addItem(inventorySearchItem{
 					Kind:       kind,
 					ID:         row.ID,
@@ -1140,7 +1322,7 @@ func executeUserScopedInventorySearch(
 				secondary := strings.Join([]string{c.Description, typeLabel, string(c.Type), strings.Join(machineSearch, " ")}, " ")
 				full := strings.Join([]string{primary, secondary, c.ID, scopeLabel, strings.Join(targetStrings, " "), strings.Join(uses, " ")}, " ")
 
-				if score, ok := scoreInventoryMatch(terms, primary, secondary, full); ok {
+				if score, ok := scoreInventoryMatchWithMode(terms, matchMode, primary, secondary, full); ok {
 					attrs := map[string]any{
 						"credential_type": string(c.Type),
 						"type_label":      typeLabel,
@@ -1230,4 +1412,154 @@ func executeUserScopedInventorySearch(
 		resp.SourceErrors = sourceErrors
 	}
 	return resp, nil
+}
+
+// attachRelatedAssetsForSystem performs 1-hop graph expansion for a matched
+// business system or website, surfacing candidate reachable machines and
+// databases in the same response so AI sessions avoid multi-round blind sweeps.
+func attachRelatedAssetsForSystem(
+	attrs map[string]any,
+	sys inventoryBusinessSystem,
+	siteDomain string,
+	machines []searchMachineRow,
+	machineSnapshots map[string]monitorResourceSnapshot,
+	catalogDBs []catalogRow,
+) {
+	keywords := make([]string, 0, 8)
+	addKW := func(raw string) {
+		raw = strings.ToLower(strings.TrimSpace(raw))
+		if len([]rune(raw)) < 2 {
+			return
+		}
+		for _, existing := range keywords {
+			if existing == raw {
+				return
+			}
+		}
+		keywords = append(keywords, raw)
+	}
+	addKW(sys.Name)
+	addKW(strings.TrimPrefix(strings.ToLower(sys.AssetID), "sys-"))
+	if owner := strings.TrimSpace(sys.Owner); owner != "" {
+		addKW(owner)
+		// Split compound owner names such as "后勤与安保处" into searchable fragments.
+		for _, sep := range []string{"与", "及", "、", "/", " "} {
+			if strings.Contains(owner, sep) {
+				for _, part := range strings.Split(owner, sep) {
+					p := strings.TrimRight(strings.TrimSpace(part), "处部室中心办")
+					if len([]rune(p)) >= 2 {
+						addKW(p)
+					}
+				}
+			}
+		}
+	}
+	if d := strings.ToLower(strings.TrimSpace(siteDomain)); d != "" {
+		addKW(d)
+		if hostPrefix, _, ok := strings.Cut(d, "."); ok && len(hostPrefix) >= 3 {
+			addKW(hostPrefix)
+		}
+	}
+	deployTargets := map[string]bool{}
+	deployDBs := map[string]bool{}
+	for _, dep := range sys.Deployments {
+		if dep.Cluster != "" && dep.Instance != "" {
+			deployTargets[strings.ToLower(dep.Cluster+"/"+dep.Instance)] = true
+		}
+		if strings.TrimSpace(dep.Application) != "" {
+			addKW(dep.Application)
+		}
+		if strings.TrimSpace(dep.Database) != "" {
+			deployDBs[strings.ToLower(strings.TrimSpace(dep.Database))] = true
+			addKW(dep.Database)
+		}
+	}
+
+	type scoredMachine struct {
+		score int
+		entry map[string]any
+	}
+	var relMachines []scoredMachine
+	for _, m := range machines {
+		sshStatus, hasCred, _ := deriveMachineSSHStatus(m, machineSnapshots)
+		if sshStatus == "inactive" {
+			continue
+		}
+		hay := strings.ToLower(strings.Join([]string{m.AssetID, m.Name, m.Address, strings.Join(m.Tags, " ")}, " "))
+		score := 0
+		for _, kw := range keywords {
+			if strings.Contains(hay, kw) {
+				score += 40
+			}
+		}
+		if m.Cluster != "" && m.Instance != "" && deployTargets[strings.ToLower(m.Cluster+"/"+m.Instance)] {
+			score += 30
+		}
+		if score == 0 {
+			continue
+		}
+		score += machineSSHStatusRankBonus(sshStatus)
+		entry := map[string]any{
+			"asset_id":           m.AssetID,
+			"name":               m.Name,
+			"address":            m.Address,
+			"has_ssh_credential": hasCred,
+			"ssh_status":         sshStatus,
+		}
+		if m.Cluster != "" && m.Instance != "" {
+			entry["target"] = m.Cluster + "/" + m.Instance
+		}
+		relMachines = append(relMachines, scoredMachine{score: score, entry: entry})
+	}
+	sort.SliceStable(relMachines, func(i, j int) bool {
+		return relMachines[i].score > relMachines[j].score
+	})
+	if len(relMachines) > 0 {
+		limit := min(len(relMachines), 8)
+		out := make([]map[string]any, 0, limit)
+		for i := 0; i < limit; i++ {
+			out = append(out, relMachines[i].entry)
+		}
+		attrs["related_machines"] = out
+	}
+
+	var relDBs []map[string]any
+	seenDB := map[string]bool{}
+	for _, row := range catalogDBs {
+		hay := strings.ToLower(strings.Join([]string{
+			row.ID, row.Name, row.Details["engine"], row.Details["host"], row.Details["database"],
+		}, " "))
+		matched := deployDBs[strings.ToLower(row.ID)] || deployDBs[strings.ToLower(row.Name)] || deployDBs[strings.ToLower(row.Details["database"])]
+		if !matched {
+			for _, kw := range keywords {
+				if strings.Contains(hay, kw) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched || seenDB[row.ID] {
+			continue
+		}
+		seenDB[row.ID] = true
+		entry := map[string]any{
+			"id":   row.ID,
+			"name": row.Name,
+		}
+		for _, k := range []string{"engine", "host", "port", "database"} {
+			if v := strings.TrimSpace(row.Details[k]); v != "" && safeManifestAttrValue(v) {
+				entry[k] = v
+			}
+		}
+		if row.Cluster != "" && row.Instance != "" {
+			entry["target"] = row.Cluster + "/" + row.Instance
+		}
+		relDBs = append(relDBs, entry)
+		if len(relDBs) >= 8 {
+			break
+		}
+	}
+	if len(relDBs) > 0 {
+		attrs["related_databases"] = relDBs
+	}
 }

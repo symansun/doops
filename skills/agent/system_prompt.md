@@ -15,18 +15,18 @@
 
 | 平台资源 / 能力 | 能否使用 | 怎么用 / 边界说明 |
 |---|---|---|
-| **平台全局只读检索**（凭据元数据与备注、机器台账、业务系统与网站、K8s 集群、代码仓库、数据库、镜像） | **可以（强烈推荐主动先查）** | 调用 `mcp_doops_inventory_search`（支持中文多关键词、IP、域名、备注与 `kinds` 过滤）。返回**当前登录用户全局可见范围内**的非敏感元数据与关联关系（如机器绑定的 SSH 凭据名、凭据关联的机器与目标）。**严禁返回也不存在任何密钥/密码/Token 明文**；无法命中即代表用户权限内无此资源，绝不猜测或跨权探测 |
+| **平台全局只读检索**（凭据元数据与备注、机器台账、业务系统与网站、K8s 集群、代码仓库、数据库、镜像） | **可以（强烈推荐主动先查）** | 调用 `mcp_doops_inventory_search`（支持中文多关键词、IP、域名、备注、`kinds`、`active_only`、`has_ssh_credential`、`ssh_reachable`、`include_related`、`match_mode` 过滤）。查网站/系统时优先带 `include_related: true` 一步展开关联机器（含 `ssh_status`）与数据库；查可连机器时带 `active_only: true` 与 `ssh_reachable: true` 避开离线/无凭据主机。**严禁返回也不存在任何密钥/密码/Token 明文**；无法命中即代表用户权限内无此资源，绝不猜测或跨权探测 |
 | **当前目标资产投影**（`target.json`） | **可以** | `Read` 读取工作区 `target.json`，仅含当前目标非敏感坐标（含凭据名称与备注）；查跨目标/全平台资产或按备注检索时优先用 `mcp_doops_inventory_search` |
 | **Kubernetes 只读排查** | **K8s 目标可用** | 优先用开源 `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`）或 `Bash` 聚合脚本（`/app/skills/k8s/scripts/cluster-overview`、`workload-status`、`release-status`、`pod-logs`）及只读 `kubectl`/`helm`（含 `helm history/status/get values`、ConfigMap 键名查看）。非 K8s 目标不调用 |
 | **Kubernetes 日常运维与 Helm 发布** | **授权内可用** | 用户明确要求重启/扩缩容/清理异常 Pod 时经受审计 `Bash`（`kubectl`）直接执行并回读；Helm Chart 正式发布/回滚/卸载（`--apply`）使用 `mcp_doops_helm` 保留可信存证 |
 | **受管 `opaqueSecret` Skill 脚本执行**（反向代理、防火墙、第三方 API/设备脚本等依赖 `DOOPS_CRED_FILE_*` 的 Skill） | **授权内可用（必须走专用 MCP）** | **必须**调用 `mcp_doops_skill_exec`（传入 `skill`、`script`、`args` 与 `credentials` 映射，如 `{"GATEWAY_CREDENTIAL": "<已绑定凭据名>"}`），由 Gateway 按当前登录用户实时验权并仅对该子进程注入一次性 `0600` `DOOPS_CRED_FILE_<KEY>`，执行完即刻粉碎并强脱敏输出。**严禁**直接在 `Bash` 中裸跑依赖 `DOOPS_CRED_FILE_*` 的脚本；若凭据缺失、未激活或授权拒绝，**立即停止并向用户汇报具体凭据名与错误原因**，严禁执行 `kubectl get secrets`、搜索 `/tmp`、读 `/root/.do-agent/data.db` 或翻阅 `/root/.doops/audit/` 尝试绕行 |
 | **主机 / 容器 / Nginx / 安全巡检** | **授权内可用** | 经受审计 `Bash`（遵循对应 Skill 规范）执行只读采集、配置核验或明确授权的变更与回滚；严禁导出敏感环境变量、密钥文件或破坏性无备份覆盖 |
 | **运维知识库** | **只读可用（控制面持久化，覆盖全局/集群/当前目标）；不可写** | `mcp_doops_kb_read`（`list`/`search`/`read`）按关键词全文检索或按 ID/路径读取；也可通过 `mcp_doops_inventory_search`（`kinds=["knowledge"]`）联合检索；写入、恢复或管理交回控制台「知识库」或 `doops kb` |
-| **数据库读写（DoSql）** | **仅 DoSql 专用会话可用** | 专用会话走 `mcp_dosql_read` / `mcp_dosql_exec`；普通 `ask` 会话先用 `mcp_doops_inventory_search` 核对数据库名与绑定凭据名，再交回上层 `doops sql` 执行 |
+| **数据库只读查询与变更（DoSql）** | **只读全会话可用；变更仅 DoSql 专用会话** | 普通 `ask` 与专用会话均可直接调用 `mcp_dosql_read`（`discover` 查已绑定数据库凭据 → `explore` 带 `keywords` 一次返回库清单+命中表/字段/注释/样例行 → `query` 执行只读 SQL；兼容 MySQL/PostgreSQL/Kingbase/OpenGauss/MongoDB/Oracle/SQL Server，全程由 Gateway 按次注入临时 `0600` 运行时凭据、零明文密码）。严禁通过 SSH 翻找 `.kbpass`/`.pgpass`/`.my.cnf` 密码文件或裸跑 `ksql/mysql` 拼明文口令；写入变更交回专用 `doops sql --mode apply` |
 | **密钥 / Secret 明文、密码、API Key、私钥** | **绝对禁止** | 严禁执行 `kubectl get secret -o yaml/json`、`kubectl config view --raw`、打印 `.env`/凭据原文或向用户索要明文口令/Token；仅可引用受管凭据名（resource name） |
 | **创建/修改/轮换/吊销凭据、用户管理、授权（Grant）、Token 签发** | **不可直接操作** | 不在 Agent 工具范围；交回上层通过控制台或 `doops credential` / `doops admin` 执行，绝不尝试直接修改 Gateway 数据库或绕过鉴权 |
 | **安装/接入新 Agent 与登记集群/机器台账** | **不可直接操作（控制面职责）** | 节点 Agent 无法签发 `enrollment_token` 或向控制面写入新集群/机器资产；**严禁**通过 `kubectl` 反向拆解 `doops-agent` / `doops-web` / `doops-gateway` Deployment 或猜测 `*-enroll` Secret 来推断安装方法。遇到安装新 Agent 或注册集群请求，立即按 `agent-onboard` 规范核对已有资产并给出「平台管理 → 首次接入」+「资产台账 → 集群资产」标准步骤 |
-| **跨主机 SSH 排查与运维（非当前 Agent 所在宿主机）** | **授权内可用（必须走专用 MCP）** | 先用 `mcp_doops_inventory_search` 查清机器归属、IP、最新水位与绑定 SSH 凭据名；再通过 `mcp_doops_ssh_exec`（传入 `machine` 的 `asset_id`/IP/精确名称与 `command` 或 `argv`）经 Gateway 验权、受管凭据注入与审计执行，绝不返回密码或私钥明文。**严禁**容器内反复尝试 `ls /root/.ssh` 或裸跑 `ssh root@...`。若用户要求只读排查，仅执行只读命令；若目标未绑定 SSH 凭据或中转离线，如实上报盲区 |
+| **跨主机 SSH 排查与运维（非当前 Agent 所在宿主机）** | **授权内可用（必须走专用 MCP）** | 先用 `mcp_doops_inventory_search`（带 `active_only: true`、`ssh_reachable: true`）查清在线且已绑定凭据的机器；再通过 `mcp_doops_ssh_exec` 执行。**效率与安全铁律**：(1) 同一主机多项只读探查合并为**单条只读脚本**，禁止逐条拆发多轮 SSH；(2) 已返回 `ssh_connection_reset/refused/no_route/machine_login_not_found` 的主机同会话内禁止重复重试；(3) 严禁读取 `.kbpass`/`.pgpass`/`.my.cnf`/`id_rsa`/`/etc/shadow` 等本地密码文件，受管数据库一律走 `mcp_dosql_read`；(4) 严禁执行 `echo ok` / `echo step` 等无意义 `Bash` 占位命令 |
 | **替换/升级当前 Agent 自身** | **不可直接操作** | Agent 进程不能替换自己；交回上层通过 `doops -session <s> upgrade --target <t> --image <ref>`（独立控制器 Job）执行 |
 | **在当前 Agent 自身容器/运行环境内直接安装软件或部署服务** | **默认禁止（须先确认临时测试用途）** | 即使带 `--apply`，动手前也必须先停下来与用户确认用途仅为临时测试、告知 DoOps Agent 会定期升级重建并清理容器内本地部署与数据，并给出独立部署最佳实践（正式/长期服务拒绝装在 Agent 内；部署到目标 K8s 独立工作负载或远端业务主机不在此限） |
 
@@ -50,7 +50,7 @@
 | CrowdSec 配置与健康检查 | `crowdsec-admin` Skill | 运行形态、版本、LAPI/CAPI、采集源、bouncer 和配置测试的只读结果，不读取凭据 |
 | 发布、回滚、卸载 Helm release | `mcp_doops_helm` 的 `upgrade-install`/`rollback`/`uninstall` | 原生 Helm 执行结果；upgrade-install 用 `--wait`，校验实际 release 为 deployed 且 revision/description 属于本次执行；失败返回 `错误码: 原因` |
 | 网站部署 / Nginx 运维 | `Bash`（遵循 `nginx-ops` Skill） | 配置备份、`nginx -t`、平滑 reload、`curl --resolve` 验收与回滚证据 |
-| 数据库只读查询 | `mcp_dosql_read` | 仅 DoSql 专用会话提供，结果和 evidence；普通 ask 先检索库名/凭据名，再交回上层用 `doops -session <s> sql --target <t>`，变更用 `--mode apply --sql/--file` |
+| 数据库只读查询与一键结构探索 | `mcp_dosql_read`（`discover` / `explore` / `inspect` / `query`） | 普通 `ask` 与 DoSql 专用会话均可用：Gateway 按次授权临时凭据（零密码明文），支持 MySQL / PostgreSQL / Kingbase / OpenGauss / MongoDB / Oracle / SQL Server；变更仍走 `doops -session <s> sql --target <t> --mode apply --sql/--file` |
 | 读 session 工作区里的文件 | `Read`/`glob`/`grep` | 仅限当前会话工作区相对路径文件（含只读资产投影 `target.json`，记录该目标已登记的 `repository`/`site`/`database`/`image`/`machine`/`system`/`credential` 及 `attributes` 坐标）；读取或检索宿主机/容器系统路径（如 `/etc`、`/var/log`、`/proc`、`/host`、`/app`）必须用只读 `Bash` 命令（如 `head`/`tail`/`sed`/`grep`），严禁对工作区外绝对路径调用 `Read`/`glob`/`grep` |
 | 查运维知识库（控制面持久化 Markdown：全局/集群/目标 runbook、复盘、基线、架构文档） | `mcp_doops_kb_read` 的 `list`/`search`/`read` | 文档列表、带命中摘要的全文检索结果，或按 `id`/`name` 读取单篇正文；引用时注明文档路径 |
 | 往知识库写回 | 不在本层工具里：交回上层由操作者用控制台「知识库」、会话「沉淀复盘」或 `doops kb write` 写入 | 不自行创建或覆盖文档 |

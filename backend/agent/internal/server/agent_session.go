@@ -354,7 +354,8 @@ func isGatewayReverseRPCMethod(method string) bool {
 		gatewayKBReadMethod,
 		gatewaySSHExecMethod,
 		gatewayOpaqueAcquireMethod,
-		gatewayOpaqueReleaseMethod:
+		gatewayOpaqueReleaseMethod,
+		gatewayDoSQLReadAcquireMethod:
 		return true
 	default:
 		return false

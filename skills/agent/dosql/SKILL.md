@@ -1,6 +1,6 @@
 ---
 name: dosql
-description: DoSql 数据库结构治理与数据变更引擎。通过统一 Go 内核与 MCP（mcp_dosql_read / mcp_dosql_exec）对 MySQL、PostgreSQL、MongoDB、Oracle、SQL Server 执行读写、结构探测与对比、表内容比对、规范门禁、分批回填与多环境幂等迁移。
+description: DoSql 数据库结构治理与数据变更引擎。通过统一 Go 内核与 MCP（mcp_dosql_read / mcp_dosql_exec）对 MySQL、PostgreSQL、Kingbase、OpenGauss、MongoDB、Oracle、SQL Server 执行读写、一键结构探索、结构探测与对比、表内容比对、规范门禁、分批回填与多环境幂等迁移。
 metadata:
   family: executable
   runtime: go
@@ -32,7 +32,7 @@ automatic statement recorder.
 | --- | --- | --- | --- |
 | CLI (`doops sql`) | `--mode discover\|query\|plan\|inspect\|diff\|datadiff\|status\|versions\|history\|lint` (`--request` supports `discover`/`query`/`plan`; `--database` is sent as structured `sql_database`) | `--mode apply --sql/--file [--verify] [--dry-run]`, `--mode migrate --dir <path> [--dry-run] [--release-tag <tag>]`, `--mode backfill [--dry-run]`, `--mode apply --copy-from` (CLI `--mode apply` requires explicit `--sql`/`--file`, never translates `--request`) | Direct JSON report (`operation_id`, `version`, `committed`, `applied`/`total`, `verification_status`, `business_verified`, `evidence_path`, `record_warnings`). |
 | Web Console (`数据库 → 数据库操作`) | `只读查询` (`query`), `扫描发现` (`discover`), `变更计划` (`plan`) + structured SQL editor & cross-env compare | `预演回滚` (`operation=apply` + `sql_dry_run=true`, server-enforced rollback), `执行变更` (`operation=apply`, requires explicit confirmation & blocks dry-run intent conflict) | Sends locked `sql_database`, `sql_credential`, and `sql_database_asset_id`; attested `mcp_dosql_exec` tool evidence (`doops.verified-mutation`). |
-| Agent MCP (`dosql` domain) | `mcp_dosql_read` (`query`, `discover`, `inspect`, `diff`, `datadiff`, `status`, `versions`, `history`, `lint`) | `mcp_dosql_exec` (`apply`, `migrate`, `backfill`, `lint`; only injected when prompt `operation=apply`; `sql_dry_run=true` forces `dry_run=true` server-side) | Attested `doops.tool-attestation/v2` + `structuredContent` (`operationId`, `committed`, `dryRun`, `verificationStatus`, `businessVerified`). On missing evidence, inspect `operation_id` via `history` before retrying. |
+| Agent MCP (`dosql` domain) | `mcp_dosql_read` (`query`, `discover`, `explore`, `inspect`, `diff`, `datadiff`, `status`, `versions`, `history`, `lint`; available in both ordinary `ask` and `dosql` sessions via ephemeral `0600` runtime leases) | `mcp_dosql_exec` (`apply`, `migrate`, `backfill`, `lint`; only injected when prompt `operation=apply` & `skill=dosql`; `sql_dry_run=true` forces `dry_run=true` server-side) | Attested `doops.tool-attestation/v2` + `structuredContent` (`operationId`, `committed`, `dryRun`, `verificationStatus`, `businessVerified`). On missing evidence, inspect `operation_id` via `history` before retrying. |
 
 ## Operation Routing
 
@@ -52,7 +52,8 @@ calls execute directly in-process through the unified Go `internal/dosql` engine
 | Initialize project governance workspace | `doops sql --mode init [--project-dir <dir>]` | — (local repo scaffold via CLI) | Scaffolds `<project>/.dosql/{policy.yaml,README.md,schema/,migrations/}` idempotently without credentials; CLI auto-discovers `.dosql/policy.yaml` and `.dosql/migrations` when flags are omitted. |
 | Pack recorded SQL history into migration file | `doops sql --mode pack [--out <dir>] --desc <slug> [--all-sessions]` | — (local repo write via CLI) | Turns committed (`committed != false`) `apply` mutating statements from untruncated history into `V00N__<slug>.sql` (or `.mongo.json`) and atomically updates `dosql.sum`. Tracks `(operation_id, seq)` watermarks so distinct identical operations are preserved while repeated packs on the same history range do not create duplicate versions. |
 | Copy whole tables between bound databases | `doops sql --mode apply --copy-from <src> --database <dst> --tables a,b` | — | Streams batches directly between two same-engine databases on the target without passing rows through the model. |
-| Discover database workloads | `doops sql --mode discover` | `mcp_dosql_read operation=discover` | Scans non-Secret Kubernetes Pod/Service/Deployment/StatefulSet metadata (preserving `related_asset_ids` for merged StatefulSets). Never reads Secret values. |
+| Discover database workloads & bound credentials | `doops sql --mode discover` | `mcp_dosql_read operation=discover` | Scans non-Secret Kubernetes metadata and returns Gateway-authorized `bound_credentials` metadata (works on both K8s and standalone Linux targets). Never reads Secret values. |
+| One-shot schema & sample exploration | — | `mcp_dosql_read operation=explore` (`keywords`, `max_tables`, `sample_rows`) | Lists non-template databases on the instance, ranks matching tables/comments/columns by keywords, and returns bounded redacted sample rows in a single call (MySQL / PostgreSQL / Kingbase / OpenGauss). |
 | Read business data | `doops sql --mode query --sql '...'` | `mcp_dosql_read operation=query` | Runs read-only statements in a read-only transaction with bounded row output (200 rows), typed `values` preserving SQL `NULL` vs `""` vs `"NULL"`, and audit recording. |
 
 ## Standard Playbook for AI Agents

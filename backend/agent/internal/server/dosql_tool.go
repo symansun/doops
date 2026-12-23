@@ -27,7 +27,7 @@ const (
 
 // Unified DoSql MCP operations backed directly by the Go internal/dosql engine.
 var (
-	doSQLReadOperations         = []string{"query", "discover", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}
+	doSQLReadOperations         = []string{"query", "discover", "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}
 	doSQLExecOperations         = []string{"apply", "migrate", "backfill", "lint"}
 	doSQLExecMutationOperations = []string{"apply", "migrate", "backfill"}
 )
@@ -70,6 +70,9 @@ type doSQLParams struct {
 	GenerateFix      bool            `json:"generate_fix,omitempty"`
 	IncludeDeletes   bool            `json:"include_deletes,omitempty"`
 	AllSessions      bool            `json:"all_sessions,omitempty"`
+	Keywords         []string        `json:"keywords,omitempty"`
+	MaxTables        int             `json:"max_tables,omitempty"`
+	SampleRows       int             `json:"sample_rows,omitempty"`
 	MongoOperation   json.RawMessage `json:"mongo_operation,omitempty"`
 }
 
@@ -91,7 +94,7 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 	properties := map[string]interface{}{
 		"operation": map[string]interface{}{
 			"type": "string", "enum": operations,
-			"description": "DoSql operation to run. Use discover first to list database candidates without credentials.",
+			"description": "DoSql operation to run. Use discover first to list database candidates and bound credentials, then explore (with keywords) to locate tables/columns/sample rows in ONE call, then query.",
 		},
 		"credential_ref": map[string]interface{}{
 			"type": "string", "description": "Use the bound credential resource name or credential_id. grant_id and version_id are audit metadata and must not be used here.",
@@ -100,8 +103,8 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 		"environment_id":    map[string]interface{}{"type": "string"},
 		"project_id":        map[string]interface{}{"type": "string"},
 		"engine": map[string]interface{}{
-			"type": "string", "enum": []string{"mysql", "postgres", "mongodb", "oracle", "mssql"},
-			"description": "Database engine type.",
+			"type": "string", "enum": []string{"mysql", "postgres", "kingbase", "opengauss", "mongodb", "oracle", "mssql"},
+			"description": "Database engine type (kingbase/opengauss use the PostgreSQL wire driver).",
 		},
 		"database_name": map[string]interface{}{"type": "string", "description": "Target database/schema name."},
 		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations."},
@@ -135,6 +138,9 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 		"generate_fix":    map[string]interface{}{"type": "boolean", "description": "Generate reconciling SQL statements in datadiff output."},
 		"include_deletes": map[string]interface{}{"type": "boolean", "description": "Explicitly include DELETE statements for extra target rows when generate_fix is true (default false)."},
 		"all_sessions":    map[string]interface{}{"type": "boolean", "description": "Include all sessions when querying history/versions."},
+		"keywords":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional keywords for operation=explore to rank matching tables, comments, and columns in ONE call."},
+		"max_tables":      map[string]interface{}{"type": "integer", "description": "Optional maximum matched tables returned by operation=explore (default 5, max 10)."},
+		"sample_rows":     map[string]interface{}{"type": "integer", "description": "Optional redacted sample rows per matched table for operation=explore (default 1, max 3)."},
 		"mongo_operation": map[string]interface{}{"type": []string{"object", "array"}, "description": "Structured MongoDB operation document or array of documents when engine='mongodb'."},
 	}
 	schema := map[string]interface{}{
@@ -147,7 +153,7 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 				"required":   []string{"operation"},
 			},
 			map[string]interface{}{
-				"properties": map[string]interface{}{"operation": map[string]interface{}{"enum": []string{"query", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}}},
+				"properties": map[string]interface{}{"operation": map[string]interface{}{"enum": []string{"query", "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}}},
 				"required":   queryRequired,
 			},
 		}
@@ -285,6 +291,9 @@ func executeDoSQLMCPDirect(ctx context.Context, params doSQLParams, binding api.
 		SQLDataDiffFix:            params.GenerateFix,
 		SQLDataDiffIncludeDeletes: params.IncludeDeletes,
 		SQLAllSessions:            params.AllSessions,
+		SQLExploreKeywords:        params.Keywords,
+		SQLExploreMaxTables:       params.MaxTables,
+		SQLExploreSampleRows:      params.SampleRows,
 	}
 	if params.Operation == "datadiff" {
 		// Datadiff compares two bound databases on the same target; attach all
@@ -298,7 +307,7 @@ func executeDoSQLMCPDirect(ctx context.Context, params doSQLParams, binding api.
 		promptArgs.Operation = "ask"
 	case "apply":
 		promptArgs.Operation = "apply"
-	case "inspect", "diff", "datadiff", "status", "versions", "history", "lint":
+	case "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint":
 		promptArgs.Operation = "ask"
 		promptArgs.SQLAction = params.Operation
 	case "migrate", "backfill":
@@ -324,7 +333,7 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", errors.New("dosql_request_invalid: session_id and operation are required")
 	}
 	if params.Operation == "discover" {
-		return discoverDatabaseCandidates(ctx)
+		return discoverDatabaseCandidatesForSession(ctx, params.SessionID)
 	}
 	if params.Operation != "" {
 		applyDoSQLResolution(&params)
@@ -336,17 +345,62 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("dosql_request_invalid: database_name %q is missing or invalid", params.DatabaseName)
 	}
 	params.Engine = strings.ToLower(strings.TrimSpace(params.Engine))
+	if normalized, ok := doSQLSchemeEngine[params.Engine]; ok {
+		params.Engine = normalized
+	}
 	if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
-		return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, mongodb, oracle, mssql)", params.Engine)
+		return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, kingbase, opengauss, mongodb, oracle, mssql)", params.Engine)
 	}
 	switch params.Operation {
-	case "query", "inspect", "diff", "datadiff", "status", "versions", "history", "lint", "apply", "migrate", "backfill":
+	case "query", "explore", "inspect", "diff", "datadiff", "status", "versions", "history", "lint", "apply", "migrate", "backfill":
 	default:
 		return "", errors.New("dosql_operation_invalid")
 	}
+	var ephemeralLeaseID string
 	binding, err := authorizedDoSQLCredential(params.SessionID, params.CredentialRef)
 	if err != nil {
-		return "", err
+		// In ordinary ask sessions without pre-materialized .doops-dosql-bindings,
+		// strictly read-only operations may acquire an ephemeral Gateway-audited
+		// runtime-only lease (0600 temp file, zero K8s Secrets touched) and release
+		// it immediately when this call finishes.
+		if containsDoSQLString(doSQLReadOperations, params.Operation) && params.Operation != "discover" {
+			acquired, acqErr := callLocalDoSQLReadAcquire(ctx, params.SessionID, params.Operation, params.CredentialRef, false)
+			if acqErr == nil && acquired.LeaseID != "" && acquired.Binding.CredentialID != "" {
+				binding = acquired.Binding
+				ephemeralLeaseID = acquired.LeaseID
+				err = nil
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if ephemeralLeaseID != "" {
+		var opErr error
+		defer func() {
+			status := "success"
+			errText := ""
+			if opErr != nil {
+				status = "error"
+				errText = opErr.Error()
+			}
+			callLocalDoSQLReadRelease(params.SessionID, ephemeralLeaseID, status, errText)
+		}()
+		if !validDatabaseCredentialKeys(params.Engine, binding.Keys) {
+			opErr = errors.New("dosql_credential_keys_invalid")
+			return "", opErr
+		}
+		if params.DatabaseAssetID != "" || binding.DatabaseAssetID != "" {
+			candidate, aErr := authorizeDoSQLDatabaseAssetForBinding(ctx, params, binding)
+			if aErr != nil {
+				opErr = aErr
+				return "", opErr
+			}
+			params.DatabaseAssetID = candidate.DatabaseAssetID
+		}
+		out, execErr := executeDoSQLMCPDirect(ctx, params, binding)
+		opErr = execErr
+		return out, execErr
 	}
 	if !validDatabaseCredentialKeys(params.Engine, binding.Keys) {
 		return "", errors.New("dosql_credential_keys_invalid")
@@ -535,17 +589,43 @@ func databaseDiscoveryCandidate(item map[string]interface{}, cluster, instance s
 }
 
 func discoverDatabaseCandidates(ctx context.Context) (string, error) {
-	objects, err := databaseDiscoveryObjects(ctx)
-	if err != nil {
-		return "", err
-	}
+	return discoverDatabaseCandidatesForSession(ctx, "")
+}
+
+func discoverDatabaseCandidatesForSession(ctx context.Context, sessionID string) (string, error) {
 	cluster := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_CLUSTER"))
 	instance := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_INSTANCE"))
+	var boundCreds []doSQLBoundCredentialMeta
+	if strings.TrimSpace(sessionID) != "" {
+		if res, bErr := callLocalDoSQLReadAcquire(ctx, sessionID, "discover", "", true); bErr == nil {
+			boundCreds = res.Credentials
+		}
+	}
+	objects, err := databaseDiscoveryObjects(ctx)
+	if err != nil {
+		if len(boundCreds) == 0 {
+			return "", err
+		}
+		// Non-K8s target or kubectl unavailable: still return Gateway-bound database credentials.
+		result := map[string]interface{}{
+			"status":            "discovered",
+			"cluster":           cluster,
+			"instance":          instance,
+			"candidates":        []doSQLDatabaseCandidate{},
+			"bound_credentials": boundCreds,
+			"next_step":         "直接使用 bound_credentials 中的 credential_name/credential_id 调用 explore（附带 keywords）或 query。",
+		}
+		encoded, _ := json.Marshal(result)
+		return string(encoded), nil
+	}
 	items := databaseInventoryRows(objects, cluster, instance)
 	result := map[string]interface{}{
 		"status": "discovered", "cluster": cluster, "instance": instance,
 		"candidates": items,
 		"next_step":  "选择 database_asset_id；如果 database_name 缺失，提供对应 database credential 后再执行数据库目录发现。",
+	}
+	if len(boundCreds) > 0 {
+		result["bound_credentials"] = boundCreds
 	}
 	encoded, _ := json.Marshal(result)
 	return string(encoded), nil

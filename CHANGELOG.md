@@ -6,6 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.302] — 2026-12-23
+
+### Performance
+
+- **AI 资产检索、跨主机 SSH 与数据库只读查询效率大幅优化**：
+  - **`inventory_search` 升级为带连通态与 1 跳关联图谱检索**：机器资产透出最新监控推导的 `ssh_status`（`ok`/`unreachable`/`no_credential`/`inactive`/`unverified`）与 `has_ssh_credential`，新增 `active_only`、`has_ssh_credential`、`ssh_reachable`、`include_related`（系统/网站一步展开关联机器与数据库）及 `match_mode`（多关键词严格 AND 为 0 时自动回退相关性排序 OR），`kb_read` 同步支持多词 OR 回退。
+  - **普通 AI 助手会话开放只读 `mcp_dosql_read`、Kingbase/OpenGauss 兼容与一键结构探索 `explore`**：经新增 `gateway/credential/dosql_read_acquire` 按次签发临时 `0600` 运行时凭据（不触碰 K8s Secret、零密码明文进模型），`operation=explore` 单次调用即可返回实例库列表、按中英文关键词排序的命中表/注释/字段与脱敏样例行，将多轮串行 `ssh_exec` + 手工 SQL 探测压缩为 1–2 轮。
+  - **`ssh_exec` 同会话失败主机负缓存短路**：同会话内已确认 `ssh_connection_reset`/`refused`/`no_route`/`machine_login_not_found` 的主机重复调用即刻短路返回（支持 `force_retry=true` 显式覆盖），消除反复撞死机耗时。
+
+### Security
+
+- **4 层纵深 Shell AST 密码脱敏与远端凭据文件防窃取护栏**：
+  - 基于仓库已有 `mvdan.cc/sh/v3` 新增 **Layer-0 远端凭据文件读取阻断**（`inspectShellCredentialFileRead`），在 `ssh_exec` 侧拦截对 `.kbpass`、`.pgpass`、`.my.cnf`、`.netrc`、`id_rsa`、`/etc/shadow` 等本地密码/私钥文件及编码绕过管道（如 `cat .kbpass | od -c` / `base64` / `xxd`）的读取，同时放行 `ls`/`stat` 等纯元数据诊断。
+  - 新增 **Layer-1 Shell AST 语义脱敏器**（`redactShellCommandSecrets`，支持递归解析 `sh -c`/`su -c` 嵌套命令）并增强 `redactSecretText`（Layer-2）：完整覆盖 `ksql`/`psql -W`、`sqlcmd -P`、`mysql -p`、`redis-cli -a`、`mongosh -p`、`sshpass -p`、`curl -u`、`docker login -p`、带引号 `--password`、`.pgpass`/`.kbpass` 五段冒号凭据行及主流云与模型厂商令牌前缀（`sk-ant-*`、`hf_*`、`nvapi-*`、`gsk_*`、`xai-*`、`AKLT*`）。
+
 ## [0.3.301] — 2026-12-23
 
 ### Added

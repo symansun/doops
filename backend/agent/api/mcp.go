@@ -390,6 +390,9 @@ type AgentPromptParams struct {
 	SQLDataDiffPayload        json.RawMessage `json:"sql_datadiff_payload,omitempty"`
 	SQLAllSessions            bool            `json:"sql_all_sessions,omitempty"`
 	SQLSummaryOnly            bool            `json:"sql_summary_only,omitempty"`
+	SQLExploreKeywords        []string        `json:"sql_explore_keywords,omitempty"`
+	SQLExploreMaxTables       int             `json:"sql_explore_max_tables,omitempty"`
+	SQLExploreSampleRows      int             `json:"sql_explore_sample_rows,omitempty"`
 	SQLDatabaseAssetID        string          `json:"sql_database_asset_id,omitempty"`
 	// SQLCredential names one database credential bound to the target (resource
 	// name or credential ID). The Gateway then binds only that credential.
