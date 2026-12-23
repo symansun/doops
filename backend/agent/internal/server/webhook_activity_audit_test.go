@@ -451,7 +451,7 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 				"has_meaningful_activity": true,
 				"health_highlights": [
 					{"kind":"fleet_overview","severity":"info","target":"prod-east","detail":"集群 prod-east 当前 7 个 Agent 在线（全部在线），纳管资产 404 台。"},
-					{"kind":"resource_hot","severity":"warning","target":"新网办 (172.16.99.140)","detail":"内存 94.7%"},
+					{"kind":"resource_hot","severity":"warning","target":"核心门户 (198.51.100.140)","detail":"内存 94.7%"},
 					{"kind":"abnormal_inspection","severity":"warning","target":"K8s 集群 · K8s日常巡检","detail":"Pod 重启频繁：ns/app-web 重启 6 次"}
 				]
 			}`),
@@ -482,7 +482,7 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 	if card.At != nil && card.At.IsAtAll {
 		t.Fatalf("warning health digest must NOT @all: %+v", card.At)
 	}
-	for _, want := range []string{"系统运维监控", "新网办 (172.16.99.140)", "内存 94.7%", "Pod 重启频繁", "查看系统运维详情"} {
+	for _, want := range []string{"系统运维监控", "核心门户 (198.51.100.140)", "内存 94.7%", "Pod 重启频繁", "查看系统运维详情"} {
 		if !strings.Contains(card.Markdown.Text, want) {
 			t.Fatalf("health DingTalk card missing %q:\n%s", want, card.Markdown.Text)
 		}
@@ -495,7 +495,7 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 
 	// 3. Stage-2 AI digest & prompt include [item_health_highlights] and natural ops rules
 	digest := buildMonitorBatchAnalysisDigest(warnRun, warnItems)
-	for _, want := range []string{"[item_health_highlights]", "新网办 (172.16.99.140)", "内存 94.7%"} {
+	for _, want := range []string{"[item_health_highlights]", "核心门户 (198.51.100.140)", "内存 94.7%"} {
 		if !strings.Contains(digest, want) {
 			t.Fatalf("health AI digest missing %q:\n%s", want, digest)
 		}
@@ -557,8 +557,8 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 		Cluster:         "prod-east",
 		Instance:        "admin",
 		AssetKind:       "vm",
-		AssetID:         "172.16.99.140",
-		AssetName:       "新网办 (172.16.99.140)",
+		AssetID:         "198.51.100.140",
+		AssetName:       "核心门户 (198.51.100.140)",
 		Status:          "warning",
 		CollectorMethod: "ssh",
 		CPUPercent:      &cpuVal,
@@ -626,7 +626,7 @@ func TestMongoFleetHealthDigestCatalogInput(t *testing.T) {
 	if parsed.Agents.Offline != 1 || len(parsed.Agents.OfflineList) != 1 || parsed.Agents.OfflineList[0].Instance != "app-node" {
 		t.Fatalf("unexpected offline agents: %+v", parsed.Agents)
 	}
-	if len(parsed.HotResources) != 1 || parsed.HotResources[0].AssetName != "新网办 (172.16.99.140)" {
+	if len(parsed.HotResources) != 1 || parsed.HotResources[0].AssetName != "核心门户 (198.51.100.140)" {
 		t.Fatalf("unexpected hot_resources: %+v", parsed.HotResources)
 	}
 	if len(parsed.AbnormalRuns) != 1 || parsed.AbnormalRuns[0].RunID != "run_k8s_abn" {
@@ -734,7 +734,7 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 			"has_meaningful_activity": true,
 			"security_highlights": [
 				{"kind":"security_overview","severity":"info","target":"prod-east","detail":"集群 prod-east 启用 6 项安全能力。"},
-				{"kind":"pillar_runtime","severity":"warning","target":"主机与云原生运行态 · 主机网络安全巡检","detail":"Nginx02 (172.16.50.211) 待更新软件包 283 个"}
+				{"kind":"pillar_runtime","severity":"warning","target":"主机与云原生运行态 · 主机网络安全巡检","detail":"edge-nginx-02 (198.51.100.211) 待更新软件包 283 个"}
 			]
 		}`),
 	}}
@@ -757,7 +757,7 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 	if card.At != nil && card.At.IsAtAll {
 		t.Fatalf("warning security digest must NOT @all: %+v", card.At)
 	}
-	for _, want := range []string{"🛡️ 安全态势监控", "Nginx02 (172.16.50.211)", "查看安全态势详情"} {
+	for _, want := range []string{"🛡️ 安全态势监控", "edge-nginx-02 (198.51.100.211)", "查看安全态势详情"} {
 		if !strings.Contains(card.Markdown.Text, want) {
 			t.Fatalf("security DingTalk card missing %q:\n%s", want, card.Markdown.Text)
 		}
@@ -770,7 +770,7 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 
 	// 3. Stage-2 AI digest & prompt include [item_security_highlights]
 	digest := buildMonitorBatchAnalysisDigest(warnRun, warnItems)
-	if !strings.Contains(digest, "[item_security_highlights]") || !strings.Contains(digest, "Nginx02") {
+	if !strings.Contains(digest, "[item_security_highlights]") || !strings.Contains(digest, "edge-nginx-02") {
 		t.Fatalf("security AI digest missing highlights:\n%s", digest)
 	}
 	instr := buildMonitorBatchAnalysisInstruction(warnRun, digest)
@@ -788,7 +788,7 @@ func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
 
 	// Seed an unresolved host-security run (category=security) and an ops K8s run (must be excluded from security_runs)
 	secRun := monitorRunRecord{
-		ID: "run_host_sec_1", ScheduleID: "sch_host_sec", ScheduleName: "全校主机安全巡检",
+		ID: "run_host_sec_1", ScheduleID: "sch_host_sec", ScheduleName: "主机安全巡检",
 		Status: "warning", Skills: []string{"host-security"},
 		TotalTargets: 1, TotalAssets: 1, WarningChecks: 1,
 		StartedAtMs: nowMs - 8*60*1000, FinishedAtMs: nowMs - 7*60*1000,
@@ -798,7 +798,7 @@ func TestMongoSecurityPostureDigestCatalogInput(t *testing.T) {
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, secRun, []monitorRunItemRecord{{
 		RunID: secRun.ID, Cluster: "prod-east", Instance: "admin",
-		AssetID: "172.16.50.211", AssetName: "Nginx02 (172.16.50.211) · 主机网络安全与合规治理 Skill", Status: "warning",
+		AssetID: "198.51.100.211", AssetName: "edge-nginx-02 (198.51.100.211) · 主机网络安全与合规治理 Skill", Status: "warning",
 		Checks: []api.MonitorInspectCheck{{ID: "sec.patch", Name: "待更新补丁", Status: "warning", Detail: "待更新软件包 283 个"}},
 	}}, nil, nil); err != nil {
 		t.Fatalf("PersistMonitorRunResults sec: %v", err)

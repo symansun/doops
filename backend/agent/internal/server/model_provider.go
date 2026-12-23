@@ -344,7 +344,11 @@ func writeDoagentSettings(model map[string]any) error {
 		return err
 	}
 	defer clear(encoded)
-	return writeFileAtomic0600(doagentSettingsPath(), append(encoded, '\n'))
+	if err := writeFileAtomic0600(doagentSettingsPath(), append(encoded, '\n')); err != nil {
+		return err
+	}
+	syncModelSecretScrubberFromSettings(settings)
+	return nil
 }
 
 func writeFileAtomic0600(path string, data []byte) error {

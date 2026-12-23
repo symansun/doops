@@ -187,7 +187,7 @@ func streamCommandOutput(pipe io.Reader, send notificationSender) error {
 			complete = len(pending)
 		}
 		if complete > 0 {
-			send(rawNotification(string(pending[:complete])))
+			send(rawNotification(scrubActiveModelSecrets(string(pending[:complete]))))
 			pending = append(pending[:0], pending[complete:]...)
 		}
 		switch err {
@@ -195,7 +195,7 @@ func streamCommandOutput(pipe io.Reader, send notificationSender) error {
 			continue
 		case io.EOF:
 			if len(pending) > 0 {
-				send(rawNotification(string(pending)))
+				send(rawNotification(scrubActiveModelSecrets(string(pending))))
 			}
 			return nil
 		default:

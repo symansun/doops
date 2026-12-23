@@ -134,7 +134,7 @@ func (b *tunnelGatewayBridge) handleStatus(w http.ResponseWriter, r *http.Reques
 	}
 	statusBody, code, err := b.doJSON(r.Context(), http.MethodGet, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID)+"/status", secret, nil)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	if code < 200 || code >= 300 {
@@ -216,7 +216,7 @@ func (b *tunnelGatewayBridge) handlePreviewGrant(w http.ResponseWriter, r *http.
 		"ttlSeconds": req.TTLSeconds,
 	})
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	if code < 200 || code >= 300 {
@@ -292,7 +292,7 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 		"ttlSeconds": req.TTLSeconds,
 	})
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	if code < 200 || code >= 300 {
@@ -321,7 +321,7 @@ func (b *tunnelGatewayBridge) handleActivity(w http.ResponseWriter, r *http.Requ
 	}
 	body, code, err := b.doJSON(r.Context(), http.MethodGet, baseURL+"/api/v1/tunnels/activity", secret, nil)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -351,7 +351,7 @@ func (b *tunnelGatewayBridge) handleTunnelIDStatus(w http.ResponseWriter, r *htt
 	}
 	body, code, err := b.doJSON(r.Context(), http.MethodGet, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID)+"/status", secret, nil)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -386,7 +386,7 @@ func (b *tunnelGatewayBridge) handleTunnelIDPreviewGrant(w http.ResponseWriter, 
 	}
 	body, code, err := b.doJSON(r.Context(), http.MethodPost, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID)+"/preview-grant", secret, raw)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -411,7 +411,7 @@ func (b *tunnelGatewayBridge) handleDeleteTunnel(w http.ResponseWriter, r *http.
 	}
 	body, code, err := b.doJSON(r.Context(), http.MethodDelete, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID), secret, nil)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -456,7 +456,7 @@ func (b *tunnelGatewayBridge) handleEdgeRoutes(w http.ResponseWriter, r *http.Re
 	}
 	body, code, err := b.doJSON(r.Context(), r.Method, targetURL, secret, reqPayload)
 	if err != nil {
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + redactSecretText(err.Error())})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

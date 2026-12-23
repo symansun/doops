@@ -437,7 +437,7 @@ def discover_sources():
                     source_origin=f"k8s:{ns}/{sname}",
                 )
 
-    # 3. CMDB machine ledger hints (e.g. Harbor01 -> 172.16.50.212)
+    # 3. CMDB machine ledger hints (e.g. registry-01 -> 198.51.100.212)
     raw_hints = os.environ.get("DOOPS_IMAGE_MACHINE_HINTS") or ""
     if SCAN_HARBOR and raw_hints.strip():
         try:

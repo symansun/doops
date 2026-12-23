@@ -101,8 +101,8 @@ class SystemHealthDigestTests(unittest.TestCase):
                 },
                 "hot_resources": [
                     {
-                        "asset_name": "新网办（WEB服务器）_centos7.9 (172.16.99.140)",
-                        "asset_id": "172.16.99.140",
+                        "asset_name": "核心门户（WEB服务器）_centos7.9 (198.51.100.140)",
+                        "asset_id": "198.51.100.140",
                         "instance": "admin",
                         "cpu_pct": 21.0,
                         "mem_pct": 94.7,
@@ -110,8 +110,8 @@ class SystemHealthDigestTests(unittest.TestCase):
                         "status": "warning",
                     },
                     {
-                        "asset_name": "附中新校区琴房服务器 (172.16.99.184)",
-                        "asset_id": "172.16.99.184",
+                        "asset_name": "边缘业务节点 02 (198.51.100.184)",
+                        "asset_id": "198.51.100.184",
                         "instance": "branch-node-02",
                         "cpu_pct": 15.0,
                         "mem_pct": 60.0,

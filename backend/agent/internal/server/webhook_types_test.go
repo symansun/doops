@@ -37,7 +37,7 @@ func TestValidateWebhookURLRejectsMalformedURLs(t *testing.T) {
 func TestValidateWebhookURLAcceptsHTTPAndIntranetDestinations(t *testing.T) {
 	ctx := context.Background()
 	for _, raw := range []string{
-		"http://172.16.99.80:8080/hook",
+		"http://172.16.0.80:8080/hook",
 		"https://10.1.2.3/hook",
 		"http://oa-svc.default.svc:8080/events",
 		"http://127.0.0.1:9000/hook",

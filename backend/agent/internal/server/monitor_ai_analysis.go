@@ -45,7 +45,7 @@ func isValidIPv4String(s string) bool {
 
 // extractNetworkIPv4s extracts standalone IPv4 literals while ignoring IPv4
 // fragments embedded inside hostnames or asset identifiers (such as
-// "cluster-node0013.172.16.50.247").
+// "cluster-node0013.198.51.100.247").
 func extractNetworkIPv4s(text string) []string {
 	indices := monitorDigestIPv4Pattern.FindAllStringIndex(text, -1)
 	if len(indices) == 0 {

@@ -235,7 +235,7 @@ func (gw *Gateway) handleToolBackground(call toolInvocation) {
 				}
 			}
 			if complete != 0 {
-				pushProgress(rawNotification(string(pendingText[:complete])))
+				pushProgress(rawNotification(scrubActiveModelSecrets(string(pendingText[:complete]))))
 				pendingText = append(pendingText[:0], pendingText[complete:]...)
 			}
 		}

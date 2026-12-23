@@ -85,7 +85,7 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 			Status:    "active",
 			UpdatedAt: now,
 			Target:    mongoResourceCatalogTarget{Cluster: "cluster-a", Instance: "node-a"},
-			Machine:   mongoMachineAssetRecord{AssetID: "mach-a", Name: "数据中心前置机A", Kind: "vm", Address: "172.16.50.169", Cluster: "cluster-a", Instance: "node-a", Active: true, Revision: 1, CreatedAt: now, Tags: []string{}},
+			Machine:   mongoMachineAssetRecord{AssetID: "mach-a", Name: "数据中心前置机A", Kind: "vm", Address: "198.51.100.169", Cluster: "cluster-a", Instance: "node-a", Active: true, Revision: 1, CreatedAt: now, Tags: []string{}},
 		},
 		mongoInventoryMachineDoc{
 			ID:        "inventory_machine:mach-b",
@@ -184,7 +184,7 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 	if code != http.StatusOK || adminRemark.Total != 1 || adminRemark.Items[0].Name != "proxy-gateway-a" {
 		t.Fatalf("admin remark search = %d %+v", code, adminRemark)
 	}
-	code, adminByIP, _ := doSearch(adminTok, "q=172.16.50.169&kinds=credential,machine")
+	code, adminByIP, _ := doSearch(adminTok, "q=198.51.100.169&kinds=credential,machine")
 	if code != http.StatusOK || adminByIP.CountsByKind["credential"] != 1 || adminByIP.CountsByKind["machine"] != 1 {
 		t.Fatalf("admin IP cross-link search = %d %+v", code, adminByIP)
 	}

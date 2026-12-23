@@ -44,6 +44,9 @@ CUSTOMER_BRAND_LEAK_PATTERNS = (
     ("customer_model_prefix", re.compile(re.escape("zy" + "cm/"), re.IGNORECASE)),
     ("customer_proxy_vendor_zh", re.compile(re.escape("\u7f51\u745e" + "\u8fbe"))),
     ("customer_proxy_vendor_en", re.compile(re.escape("wang" + "ruida"), re.IGNORECASE)),
+    ("customer_internal_subnet_50", re.compile(re.escape(".".join(("172", "16", "50", ""))))),
+    ("customer_internal_subnet_99", re.compile(re.escape(".".join(("172", "16", "99", ""))))),
+    ("customer_asset_xinwangban", re.compile(re.escape("\u65b0\u7f51" + "\u529e"))),
 )
 
 # Internal dev-process ledgers, scratch reviews, and site-specific deployment cutover records

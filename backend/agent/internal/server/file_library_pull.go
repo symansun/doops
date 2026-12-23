@@ -44,12 +44,12 @@ func handleToolFileLibraryPull(_ *Gateway, call toolInvocation) {
 	reqID, argBytes, writeJSON := call.reqID, call.args, call.writeJSON
 	result, err := handleFileLibraryPull(context.Background(), argBytes)
 	if err != nil {
-		writeJSON(buildToolErrorResponse(reqID, err.Error()))
+		writeJSON(buildToolErrorResponse(reqID, redactSecretText(err.Error())))
 		return
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
-		writeJSON(buildToolErrorResponse(reqID, err.Error()))
+		writeJSON(buildToolErrorResponse(reqID, redactSecretText(err.Error())))
 		return
 	}
 	writeJSON(buildSuccessResponse(reqID, string(encoded)))
@@ -66,7 +66,7 @@ func handleFileLibraryPull(ctx context.Context, argBytes json.RawMessage) (fileL
 	}
 	rawURL := strings.TrimSpace(args.URL)
 	parsedURL, err := url.Parse(rawURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" || isForbiddenMetadataOrLinkLocalHost(parsedURL.Hostname()) {
 		return fileLibraryPullResult{}, errors.New("file_library_pull_url_invalid")
 	}
 	rel := strings.TrimSpace(args.RelativePath)
@@ -131,9 +131,21 @@ func handleFileLibraryPull(ctx context.Context, argBytes json.RawMessage) (fileL
 		return fileLibraryPullResult{}, errors.New("file_library_pull_request_failed")
 	}
 	client := &http.Client{
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		CheckRedirect: func(nextReq *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return errors.New("too many redirects")
+			}
+			if nextReq == nil || nextReq.URL == nil {
+				return errors.New("invalid redirect target")
+			}
+			if nextReq.URL.Scheme != "http" && nextReq.URL.Scheme != "https" {
+				return errors.New("redirect scheme not allowed")
+			}
+			if isForbiddenMetadataOrLinkLocalHost(nextReq.URL.Hostname()) {
+				return errors.New("redirect to metadata/link-local address blocked")
+			}
+			if !strings.EqualFold(nextReq.URL.Host, parsedURL.Host) {
+				return errors.New("cross-host redirect not allowed")
 			}
 			return nil
 		},

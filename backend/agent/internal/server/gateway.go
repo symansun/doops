@@ -88,6 +88,7 @@ func (gw *Gateway) StartBackgroundWorkers() {
 		return
 	}
 	gw.workersOnce.Do(func() {
+		syncModelSecretScrubberFromDisk()
 		gw.startSessionReaper()
 		gw.startTaskReaper()
 		gw.terminals.startReaper()

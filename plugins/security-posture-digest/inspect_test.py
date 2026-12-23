@@ -84,7 +84,7 @@ class SecurityPostureDigestTests(unittest.TestCase):
                         "critical_count": 2,
                         "warning_count": 16,
                         "top_issues": [
-                            "核心组件与待更新补丁（16 项，例：Nginx02 (172.16.50.211) 待更新软件包 283 个）",
+                            "核心组件与待更新补丁（16 项，例：edge-nginx-02 (198.51.100.211) 待更新软件包 283 个）",
                             "文件与容器安全基线（2 项，例：数据安全平台-DSC (172.16.70.5) 文件存在全局可写权限（0o777））",
                         ],
                     }

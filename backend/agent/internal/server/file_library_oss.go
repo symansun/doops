@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
@@ -661,16 +662,19 @@ func (f *fileLibraryHTTPHandler) handleDownloadRelay(w http.ResponseWriter, r *h
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	if obj.ContentLength != nil && *obj.ContentLength >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(*obj.ContentLength, 10))
 	}
 	if et := strings.TrimSpace(aws.ToString(obj.ETag)); et != "" {
 		w.Header().Set("ETag", et)
 	}
-	if q.Get("download") == "1" || q.Get("download") == "true" {
-		filename := strings.ReplaceAll(path.Base(relPath), `"`, "_")
+	forceDownload := q.Get("download") == "1" || q.Get("download") == "true" || isUnsafeInlineContentType(ct)
+	if forceDownload {
+		filename := sanitizeDownloadFilename(path.Base(relPath))
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	}
+	f.recordAudit(auth, cluster, instance, ActionRead, fmt.Sprintf("file-library download relay path=%s download=%t", relPath, forceDownload), "success", "")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, obj.Body)
 }
@@ -851,8 +855,8 @@ func (f *fileLibraryHTTPHandler) handlePresignGet(w http.ResponseWriter, r *http
 		Key:    aws.String(fullKey),
 	}
 	if body.Download {
-		filename := path.Base(relPath)
-		input.ResponseContentDisposition = aws.String(fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(filename, `"`, "_")))
+		filename := sanitizeDownloadFilename(path.Base(relPath))
+		input.ResponseContentDisposition = aws.String(fmt.Sprintf(`attachment; filename="%s"`, filename))
 	}
 	presigner := s3.NewPresignClient(publicClient)
 	signed, err := presigner.PresignGetObject(r.Context(), input, s3.WithPresignExpires(fileLibraryPresignGetTTL))
@@ -886,7 +890,7 @@ func (f *fileLibraryHTTPHandler) handlePresignGet(w http.ResponseWriter, r *http
 		defer obj.Body.Close()
 		data, rErr := io.ReadAll(io.LimitReader(obj.Body, fileLibraryMaxTextReadBytes+1))
 		if rErr != nil {
-			writeFileLibraryError(w, http.StatusBadGateway, "object_read_failed", rErr.Error())
+			writeFileLibraryError(w, http.StatusBadGateway, "object_read_failed", redactSecretText(rErr.Error()))
 			return
 		}
 		if !looksLikeText(data) {
@@ -895,6 +899,7 @@ func (f *fileLibraryHTTPHandler) handlePresignGet(w http.ResponseWriter, r *http
 		}
 		resp["text"] = string(data)
 	}
+	f.recordAudit(auth, cluster, instance, ActionRead, fmt.Sprintf("file-library presign-get path=%s inline=%t download=%t", relPath, body.InlineText, body.Download), "success", "")
 	writeFileLibraryJSON(w, http.StatusOK, resp)
 }
 
@@ -1105,8 +1110,9 @@ func (f *fileLibraryHTTPHandler) handleSyncToAgent(w http.ResponseWriter, r *htt
 		"expected_etag": etag,
 	})
 	if callErr != nil {
-		f.recordAudit(auth, cluster, instance, ActionPush, "file-library sync-to-agent path="+relPath, "error", callErr.Error())
-		writeFileLibraryError(w, http.StatusBadGateway, "agent_sync_failed", callErr.Error())
+		safeErr := redactSecretText(callErr.Error())
+		f.recordAudit(auth, cluster, instance, ActionPush, "file-library sync-to-agent path="+relPath, "error", safeErr)
+		writeFileLibraryError(w, http.StatusBadGateway, "agent_sync_failed", safeErr)
 		return
 	}
 	var pullRes fileLibraryPullResult
@@ -1134,7 +1140,7 @@ func (f *fileLibraryHTTPHandler) recordAudit(auth TokenAuth, cluster, instance s
 	}
 	_ = f.hub.credentialStore.FinishAudit(auditID, AuditFinish{
 		Status:  status,
-		Error:   errMsg,
+		Error:   redactSecretText(errMsg),
 		EndedAt: time.Now().UTC(),
 	})
 }
@@ -1205,13 +1211,13 @@ func parseFileLibraryOSSCredential(payload []byte) (fileLibraryOSSCredential, er
 		return fileLibraryOSSCredential{}, errors.New("凭据缺少 endpoint 字段（如 https://s3.example.com）")
 	}
 	parsed, err := url.Parse(cfg.Endpoint)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && !isLoopbackURL(parsed)) {
-		return fileLibraryOSSCredential{}, errors.New("endpoint 必须是合法的 https:// 地址")
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && !isLoopbackURL(parsed)) || isForbiddenMetadataOrLinkLocalHost(parsed.Hostname()) {
+		return fileLibraryOSSCredential{}, errors.New("endpoint 必须是合法的 https:// 地址且不得指向元数据/链路本地地址")
 	}
 	if cfg.InternalEndpoint != "" {
 		iparsed, iErr := url.Parse(cfg.InternalEndpoint)
-		if iErr != nil || iparsed.Host == "" || (iparsed.Scheme != "http" && iparsed.Scheme != "https") {
-			return fileLibraryOSSCredential{}, errors.New("internal_endpoint 必须是合法的 http:// 或 https:// 地址")
+		if iErr != nil || iparsed.Host == "" || (iparsed.Scheme != "http" && iparsed.Scheme != "https") || isForbiddenMetadataOrLinkLocalHost(iparsed.Hostname()) {
+			return fileLibraryOSSCredential{}, errors.New("internal_endpoint 必须是合法的 http:// 或 https:// 地址且不得指向元数据/链路本地地址")
 		}
 	}
 	if cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
@@ -1226,6 +1232,46 @@ func isLoopbackURL(u *url.URL) bool {
 	}
 	host := strings.ToLower(u.Hostname())
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// isForbiddenMetadataOrLinkLocalHost blocks cloud metadata endpoints and
+// link-local/unspecified IP ranges to prevent SSRF via object-store endpoints
+// or presigned pull URLs.
+func isForbiddenMetadataOrLinkLocalHost(rawHost string) bool {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rawHost), "."))
+	if host == "" {
+		return true
+	}
+	switch host {
+	case "metadata", "metadata.google.internal", "metadata.goog", "metadata.azure.internal", "instance-data", "100.100.100.200":
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast()
+}
+
+func isUnsafeInlineContentType(ct string) bool {
+	media := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
+	switch media {
+	case "text/html", "application/xhtml+xml", "image/svg+xml", "text/javascript", "application/javascript", "text/xml", "application/xml":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeDownloadFilename(name string) string {
+	clean := strings.TrimSpace(name)
+	replacer := strings.NewReplacer("\r", "_", "\n", "_", `"`, "_", ";", "_", "\\", "_", "/", "_")
+	clean = replacer.Replace(clean)
+	if clean == "" || clean == "." || clean == ".." {
+		return "download"
+	}
+	return clean
 }
 
 func newFileLibraryS3Clients(ctx context.Context, cfg fileLibraryOSSCredential) (serverClient *s3.Client, publicClient *s3.Client, err error) {
@@ -1588,7 +1634,7 @@ func sanitizeS3Error(err error) string {
 	}
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
-		return fmt.Sprintf("%s: %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
+		return redactSecretText(fmt.Sprintf("%s: %s", apiErr.ErrorCode(), apiErr.ErrorMessage()))
 	}
-	return err.Error()
+	return redactSecretText(err.Error())
 }

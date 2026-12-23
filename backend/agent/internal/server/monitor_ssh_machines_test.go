@@ -453,7 +453,7 @@ func TestNonSSHMachineTCPProbeRoutingAndValidation(t *testing.T) {
 	var linux inventoryMachine
 	linux.AssetID = "lin-1"
 	linux.Name = "LinSrv"
-	linux.Address = "172.16.50.210"
+	linux.Address = "198.51.100.210"
 	linux.Tags = []string{"active", "os=linux"}
 	if got := nonSSHMachineProbeOS(linux, "inspect-host"); got != "" {
 		t.Fatalf("linux machine must stay on SSH path, got %q", got)

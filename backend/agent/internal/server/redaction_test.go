@@ -1,6 +1,9 @@
 package server
 
 import (
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -130,6 +133,101 @@ func TestRedactSecretTextKeepsKubectlSecretResourceNames(t *testing.T) {
 		if strings.Contains(got, "supersecretvalue") || strings.Contains(got, "canary-token-value") {
 			t.Fatalf("credential survived: in=%q out=%q", input, got)
 		}
+	}
+}
+
+func TestRedactSecretTextJSONQuotedValuesAndPlatformTokens(t *testing.T) {
+	jsonInput := `{"password": "RealJSONPassword99", "apiKey": "custom-model-key-998877", "access_secret": "access-secret-canary-4455", "ok": "visible", "empty": "", "masked": "...REDACTED"}`
+	gotJSON := redactSecretText(jsonInput)
+	for _, secret := range []string{"RealJSONPassword99", "custom-model-key-998877", "access-secret-canary-4455"} {
+		if strings.Contains(gotJSON, secret) {
+			t.Fatalf("JSON secret %q survived redaction: %s", secret, gotJSON)
+		}
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(gotJSON), &parsed); err != nil {
+		t.Fatalf("redacted JSON became invalid: %v (%s)", err, gotJSON)
+	}
+	if parsed["ok"] != "visible" || parsed["empty"] != "" || parsed["password"] != "...REDACTED" || parsed["apiKey"] != "...REDACTED" {
+		t.Fatalf("unexpected redacted JSON map: %#v", parsed)
+	}
+
+	platformCases := []string{
+		"dgw_user_0123456789abcdef0123456789abcdef",
+		"doops_0123456789abcdef0123456789",
+		"SEC0123456789abcdef0123456789abcdef0123456789abcdef",
+		"LTAI5tSyntheticCanary1234",
+		"AKIDSyntheticCanary1234567890",
+		"cap_SyntheticGatewayKey9876543210",
+		"mysql -u root -pMySQLInlineSecret99 appdb",
+		"redis-cli -h 127.0.0.1 -a RedisInlineSecret88 ping",
+	}
+	for _, tc := range platformCases {
+		out := redactSecretText(tc)
+		for _, leaked := range []string{
+			"dgw_user_012345",
+			"doops_012345",
+			"SEC0123456789",
+			"LTAI5tSynthetic",
+			"AKIDSynthetic",
+			"cap_Synthetic",
+			"MySQLInlineSecret99",
+			"RedisInlineSecret88",
+		} {
+			if strings.Contains(out, leaked) {
+				t.Fatalf("token/secret %q leaked in %q -> %q", leaked, tc, out)
+			}
+		}
+	}
+}
+
+func TestActiveModelSecretScrubberBlocksRawBase64AndHexLeaks(t *testing.T) {
+	t.Cleanup(func() { setActiveModelSecrets(nil) })
+
+	const (
+		platformCanary = "model-canary-platform-secret-2026"
+		personalCanary = "model-canary-byok-user-secret-9988"
+	)
+	settings := map[string]any{
+		"model": "gateway/qwen",
+		"provider": map[string]any{
+			"gateway": map[string]any{
+				"options": map[string]any{"apiKey": platformCanary, "baseURL": "https://gateway.example.test/v1"},
+			},
+			"u_abcde12345_openai": map[string]any{
+				"options": map[string]any{"apiKey": personalCanary, "baseURL": "https://api.example.test/v1"},
+			},
+		},
+	}
+	syncModelSecretScrubberFromSettings(settings)
+
+	rawJSON, _ := json.Marshal(settings)
+	rawOut := scrubActiveModelSecrets(string(rawJSON))
+	if strings.Contains(rawOut, platformCanary) || strings.Contains(rawOut, personalCanary) {
+		t.Fatalf("raw model key survived scrubber: %s", rawOut)
+	}
+
+	// Emulate `base64 /root/.agent/settings.json` with arbitrary leading bytes (offsets 0, 1, 2).
+	for _, prefix := range []string{"", " ", "  "} {
+		b64 := base64.StdEncoding.EncodeToString([]byte(prefix + string(rawJSON)))
+		scrubbedB64 := scrubActiveModelSecrets(b64)
+		if scrubbedB64 == b64 || !strings.Contains(scrubbedB64, modelSecretRedactionReplacement) {
+			t.Fatalf("base64-encoded settings (prefix len=%d) was not scrubbed", len(prefix))
+		}
+	}
+
+	// Emulate hex dump (`xxd -p /root/.agent/settings.json`).
+	hexDump := hex.EncodeToString(rawJSON)
+	scrubbedHex := string(scrubActiveModelSecretsBytes([]byte(hexDump)))
+	if strings.Contains(scrubbedHex, hex.EncodeToString([]byte(platformCanary))) ||
+		strings.Contains(scrubbedHex, hex.EncodeToString([]byte(personalCanary))) {
+		t.Fatalf("hex-encoded model key survived scrubber")
+	}
+
+	// Clearing active secrets restores clean passthrough.
+	setActiveModelSecrets(nil)
+	if got := scrubActiveModelSecrets(platformCanary); got != platformCanary {
+		t.Fatalf("expected passthrough after clearing secrets, got %q", got)
 	}
 }
 

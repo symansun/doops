@@ -658,6 +658,7 @@ func (s *terminalSession) waitLoop() {
 
 // appendLocked 追加输出并在超限时丢弃最旧的字节，同时前移 base。
 func (s *terminalSession) appendLocked(chunk []byte) {
+	chunk = scrubActiveModelSecretsBytes(chunk)
 	s.buf = append(s.buf, chunk...)
 	if len(s.buf) > terminalBufferLimit {
 		over := len(s.buf) - terminalBufferLimit

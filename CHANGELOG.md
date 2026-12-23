@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Security
+
+- **强化全局密钥脱敏、共享 Agent 模型密钥隔离与文件库对象存储防泄露边界**：
+  - **共享 Agent 模型密钥防窃取**：在 `backend/agent/internal/dispatcher` 新增内置规则 `read_agent_model_settings`，拒绝经 Shell 直接读取 `/root/.agent/settings.json` 与 `model-providers*.json`；新增无锁运行期 `activeModelSecretScrubber`（同步已下发平台与个人 BYOK 模型 `apiKey` 的明文、3 偏移 Base64 与 Hex 编码），在 `doops_shell`、`doops_bg`、交互式终端 PTY 与全局 `redactSecretText` 链路实时清洗输出。
+  - **补齐全局脱敏引擎盲区**：`redactSecretText` 新增对 JSON/YAML 引号包裹键值（如 `{"password": "...", "apiKey": "..."}`）、DoOps/钉钉/国产云/模型网关令牌前缀（`dgw_user_*`、`doops_*`、`SEC*`、`LTAI*`、`AKID*`、`cap_*`）以及 `mysql -p` / `redis-cli -a` 紧贴口令的自动脱敏。
+  - **加固文件库 OSS/S3 与隧道网关错误边界**：禁止 `endpoint`/`internal_endpoint` 与 `doops_file_library_pull` 访问云元数据与链路本地地址（`169.254.0.0/16`、`fe80::/10`、`100.100.100.200` 等），阻断拉取跨主机 302 重定向 SSRF；对 `sanitizeS3Error`、文件库与 `tunnel_gateway_bridge` 错误返回统一脱敏；为 `/v1/file-library/download` 增加 `Content-Security-Policy: default-src 'none'; sandbox`、HTML/SVG 强制 `attachment` 防存储型 XSS 与文件名头注入清理，并为 `presign-get` / `download` 补齐只读审计。
+  - **清理残留内网示例 IP 与资产名**：将代码注释与测试夹具中残留的特定内网段 IP（`172.16.50.*`、`172.16.99.*`、`10.80.1.1`）及真实业务主机名统一替换为 RFC 5737 示例地址，并在 `backend/test/test_stale_contracts.py` 新增防回归守卫。
+
 ## [0.3.298] — 2026-12-23
 
 ### Fixed

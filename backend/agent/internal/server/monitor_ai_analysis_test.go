@@ -126,7 +126,7 @@ func TestRunBatchMonitorAIAnalysisDegradesHonestly(t *testing.T) {
 
 func TestExtractNetworkIPv4sAndClockSkewAndModelOverride(t *testing.T) {
 	// Embedded IPv4 fragments inside hostname/asset labels must not trigger fake correlation.
-	got := extractNetworkIPv4s("node cluster-node0013.172.16.50.247 vs Top IP: 10.20.30.40(853), 127.0.0.1, 0.0.0.0, 999.1.1.1")
+	got := extractNetworkIPv4s("node cluster-node0013.198.51.100.247 vs Top IP: 10.20.30.40(853), 127.0.0.1, 0.0.0.0, 999.1.1.1")
 	if len(got) != 1 || got[0] != "10.20.30.40" {
 		t.Fatalf("unexpected extracted network IPs: %#v", got)
 	}
