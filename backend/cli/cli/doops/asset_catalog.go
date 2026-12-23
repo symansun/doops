@@ -25,15 +25,17 @@ Note: Website probe targets have converged into business systems; use
 `
 
 type cliCatalogRow struct {
-	ID          string            `json:"id"`
-	Kind        string            `json:"kind"`
-	Name        string            `json:"name"`
-	Environment string            `json:"environment"`
-	Cluster     string            `json:"cluster"`
-	Instance    string            `json:"instance"`
-	Details     map[string]string `json:"details"`
-	Attributes  map[string]any    `json:"attributes,omitempty"`
-	Revision    int64             `json:"revision"`
+	ID               string            `json:"id"`
+	Kind             string            `json:"kind"`
+	Name             string            `json:"name"`
+	Environment      string            `json:"environment"`
+	Cluster          string            `json:"cluster"`
+	Instance         string            `json:"instance"`
+	Details          map[string]string `json:"details"`
+	Attributes       map[string]any    `json:"attributes,omitempty"`
+	Revision         int64             `json:"revision"`
+	CredentialStatus string            `json:"credential_status,omitempty"`
+	CredentialName   string            `json:"credential_name,omitempty"`
 }
 
 type cliCatalogMutation struct {

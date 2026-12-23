@@ -693,7 +693,11 @@ func discoverDatabaseCandidatesForSession(ctx context.Context, sessionID string)
 	items := databaseInventoryRows(objects, cluster, instance)
 	totalCandidates := len(items)
 	truncatedCandidates := false
-	const maxDiscoverCandidates = 20
+	isMCPDiscover := strings.TrimSpace(sessionID) != ""
+	maxDiscoverCandidates := 20
+	if isMCPDiscover {
+		maxDiscoverCandidates = 12
+	}
 	if len(items) > maxDiscoverCandidates {
 		// Prioritize Deployment/StatefulSet over Service/Pod entries so discover
 		// responses stay compact and never truncate bound_credentials into snapshots.
@@ -709,6 +713,58 @@ func discoverDatabaseCandidatesForSession(ctx context.Context, sessionID string)
 		prioritized = append(prioritized, secondary...)
 		items = prioritized[:maxDiscoverCandidates]
 		truncatedCandidates = true
+	}
+	if isMCPDiscover {
+		type compactDoSQLCandidate struct {
+			DatabaseAssetID string `json:"database_asset_id"`
+			Namespace       string `json:"namespace"`
+			Service         string `json:"service"`
+			Engine          string `json:"engine"`
+			Host            string `json:"host,omitempty"`
+			Port            int    `json:"port,omitempty"`
+			DatabaseName    string `json:"database_name,omitempty"`
+			Status          string `json:"status"`
+			Source          string `json:"source"`
+			RelatedCount    int    `json:"related_count,omitempty"`
+		}
+		compact := make([]compactDoSQLCandidate, 0, len(items))
+		for _, it := range items {
+			compact = append(compact, compactDoSQLCandidate{
+				DatabaseAssetID: it.DatabaseAssetID,
+				Namespace:       it.Namespace,
+				Service:         it.Service,
+				Engine:          it.Engine,
+				Host:            it.Host,
+				Port:            it.Port,
+				DatabaseName:    it.DatabaseName,
+				Status:          it.Status,
+				Source:          it.Source,
+				RelatedCount:    len(it.RelatedAssetIDs),
+			})
+		}
+		resp := struct {
+			Status              string                     `json:"status"`
+			Cluster             string                     `json:"cluster"`
+			Instance            string                     `json:"instance"`
+			BoundCredentials    []doSQLBoundCredentialMeta `json:"bound_credentials,omitempty"`
+			CandidatesTotal     int                        `json:"candidates_total,omitempty"`
+			CandidatesTruncated bool                       `json:"candidates_truncated,omitempty"`
+			Candidates          []compactDoSQLCandidate    `json:"candidates"`
+			NextStep            string                     `json:"next_step"`
+		}{
+			Status:              "discovered",
+			Cluster:             cluster,
+			Instance:            instance,
+			BoundCredentials:    boundCreds,
+			CandidatesTruncated: truncatedCandidates,
+			Candidates:          compact,
+			NextStep:            "若 bound_credentials 非空，直接传 credential_name 调用 operation=explore（可省去 engine/database_name）一键探索库表与样例行，再执行 query。",
+		}
+		if truncatedCandidates {
+			resp.CandidatesTotal = totalCandidates
+		}
+		encoded, _ := json.Marshal(resp)
+		return string(encoded), nil
 	}
 	result := map[string]interface{}{
 		"status": "discovered", "cluster": cluster, "instance": instance,

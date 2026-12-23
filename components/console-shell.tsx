@@ -1672,7 +1672,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             tab: fromTab,
             label: fromTab === "terminal" ? "返回终端 AI 协同" : "返回 AI 助手",
             description: options?.focusType === "modelProvider"
-              ? "正在为当前目标配置 AI 模型服务（modelProvider）：按顺序完成写入内容、绑定目标、验证暂存并激活，返回后 AI 助手将自动重连。"
+              ? "正在为当前目标配置 AI 模型服务：按顺序完成写入内容、绑定目标、验证暂存并激活，返回后 AI 助手将自动重连。"
               : "正在管理当前目标的凭据，完成后可一键返回 AI 助手。",
           },
         })
@@ -2259,7 +2259,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                           label: "返回代码仓库目录",
                           description: credRef
                             ? `当前仓库「${row.name}」引用受管 Git 凭据「${credRef}」；可在此核对绑定、验证并激活后返回。`
-                            : `正在为仓库「${row.name}」管理 Git 令牌凭据（gitToken / gitCheckout）；私有仓库绑定并激活后，可在仓库目录填入凭据名。`,
+                            : `正在为仓库「${row.name}」管理 Git 令牌凭据（用于读取代码）；私有仓库绑定并激活后，可在仓库目录填入凭据名。`,
                         },
                       })
                     } : undefined}

@@ -516,7 +516,7 @@ export function FilesPanel({
 
   async function handleSaveOssBinding() {
     if (!bindBucket.trim() || !bindCredRef.trim()) {
-      setBindError("请填写 Bucket 名称并选择对象存储凭据（opaqueSecret）")
+      setBindError("请填写 Bucket 名称并选择对象存储通用密钥凭据")
       return
     }
     setBindBusy(true)
@@ -2203,10 +2203,10 @@ export function FilesPanel({
           <DialogBody className="space-y-3">
             {bindError && <StatusBanner tone="error">{bindError}</StatusBanner>}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-foreground">对象存储托管凭据（opaqueSecret）</label>
+              <label className="text-xs font-medium text-foreground">对象存储托管凭据（通用密钥）</label>
               {opaqueCreds.length > 0 ? (
                 <Select scale="sm" value={bindCredRef} onChange={(e) => setBindCredRef(e.target.value)} disabled={bindBusy}>
-                  <option value="">请选择已授权给当前 Agent 的 opaqueSecret 凭据…</option>
+                  <option value="">请选择已授权给当前 Agent 的通用密钥凭据…</option>
                   {opaqueCreds.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name}（{c.scope} · {c.state || "active"}）

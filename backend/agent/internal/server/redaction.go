@@ -51,7 +51,7 @@ var (
 	reBasicAuth      = regexp.MustCompile(`(?i)(\bBasic\s+)[A-Za-z0-9+/=._-]{8,}`)
 	reQuotedKVSecret = regexp.MustCompile(`(?i)(["']?(?:authorization|cookie|password|passwd|pwd|token|secret|api[_-]?key|access[_-]?secret|client[_-]?secret|private[_-]?key|sign[_-]?secret|secret[_-]?access[_-]?key)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*["'])([^"'\r\n]+)(["'])`)
 	reKVSecret       = regexp.MustCompile(`(?i)((?:authorization|cookie|password|passwd|pwd|token|secret|api[_-]?key|access[_-]?secret|client[_-]?secret|private[_-]?key|sign[_-]?secret)[A-Za-z0-9_.-]*)([=:])[ \t]*([^\s,;"'}\\\]]+)`)
-	reSpaceSecret    = regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret) )([^\s]{8,})`)
+	reSpaceSecret    = regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret) )([\x21-\x7E]{8,})`)
 	// k8sSecretResourcePrefix matches a kubectl/oc get|describe immediately
 	// before the word "secret ", so a resource name is not treated as a value.
 	k8sSecretResourcePrefix = regexp.MustCompile(`(?i)(?:^|[\s;&|])(?:kubectl|oc)\b.*(?:get|describe)\s+$`)

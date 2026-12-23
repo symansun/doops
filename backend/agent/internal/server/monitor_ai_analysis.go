@@ -421,9 +421,14 @@ func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) s
 func extractMonitorAIVerdict(summary string) string {
 	lines := strings.Split(summary, "\n")
 	for _, raw := range lines {
-		line := strings.TrimSpace(strings.TrimLeft(raw, "#*-0123456789. "))
+		line := strings.TrimSpace(raw)
+		if isTransientAIProgressLine(line) {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimLeft(line, "#*-0123456789. "))
 		line = strings.TrimSpace(strings.Trim(line, "*"))
 		if line == "" ||
+			isTransientAIProgressLine(line) ||
 			strings.HasPrefix(line, "DoOps 巡检研判") ||
 			strings.HasPrefix(line, "巡检研判") ||
 			strings.HasPrefix(line, "本轮巡检总结") ||
@@ -438,6 +443,29 @@ func extractMonitorAIVerdict(summary string) string {
 		}
 	}
 	return ""
+}
+
+func isTransientAIProgressLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, "[waiting]") ||
+		strings.HasPrefix(trimmed, "[progress]") ||
+		strings.HasPrefix(trimmed, "[tool:") ||
+		strings.HasPrefix(trimmed, "[error] ")
+}
+
+func stripTransientAIProgressLines(s string) string {
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if isTransientAIProgressLine(line) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
 // stripLeadingToolProgressTokens removes concatenated "[tool:<name>] <status>"
@@ -472,7 +500,8 @@ func stripLeadingToolProgressTokens(s string) string {
 // runtime appends the terminal assistant message twice (even if legacy tool
 // lifecycle tokens were prefixed before the first copy).
 func dedupeRepeatedAIOutput(s string) string {
-	trimmed := stripLeadingToolProgressTokens(s)
+	trimmed := stripTransientAIProgressLines(stripLeadingToolProgressTokens(s))
+	trimmed = stripLeadingToolProgressTokens(trimmed)
 	n := len(trimmed)
 	if n < 80 {
 		return trimmed

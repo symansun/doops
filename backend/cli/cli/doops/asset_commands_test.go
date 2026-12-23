@@ -272,3 +272,36 @@ func TestAssetCatalogRejectsRetiredWebsiteAndSupportsCRUD(t *testing.T) {
 		t.Fatalf("unexpected catalog delete output: %s", out.String())
 	}
 }
+
+func TestCLICredentialStatusAndMachineSSHCredentialPreserved(t *testing.T) {
+	var row cliCatalogRow
+	if err := json.Unmarshal([]byte(`{"id":"db-1","kind":"database","name":"orders","credential_status":"missing_credential","credential_name":""}`), &row); err != nil {
+		t.Fatalf("unmarshal cliCatalogRow failed: %v", err)
+	}
+	encodedRow, err := json.Marshal(row)
+	if err != nil {
+		t.Fatalf("marshal cliCatalogRow failed: %v", err)
+	}
+	if !strings.Contains(string(encodedRow), `"credential_status":"missing_credential"`) {
+		t.Fatalf("cliCatalogRow dropped credential_status: %s", encodedRow)
+	}
+
+	var detail cliMachineDetail
+	if err := json.Unmarshal([]byte(`{"asset_id":"m-1","name":"web-1","kind":"vm","address":"198.51.100.10","ssh_credential":{"credential_id":"cred_1","credential_name":"ssh-root","username":"root","ssh_port":22}}`), &detail); err != nil {
+		t.Fatalf("unmarshal cliMachineDetail failed: %v", err)
+	}
+	summary := cliMachineSummary{
+		AssetID:       detail.AssetID,
+		Name:          detail.Name,
+		Kind:          detail.Kind,
+		Address:       detail.Address,
+		SSHCredential: detail.SSHCredential,
+	}
+	encodedSummary, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatalf("marshal cliMachineSummary failed: %v", err)
+	}
+	if !strings.Contains(string(encodedSummary), `"credential_name":"ssh-root"`) {
+		t.Fatalf("cliMachineSummary dropped ssh_credential: %s", encodedSummary)
+	}
+}

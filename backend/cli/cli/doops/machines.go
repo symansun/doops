@@ -22,40 +22,43 @@ const machinesUsage = `Usage:
 Note: Output strictly projects non-secret metadata; never prints SSH credentials or passwords.
 `
 
+type cliMachineSSHCredential = struct {
+	CredentialID   string `json:"credential_id,omitempty"`
+	CredentialName string `json:"credential_name,omitempty"`
+	Username       string `json:"username,omitempty"`
+	SSHPort        int    `json:"ssh_port,omitempty"`
+	Cluster        string `json:"cluster,omitempty"`
+	Instance       string `json:"instance,omitempty"`
+}
+
 type cliMachineSummary struct {
-	AssetID   string   `json:"asset_id"`
-	Name      string   `json:"name"`
-	Kind      string   `json:"kind"`
-	Address   string   `json:"address"`
-	Cluster   string   `json:"cluster"`
-	Instance  string   `json:"instance"`
-	CreatedAt string   `json:"created_at,omitempty"`
-	Tags      []string `json:"tags"`
+	AssetID       string                   `json:"asset_id"`
+	Name          string                   `json:"name"`
+	Kind          string                   `json:"kind"`
+	Address       string                   `json:"address"`
+	Cluster       string                   `json:"cluster"`
+	Instance      string                   `json:"instance"`
+	CreatedAt     string                   `json:"created_at,omitempty"`
+	Tags          []string                 `json:"tags"`
+	SSHCredential *cliMachineSSHCredential `json:"ssh_credential,omitempty"`
 }
 
 type cliMachineDetail struct {
-	AssetID       string   `json:"asset_id"`
-	Name          string   `json:"name"`
-	Kind          string   `json:"kind"`
-	Address       string   `json:"address"`
-	CPUCount      *int64   `json:"cpu_count,omitempty"`
-	MemoryGiB     *float64 `json:"memory_gib,omitempty"`
-	DiskGiB       *float64 `json:"disk_gib,omitempty"`
-	HostAssetID   string   `json:"host_asset_id,omitempty"`
-	Cluster       string   `json:"cluster"`
-	Instance      string   `json:"instance"`
-	CreatedAt     string   `json:"created_at,omitempty"`
-	Tags          []string `json:"tags"`
-	Revision      int64    `json:"revision"`
-	TargetStatus  string   `json:"target_status,omitempty"`
-	SSHCredential *struct {
-		CredentialID   string `json:"credential_id,omitempty"`
-		CredentialName string `json:"credential_name,omitempty"`
-		Username       string `json:"username,omitempty"`
-		SSHPort        int    `json:"ssh_port,omitempty"`
-		Cluster        string `json:"cluster,omitempty"`
-		Instance       string `json:"instance,omitempty"`
-	} `json:"ssh_credential,omitempty"`
+	AssetID       string                   `json:"asset_id"`
+	Name          string                   `json:"name"`
+	Kind          string                   `json:"kind"`
+	Address       string                   `json:"address"`
+	CPUCount      *int64                   `json:"cpu_count,omitempty"`
+	MemoryGiB     *float64                 `json:"memory_gib,omitempty"`
+	DiskGiB       *float64                 `json:"disk_gib,omitempty"`
+	HostAssetID   string                   `json:"host_asset_id,omitempty"`
+	Cluster       string                   `json:"cluster"`
+	Instance      string                   `json:"instance"`
+	CreatedAt     string                   `json:"created_at,omitempty"`
+	Tags          []string                 `json:"tags"`
+	Revision      int64                    `json:"revision"`
+	TargetStatus  string                   `json:"target_status,omitempty"`
+	SSHCredential *cliMachineSSHCredential `json:"ssh_credential,omitempty"`
 }
 
 type cliMachineWriteInput struct {
@@ -167,14 +170,15 @@ func runMachinesList(args []string, servers []Server, configErr error, out io.Wr
 	summaries := make([]cliMachineSummary, 0, len(details))
 	for _, d := range details {
 		summaries = append(summaries, cliMachineSummary{
-			AssetID:   d.AssetID,
-			Name:      d.Name,
-			Kind:      d.Kind,
-			Address:   d.Address,
-			Cluster:   d.Cluster,
-			Instance:  d.Instance,
-			CreatedAt: d.CreatedAt,
-			Tags:      d.Tags,
+			AssetID:       d.AssetID,
+			Name:          d.Name,
+			Kind:          d.Kind,
+			Address:       d.Address,
+			Cluster:       d.Cluster,
+			Instance:      d.Instance,
+			CreatedAt:     d.CreatedAt,
+			Tags:          d.Tags,
+			SSHCredential: d.SSHCredential,
 		})
 	}
 	return json.NewEncoder(out).Encode(map[string]any{"machines": summaries})

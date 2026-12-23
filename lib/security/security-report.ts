@@ -336,12 +336,37 @@ export function renderSecurityReport(
     })
     .join("")
 
+  const skillStatusLabel = (st: string) => {
+    switch (st.toLowerCase()) {
+      case "ready":
+        return "待巡检"
+      case "disabled":
+        return "已停用"
+      case "pass":
+      case "ok":
+      case "healthy":
+        return "正常"
+      case "warning":
+        return "告警"
+      case "critical":
+        return "严重"
+      case "error":
+      case "failed":
+        return "执行失败"
+      case "offline":
+        return "离线"
+      case "skipped":
+        return "已跳过"
+      default:
+        return st
+    }
+  }
   const skillsRowsHtml = posture.skills
     .map((sk) => {
       const st = sk.latestRun?.status || (sk.enabled ? "ready" : "disabled")
       return `<tr>
         <td><strong>${escapeHtml(clean(sk.name))}</strong><div class="mono muted">${escapeHtml(SECURITY_PILLAR_META[sk.pillar].shortLabel)} · ${escapeHtml(sk.origin === "builtin" ? "内置核心" : sk.origin === "external" ? "外部插件" : "自定义")}</div></td>
-        <td><span class="pill ${pillClassForSeverity(st)}">${escapeHtml(st === "ready" ? "待巡检" : st === "disabled" ? "已停用" : st)}</span></td>
+        <td><span class="pill ${pillClassForSeverity(st)}">${escapeHtml(skillStatusLabel(st))}</span></td>
         <td class="mono">${sk.activeScheduleCount} / ${sk.scheduleCount}</td>
         <td class="mono">${sk.findingCount}（高危+ ${sk.criticalHighCount}）</td>
         <td class="mono">${sk.gapCount}</td>

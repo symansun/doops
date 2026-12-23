@@ -393,7 +393,7 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
 
         <StatusBanner tone="info" compact>
           白名单按用户或 Agent 节点整体放行网关过滤；节点侧仍保留独立的安全命令拦截策略。
-          Gateway 看不到 doagent 内部工具调用，两层规则互补而非替代。
+          Gateway 看不到目标侧 AI 助手内部的工具调用，两层规则互补而非替代。
         </StatusBanner>
 
         {error && <StatusBanner tone="error">{error}</StatusBanner>}

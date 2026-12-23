@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.311] — 2026-12-23
+
+### Fixed
+
+- **修复巡检 AI 研判 `verdict` 被临时 SSE 等待提示污染**：在 `monitor_ai_analysis` 清洗逻辑中过滤 `[waiting]` / `[progress]` / `[tool:...]` / `[error] ` 等临时流式状态行，确保最终摘要与结论卡片始终显示真实研判内容。
+- **修复脱敏正则 `reSpaceSecret` 误伤中文正文**：将空格分隔凭据匹配值域收敛为 ASCII 可打印字符 `[\x21-\x7E]{8,}`，保留对真实口令与令牌的脱敏拦截，同时避免将「非 Secret 对象来源」「Token 过期提醒」等正常中文描述误替换为 `...REDACTED`。
+- **补齐 CLI 列表命令凭据状态字段透传**：`doops asset catalog list` 的 `cliCatalogRow` 保留 `credential_status` / `credential_name`，`doops machines` 的 `cliMachineSummary` 保留非敏感 `ssh_credential` 元数据，与控制面和 Web 控制台保持一致。
+- **压缩 MCP `dosql discover` 返回体避免截断**：将 `bound_credentials` 前置并在 MCP 路径省略冗长的 `related_asset_ids` 数组（保留 `related_count`），避免单次返回在第 4 个候选处被截断（Web 控制台仍完整保留 `related_asset_ids` 用于关联凭据匹配）。
+- **清理控制台与公开门户提示文案及报告本地化细节**：
+  - 移除「文件库」「敏感词过滤」「控制台返回条」「数据库操作面板」中面向用户的 `opaqueSecret` / `modelProvider` / `gitToken` / `gitCheckout` / `mcp_dosql_exec` / `sql_dry_run=true` / `doagent` 等内部标识，统一改为清晰中文描述。
+  - 在关闭演示模式的生产环境下，`/` 首页与 `/cases` 案例页不再文案提示用户点击不存在的“在线演示”入口。
+  - `/docs` 交互式部署卡片路径文案改为「交互式部署向导」；`security-report` 技能表状态枚举完整映射为中文（正常 / 告警 / 严重 / 执行失败 / 离线 / 已跳过）。
+
 ## [0.3.310] — 2026-12-23
 
 ### Added

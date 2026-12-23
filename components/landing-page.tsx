@@ -123,8 +123,10 @@ doops -session diag-01 ask --target prod-k8s --msg '只读检查 payments 命名
   {
     id: "console",
     badge: "路径 02",
-    title: "本地启动 Web 控制台与在线演示",
-    summary: "无需部署后端，2 分钟在浏览器体验 AI 终端、DoSql、自动化巡检与资产态势工作台。",
+    title: DEMO_ENABLED ? "本地启动 Web 控制台与在线演示" : "启动 Web 控制台",
+    summary: DEMO_ENABLED
+      ? "无需部署后端，2 分钟在浏览器体验 AI 终端、DoSql、自动化巡检与资产态势工作台。"
+      : "连接已有 doops-gateway 或本地启动控制台，管理 AI 终端、DoSql、自动化巡检与资产态势。",
     docHref: "/docs/webui",
     docLabel: "查看 Web 控制台指南",
     steps: [
@@ -1013,7 +1015,9 @@ pnpm dev`,
                 用一扇可审计的门，重塑你的开发者运维体验
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-                从一台测试机或一个在线演示开始，把终端排障、数据库治理、K8s 发布与自动化巡检统一收拢到 DoOps。
+                {DEMO_ENABLED
+                  ? "从一台测试机或一个在线演示开始，把终端排障、数据库治理、K8s 发布与自动化巡检统一收拢到 DoOps。"
+                  : "从一台测试机开始，把终端排障、数据库治理、K8s 发布与自动化巡检统一收拢到 DoOps。"}
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto">

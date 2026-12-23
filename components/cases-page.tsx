@@ -337,7 +337,9 @@ export function CasesPage() {
                 把第一个场景接入 DoOps
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty text-sm text-muted-foreground sm:text-base">
-                先打开在线演示体验控制台全貌，或按文档中心 5 分钟接入你的第一台测试节点。
+                {DEMO_ENABLED
+                  ? "先打开在线演示体验控制台全貌，或按文档中心 5 分钟接入你的第一台测试节点。"
+                  : "登录控制台，或按文档中心 5 分钟接入你的第一台测试节点。"}
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto">

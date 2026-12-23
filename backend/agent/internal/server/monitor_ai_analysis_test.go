@@ -122,6 +122,24 @@ func TestRunBatchMonitorAIAnalysisDegradesHonestly(t *testing.T) {
 	if got := stripLeadingToolProgressTokens("[tool:Bash] in_progress[tool:Bash] completed 结论正常"); got != "结论正常" {
 		t.Fatalf("unexpected stripped tool prefix: %q", got)
 	}
+	// Regression: transient SSE [waiting]/[progress] lines must never pollute summary or verdict.
+	rawWithWaiting := "[waiting] Still waiting for the terminal result; last event: SSE connected (20s ago).\n[progress] checking hosts\n**1. 总体定性**\n本轮为定时探活异常，属链路波动。\n"
+	cleaned := dedupeRepeatedAIOutput(rawWithWaiting)
+	if strings.Contains(cleaned, "[waiting]") || strings.Contains(cleaned, "[progress]") {
+		t.Fatalf("transient progress lines leaked into cleaned summary: %q", cleaned)
+	}
+	if got := extractMonitorAIVerdict(cleaned); got != "本轮为定时探活异常，属链路波动。" {
+		t.Fatalf("unexpected verdict after stripping waiting line: %q", got)
+	}
+	// Regression: Chinese prose following "Secret " must not be over-redacted, while ASCII secrets must still be redacted.
+	chineseProse := "（K8s 非 Secret 对象来源，Token 过期提醒）"
+	if got := redactSecretText(chineseProse); got != chineseProse {
+		t.Fatalf("redactSecretText mangled Chinese prose: got=%q want=%q", got, chineseProse)
+	}
+	asciiSecret := "password " + "CanaryPass99"
+	if got := redactSecretText(asciiSecret); strings.Contains(got, "CanaryPass99") || !strings.Contains(got, "...REDACTED") {
+		t.Fatalf("redactSecretText failed to redact ASCII space-delimited password: %q", got)
+	}
 }
 
 func TestExtractNetworkIPv4sAndClockSkewAndModelOverride(t *testing.T) {

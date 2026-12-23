@@ -293,7 +293,7 @@ export default function DocsIndexPage() {
                       </div>
                       <div className="mt-3.5 flex items-center justify-between pt-2 font-mono text-2xs text-muted-foreground/80">
                         <span className="truncate">
-                          {doc.sourcePath ? `backend/docs/${doc.sourcePath}` : "/docs/deploy"}
+                          {doc.sourcePath ? `backend/docs/${doc.sourcePath}` : "交互式部署向导"}
                         </span>
                         <ArrowRight
                           className="size-3.5 shrink-0 text-primary transition-transform group-hover:translate-x-0.5"

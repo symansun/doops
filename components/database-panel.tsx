@@ -21,7 +21,7 @@ const QUICK_REQUESTS: Array<{ label: string; mode: DatabaseMode; request: string
   { label: "数据库巡检", mode: "query", request: "检查当前目标上的数据库健康、连接可用性、慢查询和明显结构风险，只读执行并返回证据。" },
   { label: "生成变更计划", mode: "plan", request: "根据我的需求解析数据库资产，生成可读的变更计划、影响范围、风险和验证步骤，不执行变更。" },
   { label: "预演回滚验证", mode: "dry_run", request: "在当前选定数据库上按我的需求执行预演回滚（dry_run=true，不提交写入），验证语句可执行性与影响行数。" },
-  { label: "执行数据库变更", mode: "apply", request: "根据我的自然语言需求调用 DoSql mcp_dosql_exec 执行数据库操作，并返回影响行数、验证状态与审计证据。" },
+  { label: "执行数据库变更", mode: "apply", request: "根据我的自然语言需求执行数据库变更操作，并返回影响行数、验证状态与审计证据。" },
   { label: "回放执行证据", mode: "query", request: "检查最近一次 DoSql 操作的 journal 和 evidence，说明执行结果、验证状态和是否存在未知结果。" },
 ]
 
@@ -309,14 +309,14 @@ export function DatabasePanel({
           />
           {mode === "dry_run" && (
             <StatusBanner tone="info" compact>
-              当前为「预演回滚」模式，请求携带结构化 <code className="font-mono">sql_dry_run=true</code>，服务端强制回滚且不提交任何写入。
+              当前为「预演回滚」模式，服务端将强制回滚且不会提交任何写入。
             </StatusBanner>
           )}
           {mode === "apply" && (
             <StatusBanner tone="warning">
               <div className="space-y-2">
                 <p>
-                  当前为「执行变更」模式，将向 Agent 开放受审计的 <code className="font-mono">mcp_dosql_exec</code> 正式写操作权限。如需先预演回滚，请切换至「预演回滚」模式。
+                  当前为「执行变更」模式，将向 AI 助手开放受审计的数据库正式写入权限。如需先预演回滚，请切换至「预演回滚」模式。
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Switch
