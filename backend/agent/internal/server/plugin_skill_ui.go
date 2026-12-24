@@ -248,9 +248,9 @@ type SkillPluginMeta struct {
 }
 
 type SkillPluginCapabilities struct {
-	TargetModes         []string `yaml:"target_modes,omitempty" json:"target_modes,omitempty"`
-	RequiresSkills      []string `yaml:"requires_skills,omitempty" json:"requires_skills,omitempty"`
-	RequiresMCP         []string `yaml:"requires_mcp,omitempty" json:"requires_mcp,omitempty"`
+	TargetModes    []string `yaml:"target_modes,omitempty" json:"target_modes,omitempty"`
+	RequiresSkills []string `yaml:"requires_skills,omitempty" json:"requires_skills,omitempty"`
+	RequiresMCP    []string `yaml:"requires_mcp,omitempty" json:"requires_mcp,omitempty"`
 	CatalogInputs  []string `yaml:"catalog_inputs,omitempty" json:"catalog_inputs,omitempty"`
 	CatalogOutputs []string `yaml:"catalog_outputs,omitempty" json:"catalog_outputs,omitempty"`
 }

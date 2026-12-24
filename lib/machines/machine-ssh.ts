@@ -634,12 +634,22 @@ async function callMachineRpcTool(opts: {
   if (!opts.fetchImpl && isDemoRuntimeActive()) {
     try {
       const { demoCallTool } = await import("../demo/demo.ts")
-      const text = await demoCallTool(
-        { cluster: opts.cluster, instance: opts.instance },
-        opts.tool,
-        opts.arguments,
+      let finalResult: unknown = null
+      let chunks = ""
+      await demoCallTool(
+        {
+          cluster: opts.cluster,
+          instance: opts.instance,
+          tool: opts.tool,
+          arguments: opts.arguments,
+          signal: opts.signal,
+        },
+        (ev) => {
+          if (ev.type === "output" && typeof ev.data === "string") chunks += ev.data
+          if (ev.type === "result") finalResult = ev.result
+        },
       )
-      return { content: [{ type: "text", text }] }
+      return finalResult ?? { content: [{ type: "text", text: chunks }] }
     } catch (err) {
       if (err instanceof MachineSSHError) throw err
       const mapped = mapMachineSSHError(err, opts.context)

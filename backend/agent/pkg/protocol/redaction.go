@@ -20,17 +20,17 @@ const (
 var activeModelSecretReplacer atomic.Pointer[strings.Replacer]
 
 var InlineCredentialMaterialPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\bgh[pousr]_[A-Za-z0-9]{20,255}\b`),
-		regexp.MustCompile(`(?i)\bgithub_pat_[A-Za-z0-9_]{20,255}\b`),
-		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,255}\b`),
-		regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
-		regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-		regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,255}\b`),
-		regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,255}\b`),
-		regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,255}\b`),
-		regexp.MustCompile(`(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+`),
-		regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=_-]{8,}\b`),
-	}
+	regexp.MustCompile(`(?i)\bgh[pousr]_[A-Za-z0-9]{20,255}\b`),
+	regexp.MustCompile(`(?i)\bgithub_pat_[A-Za-z0-9_]{20,255}\b`),
+	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,255}\b`),
+	regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
+	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,255}\b`),
+	regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,255}\b`),
+	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,255}\b`),
+	regexp.MustCompile(`(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+`),
+	regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=_-]{8,}\b`),
+}
 
 const (
 	EnvPromptRedaction     = "DOOPS_PROMPT_REDACTION"

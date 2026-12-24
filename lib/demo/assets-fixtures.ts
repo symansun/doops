@@ -806,7 +806,7 @@ export function buildTargetManifestResponse(cluster: string, instance: string): 
       target: {
         cluster,
         instance,
-        mode: isK8s ? "k8s" : "local",
+        mode: isK8s ? "kubernetes" : "linux",
         kubernetes_available: isK8s,
       },
       revision: state.revision,

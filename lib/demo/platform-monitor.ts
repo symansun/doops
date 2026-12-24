@@ -527,7 +527,7 @@ const demoAlertGovernanceState: AlertGovernanceSnapshot = {
 export function demoAlertGovernanceRequest(body?: Record<string, unknown>): unknown {
   const now = Date.now()
   demoAlertGovernanceState.now_ms = now
-  demoAlertGovernanceState.silences = demoAlertGovernanceState.silences.filter((s) => s.expires_at_ms > now)
+  demoAlertGovernanceState.silences = demoAlertGovernanceState.silences.filter((s) => s.ends_at_ms > now)
   if (!body) {
     return {
       silences: demoAlertGovernanceState.silences.map((s) => ({ ...s })),
@@ -540,34 +540,37 @@ export function demoAlertGovernanceRequest(body?: Record<string, unknown>): unkn
     const durationMin = Math.max(5, Number(body.duration_minutes || 60))
     demoAlertGovernanceState.silences.unshift({
       id: `sil_demo_${randomHex(6)}`,
-      scope_kind: (body.scope_kind as "alert" | "target" | "skill") || "alert",
-      fingerprint: String(body.fingerprint || ""),
       cluster: String(body.cluster || ""),
       instance: String(body.instance || ""),
-      skill: String(body.skill || ""),
+      schedule_id: String(body.schedule_id || ""),
+      asset_id: String(body.asset_id || ""),
       reason: String(body.reason || "维护窗口静默"),
+      freeze_changes: Boolean(body.freeze_changes),
       created_by: "admin",
       created_at_ms: now,
-      expires_at_ms: now + durationMin * 60_000,
+      ends_at_ms: now + durationMin * 60_000,
     })
   } else if (action === "delete_silence") {
     const id = String(body.id || "")
     demoAlertGovernanceState.silences = demoAlertGovernanceState.silences.filter((s) => s.id !== id)
   } else if (action === "ack") {
-    const fp = String(body.fingerprint || "")
-    if (fp) {
-      demoAlertGovernanceState.acks = demoAlertGovernanceState.acks.filter((a) => a.fingerprint !== fp)
+    const alertKey = String(body.alert_key || body.fingerprint || "")
+    if (alertKey) {
+      const durationMin = Math.max(5, Number(body.duration_minutes || 240))
+      demoAlertGovernanceState.acks = demoAlertGovernanceState.acks.filter((a) => a.alert_key !== alertKey)
       demoAlertGovernanceState.acks.unshift({
-        fingerprint: fp,
-        status: (body.status as "acknowledged" | "investigating" | "resolved") || "acknowledged",
-        owner: String(body.owner || "admin"),
+        alert_key: alertKey,
+        cluster: String(body.cluster || ""),
+        instance: String(body.instance || ""),
         note: String(body.note || ""),
-        updated_at_ms: now,
+        acked_by: String(body.owner || "admin"),
+        acked_at_ms: now,
+        expires_at_ms: now + durationMin * 60_000,
       })
     }
   } else if (action === "unack") {
-    const fp = String(body.fingerprint || "")
-    demoAlertGovernanceState.acks = demoAlertGovernanceState.acks.filter((a) => a.fingerprint !== fp)
+    const alertKey = String(body.alert_key || body.fingerprint || "")
+    demoAlertGovernanceState.acks = demoAlertGovernanceState.acks.filter((a) => a.alert_key !== alertKey)
   }
   return {
     snapshot: {

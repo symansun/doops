@@ -6,9 +6,12 @@
 
 import {
   assetGet,
+  assetPost,
   type BusinessSystemRecord,
   type MachineAssetRecord,
 } from "../assets/assets.ts"
+
+export { assetGet, assetPost }
 
 export interface SecurityDomainContextRef {
   domain: string

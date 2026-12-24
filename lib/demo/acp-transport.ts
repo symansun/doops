@@ -151,10 +151,11 @@ export function createDemoDoopsAcpTransport(options: {
         const reply = demoAssistantReply(instruction || text)
         const found = DEMO_AGENT_SESSIONS.find((s) => s.session_id === sessionId)
         if (found) {
-          found.messages.push({ role: "user", content: text })
-          found.messages.push({ role: "assistant", content: reply })
+          const ts = new Date().toISOString()
+          found.messages.push({ role: "user", text, createdAt: ts })
+          found.messages.push({ role: "assistant", text: reply, createdAt: ts })
           found.message_count = found.messages.length
-          found.updated_at = new Date().toISOString()
+          found.updated_at = ts
         }
         const id = `${params.commandId}:msg`
         params.emit({ type: "text-start", id, role: "assistant" })
@@ -175,8 +176,7 @@ export function createDemoDoopsAcpTransport(options: {
       activeAbort = controller
       try {
         await waitMs(120, controller.signal)
-        const payload = params.command.payload as { input?: Record<string, unknown> } | undefined
-        const reply = demoApplyReply(payload?.input ?? {})
+        const reply = demoApplyReply()
         const id = `${params.commandId}:apply`
         params.emit({ type: "text-start", id, role: "assistant" })
         params.emit({ type: "text-delta", id, delta: reply })

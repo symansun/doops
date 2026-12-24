@@ -1116,10 +1116,10 @@ export function ConsoleSecondaryStatusBanners({
   stoppingAgent: boolean
   onSelectAskTab: () => void
   onStopAgentTurn: () => void
-  generalError: string
+  generalError: string | null
   isAdmin: boolean
   pluginState: PluginStateResponse | null
-  pluginError: string
+  pluginError: string | null
   onRetryPlugins: () => void
   pluginDisabledInPage: boolean
   currentOwningPlugin: PluginOwnerRef | null

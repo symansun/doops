@@ -13,6 +13,7 @@ import {
   DEMO_HOST_OBSERVABILITY_SKILL,
   DEMO_RUNTIME_SECURITY_SKILLS,
 } from "./monitor-fixtures.ts"
+import { demoSkillsStore, ensureDemoSkillsSeeded, type DemoPlatformSkill } from "./skills-mcp.ts"
 import { sleep } from "./world.ts"
 
 const demoMonitorSchedulesStore: Array<Record<string, unknown>> = []
@@ -46,7 +47,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     clusterFilter,
     kindFilter,
     tagFilter,
-  })
+  }, demoMonitorRunsStore, demoInspectionWave)
 
   if (demoMonitorSchedulesStore.length === 0) {
     demoMonitorSchedulesStore.push(...seedSchedules)

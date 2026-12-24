@@ -51,7 +51,7 @@ const demoTokens: AdminToken[] = [
   { id: "tok_a2", kind: "user", user_id: "usr_dev01", user_name: "dev-li", name: "CI/CD 发布令牌", prefix: "dgw_user_88c1", revoked: false, created_at: ago(72) },
 ]
 
-const demoInstances: AdminInstance[] = [
+export const demoInstances: AdminInstance[] = [
   {
     cluster: "prod-cn",
     instance: "web-01",

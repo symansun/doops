@@ -15,6 +15,8 @@ export function buildDemoMonitorFixtures(
   demoLastCollectedMs: number,
   jitter: (base: number, amp: number, phase?: number) => number,
   filters: { clusterFilter: string; kindFilter: string; tagFilter: string },
+  demoMonitorRunsStore: Array<Record<string, unknown>>,
+  demoInspectionWave: number,
 ) {
   const { clusterFilter, kindFilter, tagFilter } = filters
   const allResources = [

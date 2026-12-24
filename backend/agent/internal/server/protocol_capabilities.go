@@ -42,7 +42,9 @@ func cosSnapshotExecutableCapability() map[string]interface{} {
 func cosSnapshotExecutableCapabilityCompatible(value interface{}) bool {
 	return protocol.COSSnapshotExecutableCapabilityCompatible(value)
 }
-func registryAuthfileCapability() map[string]interface{} { return protocol.RegistryAuthfileCapability() }
+func registryAuthfileCapability() map[string]interface{} {
+	return protocol.RegistryAuthfileCapability()
+}
 func registryAuthfileCapabilityCompatible(value interface{}) bool {
 	return protocol.RegistryAuthfileCapabilityCompatible(value)
 }

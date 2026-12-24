@@ -5,12 +5,12 @@ import type {
   MCPSyncTargetResult,
   PlatformMCPServerRecord,
 } from "../extensions/mcp-registry.ts"
-import { BUILTIN_L2_MANIFESTS } from "../plugins/types.ts"
+import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "../plugins/types.ts"
 import { sleep } from "./world.ts"
 
 // ===================== 平台 Skill 仓库演示存储 =====================
 
-interface DemoPlatformSkill {
+export interface DemoPlatformSkill {
   slug: string
   name: string
   description: string
@@ -87,9 +87,9 @@ const DEMO_SYSTEM_SKILL_SEEDS: DemoPlatformSkill[] = BUILTIN_L2_MANIFESTS.map((m
   return makeSystemSeed(slug, name, description, category, skillMd, 14 + ((idx * 5) % 32))
 })
 
-const demoSkillsStore: DemoPlatformSkill[] = []
+export const demoSkillsStore: DemoPlatformSkill[] = []
 
-function ensureDemoSkillsSeeded() {
+export function ensureDemoSkillsSeeded() {
   if (demoSkillsStore.length > 0) return
   for (const s of DEMO_SYSTEM_SKILL_SEEDS) {
     demoSkillsStore.push({ ...s, files: s.files.map((f) => ({ ...f })) })
