@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.314] — 2026-12-24
+
+### Changed
+
+- **内置命令安全拦截规则改为默认全部放行，交由平台管理员按需开关**：
+  - 将 `deny_rm_root_filesystem`、`deny_k8s_secret_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` 四条内置拦截规则统一收敛至 [guard_policy.go](backend/agent/internal/dispatcher/guard_policy.go)，默认状态全部为关闭（放行），仅保留建议等级（强烈建议开启 / 建议开启 / 按需开启）与风险提示。
+  - 复用现有 MongoDB `system_state.sensitive_filter` 文档与 `PATCH /v1/admin/sensitive-filter` 接口保存开关状态，无需新增集合或路由，并在 Gateway `client_tool_call` 执行前即时生效。
+  - Agent 侧新增 `DOOPS_ENABLED_GUARDS` 环境变量（默认空）用于显式开启对应规则；`DOOPS_AGENT_SELF_INSTALL_GUARD` 默认值由 `1` 改为 `0`；同步更新管理后台「敏感词过滤」策略开关面板与 `CONFIGURATION.md`。
+
 ## [0.3.313] — 2026-12-23
 
 ### Fixed
