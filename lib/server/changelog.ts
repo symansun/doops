@@ -10,7 +10,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { parseChangelog, type ChangelogRelease } from "../changelog.ts"
+import { parseChangelog, type ChangelogRelease } from "../console/changelog.ts"
 
 export const CHANGELOG_FILENAME = "CHANGELOG.md"
 

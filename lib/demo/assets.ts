@@ -1,6 +1,6 @@
 "use client"
 
-import type { AssetEndpoint } from "../assets.ts"
+import type { AssetEndpoint } from "../assets/assets.ts"
 import {
   buildDemoCoverage,
   buildDemoTopology,

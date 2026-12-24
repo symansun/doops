@@ -3,8 +3,8 @@
 //   - "technical": Internal technical verification dossier (full asset/evidence detail, zero plaintext secrets)
 //   - "notice":    Sanitized external / cross-department remediation notice (strips internal IPs, CVEs, code lines, secrets)
 
-import { escapeHtml } from "../formal-inspection-report.ts"
-import type { FindingSeverity } from "../inspection-scoring.ts"
+import { escapeHtml } from "../monitor/formal-inspection-report.ts"
+import type { FindingSeverity } from "../monitor/inspection-scoring.ts"
 import {
   SECURITY_PILLAR_META,
   SEVERITY_LABELS,

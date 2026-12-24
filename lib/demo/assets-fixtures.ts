@@ -5,7 +5,7 @@ import type {
   MachineSSHCredentialRef,
   ManifestResource,
   TargetManifestResponse,
-} from "../assets.ts"
+} from "../assets/assets.ts"
 
 const now = () => Date.now()
 const isoAgo = (minutes: number) => new Date(now() - minutes * 60_000).toISOString()

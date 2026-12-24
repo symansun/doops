@@ -5,7 +5,7 @@ import {
   type TdHTMLAttributes,
   type ThHTMLAttributes,
 } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
   wrapperClassName?: string

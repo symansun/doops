@@ -2,7 +2,7 @@
 
 import * as TabsPrimitive from "@radix-ui/react-tabs"
 import { forwardRef } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 // Radix tabs give roving focus, arrow-key navigation and correct
 // role="tab"/"tabpanel" wiring; the console only supplies the styling.

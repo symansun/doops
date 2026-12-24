@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Puzzle } from "lucide-react"
-import type { Session } from "@/lib/client"
+import type { Session } from "@/lib/core/client"
 import { mutatePluginState } from "@/lib/plugins/client"
 import { formatScenarioName } from "@/lib/plugins/resolver"
 import type { PluginOwnerRef, PluginStateResponse } from "@/lib/plugins/types"

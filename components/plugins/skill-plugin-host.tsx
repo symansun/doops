@@ -20,16 +20,16 @@ import {
   Terminal,
   TrendingUp,
 } from "lucide-react"
-import { callTool, extractText, sessionIsAdmin, type Session, type Target, type ToolCancel } from "@/lib/client"
-import { TOOLS, pluginAgentSessionId, randomSession } from "@/lib/gateway"
+import { callTool, extractText, sessionIsAdmin, type Session, type Target, type ToolCancel } from "@/lib/core/client"
+import { TOOLS, pluginAgentSessionId, randomSession } from "@/lib/core/gateway"
 import {
   addAgentRunNote,
   addAgentRunOutput,
   addAgentRunResult,
   startAgentRun,
   type AgentRun,
-} from "@/lib/agent-output"
-import { listCredentials, type CredentialResource } from "@/lib/credentials"
+} from "@/lib/agent/agent-output"
+import { listCredentials, type CredentialResource } from "@/lib/credentials/credentials"
 import {
   describeMonitorStatus,
   fetchMonitorRunDetail,
@@ -41,7 +41,7 @@ import {
   type MonitorRunItemRecord,
   type MonitorRunRecord,
   type MonitorScheduleRecord,
-} from "@/lib/monitor-engine"
+} from "@/lib/monitor/monitor-engine"
 import {
   MONITOR_METRIC_RANGES,
   buildTrendGeometry,
@@ -49,15 +49,15 @@ import {
   formatMetricValue,
   type MonitorMetricRange,
   type MonitorMetricSeries,
-} from "@/lib/monitor-metrics"
-import { formatChartValue, normalizeInspectionCharts, type InspectionChart } from "@/lib/inspection-charts"
+} from "@/lib/monitor/monitor-metrics"
+import { formatChartValue, normalizeInspectionCharts, type InspectionChart } from "@/lib/monitor/inspection-charts"
 import {
   computeInspectionScore,
   normalizeCoverageGaps,
   normalizeInspectionFindings,
   type FindingSeverity,
-} from "@/lib/inspection-scoring"
-import { renderFormalInspectionReportHtml } from "@/lib/formal-inspection-report"
+} from "@/lib/monitor/inspection-scoring"
+import { renderFormalInspectionReportHtml } from "@/lib/monitor/formal-inspection-report"
 import {
   CATALOG_INPUT_LABELS,
   type PluginView,
@@ -66,15 +66,15 @@ import {
   type SkillPluginPreset,
   type SkillPluginView,
 } from "@/lib/plugins/types"
-import { AgentRunOutput } from "@/components/agent-run-output"
-import { RepositoryVersionInput } from "@/components/repository-version-input"
-import { InspectionArtifactViewer } from "@/components/inspection-artifact-viewer"
-import { InlineCatalogManager } from "@/components/plugin-catalog-manager"
+import { AgentRunOutput } from "@/components/agent/agent-run-output"
+import { RepositoryVersionInput } from "@/components/deploy/repository-version-input"
+import { InspectionArtifactViewer } from "@/components/monitor/inspection-artifact-viewer"
+import { InlineCatalogManager } from "@/components/extensions/plugin-catalog-manager"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import {
   shouldAutoLiveProbe,
   splitPluginViewsForTabs,
-} from "@/lib/plugin-workbench"
+} from "@/lib/extensions/plugin-workbench"
 import {
   extractItemFailureMessage,
   formatScheduleScopeSummary,

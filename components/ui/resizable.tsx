@@ -2,7 +2,7 @@
 
 import { Group, Panel, Separator } from "react-resizable-panels"
 import { useCallback, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 // Split panes for the cases a stack cannot express: a list beside a detail
 // pane, an editor beside a preview. react-resizable-panels owns the pointer

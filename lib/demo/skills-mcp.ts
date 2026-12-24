@@ -4,7 +4,7 @@ import type {
   MCPInspectServerResult,
   MCPSyncTargetResult,
   PlatformMCPServerRecord,
-} from "../mcp-registry.ts"
+} from "../extensions/mcp-registry.ts"
 import { BUILTIN_L2_MANIFESTS } from "../plugins/types.ts"
 import { sleep } from "./world.ts"
 

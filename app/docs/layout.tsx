@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
-import { SiteFooter, SiteHeader } from "@/components/site-chrome"
-import { DocsShell } from "@/components/docs-shell"
-import { buildDocsSearchIndex } from "@/lib/docs"
+import { SiteFooter, SiteHeader } from "@/components/portal/site-chrome"
+import { DocsShell } from "@/components/portal/docs-shell"
+import { buildDocsSearchIndex } from "@/lib/portal/docs"
 
 export const metadata: Metadata = {
   title: {

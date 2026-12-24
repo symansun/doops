@@ -1,4 +1,4 @@
-import { ConsoleShell } from "@/components/console-shell"
+import { ConsoleShell } from "@/components/console/console-shell"
 import { loadChangelogReleases } from "@/lib/server/changelog"
 
 // The release log is read while the page is built (see lib/server/changelog.ts)

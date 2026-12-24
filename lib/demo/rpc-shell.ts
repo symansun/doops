@@ -1,7 +1,7 @@
 "use client"
 
-import type { RpcEvent } from "../client.ts"
-import { DEFAULT_FILE_LIBRARY_ROOT, FL_PROBE_BEGIN } from "../file-library.ts"
+import type { RpcEvent } from "../core/client.ts"
+import { DEFAULT_FILE_LIBRARY_ROOT, FL_PROBE_BEGIN } from "../files/file-library.ts"
 import { demoCreateBackgroundTask } from "./admin-fleet.ts"
 import {
   DEMO_SETTINGS_JSON,

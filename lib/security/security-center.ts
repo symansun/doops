@@ -14,19 +14,19 @@ import {
   type InspectionCoverageGap,
   type InspectionFinding,
   type InspectionScoreSummary,
-} from "../inspection-scoring.ts"
+} from "../monitor/inspection-scoring.ts"
 import type {
   MonitorRunDetailData,
   MonitorRunRecord,
   MonitorScheduleRecord,
-} from "../monitor-engine.ts"
+} from "../monitor/monitor-engine.ts"
 import type {
   PluginStateResponse,
   PluginView,
   SecurityPillar,
   SkillPluginCatalogSchema,
 } from "../plugins/types.ts"
-import type { PlatformSkillRecord } from "../skill-registry.ts"
+import type { PlatformSkillRecord } from "../extensions/skill-registry.ts"
 import {
   createEmptySecurityAssetContext,
   normalizeSecurityDomain,

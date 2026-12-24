@@ -4,13 +4,13 @@
 //   - NEVER imports heavy Security Center UI components (preserves doops.security code-splitting).
 //   - Discovers security skills dynamically from PluginStateResponse with zero hardcoded builtin slugs.
 
-import type { Session } from "../client.ts"
-import type { FindingSeverity } from "../inspection-scoring.ts"
+import type { Session } from "../core/client.ts"
+import type { FindingSeverity } from "../monitor/inspection-scoring.ts"
 import {
   fetchMonitorRunDetail,
   fetchMonitorRuns,
   type MonitorRunDetailData,
-} from "../monitor-engine.ts"
+} from "../monitor/monitor-engine.ts"
 import type { PluginStateResponse, SecurityPillar } from "../plugins/types.ts"
 import {
   aggregateSecurityPosture,

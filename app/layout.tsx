@@ -4,8 +4,8 @@ import "@agent-cloud/agent-ui/styles.css"
 import "katex/dist/katex.min.css"
 import "streamdown/styles.css"
 import "./globals.css"
-import { PortalConfigProvider } from "@/components/portal-config-provider"
-import { readPortalPublicConfig } from "@/lib/portal-config"
+import { PortalConfigProvider } from "@/components/portal/portal-config-provider"
+import { readPortalPublicConfig } from "@/lib/portal/portal-config"
 
 export const metadata: Metadata = {
   title: {

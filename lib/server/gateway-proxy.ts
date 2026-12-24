@@ -1,4 +1,4 @@
-import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
+import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/core/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { gatewayProxyErrorResponse, gatewayUnreachableResponse } from "@/lib/server/gateway-errors"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"

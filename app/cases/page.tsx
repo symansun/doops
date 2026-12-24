@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { CasesPage } from "@/components/cases-page"
+import { CasesPage } from "@/components/portal/cases-page"
 
 export const metadata: Metadata = {
   title: "使用案例",

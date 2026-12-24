@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http"
-import { gatewayAuthMessage } from "../gateway-auth.ts"
+import { gatewayAuthMessage } from "../core/gateway-auth.ts"
 
 // Gateway /v1/rpc checks login and the target grant before the WebSocket
 // upgrade, so a rejection arrives as a plain HTTP status. Nothing was

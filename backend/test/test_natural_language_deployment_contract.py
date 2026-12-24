@@ -16,7 +16,7 @@ SKILL = ROOT / "skills" / "doops" / "SKILL.md"
 DEPLOYMENT_DOC = BACKEND / "docs" / "NATURAL_LANGUAGE_DEPLOYMENT.md"
 CICD_DOC = DEPLOYMENT_DOC
 CREDENTIAL_DOC = BACKEND / "docs" / "CREDENTIAL_RESOURCES.md"
-CI_GUIDE = ROOT / "components" / "cicd-guide.tsx"
+CI_GUIDE = ROOT / "components" / "deploy" / "cicd-guide.tsx"
 
 
 def _server_implementation():

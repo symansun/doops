@@ -16,8 +16,8 @@ import {
   Skeleton,
   StatusBanner,
 } from "@/components/ui"
-import type { Session } from "@/lib/client"
-import { formatMetricValue } from "@/lib/monitor-metrics"
+import type { Session } from "@/lib/core/client"
+import { formatMetricValue } from "@/lib/monitor/monitor-metrics"
 import {
   APP_CENTER_FILTERS,
   collectAppCenterMetricPairs,

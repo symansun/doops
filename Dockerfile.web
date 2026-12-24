@@ -31,9 +31,9 @@ COPY components ./components
 COPY lib ./lib
 # The console reads its release log at build time (lib/server/changelog.ts).
 COPY CHANGELOG.md ./CHANGELOG.md
-# Blog articles are prerendered from blog/ at build time (lib/blog.ts).
+# Blog articles are prerendered from blog/ at build time (lib/portal/blog.ts).
 COPY blog ./blog
-# Product documentation pages are prerendered from backend/docs/ (lib/docs.ts).
+# Product documentation pages are prerendered from backend/docs/ (lib/portal/docs.ts).
 COPY backend/docs ./backend/docs
 COPY next.config.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml postcss.config.mjs tsconfig.json ./
 RUN pnpm build

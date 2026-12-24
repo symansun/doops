@@ -1,7 +1,7 @@
 "use client"
 
 import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export const Sidebar = forwardRef<HTMLElement, HTMLAttributes<HTMLElement>>(function Sidebar(
   { className, ...props },

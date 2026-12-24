@@ -1,6 +1,6 @@
 "use client"
 
-import type { AuditEvent, Target } from "../gateway.ts"
+import type { AuditEvent, Target } from "../core/gateway.ts"
 
 export const DEMO_TOKEN = "demo-local-token"
 

@@ -17,7 +17,7 @@ import {
   DOCS_CATALOG,
   docHref,
   docsByCategory,
-} from "@/lib/docs-catalog"
+} from "@/lib/portal/docs-catalog"
 
 const READING_PATHS = [
   {

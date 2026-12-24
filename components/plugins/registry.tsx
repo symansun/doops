@@ -36,7 +36,7 @@ import {
   Wrench,
   Zap,
 } from "lucide-react"
-import { ActivityIcon, FileIcon, FileTextIcon, HistoryIcon, KeyIcon, RocketIcon, SparkIcon, TerminalIcon } from "@/components/icons"
+import { ActivityIcon, FileIcon, FileTextIcon, HistoryIcon, KeyIcon, RocketIcon, SparkIcon, TerminalIcon } from "@/components/shared/icons"
 
 export type NavIconComponent = ComponentType<{ width?: number; height?: number; className?: string; "aria-hidden"?: boolean | "true" | "false" }>
 

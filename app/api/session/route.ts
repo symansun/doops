@@ -4,7 +4,7 @@ import {
   gatewayPolicyResponse,
   readGatewaySession,
   setGatewaySession,
-} from "@/lib/gateway-policy"
+} from "@/lib/core/gateway-policy"
 import { readGatewayIdentity } from "@/lib/server/gateway-identity"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { defaultGatewayWsPool } from "@/lib/server/gateway-ws-pool"

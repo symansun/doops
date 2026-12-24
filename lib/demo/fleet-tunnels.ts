@@ -9,8 +9,8 @@ import type {
   FleetRolloutTargetState,
   FleetUpgradeOverview,
   FleetVersionMatrixItem,
-} from "../fleet-upgrade.ts"
-import type { TunnelAgentTokenResult, TunnelPreviewGrant, TunnelStatus } from "../tunnels.ts"
+} from "../deploy/fleet-upgrade.ts"
+import type { TunnelAgentTokenResult, TunnelPreviewGrant, TunnelStatus } from "../deploy/tunnels.ts"
 import { COMMIT_ALIGNED, COMMIT_CANARY, COMMIT_DRIFTED } from "./admin-fleet.ts"
 import { ago, nowISO, randomHex, sleep } from "./world.ts"
 

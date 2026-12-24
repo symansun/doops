@@ -1,11 +1,11 @@
-import type { Target } from "../client"
-import type { FindingSeverity } from "../inspection-scoring"
+import type { Target } from "../core/client.ts"
+import type { FindingSeverity } from "../monitor/inspection-scoring.ts"
 import type {
   VulnerabilityCMDBCatalog,
   VulnerabilityCMDBMachineRef,
   VulnerabilityCMDBRepoRef,
   VulnerabilityCMDBSystemRef,
-} from "./asset-context"
+} from "./asset-context.ts"
 
 export type {
   VulnerabilityCMDBCatalog,

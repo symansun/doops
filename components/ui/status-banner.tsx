@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority"
 import { forwardRef, type HTMLAttributes } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export const statusBannerVariants = cva(
   "rounded-md border px-3 py-2 text-sm leading-relaxed",

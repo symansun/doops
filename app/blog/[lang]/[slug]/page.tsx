@@ -2,8 +2,8 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
-import { BlogCover, BlogMarkdown } from "@/components/blog-markdown"
-import { DocsToc } from "@/components/docs-shell"
+import { BlogCover, BlogMarkdown } from "@/components/portal/blog-markdown"
+import { DocsToc } from "@/components/portal/docs-shell"
 import {
   BLOG_LANGS,
   BLOG_LANG_LABELS,
@@ -12,8 +12,8 @@ import {
   getPost,
   isBlogLang,
   listPosts,
-} from "@/lib/blog"
-import { extractMarkdownToc } from "@/lib/markdown-render"
+} from "@/lib/portal/blog"
+import { extractMarkdownToc } from "@/lib/core/markdown-render"
 
 type SlugPageProps = { params: Promise<{ lang: string; slug: string }> }
 

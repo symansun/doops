@@ -1,5 +1,5 @@
 import { forwardRef, type ElementType, type HTMLAttributes } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   as?: ElementType

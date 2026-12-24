@@ -2,7 +2,7 @@
 
 import * as SeparatorPrimitive from "@radix-ui/react-separator"
 import { forwardRef } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 // Radix separator exposes role="separator" and the correct orientation, so
 // screen readers describe it instead of reading a bare <div>.

@@ -2,7 +2,7 @@
 
 import * as ScrollAreaPrimitive from "@radix-ui/react-scroll-area"
 import { forwardRef } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 // A long panel keeps the shell's frame instead of scrolling the whole page.
 export const ScrollArea = forwardRef<

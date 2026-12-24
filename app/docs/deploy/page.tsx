@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { DeployGuide } from "@/components/deploy-guide"
+import { DeployGuide } from "@/components/deploy/deploy-guide"
 
 export const metadata: Metadata = {
   title: "部署 DoOps Agent · 部署指南",

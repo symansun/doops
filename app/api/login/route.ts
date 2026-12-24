@@ -2,7 +2,7 @@ import {
   allowedGatewayBase,
   gatewayPolicyResponse,
   setGatewaySession,
-} from "@/lib/gateway-policy"
+} from "@/lib/core/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { readGatewayIdentity } from "@/lib/server/gateway-identity"
 import { gatewayErrorResponse } from "@/lib/server/gateway-errors"

@@ -1,7 +1,7 @@
 "use client"
 
-import type { AlertGovernanceSnapshot } from "../alert-governance.ts"
-import type { PlatformConnectionEvent, PlatformMonitorAgent, PlatformMonitorData } from "../platform-monitor.ts"
+import type { AlertGovernanceSnapshot } from "../monitor/alert-governance.ts"
+import type { PlatformConnectionEvent, PlatformMonitorAgent, PlatformMonitorData } from "../monitor/platform-monitor.ts"
 import { demoListAllBgTasks } from "./admin-fleet.ts"
 import { ago, nowISO, randomHex, sleep } from "./world.ts"
 

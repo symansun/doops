@@ -2,7 +2,7 @@
 
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { forwardRef, type ComponentPropsWithoutRef, type ElementRef, type HTMLAttributes, type ReactNode } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 import { Button } from "./button"
 
 export const Dialog = DialogPrimitive.Root

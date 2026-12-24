@@ -1,6 +1,6 @@
-import { sessionIsAdmin, type Session } from "../client.ts"
-import { consoleScopeKey, type StorageLike } from "../console-persistence.ts"
-import { consoleFetch, isNetworkError } from "../network-error.ts"
+import { sessionIsAdmin, type Session } from "../core/client.ts"
+import { consoleScopeKey, type StorageLike } from "../console/console-persistence.ts"
+import { consoleFetch, isNetworkError } from "../core/network-error.ts"
 import {
   BUILTIN_PLUGIN_CATALOG,
   DEFAULT_PLUGIN_SCENARIO_ID,

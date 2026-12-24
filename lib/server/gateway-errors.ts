@@ -1,4 +1,4 @@
-import { GATEWAY_AUTH_MESSAGES } from "../gateway-auth.ts"
+import { GATEWAY_AUTH_MESSAGES } from "../core/gateway-auth.ts"
 
 // Gateway 错误响应只用于服务端判断，原始响应体（英文 message、next_action、纯文本错误页）
 // 不回给浏览器。浏览器只拿到中文说明和 Gateway 的稳定 code。

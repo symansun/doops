@@ -1,4 +1,4 @@
-import type { MonitorLatestMetricItem, MonitorLatestMetricPair } from "../monitor-metrics.ts"
+import type { MonitorLatestMetricItem, MonitorLatestMetricPair } from "../monitor/monitor-metrics.ts"
 import { resolveAppCenterPlugins } from "./resolver.ts"
 import type {
   PluginStateResponse,

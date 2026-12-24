@@ -640,7 +640,7 @@ doops/
 | [Gateway 隧道与执行生命周期](backend/docs/DOOPS_GATEWAY_TUNNEL.md) | Agent 反向连接、执行续接、取消和并发边界 |
 | [受管凭据资源](backend/docs/CREDENTIAL_RESOURCES.md) | 凭据生命周期、主密钥原地轮换与开发预检清单 |
 | [自然语言业务发布](backend/docs/NATURAL_LANGUAGE_DEPLOYMENT.md) | 业务发布职责边界、Helm 契约与验收原则 |
-| [DoSql 数据治理引擎规范](backend/docs/design/DOSQL_ENGINE_SPEC.md) | 五引擎数据库 `inspect`/`diff`/`datadiff`/`migrate`/`backfill` 与策略门禁 |
+| [架构收敛 RFC](backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md) | 纯 MongoDB 11 集合预算、统一能力包与架构防腐门禁 |
 | [Skill-First 智能巡检规范](backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md) | 8 大内置巡检 Skill、File-First 产物与图表可视化 |
 | [Agent 双层命令过滤](backend/docs/design/COMMAND_FILTER.md) | 结构化 argv AST 策略与正则兜底安全过滤 |
 | [出站 Webhook 通知](backend/docs/design/DOOPS_WEBHOOKS.md) | Outbox 事件投递、HMAC-SHA256 签名与 SSRF 防护 |

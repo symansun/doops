@@ -1,4 +1,4 @@
-import { LandingPage } from "@/components/landing-page"
+import { LandingPage } from "@/components/portal/landing-page"
 
 export default function Page() {
   return <LandingPage />

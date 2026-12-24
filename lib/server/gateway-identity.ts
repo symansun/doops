@@ -1,6 +1,6 @@
-import { allowedGatewayBase } from "@/lib/gateway-policy"
+import { allowedGatewayBase } from "@/lib/core/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
-import { gatewayErrorResponse } from "./gateway-errors"
+import { gatewayErrorResponse } from "./gateway-errors.ts"
 
 export async function readGatewayIdentity(gateway: string, token: string, req?: Request) {
   const safeGateway = allowedGatewayBase(gateway)

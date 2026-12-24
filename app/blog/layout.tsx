@@ -1,9 +1,9 @@
 import type { ReactNode } from "react"
 
-import { BlogLangSwitch } from "@/components/blog-lang-switch"
-import { SiteFooter, SiteHeader } from "@/components/site-chrome"
+import { BlogLangSwitch } from "@/components/portal/blog-lang-switch"
+import { SiteFooter, SiteHeader } from "@/components/portal/site-chrome"
 import { PortalContainer } from "@/components/ui"
-import { slugMap } from "@/lib/blog"
+import { slugMap } from "@/lib/portal/blog"
 
 export const metadata = {
   title: "技术博客",

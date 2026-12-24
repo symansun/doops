@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 
-import { BLOG_LANGS } from "@/lib/blog"
+import { BLOG_LANGS } from "@/lib/portal/blog"
 
 // /blog has no language of its own; send readers to the default language index.
 export default function BlogIndexPage() {

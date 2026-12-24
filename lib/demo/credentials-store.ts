@@ -1,6 +1,6 @@
 "use client"
 
-import type { Session, Target } from "../client.ts"
+import type { Session, Target } from "../core/client.ts"
 import type {
   CredentialBinding,
   CredentialBindingScope,
@@ -10,7 +10,7 @@ import type {
   CredentialVerificationResponse,
   CredentialVersion,
   SecretImportRequest,
-} from "../credentials.ts"
+} from "../credentials/credentials.ts"
 import { ago, nowISO, randomHex } from "./world.ts"
 
 function syntheticDigest(seed: string): string {

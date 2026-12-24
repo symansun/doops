@@ -8,7 +8,7 @@ import {
   assetGet,
   type BusinessSystemRecord,
   type MachineAssetRecord,
-} from "../assets.ts"
+} from "../assets/assets.ts"
 
 export interface SecurityDomainContextRef {
   domain: string

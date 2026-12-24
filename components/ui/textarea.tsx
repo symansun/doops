@@ -1,6 +1,6 @@
 import { forwardRef, type TextareaHTMLAttributes } from "react"
 import { type VariantProps } from "class-variance-authority"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 import { inputVariants } from "./input"
 
 export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & VariantProps<typeof inputVariants>

@@ -18,8 +18,8 @@ import {
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Download, MoreHorizontal, SlidersHorizontal } from "lucide-react"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { cn } from "@/lib/cn"
-import { downloadCsv, type CsvColumn } from "@/lib/format"
+import { cn } from "@/lib/core/cn"
+import { downloadCsv, type CsvColumn } from "@/lib/core/format"
 import { Button, type ButtonVariant } from "./button"
 import { Checkbox } from "./checkbox"
 import {

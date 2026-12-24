@@ -35,8 +35,8 @@ import {
   StatusBanner,
   type ColumnDef,
 } from "@/components/ui"
-import { formatDateTime } from "@/lib/format"
-import type { FindingSeverity } from "@/lib/inspection-scoring"
+import { formatDateTime } from "@/lib/core/format"
+import type { FindingSeverity } from "@/lib/monitor/inspection-scoring"
 import {
   SEVERITY_LABELS,
   type SecurityDefenseRow,

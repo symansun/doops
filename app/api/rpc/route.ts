@@ -1,9 +1,9 @@
 import WebSocket from "ws"
-import { TOOLS, toWsBase } from "@/lib/gateway"
+import { TOOLS, toWsBase } from "@/lib/core/gateway"
 import {
   gatewayPolicyResponse,
   readAllowedAuth,
-} from "@/lib/gateway-policy"
+} from "@/lib/core/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { readGatewayUpgradeRejection } from "@/lib/server/gateway-upgrade"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"

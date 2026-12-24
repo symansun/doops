@@ -30,10 +30,10 @@ import {
   Textarea,
   type ColumnDef,
 } from "@/components/ui"
-import type { Session, Target } from "@/lib/client"
-import type { AiFollowUpRequest } from "@/lib/console-navigation"
-import { formatDateTime } from "@/lib/format"
-import type { FindingSeverity } from "@/lib/inspection-scoring"
+import type { Session, Target } from "@/lib/core/client"
+import type { AiFollowUpRequest } from "@/lib/console/console-navigation"
+import { formatDateTime } from "@/lib/core/format"
+import type { FindingSeverity } from "@/lib/monitor/inspection-scoring"
 import { SEVERITY_LABELS } from "@/lib/security/security-center"
 import {
   VULN_CATEGORY_META,
@@ -56,7 +56,7 @@ import {
   type VulnerabilityRecord,
   type VulnerabilityStatus,
 } from "@/lib/security/vulnerabilities"
-import { uploadFileToFileLibrary } from "@/lib/workspace-upload"
+import { uploadFileToFileLibrary } from "@/lib/files/workspace-upload"
 
 const SEVERITY_BADGE: Record<FindingSeverity, "danger" | "warning" | "primary" | "default"> = {
   critical: "danger",

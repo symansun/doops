@@ -6,7 +6,7 @@ import type {
   ControlPlaneAIPlanResponse,
   ControlPlaneFindingContext,
   ControlPlaneRetestHint,
-} from "../control-plane-ai.ts"
+} from "../console/control-plane-ai.ts"
 import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "../plugins/types.ts"
 import {
   buildDemoMonitorFixtures,

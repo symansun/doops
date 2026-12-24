@@ -8,8 +8,8 @@ import {
   type ExtensionArea,
   type ObservabilityArea,
   type TargetTab,
-} from "../console-views.ts"
-import type { ConsoleRouteState } from "../console-url.ts"
+} from "../console/console-views.ts"
+import type { ConsoleRouteState } from "../console/console-url.ts"
 import {
   BUILTIN_L2_MANIFESTS,
   BUILTIN_PLUGIN_CATALOG,

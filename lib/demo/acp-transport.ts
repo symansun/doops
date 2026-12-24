@@ -10,13 +10,13 @@ import {
   type SimpleAgentSessionSeed,
   type SimpleAgentTransport,
 } from "@agent-cloud/agent-ui"
-import type { Target } from "../client.ts"
+import type { Target } from "../core/client.ts"
 import {
   extractFindingUrls,
   formatControlPlanePlanReply,
   shouldRoutePromptToControlPlaneAI,
   type ControlPlaneAIPlanResponse,
-} from "../control-plane-ai.ts"
+} from "../console/control-plane-ai.ts"
 import { demoControlPlaneAIPlan } from "./monitor-engine.ts"
 import { DEMO_AGENT_SESSIONS, demoApplyReply, demoAssistantReply, randomHex } from "./world.ts"
 

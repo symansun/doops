@@ -21,8 +21,8 @@ import type {
   SensitiveRuleInput,
   SensitiveWhitelistEntry,
   SensitiveWhitelistInput,
-} from "../admin.ts"
-import type { Target } from "../gateway.ts"
+} from "../admin/admin.ts"
+import type { Target } from "../core/gateway.ts"
 import { ago, nowISO, randomHex, sleep } from "./world.ts"
 
 export const COMMIT_ALIGNED = "a6f7f3e2910bc4d8812ef01928374655aa112233"

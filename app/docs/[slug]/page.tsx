@@ -3,8 +3,8 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ArrowLeft, ArrowRight, Clock, ExternalLink, FileText } from "lucide-react"
 
-import { DocsMarkdown } from "@/components/docs-markdown"
-import { DocsToc } from "@/components/docs-shell"
+import { DocsMarkdown } from "@/components/portal/docs-markdown"
+import { DocsToc } from "@/components/portal/docs-shell"
 import {
   DOC_CATEGORIES,
   DOC_STATUS_META,
@@ -12,9 +12,9 @@ import {
   docHref,
   findDocBySlug,
   markdownDocSlugs,
-} from "@/lib/docs-catalog"
-import { loadDocBySlug } from "@/lib/docs"
-import { readPortalPublicConfig } from "@/lib/portal-config"
+} from "@/lib/portal/docs-catalog"
+import { loadDocBySlug } from "@/lib/portal/docs"
+import { readPortalPublicConfig } from "@/lib/portal/portal-config"
 
 type DocPageProps = { params: Promise<{ slug: string }> }
 

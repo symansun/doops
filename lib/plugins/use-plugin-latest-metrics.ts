@@ -1,12 +1,12 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import type { Session } from "../client.ts"
+import type { Session } from "../core/client.ts"
 import {
   fetchMonitorLatestMetricsForWidgets,
   type MonitorLatestMetricItem,
   type MonitorLatestMetricPair,
-} from "../monitor-metrics.ts"
+} from "../monitor/monitor-metrics.ts"
 
 export const PLUGIN_METRICS_TIMEOUT_MS = 10_000
 

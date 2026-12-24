@@ -276,7 +276,7 @@ def test_configuration_doc_registered_across_indexes_and_helm_values():
     ):
         assert template_rel in root_readme, f"README.md missing reference to {template_rel}"
 
-    catalog = (ROOT / "lib" / "docs-catalog.ts").read_text(encoding="utf-8")
+    catalog = (ROOT / "lib" / "portal" / "docs-catalog.ts").read_text(encoding="utf-8")
     assert 'slug: "configuration"' in catalog
     assert 'sourcePath: "CONFIGURATION.md"' in catalog
 

@@ -2,8 +2,8 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 
-import { BlogCover } from "@/components/blog-markdown"
-import { BLOG_LANGS, BLOG_LANG_LABELS, BLOG_UI, formatBlogDate, isBlogLang, listPosts } from "@/lib/blog"
+import { BlogCover } from "@/components/portal/blog-markdown"
+import { BLOG_LANGS, BLOG_LANG_LABELS, BLOG_UI, formatBlogDate, isBlogLang, listPosts } from "@/lib/portal/blog"
 
 type LangPageProps = { params: Promise<{ lang: string }> }
 

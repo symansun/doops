@@ -167,7 +167,7 @@ ui:
 
 #### (5) 首页 L2 指标聚合预算升级
 
-- 后端 [monitor_engine_http.go](../../agent/internal/server/monitor_engine_http.go) 与前端 [dashboard-panel.tsx](../../../components/dashboard-panel.tsx) 将 `GET /v1/monitor/metrics/latest` 上限从 `maxSkills=6, maxKeys=12` 升级为 **`maxSkills=12, maxKeys=36`**。
+- 后端 [monitor_engine_http.go](../../agent/internal/server/monitor_engine_http.go) 与前端 [dashboard-panel.tsx](../../../components/console/dashboard-panel.tsx) 将 `GET /v1/monitor/metrics/latest` 上限从 `maxSkills=6, maxKeys=12` 升级为 **`maxSkills=12, maxKeys=36`**。
 - 内置 L2+ 插件首页卡片建议只放 **2–3 个高信号核心指标**，保证 `all-in-one` 模式下所有已启用能力插件的首页卡片均在单次批量请求内完整渲染且零截断。
 
 ---

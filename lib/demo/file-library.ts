@@ -1,13 +1,13 @@
 "use client"
 
-import { DEFAULT_FILE_LIBRARY_ROOT, FL_PROBE_BEGIN, FL_PROBE_END, mimeTypeForPath } from "../file-library.ts"
+import { DEFAULT_FILE_LIBRARY_ROOT, FL_PROBE_BEGIN, FL_PROBE_END, mimeTypeForPath } from "../files/file-library.ts"
 import type {
   FileLibraryBindingResponse,
   FileLibraryBucketBinding,
   FileLibraryObjectEntry,
   FileLibrarySyncResult,
   FileLibraryUploadProgress,
-} from "../file-library-oss.ts"
+} from "../files/file-library-oss.ts"
 import {
   MachineSSHError,
   normalizeSFTPPath,
@@ -15,7 +15,7 @@ import {
   type SFTPEntry,
   type SFTPListResult,
   type SFTPReadResult,
-} from "../machine-ssh.ts"
+} from "../machines/machine-ssh.ts"
 import { nowISO, sleep } from "./world.ts"
 
 const ONE_GIB = 1024 * 1024 * 1024

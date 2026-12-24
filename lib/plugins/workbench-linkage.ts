@@ -1,4 +1,4 @@
-import type { MonitorRunItemRecord, MonitorRunRecord, MonitorScheduleRecord } from "../monitor-engine.ts"
+import type { MonitorRunItemRecord, MonitorRunRecord, MonitorScheduleRecord } from "../monitor/monitor-engine.ts"
 import type { SkillPluginInput } from "./types.ts"
 
 export type PluginInputValueMap = Record<string, string | number | boolean>

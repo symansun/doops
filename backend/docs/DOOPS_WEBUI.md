@@ -152,7 +152,7 @@
 
 判断结果为 `false` 时，隐藏或禁用绑定当前目标的实时 K8s 视图与「发布工作负载」入口，并移除 Kubernetes 排障模板和「发布与交付」组；全局「集群资产」台账仍保持可访问，以便用户浏览已登记集群或切换至其他在线 Agent。直接进入目标绑定页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些目标级入口。
 
-维护者可在 [DoOps 提示词配置](../../lib/doops-start-prompts.ts) 调整分组、标题和正文；控制台通过 Agent UI 的 `startPromptGroups` 注入，不修改 Agent 的系统提示词。
+维护者可在 [DoOps 提示词配置](../../lib/agent/doops-start-prompts.ts) 调整分组、标题和正文；控制台通过 Agent UI 的 `startPromptGroups` 注入，不修改 Agent 的系统提示词。
 
 ## 资产登记
 
@@ -432,10 +432,10 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   PTY on the Agent through the `doops_terminal` tool, so `cd`, exported environment,
   full-screen programs such as `top` and Ctrl-C behave normally, and a page refresh
   reattaches to the same shell by `term` id. Console requests reuse a pooled Gateway
-  WebSocket per `(gateway, token, cluster, instance)` via `/api/terminal-input` and
-  `/api/terminal-stream` (up to 200 pooled connections per BFF instance, 60s idle close,
+  WebSocket per `(gateway, token, cluster, instance)` via `/api/terminal/input` and
+  `/api/terminal/stream` (up to 200 pooled connections per BFF instance, 60s idle close,
   5m max lifetime graceful rotation so in-flight long-poll reads settle cleanly while new calls open a fresh WS; immediately evicted—including draining connections—on logout or Gateway `-32001` token revocation).
-  When the Agent advertises `features.long_poll=true`, `/api/terminal-stream` pushes
+  When the Agent advertises `features.long_poll=true`, `/api/terminal/stream` pushes
   NDJSON output chunks using bounded `read` long-polling (`wait_ms` up to 10s); older
   Agents without `features.long_poll` automatically fall back to 250ms polling. A dropped
   browser still never kills the remote shell. On recoverable disconnects (network drops,
@@ -459,12 +459,12 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   终端面板在首次打开或命令执行期间保持后台持久化挂载，切到其他页签或视图不会中断命令也不会锁死侧边栏导航（离开「终端」页后顶部展示非阻塞状态条并支持一键返回查看，仅切换目标或会话时先提示等待或停止）。
 - 在终端的「交互终端」或「命令」输出区拖选文本后点击鼠标右键（按住 `Shift` 右键保留浏览器原生菜单），弹出跟随主题的终端右键菜单：
   - **「复制选中内容」**：将选中文本写入剪贴板（兼容非 HTTPS 内网控制台环境）。
-  - **「AI 单次解释 / 排查」**（交互终端首选）：将选中文本直走 `POST /api/terminal-ai` 单次模型调用，快速在终端底部返回中文解释与只读排查命令，不弹开右侧「AI 协同」侧栏。
+  - **「AI 单次解释 / 排查」**（交互终端首选）：将选中文本直走 `POST /api/terminal/ai` 单次模型调用，快速在终端底部返回中文解释与只读排查命令，不弹开右侧「AI 协同」侧栏。
   - **「转入 AI 协同深入排查 / 发送到 AI 执行」**：复制选中文本的同时，在终端右侧自动展开同屏 **「AI 协同」** 分栏（窄屏下为上下分栏），携带当前目标、终端类型与工作目录上下文直接向当前会话的 DoAgent 发起多轮分析排查；交互终端通过 `ResizeObserver` 自动随分栏宽度调整行列尺寸，保持当前 PTY 会话不中断、不丢屏。若当前会话已有运行中的 AI 回合或目标模型尚未就绪，选中内容会自动保底填入 AI 输入框，不会丢失或触发并发报错。
   - **「填入 AI 协同输入框 / 填入 AI 输入框」**：展开右侧同屏「AI 协同」分栏并将选中终端片段追加到输入框，便于补充说明后再回车提交。
   - **「粘贴到终端」**（仅「交互终端」）：在浏览器允许读取剪贴板时将文本经统一输入队列写入当前 PTY 并同步更新乐观行缓冲。
   终端采用合并后的单行极简顶栏（整合「交互终端 / 命令」切换、连接状态与当前目录、**「提示命令 | 派给 AI」双模式切换**、`AI 提问`、**「AI 协同」** 可拖拽分栏开关、重连/断开与会话选择；空终端隐藏静态引导条，仅在有命令记录或全屏程序时按需展示最近命令块）：
-  - **模式 1 · 「提示命令」（单次快答，不污染 AI 助手）**：默认模式或输入 `# <问题>` / `? <问题>` / `？<问题>` 固定触发单次模型调用，经 BFF `POST /api/terminal-ai` 直调 Gateway `POST /v1/terminal/ai`，复用该目标已激活的 `modelProvider` 凭据并记录 `terminal:ai` 审计与 Token 用量（默认对发往上游模型的提问正文与终端上下文执行秘密脱敏，PEM/Bearer/JWT/云厂商密钥/凭据 URL 等自动替换为 `[REDACTED]`，可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭；Gateway 托管 `modelProvider` 凭据本身始终严格隔离不回传），在终端底部紧凑展示建议命令与来自 `dispatcher.Assess` 的语义风险徽章（默认仅提醒不拦阻常规操作），支持「插入」「运行」（安全命令携带 `source=ai_suggestion` + `suggestion_id` 经敏感词与 `commandDenyRules` 校验，高风险命令或旧版 Agent 仅允许「插入」）「复制」及「派给 AI →」。
+  - **模式 1 · 「提示命令」（单次快答，不污染 AI 助手）**：默认模式或输入 `# <问题>` / `? <问题>` / `？<问题>` 固定触发单次模型调用，经 BFF `POST /api/terminal/ai` 直调 Gateway `POST /v1/terminal/ai`，复用该目标已激活的 `modelProvider` 凭据并记录 `terminal:ai` 审计与 Token 用量（默认对发往上游模型的提问正文与终端上下文执行秘密脱敏，PEM/Bearer/JWT/云厂商密钥/凭据 URL 等自动替换为 `[REDACTED]`，可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭；Gateway 托管 `modelProvider` 凭据本身始终严格隔离不回传），在终端底部紧凑展示建议命令与来自 `dispatcher.Assess` 的语义风险徽章（默认仅提醒不拦阻常规操作），支持「插入」「运行」（安全命令携带 `source=ai_suggestion` + `suggestion_id` 经敏感词与 `commandDenyRules` 校验，高风险命令或旧版 Agent 仅允许「插入」）「复制」及「派给 AI →」。
   - **无 Agent 机器一键 Web SSH 终端与只读 SFTP 文件浏览**：在「资产登记 → 机器资产」中，已绑定中转 Agent 与受管 SSH 凭据的无 Agent 主机可直接点击「SSH 终端」（复用 `doops_terminal op=open` 打开交互式 xterm.js PTY，支持同中转节点下选择另一台机器作为跳板机、`Warn-First / Strict` HostKey 模式切换与内联单次 AI 建议）及「文件浏览」（调用只读 `doops_ssh_sftp` 浏览目录、预览 ≤ 512 KiB UTF-8 文本与下载文件，符号链接标记只读禁止穿透）。
   - **Harbor 镜像台账与自动发现**：在「资产登记 → 镜像仓库」提供 Harbor / Registry 实例登记、受管凭据绑定、一键自动发现扫描、周期定时计划管理及项目/仓库/Tag/运行态多维检索。
   - **模式 2 · 「派给 AI」（直接拍给 AI 助手自主执行）**：使用 `@ai <任务>` / `## <任务>` 前缀，或在 `⌘I` / `Ctrl+Shift+I` 提问框点击「派给 AI」（`⌘+Enter` / `Ctrl+Enter`），自动附带当前目标、目录与最近命令块上下文并展开右侧「AI 协同」分栏直接交由 DoAgent 多轮排查执行。自然语言自动拦截默认关闭（避免在终端或交互程序中输入中文回车被误改写为 `# ...`），可在行内提问栏按需手动开启（仅在支持 OSC 133 提示符锚点的目标上生效）。
@@ -553,7 +553,7 @@ so it keeps working with an air-gapped Gateway.
   `Sec-Fetch-Site` 为跨站的请求。同一可注册域下的兄弟站点也会被拒绝。
   默认根据 Next.js 接收到的 URL 和 Host 校验来源。TLS 在反向代理终止、公开地址与服务地址不同或有多个公开地址时，
   设置 `DOOPS_CONSOLE_ORIGIN=https://doops.example.com`（多个用英文逗号分隔）。设置后只接受这些 origin。使用正式部署脚本发布单一 HTTPS 入口时，传入 `--console-origin https://doops.example.com`。脚本会验证候选容器及切换后的容器接受该来源并拒绝跨源登录请求。
-- 控制台 BFF 向 Gateway 转发的所有请求（包括 `/api/login`、`/api/session`、`/api/rpc`、`/api/admin/*`、`/api/account/*`、`/api/credentials/*`、`/api/audit`、`/api/terminal-*`、`/api/agent-sessions` 等）统一透传经清理截断的浏览器 `User-Agent` 及签名后的真实浏览器地址：控制台从 `X-Forwarded-For` 取地址
+- 控制台 BFF 向 Gateway 转发的所有请求（包括 `/api/login`、`/api/session`、`/api/rpc`、`/api/admin/*`、`/api/account/*`、`/api/credentials/*`、`/api/audit`、`/api/terminal/*`、`/api/agent-sessions` 等）统一透传经清理截断的浏览器 `User-Agent` 及签名后的真实浏览器地址：控制台从 `X-Forwarded-For` 取地址
   （`DOOPS_CONSOLE_TRUSTED_PROXY_HOPS=0` 关闭转发，一层 Ingress 用 `1`，CDN + Ingress 用 `2`），
   再用 `DOOPS_CONSOLE_FORWARD_SECRET` 对 `时间戳\n地址` 做 HMAC-SHA256，通过
   `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发；终端 WebSocket 连接池同步按来源 IP 与 UA 隔离池键避免跨客户端误归因。Gateway 用同一密钥验证签名
@@ -571,7 +571,7 @@ so it keeps working with an air-gapped Gateway.
   Nginx 或入口网关设置，不在 Next.js 应用内设置（避免开发或内网 HTTP 访问被锁定）。
 - 控制台 BFF 对所有通配代理路由（`/api/admin/*`、`/api/credentials/*`、`/api/background-tasks/*`）强制校验路径段，
   拒绝 `.`/`..`/百分比编码点段、斜杠/反斜杠、控制字符与超深路径穿越；登录/会话与流式响应（`/api/login`、
-  `/api/session`、`/api/rpc`、`/api/terminal-stream`、`/api/agent-sessions`）统一携带 `Cache-Control: no-store`
+  `/api/session`、`/api/rpc`、`/api/terminal/stream`、`/api/agent-sessions`）统一携带 `Cache-Control: no-store`
   与 `X-Content-Type-Options: nosniff`，流式读端点同时拒绝跨站 `Sec-Fetch-Site` 与外源 `Origin` 请求，
   `/api/rpc` 对并发活动连接施加有界上限。
 - 模型密钥在凭证管理中录入、验证并启用。配置中心记录模型配置与凭证引用，打开时会清除旧浏览器配置里的 API 密钥字段。

@@ -13,16 +13,16 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react"
-import type { CredentialType } from "@/lib/credentials"
+import type { CredentialType } from "@/lib/credentials/credentials"
 import {
   describeCapabilityAccess,
   extractPluginCredentialRequirements,
   resolveCredentialFocusTypeForUse,
   type AdminGrantFilterContext,
-} from "@/lib/authorization-links"
-import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { defaultPluginCenterSubTab, type PluginCenterSubTab } from "@/lib/console-views"
-import { formatPluginOriginLabel } from "@/lib/plugin-workbench"
+} from "@/lib/admin/authorization-links"
+import { sessionIsAdmin, type Session, type Target } from "@/lib/core/client"
+import { defaultPluginCenterSubTab, type PluginCenterSubTab } from "@/lib/console/console-views"
+import { formatPluginOriginLabel } from "@/lib/extensions/plugin-workbench"
 import { listAppCenterPlugins } from "@/lib/plugins/app-center"
 import { mutatePluginState } from "@/lib/plugins/client"
 import {
@@ -39,8 +39,8 @@ import {
   type PluginStateResponse,
   type PluginView,
 } from "@/lib/plugins/types"
-import { SkillRegistryPanel } from "@/components/skill-registry-panel"
-import { MCPRegistryPanel } from "@/components/mcp-registry-panel"
+import { SkillRegistryPanel } from "@/components/extensions/skill-registry-panel"
+import { MCPRegistryPanel } from "@/components/extensions/mcp-registry-panel"
 import { AppCenterPanel } from "./app-center-panel"
 import {
   Badge,

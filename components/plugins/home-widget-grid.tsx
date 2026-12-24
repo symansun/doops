@@ -1,17 +1,17 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
-import { LayersIcon, ChevronRightIcon } from "@/components/icons"
+import { LayersIcon, ChevronRightIcon } from "@/components/shared/icons"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import { Badge, Button, Card, CardContent } from "@/components/ui"
-import type { Session } from "@/lib/client"
-import type { ConsoleNavEntry } from "@/lib/console-views"
-import { partitionHomeWidgets, type EvaluatedHomeWidget } from "@/lib/dashboard-summary"
+import type { Session } from "@/lib/core/client"
+import type { ConsoleNavEntry } from "@/lib/console/console-views"
+import { partitionHomeWidgets, type EvaluatedHomeWidget } from "@/lib/console/dashboard-summary"
 import {
   formatMetricValue,
   type MonitorLatestMetricItem,
   type MonitorLatestMetricPair,
-} from "@/lib/monitor-metrics"
+} from "@/lib/monitor/monitor-metrics"
 import { resolveHomeWidgetPlugins } from "@/lib/plugins/resolver"
 import { usePluginLatestMetrics } from "@/lib/plugins/use-plugin-latest-metrics"
 import {

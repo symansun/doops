@@ -17,7 +17,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export const SelectRoot = SelectPrimitive.Root
 export const SelectGroup = SelectPrimitive.Group

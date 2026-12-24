@@ -1,5 +1,5 @@
-import { assetGet, assetPost } from "../assets.ts"
-import type { Session } from "../client.ts"
+import { assetGet, assetPost } from "../assets/assets.ts"
+import type { Session } from "../core/client.ts"
 import { fetchVulnerabilityCMDBCatalog } from "./asset-context.ts"
 import {
   buildVulnerabilityFingerprint,

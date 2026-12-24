@@ -3,7 +3,7 @@
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox"
 import { Check } from "lucide-react"
 import { forwardRef, type ComponentPropsWithoutRef, type ElementRef, type InputHTMLAttributes } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 export type CheckboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type">
 

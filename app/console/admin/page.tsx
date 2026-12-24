@@ -2,10 +2,10 @@
 
 import Link from "next/link"
 import { useEffect, useState } from "react"
-import { AdminConsole } from "@/components/admin-console"
+import { AdminConsole } from "@/components/admin/admin-console-panel"
 import { Button, PageHeader } from "@/components/ui"
-import { restoreServerSession, type Session } from "@/lib/client"
-import { parseAdminReturnHref } from "@/lib/console-url"
+import { restoreServerSession, type Session } from "@/lib/core/client"
+import { parseAdminReturnHref } from "@/lib/console/console-url"
 
 export default function PlatformAdminPage() {
   const [admin, setAdmin] = useState<Session | null>(null)

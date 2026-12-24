@@ -1042,7 +1042,7 @@ Gateway 作为无数据库直连权限的中立控制面，统一编排两个 Do
 面向交互终端的轻量单次模型调用，直接由 Gateway 使用目标已激活的 `modelProvider` 凭据调用上游模型（支持 OpenAI 兼容 `/chat/completions` 与 Anthropic `/messages`，禁用重定向、仅允许 HTTPS、256 KiB 响应上限），不创建多轮 `do-agent` 会话，不经 Agent 转发，且不在任何响应/错误/审计中回传密钥。
 
 - 鉴权与门禁：要求登录用户 token（未登录 `401`）且具备目标 `(cluster, instance)` 授权（无权 `403`）；解密凭据前强制落盘 `terminal:ai` 审计记录（审计不可用 `500 credential_audit_unavailable` 失败关闭）；目标未绑定或未激活 `modelProvider` 返回 `412`，绑定多个返回 `409`。
-- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。发往上游模型前默认对 `question` 与 `context_prompt` 执行秘密脱敏（PEM/Bearer/JWT/云厂商密钥/凭据 URL 替换为 `[REDACTED]`），可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭。
+- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal/ai` 转发）。发往上游模型前默认对 `question` 与 `context_prompt` 执行秘密脱敏（PEM/Bearer/JWT/云厂商密钥/凭据 URL 替换为 `[REDACTED]`），可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭。
 - 响应体：`{"ok":true,"model":"<provider>/<model>","provider":"<provider>","explanation":"...","commands":[{"command":"...","description":"...","risk":{"level":"low|medium|high|critical","reasons":["..."],"requires_confirm":false}}],"usage":{"input_tokens":N,"output_tokens":N,"total_tokens":N}}`，审计行记录模型名与 Token 用量。每条建议命令经 `dispatcher.Assess` 增量风险评估（含写重定向目标识别与 4 层包装拆包）附带只读 `risk` 元数据，同时校验非空 `session_id` 格式与归属一致性。
 
 任务视图字段：`audit_id`、`operation_id`、`cluster`、`instance`、`session`、

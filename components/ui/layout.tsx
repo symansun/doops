@@ -1,5 +1,5 @@
 import { forwardRef, type ElementType, type HTMLAttributes } from "react"
-import { cn } from "@/lib/cn"
+import { cn } from "@/lib/core/cn"
 
 // Layout primitives. These are the style framework's building blocks: a page
 // composes Stack / Inline / Grid / Container instead of repeating flex and gap

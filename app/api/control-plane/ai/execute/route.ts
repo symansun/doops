@@ -1,4 +1,4 @@
-import { gatewayPolicyResponse } from "@/lib/gateway-policy"
+import { gatewayPolicyResponse } from "@/lib/core/gateway-policy"
 import { proxyGatewayRequest } from "@/lib/server/gateway-proxy"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 

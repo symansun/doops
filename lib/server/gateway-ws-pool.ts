@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import WebSocket from "ws"
-import { toWsBase } from "../gateway.ts"
-import { gatewayAuthMessage } from "../gateway-auth.ts"
+import { toWsBase } from "../core/gateway.ts"
+import { gatewayAuthMessage } from "../core/gateway-auth.ts"
 import { readGatewayUpgradeRejection } from "./gateway-upgrade.ts"
 
 export class GatewayWsPoolError extends Error {
