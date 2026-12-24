@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.315] — 2026-12-24
+
+### Changed
+
+- **更新内置 `doagent` 运行时基线至 `0.5.7`**：因上游 CNB 镜像仓库已清理 `doagent 0.4.1`（`sha256:4989d9f9...`），将 `backend/runtime-versions.env` 与 `test_doagent_runtime_lock.py` 同步更新至不可变 `doagent 0.5.7` 摘要（index `sha256:32feae1c...`、`linux/amd64` `sha256:71db07e2...`、revision `fb82f490af3646895685c75c09a37cfbffe33433`），恢复 `doops-agent` 镜像构建以交付 `v0.3.314` 默认放行命令拦截策略。
+
 ## [0.3.314] — 2026-12-24
 
 ### Changed
