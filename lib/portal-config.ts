@@ -1,11 +1,9 @@
 export interface PortalPublicConfig {
   showGitHubLinks: boolean
-  hideTimeFields: boolean
 }
 
 export const DEFAULT_PORTAL_PUBLIC_CONFIG: PortalPublicConfig = {
   showGitHubLinks: true,
-  hideTimeFields: false,
 }
 
 export function parsePortalBooleanFlag(raw: string | undefined, defaultValue: boolean): boolean {
@@ -37,8 +35,7 @@ export function parsePortalBooleanFlag(raw: string | undefined, defaultValue: bo
 
 /**
  * Reads runtime public portal display flags from server process environment so one
- * immutable Web image can toggle GitHub links or time-field visibility per deployment
- * without rebuilding.
+ * immutable Web image can toggle GitHub links per deployment without rebuilding.
  */
 export function readPortalPublicConfig(
   env: Record<string, string | undefined> = process.env,
@@ -47,12 +44,7 @@ export function readPortalPublicConfig(
     env.DOOPS_SHOW_GITHUB_LINKS ??
     env.DOOPS_CONSOLE_SHOW_GITHUB_LINKS ??
     env.NEXT_PUBLIC_DOOPS_SHOW_GITHUB_LINKS
-  const rawHideTime =
-    env.DOOPS_HIDE_TIME_FIELDS ??
-    env.DOOPS_CONSOLE_HIDE_TIME_FIELDS ??
-    env.NEXT_PUBLIC_DOOPS_HIDE_TIME_FIELDS
   return {
     showGitHubLinks: parsePortalBooleanFlag(rawShowGitHub, DEFAULT_PORTAL_PUBLIC_CONFIG.showGitHubLinks),
-    hideTimeFields: parsePortalBooleanFlag(rawHideTime, DEFAULT_PORTAL_PUBLIC_CONFIG.hideTimeFields),
   }
 }

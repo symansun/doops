@@ -181,7 +181,6 @@ export function InlineCatalogManager({
 
         {draft && (
           <form
-            data-assist-scope="asset-entry"
             onSubmit={handleSubmit}
             className="space-y-3 border-t pt-3"
           >

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     template: "%s · DoOps",
   },
   description:
-    "Gateway-First 的开发者智能运维中心。通过反向隧道网关统一连接 Web 控制台、CLI、IDE Skill 与 API，在同一套权限、受管凭据与全链路审计下协同 AI 完成终端排障、DoSql 数据治理、Kubernetes 交付与智能巡检。",
+    "Gateway-First 的开发者智能运维中心。通过反向隧道网关统一连接 Web 控制台、CLI、IDE Skill 与 API，在同一套权限、受管凭据与全链路审计下协同 AI 完成终端排障、数据库只读诊断、Kubernetes 交付与智能巡检。",
 }
 
 export const viewport: Viewport = {
@@ -30,11 +30,7 @@ export default async function RootLayout({
   await connection()
   const portalConfig = readPortalPublicConfig()
   return (
-    <html
-      lang="zh-CN"
-      className="dark bg-background"
-      data-hide-time-fields={portalConfig.hideTimeFields ? "true" : undefined}
-    >
+    <html lang="zh-CN" className="dark bg-background">
       <body className="font-sans antialiased">
         <PortalConfigProvider config={portalConfig}>{children}</PortalConfigProvider>
       </body>

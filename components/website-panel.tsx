@@ -378,7 +378,7 @@ export function WebsitePanel({
           />
         </header>
 
-        <div data-assist-scope="" className="flex flex-col items-stretch gap-3">
+        <div className="flex flex-col items-stretch gap-3">
           <div className="flex flex-wrap gap-2">
             {QUICK_REQUESTS.map((item) => (
               <Button

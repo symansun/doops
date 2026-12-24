@@ -134,7 +134,7 @@ function UpgradePanel({ session, target, sessionId }: Props) {
   const disabled = running || !ready || offline || unresolved || Boolean(storageError) || session.demo === true
 
   return (
-    <section data-assist-scope="" className="flex w-full min-w-0 flex-col gap-4 p-4 sm:p-6">
+    <section className="flex w-full min-w-0 flex-col gap-4 p-4 sm:p-6">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

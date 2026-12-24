@@ -4,8 +4,6 @@ import type { Session, Target } from "../client.ts"
 import type {
   CredentialBinding,
   CredentialBindingScope,
-  CredentialBundle,
-  CredentialBundleCreateInput,
   CredentialResource,
   CredentialScope,
   CredentialType,
@@ -356,37 +354,6 @@ const demoBindings = new Map<string, CredentialBinding[]>([
   ],
 ])
 
-const demoBundles = new Map<string, CredentialBundle>([
-  [
-    "release-demo",
-    {
-      id: "credbundle_demo_release",
-      name: "release-demo",
-      scope: "personal",
-      state: "active",
-      created_at: "2026-07-18T03:30:00Z",
-      updated_at: "2026-07-18T03:30:00Z",
-      items: [{ credential_id: "cred_demo_registry" }],
-    },
-  ],
-  [
-    "prod-fullstack-release",
-    {
-      id: "credbundle_demo_fullstack",
-      name: "prod-fullstack-release",
-      scope: "platform",
-      state: "active",
-      created_at: ago(96),
-      updated_at: ago(24),
-      items: [
-        { credential_id: "cred_demo_registry" },
-        { credential_id: "cred_demo_tls" },
-        { credential_id: "cred_demo_git" },
-      ],
-    },
-  ],
-])
-
 export function demoListCredentials(
   s: Session,
   target: Target | undefined,
@@ -598,36 +565,4 @@ export function demoImportCredentialFromSecret(
   list.unshift(version)
   demoVersions.set(credentialID, list)
   return { ...version }
-}
-
-export function demoCreateCredentialBundle(
-  s: Session,
-  input: CredentialBundleCreateInput,
-): CredentialBundle {
-  const name = input.name.trim()
-  if (!name) throw new Error("请填写凭据组名称")
-  if (input.scope === "platform" && !isEffectiveAdmin(s)) {
-    throw new Error("无权限：平台凭据组仅平台管理员可创建（Forbidden）")
-  }
-  if (demoBundles.has(name)) {
-    throw new Error("凭据组名称可能已在该归属下使用。请更换同名凭据组或刷新后核验（credential_operation_failed）")
-  }
-  const now = nowISO()
-  const created: CredentialBundle = {
-    id: `credbundle_demo_${randomHex(8)}`,
-    name,
-    scope: input.scope,
-    state: "active",
-    created_at: now,
-    updated_at: now,
-    items: input.credentialIDs.map((id) => ({ credential_id: id.trim() })),
-  }
-  demoBundles.set(name, created)
-  return { ...created, items: created.items.map((it) => ({ ...it })) }
-}
-
-export function demoGetCredentialBundle(name: string): CredentialBundle | null {
-  const found = demoBundles.get(name.trim())
-  if (!found) return null
-  return { ...found, items: found.items.map((it) => ({ ...it })) }
 }

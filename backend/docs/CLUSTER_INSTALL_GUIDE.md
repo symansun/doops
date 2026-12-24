@@ -19,7 +19,6 @@ Agent 镜像升级当作同一件事。下列脚本都在 `backend/scripts/` 下
 | 空 Ubuntu/Debian 服务器首次 Docker 接入 | `bash scripts/bootstrap-host-agent.sh ...` | root、唯一 cluster/instance、指定发布版本；模型由 Gateway 下发 |
 | 已有标准 Helm / 独立 Docker Agent，支持新控制器和 `upgradeAudit v1` | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <已核验镜像>` | 已登录且获授权 Gateway；K8S 需共享 kubeconfig 或专用 ServiceAccount，独立 Docker 需宿主 Docker socket 或 `hostAccess` |
 | 旧协议 Agent 首升、命令通道损坏或已有对象恢复 | 经 Gateway `doops -session <s> exec --target <管理target>` 提交经审查的独立 Job | 需在线授权管理通道；没有通用自动首升/恢复入口，不能用本机脚本替换自身 |
-| 检查 K8S Agent 或历史恢复对象 | `python3 scripts/reinstall-k8s-agent.py plan --cluster <c> --instance <i>` | 仅只读检查；`run`/`restore` 已在代码中禁用，结果不构成恢复授权 |
 | 尚无同身份 Agent、release 或恢复对象的首次安装 | 手工 GitOps 初装，见下文“安装” | 审查仓库 Chart/values，使用集群已有管理流程；当前没有自动 installer |
 | 旧版/外网 SSH/离线恢复的独立 Docker Agent | `release-host-agent.sh` | 见下文 DockerHost 流程 |
 
@@ -149,28 +148,6 @@ Windows 操作员机器走 Git Bash：发布资产含 `doops-windows-amd64`，Gi
   `doops admin user create` 只创建非管理员；管理员账号需调用 `POST /v1/admin/users` 并带
   `"admin": true`，见 [DOOPS_API_GUIDE.md](DOOPS_API_GUIDE.md)。
 
-### 开发者本地基线（可选，不替代上面的安装）
-
-在仓库里改 CLI 源码时，不必每次都从 Release Assets 重装。在仓库根目录执行：
-
-```bash
-bash backend/scripts/dev-link.sh --project <项目绝对路径>
-```
-
-它把当前仓库构建成 `bin/doops`，并把 `~/.local/bin/doops` 和项目里的
-`.agent/skills/doops` 做成指向仓库的软链接，所以改完源码重新执行一次就生效。
-已有的正式安装产物会备份成 `~/.local/bin/doops.release`，不删除。
-
-这是开发用的单一基线，不是受支持的安装入口：操作员和用户仍按上面一节用
-`install.sh` 安装。开发链接版的 CLI 版本号是 `dev`、`release_commit` 是当前仓库
-HEAD，而 Agent 升级后会校验 Agent 的 `release_commit` 是否等于 CLI 自己的 commit，
-所以升级 Agent 必须用与候选 Agent 制品同 commit 的正式 CLI，不能用开发链接版。
-`bash backend/scripts/dev-link.sh --unlink` 可以断开软链接；已有正式文件保留，
-不会自动恢复历史备份。断链后用 `install.sh` 安装所选正式版本。
-开发 Skill 的旧文件和链接备份存放在项目 `.local/doops-dev-link/`，不留在 Skill
-加载目录。建链或断链时会迁出历史 `docs.release`、`SKILL.md.release` 和
-对应的 `*.devlink-backup`，避免 Agent 读到已经移除的发布门禁。
-
 ### 脚本入口与协议边界
 
 - `install.sh` 只更新 CLI/Skill，成功不代表 Agent 已升级。
@@ -183,9 +160,6 @@ HEAD，而 Agent 升级后会校验 Agent 的 `release_commit` 是否等于 CLI 
 - 脚本只接受发布者已经核验的不可变 `--image` digest，不在本机用 Docker 解析 tag。
   CLI 须与候选 Agent 制品同 commit，完整镜像与实际功能验收见
   [BUILD_DEPLOY_SOP.md](BUILD_DEPLOY_SOP.md)。
-- `reinstall-k8s-agent.py` 只保留 `plan`：通过本机只读访问检查现有 Deployment、
-  历史 ConfigMap 备份来源和资源清单，不创建备份、不启动拉取测试 Pod。
-  `run`/`restore` 已 fail closed，不能用作首装、升级或恢复的执行入口。
 
 具备协议能力的在线 Agent，可使用以下升级委托入口：
 

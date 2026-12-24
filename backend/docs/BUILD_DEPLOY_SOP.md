@@ -364,29 +364,6 @@ Deployment selector 与 Chart 的 `workload.selectorLabels` 一致即可原地�
 Agent 已离线、Deployment 卡在 ImagePullBackOff 或收编中途失败时，必须经另一个
 已授权且能访问同一集群的 Gateway target 提交经审查的独立恢复 Job，保持备份、
 验收和自动回滚。没有此通道时停止，不能在本机使用 kubeconfig 代替 Gateway 授权与审计。
-`scripts/reinstall-k8s-agent.py` 已收敛为只读规划器：`run`/`restore` 在选择 kubeconfig、
-访问 registry 或调用集群工具前，以 `local_reinstall_disabled` 和退出码 2 失败。
-本地拉取测试 Pod、备份写入、删除、Helm 安装和恢复函数已移除；脚本不会自动调用
-`doops upgrade`，镜像升级也不等于删旧重装或恢复历史 Deployment。
-现存备份不删除、不改写。真正恢复须由上述经审查的独立 Job 完成完整备份、验收和自动回滚。
-
-保留的只读检查从 `backend/` 执行：
-
-```bash
-python3 scripts/reinstall-k8s-agent.py plan \
-  --cluster <gateway-cluster> --instance <gateway-instance> \
-  --namespace <namespace> --workload <workload> --release <helm-release> \
-  --image <repository>@sha256:<verified-ci-digest> \
-  --kubeconfig <read-only-inspection-kubeconfig>
-```
-
-`plan` 只执行 registry 查询、`kubectl get` 和 `helm list`，不拉镜像、不启动 Pod、
-不写备份；`--backup-dir` 已退役。结果的 `inventory` 列出现有对象，替代旧 `delete` 字段，
-并明确 `readOnly=true`、`mutationSupported=false`。它读取现存 Deployment 或历史
-重装/收编 ConfigMap；新控制器的 operation 级 Secret 备份由受审计控制器处理，此工具不读取。
-没有现存对象或历史备份时不能规划，也不把空集群当成初装成功。
-本机只读检查不构成 Gateway 审计、发布授权或实际恢复验收证据。
-
 已有 Helm release 的路径以 `maxSurge=1`、`maxUnavailable=0` 先拉起新 Pod，Gateway
 `Register` 用新会话替换旧 WebSocket 后再删旧副本。Job 成功后 CLI 执行
 `capabilities --require structuredSSH`，失败时请求回滚 Job；Gateway 完全离线时
@@ -598,10 +575,4 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
 
 ```bash
 gh workflow run release.yml -f tag=<release-tag> -f publish=false
-```
-
-打 tag 之前，可先执行只读发布预检脚本（核对 `git diff --check`、`SKILL.md` ≤ 12KB、Go 模块 `go vet` 与 CLI 跨平台交叉编译）：
-
-```bash
-bash backend/scripts/release-preflight.sh
 ```

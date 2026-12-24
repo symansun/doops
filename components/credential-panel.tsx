@@ -591,7 +591,6 @@ export function CredentialPanel({
           >
             <RefreshIcon width={15} height={15} className={loading ? "animate-spin" : ""} />
           </Button>
-          {/* CredentialBundleDialog hidden until list/edit/revoke lifecycle is complete */}
           <Button
             onClick={() => openCreateForm()}
             title="新建凭据"

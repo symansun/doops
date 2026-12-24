@@ -465,7 +465,7 @@ function ConfigEditor({
 }) {
   const set = (patch: Partial<ModelConfig>) => onChange({ ...cfg, ...patch })
   return (
-    <div data-assist-scope="" className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
       <div className="flex items-center gap-2">
         <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground">
           <FileTextIcon width={13} height={13} />

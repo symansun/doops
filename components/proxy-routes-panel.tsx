@@ -309,7 +309,7 @@ export function ProxyRoutesPanel({ session }: { session: Session }) {
               title={form.id ? `编辑代理路由` : "新建代理路由"}
               size="lg"
             >
-              <div data-assist-scope="" className="flex flex-col gap-3">
+              <div className="flex flex-col gap-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-xs text-muted-foreground">
                     域名

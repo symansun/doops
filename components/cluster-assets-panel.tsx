@@ -487,7 +487,6 @@ export function ClusterAssetsPanel({
 
       {editor && (
         <form
-          data-assist-scope="asset-entry"
           className="card-surface space-y-3 p-4"
           onSubmit={(e) => {
             e.preventDefault()
@@ -550,7 +549,6 @@ export function ClusterAssetsPanel({
 
       {open && (
         <form
-          data-assist-scope="asset-entry"
           className="card-surface space-y-3 p-4"
           onSubmit={(e) => {
             e.preventDefault()

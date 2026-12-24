@@ -1827,7 +1827,7 @@ function SystemForm({
   }
 
   return (
-    <form data-assist-scope="asset-entry" onSubmit={save} className="space-y-5">
+    <form onSubmit={save} className="space-y-5">
       <datalist id={dbListId}>
         {dbSuggestions.map((db) => (
           <option key={db} value={db} />

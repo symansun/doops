@@ -297,7 +297,7 @@ export function UsersView({
       )}
 
       {showCreate && (
-        <div data-assist-scope="" className="mx-4 mt-3 flex flex-wrap items-end gap-3 rounded-lg border bg-muted/40 p-3">
+        <div className="mx-4 mt-3 flex flex-wrap items-end gap-3 rounded-lg border bg-muted/40 p-3">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             用户名
             <Input

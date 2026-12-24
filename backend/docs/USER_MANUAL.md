@@ -134,7 +134,7 @@ DoOps 没有繁琐的按钮级权限树，权限只分两层：**目标授权（
 
 ### 2.3 AI 安装与接入红线（AI 绝对不能做的事）
 
-- **禁止用本机编译替代正式安装**：不要对普通用户执行 `go build` 或 `dev-link.sh` 代替 `install.sh`（`dev-link.sh` 仅限 DoOps 自身源码开发）。
+- **禁止用本机编译替代正式安装**：不要对普通用户执行 `go build` 代替 `install.sh`。
 - **禁止处理明文密码/Token**：不要要求用户把密码或 Token 发在聊天框里，也不要写入命令参数、脚本、日志或 Git。
 - **禁止直接修改安装后的 Skill 副本**：项目下的 `<project>/.agent/skills/doops/` 和 `~/.agent/skills/doops/` 由 `install.sh` 统一覆盖维护，不要手动编辑副本，也不要把 `~/.agent/skills/doops/config.json`、`auth.json` 提交进 Git。
 - **禁止混淆 CLI 安装与 Agent 部署**：`install.sh` 只安装本机 CLI 与 Skill，**不会**安装或升级线上服务器的 `doops-agent`。

@@ -67,9 +67,7 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 
 | 文档 | 用途 | 状态 |
 | --- | --- | --- |
-| [Harbor 镜像同步规范](HARBOR_REPLICATION_SPEC.md) | Harbor 镜像同步与收敛配置 | 草案 |
 | [DoOps Edge 隧道设计](design/DOOPS_EDGE_TUNNEL.md) | Agent 反向代理与 Gateway 动态域名映射（默认关闭） | 设计（未上线） |
-| [监控与巡检闭环产品设计](design/MONITORING_CLOSED_LOOP.md) | 核心闭环设计提案（权威行为见 API / WebUI 文档） | 提案参考 |
 | [监控、巡检与资产感知闭环任务书](design/MONITORING_INSPECTION_LOOP.md) | 采集通道、观测模型与事件闭环总体设计 | 设计（待评审） |
 | [Agent 资源同步任务书](design/AGENT_RESOURCE_SYNC.md) | 目标清单与资源同步设计 | 设计（待评审） |
 
