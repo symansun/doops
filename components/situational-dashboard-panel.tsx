@@ -6,6 +6,8 @@ import {
   fetchClusters,
   fetchMachines,
   fetchSystems,
+  isClosedWebsiteEnv,
+  isPublicWebsiteEnv,
   type BusinessSystemRecord,
   type ClusterAssetRecord,
   type MachineAssetRecord,
@@ -79,18 +81,6 @@ function formatWebsiteRowUrl(w: BusinessWebsiteRow): string {
   const rawPath = (w.path || "/").trim() || "/"
   const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`
   return `${scheme}://${domain}${path}`
-}
-
-function isPublicWebsiteEnv(env?: string): boolean {
-  const s = (env || "").trim().toLowerCase()
-  if (!s) return false
-  if (s.includes("仅内网") || s.includes("仅校内") || s.includes("外网拒绝")) return false
-  return s === "public" || s.includes("对外公开") || s.includes("外网") || s.includes("公网") || s.includes("互联网")
-}
-
-function isClosedWebsiteEnv(env?: string): boolean {
-  const s = (env || "").trim().toLowerCase()
-  return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
 }
 
 const REPORT_SECTIONS: { key: ReportSectionKey; label: string }[] = [

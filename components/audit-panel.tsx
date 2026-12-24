@@ -44,14 +44,7 @@ import {
 
 const PAGE_SIZE = 50
 
-function fmtTime(s?: string) {
-  if (!s) return "—"
-  try {
-    return formatDateTime(s)
-  } catch {
-    return s
-  }
-}
+const fmtTime = (s?: string) => formatDateTime(s)
 
 function duration(event: AuditEvent) {
   if (!event.started_at || !event.ended_at) return "—"

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { formatRelativeAge, formatRelativeTime } from "@/lib/format"
 import { AlertTriangle, BellOff, CheckCircle2, Clock, Gauge, Search, Zap } from "lucide-react"
 import {
   acknowledgeAlert,
@@ -2308,21 +2309,11 @@ function fmtConnectedDuration(iso: string): string {
   return `${Math.floor(hours / 24)} 天`
 }
 
-function fmtRelativeMs(ms: number): string {
-  const diff = Math.max(0, Date.now() - ms)
-  const min = Math.floor(diff / 60000)
-  if (min < 1) return "刚刚"
-  if (min < 60) return `${min} 分钟前`
-  const h = Math.floor(min / 60)
-  if (h < 24) return `${h} 小时前`
-  return `${Math.floor(h / 24)} 天前`
-}
+const fmtRelativeMs = (ms: number) =>
+  formatRelativeAge(Date.now() - ms, { allowNegative: true })
 
-function fmtRelative(iso: string): string {
-  const parsed = new Date(iso).getTime()
-  if (!Number.isFinite(parsed)) return ""
-  return fmtRelativeMs(parsed)
-}
+const fmtRelative = (iso: string) =>
+  formatRelativeTime(iso, { fallback: "" })
 
 function EmptyState({ isAdmin, onDeployAgent }: { isAdmin: boolean; onDeployAgent: () => void }) {
   const copy = emptyTargetsCopy(isAdmin)

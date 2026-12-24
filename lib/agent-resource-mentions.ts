@@ -124,7 +124,7 @@ const RESOURCE_KIND_ALIASES: Record<AgentResourceKind, string> = {
   skill: "技能 巡检 skill plugin",
 }
 
-const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
+export const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
   registry: "镜像仓库",
   tls: "TLS 证书",
   opaque: "通用密钥",
@@ -133,7 +133,7 @@ const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
   modelProvider: "模型服务",
 }
 
-const CREDENTIAL_USE_LABELS: Record<CredentialUse, string> = {
+export const CREDENTIAL_USE_LABELS: Record<CredentialUse, string> = {
   imagePull: "拉取镜像",
   gitCheckout: "读取代码",
   helmPull: "拉取 Helm 包",

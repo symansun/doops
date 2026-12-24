@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { formatDateTime } from "@/lib/format"
 import type { Session, Target } from "@/lib/client"
 import { fetchMachines } from "@/lib/assets"
 import { mapWithConcurrency } from "@/lib/console-refresh"
@@ -169,11 +170,7 @@ interface VerificationStatus {
   evidence: number
 }
 
-function fmtTime(value?: string) {
-  if (!value) return "-"
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false })
-}
+const fmtTime = (value?: string) => formatDateTime(value, { fallback: "-" })
 
 export function CredentialPanel({
   session,

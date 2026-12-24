@@ -48,14 +48,10 @@ import {
   type SensitiveScope,
   type SensitiveWhitelistKind,
 } from "@/lib/sensitive-filter"
+import { formatDateTime } from "@/lib/format"
 import { BanIcon, CheckIcon, PlusIcon, RefreshIcon, TrashIcon } from "./icons"
 
-function fmtTime(v?: string): string {
-  if (!v) return "—"
-  const d = new Date(v)
-  if (Number.isNaN(d.getTime())) return v
-  return d.toLocaleString()
-}
+const fmtTime = (v?: string) => formatDateTime(v)
 
 // 敏感词与白名单：对应 Gateway /v1/admin/sensitive-filter，仅平台管理员可用。
 // 提示词和原始命令共用一个过滤器；白名单按用户或目标整体放行。

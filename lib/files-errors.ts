@@ -1,19 +1,8 @@
 // 把 Agent / shell 的英文错误翻成可操作的提示；未命中规则时原样返回，避免丢信息。
-
-// 小于 10 时保留一位小数并去掉多余的 .0，其余四舍五入为整数。
-function scaled(value: number): string {
-  if (value < 10) return String(Number(value.toFixed(1)))
-  return String(Math.round(value))
-}
+import { formatBytes as formatBytesBase } from "./format.ts"
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "?"
-  if (bytes < 1024) return `${bytes} B`
-  const kib = bytes / 1024
-  if (kib < 1024) return `${scaled(kib)} KiB`
-  const mib = kib / 1024
-  if (mib < 1024) return `${scaled(mib)} MiB`
-  return `${scaled(mib / 1024)} GiB`
+  return formatBytesBase(bytes, { style: "compact", fallback: "?" })
 }
 
 type Rule = { pattern: RegExp; render: (match: RegExpMatchArray) => string }

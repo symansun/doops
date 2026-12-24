@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { assetGet, assetPost } from "@/lib/assets"
+import { assetGet, assetPost, isClosedWebsiteEnv, isPublicWebsiteEnv } from "@/lib/assets"
 import { buildBusinessWebsitePrompt, formatBusinessWebsiteUrl } from "@/lib/asset-agent-link"
 import { formatDateTime } from "@/lib/format"
 import { fetchMonitorRunDetail, type MonitorRunDetailData } from "@/lib/monitor-engine"
@@ -78,12 +78,6 @@ const edgeKey = (d: Omit<BusinessDeployment, "verified_at">) => JSON.stringify([
 const normalizeSitePath = (raw: string) => {
   const trimmed = raw.trim() || "/"
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`
-}
-const isPublicWebsiteEnv = (env?: string) => {
-  const s = (env || "").trim().toLowerCase()
-  if (!s) return false
-  if (s.includes("仅内网") || s.includes("仅校内") || s.includes("外网拒绝")) return false
-  return s === "public" || s.includes("对外公开") || s.includes("外网") || s.includes("公网") || s.includes("互联网")
 }
 const siteKey = (w: BusinessWebsite) =>
   JSON.stringify([
@@ -184,11 +178,6 @@ function extractDomain(rawUrl?: string): string {
   } catch {
     return s.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].toLowerCase()
   }
-}
-
-function isClosedWebsiteEnv(env?: string): boolean {
-  const s = (env || "").trim().toLowerCase()
-  return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
 }
 
 function formatOwnerLabel(owner?: string): string {

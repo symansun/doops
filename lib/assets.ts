@@ -178,3 +178,15 @@ export async function fetchClusters(signal?: AbortSignal): Promise<ClusterAssetR
   const res = await assetGet<{ clusters?: ClusterAssetRecord[] }>("clusters", undefined, signal)
   return Array.isArray(res.clusters) ? res.clusters : []
 }
+
+export function isPublicWebsiteEnv(env?: string): boolean {
+  const s = (env || "").trim().toLowerCase()
+  if (!s) return false
+  if (s.includes("仅内网") || s.includes("仅校内") || s.includes("外网拒绝")) return false
+  return s === "public" || s.includes("对外公开") || s.includes("外网") || s.includes("公网") || s.includes("互联网")
+}
+
+export function isClosedWebsiteEnv(env?: string): boolean {
+  const s = (env || "").trim().toLowerCase()
+  return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
+}

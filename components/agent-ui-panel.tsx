@@ -17,7 +17,11 @@ import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
 import type { PostmortemTimelineItem } from "@/lib/incident-postmortem"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { createAgentResourceReferenceSource } from "@/lib/agent-resource-mentions"
+import {
+  CREDENTIAL_TYPE_LABELS,
+  CREDENTIAL_USE_LABELS,
+  createAgentResourceReferenceSource,
+} from "@/lib/agent-resource-mentions"
 import { auditQueryParams, randomSession, targetClusterAvailable } from "@/lib/gateway"
 import { isDoopsAgentSessionBusy } from "@/lib/agent-ui-runtime"
 import { extractAgentExecutionEntries, type AgentTimelineToolItemLike } from "@/lib/agent-execution-stream"
@@ -59,25 +63,6 @@ import { extractPreviewCandidatesFromTimeline, type TimelinePreviewItemLike } fr
 
 // Legacy fallback only: audit pages are 200 rows; read up to five before grouping sessions.
 const HISTORY_EVENT_LIMIT = 1000
-
-const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
-  registry: "镜像仓库",
-  tls: "TLS 证书",
-  opaque: "通用密钥",
-  helmRepository: "Helm 仓库",
-  gitToken: "Git 令牌",
-  modelProvider: "模型服务",
-}
-
-const CREDENTIAL_USE_LABELS: Record<CredentialUse, string> = {
-  imagePull: "拉取镜像",
-  gitCheckout: "读取代码",
-  helmPull: "拉取 Helm 包",
-  tls: "TLS 证书",
-  opaqueSecret: "通用密钥",
-  database: "数据库连接",
-  modelProvider: "调用模型",
-}
 
 interface HistorySession {
   id: string

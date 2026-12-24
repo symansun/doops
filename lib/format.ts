@@ -72,3 +72,73 @@ export function formatDuration(ms: number | null | undefined, fallback = "—"):
   if (ms < 1000) return `${Math.round(ms)} ms`
   return `${(ms / 1000).toFixed(1)} s`
 }
+
+/** 毫秒时长转为“刚刚 / X 秒前 / X 分钟前 / X 小时前 / X 天前”。 */
+export function formatRelativeAge(
+  ageMs: number | null | undefined,
+  options: { fallback?: string; justNowMs?: number; allowNegative?: boolean } = {},
+): string {
+  const { fallback = "—", justNowMs = 60_000, allowNegative = false } = options
+  if (typeof ageMs !== "number" || !Number.isFinite(ageMs)) return fallback
+  if (!allowNegative && ageMs < 0) return fallback
+  const diff = Math.max(0, ageMs)
+  if (diff < justNowMs) return "刚刚"
+  if (diff < 60_000) return `${Math.floor(diff / 1000)} 秒前`
+  const min = Math.floor(diff / 60_000)
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  return `${Math.floor(hr / 24)} 天前`
+}
+
+/** 时间戳或 ISO 字符串相对于当前时间的中文描述。 */
+export function formatRelativeTime(
+  value: string | number | Date | null | undefined,
+  options: { unit?: TimeUnit; fallback?: string; justNowMs?: number } = {},
+): string {
+  const { unit = "iso", fallback = "—", justNowMs = 60_000 } = options
+  const date = parse(value, unit)
+  if (!date) return fallback
+  return formatRelativeAge(Date.now() - date.getTime(), {
+    fallback,
+    justNowMs,
+    allowNegative: true,
+  })
+}
+
+function scaledCompact(value: number): string {
+  if (value < 10) return String(Number(value.toFixed(1)))
+  return String(Math.round(value))
+}
+
+/**
+ * 字节数格式化（二进制单位 KiB / MiB / GiB / TiB）。
+ *
+ * - style="precision"（默认）：<= 0 返回 "0 B"，按量级保留 0/1/2 位小数，适合监控面板。
+ * - style="compact"：小于 10 保留 1 位小数并去尾 .0，负数或非法值返回 "?"，适合文件错误提示。
+ */
+export function formatBytes(
+  bytes: number,
+  options: { style?: "precision" | "compact"; fallback?: string } = {},
+): string {
+  const { style = "precision", fallback } = options
+  if (style === "compact") {
+    if (!Number.isFinite(bytes) || bytes < 0) return fallback ?? "?"
+    if (bytes < 1024) return `${bytes} B`
+    const kib = bytes / 1024
+    if (kib < 1024) return `${scaledCompact(kib)} KiB`
+    const mib = kib / 1024
+    if (mib < 1024) return `${scaledCompact(mib)} MiB`
+    return `${scaledCompact(mib / 1024)} GiB`
+  }
+  if (!Number.isFinite(bytes) || bytes <= 0) return fallback ?? "0 B"
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"]
+  let value = bytes
+  let index = 0
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index++
+  }
+  const digits = index === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2
+  return `${value.toFixed(digits)} ${units[index]}`
+}

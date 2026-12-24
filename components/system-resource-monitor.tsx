@@ -68,23 +68,12 @@ import {
   StatusBanner,
   type DataTableRowAction,
 } from "./ui"
+import { formatDateTime, formatRelativeTime } from "@/lib/format"
 
-function fmtTime(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "—"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
-}
+const fmtTime = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms" })
 
-function fmtRelative(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "尚无采集"
-  const diff = Math.max(0, Date.now() - ms)
-  if (diff < 10_000) return "刚刚"
-  if (diff < 60_000) return `${Math.floor(diff / 1000)} 秒前`
-  const min = Math.floor(diff / 60_000)
-  if (min < 60) return `${min} 分钟前`
-  const hr = Math.floor(min / 60)
-  if (hr < 24) return `${hr} 小时前`
-  return `${Math.floor(hr / 24)} 天前`
-}
+const fmtRelative = (ms?: number) =>
+  formatRelativeTime(ms || undefined, { unit: "ms", fallback: "尚无采集", justNowMs: 10_000 })
 
 function fmtAxis(ms: number, range: MonitorRange): string {
   const d = new Date(ms)

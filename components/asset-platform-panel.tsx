@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { formatDateTime } from "@/lib/format"
+import { formatDateTime, formatRelativeAge } from "@/lib/format"
 import { TOOLS } from "@/lib/gateway"
 import type { PlatformMonitorTab, TargetTab } from "@/lib/console-views"
 import {
@@ -83,16 +83,8 @@ function fmtStamp(iso?: string): string {
   return formatDateTime(iso)
 }
 
-function fmtRelativeAge(ageMs?: number): string {
-  if (ageMs === undefined || !Number.isFinite(ageMs) || ageMs < 0) return "未知"
-  if (ageMs < 5000) return "刚刚"
-  if (ageMs < 60_000) return `${Math.floor(ageMs / 1000)} 秒前`
-  const min = Math.floor(ageMs / 60_000)
-  if (min < 60) return `${min} 分钟前`
-  const hr = Math.floor(min / 60)
-  if (hr < 24) return `${hr} 小时前`
-  return `${Math.floor(hr / 24)} 天前`
-}
+const fmtRelativeAge = (ageMs?: number) =>
+  formatRelativeAge(ageMs, { fallback: "未知", justNowMs: 5000 })
 
 function fmtConnectedSpan(iso?: string): string {
   if (!iso) return "—"

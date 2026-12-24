@@ -1,4 +1,5 @@
 import { sessionIsAdmin, type Session } from "./client.ts"
+import { formatBytes as formatBytesBase } from "./format.ts"
 import { consoleFetch } from "./network-error.ts"
 
 export type PlatformMonitorRange = "1h" | "24h" | "7d" | "30d"
@@ -564,16 +565,7 @@ export function describeAuditStatus(status: string): { label: string; variant: "
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"]
-  let value = bytes
-  let index = 0
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024
-    index++
-  }
-  const digits = index === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2
-  return `${value.toFixed(digits)} ${units[index]}`
+  return formatBytesBase(bytes, { style: "precision", fallback: "0 B" })
 }
 
 export function formatTokens(tokens?: number | null): string {
