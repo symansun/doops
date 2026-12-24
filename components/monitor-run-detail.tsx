@@ -28,7 +28,7 @@ import {
 } from "@/lib/console-navigation"
 import { upsertVulnerability } from "@/lib/security/vulnerabilities"
 import { buildFindingContextFromCheck, type ControlPlaneFindingContext } from "@/lib/control-plane-ai"
-import type { PlatformSkillRecord } from "@/lib/skills-registry"
+import type { PlatformSkillRecord } from "@/lib/skill-registry"
 import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import { RefreshIcon } from "./icons"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"

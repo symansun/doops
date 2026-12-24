@@ -62,7 +62,7 @@ async function sendAssetRequest<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (demoAssetsActive) {
-    const { demoAssetRequest } = await import("./demo-assets.ts")
+    const { demoAssetRequest } = await import("./demo/assets.ts")
     return (await demoAssetRequest(kind, body, query)) as T
   }
   try {

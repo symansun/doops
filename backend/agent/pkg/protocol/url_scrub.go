@@ -1,6 +1,5 @@
-// Package kernel contains small, dependency-free boundaries shared by the
-// Gateway server and its runtime adapters.
-package kernel
+// URL credential scrubbing primitive shared across protocol and audit layers.
+package protocol
 
 import (
 	"net/url"

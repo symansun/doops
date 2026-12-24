@@ -46,7 +46,7 @@ import { interruptedBannerNotices } from "@/lib/console-persistence"
 import { isNetworkError, subscribeNetworkStatus } from "@/lib/network-error"
 import { pageNavigationBlocker } from "@/lib/shell-blocks"
 import { installJournalUnloadHandlers } from "@/lib/unload-journal"
-import type { AssetPage } from "./asset-inventory"
+import type { AssetPage } from "@/components/asset-inventory"
 import {
   DEMO_ENABLED,
   GW_KEY,
@@ -55,7 +55,7 @@ import {
   readLocal,
   removeLocal,
   writeLocal,
-} from "./console-shell-hooks"
+} from "./use-console-shell.ts"
 
 export function useConsoleSessionTargets({
   session,

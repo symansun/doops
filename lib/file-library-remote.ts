@@ -1,7 +1,7 @@
 import { callTool, extractText, type Session, type Target } from "@/lib/client"
 import { relativePathUnderRoot, type FileBrowserScope } from "@/lib/file-library"
 import { runFileLibraryObjectAction } from "@/lib/file-library-oss"
-import { formatBytes } from "@/lib/files-errors"
+import { formatBytes } from "@/lib/file-library-errors"
 import {
   assembleReadChunkCommand,
   assembleStatCommand,
@@ -20,7 +20,7 @@ import {
   shq,
   TRANSFER_CHUNK_BYTES,
   UPLOAD_PARTS_DIR,
-} from "@/lib/files-transfer"
+} from "@/lib/file-library-transfer"
 import { TOOLS } from "@/lib/gateway"
 import { appendShellOutput, shellResultOutcome } from "@/lib/shell-blocks"
 import { workspaceRootPath } from "@/lib/file-library"

@@ -14,7 +14,7 @@ import {
   shq,
   TRANSFER_CHUNK_BYTES,
   UPLOAD_PARTS_DIR,
-} from "@/lib/files-transfer"
+} from "@/lib/file-library-transfer"
 
 export function sanitizeReportFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() || "report.txt"

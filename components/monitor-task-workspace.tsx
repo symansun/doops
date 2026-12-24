@@ -40,7 +40,7 @@ import {
   formatMonitorSchedulesYaml,
   parseAndPlanScheduleYaml,
 } from "@/lib/monitor-schedule-yaml"
-import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
+import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skill-registry"
 import { HistoryIcon, RefreshIcon, RocketIcon } from "./icons"
 import { MonitorRunDetailView } from "./monitor-run-detail"
 import { MonitorScheduleEditor } from "./monitor-schedule-editor"

@@ -44,8 +44,8 @@ import {
   type AgentTimelineToolItemLike,
 } from "@/lib/agent-execution-stream"
 import { createDoopsCodeWorkspace } from "@/lib/agent-code-workspace"
-import type { AgentTerminalTab } from "./agent-terminal-pane"
-import type { WhatsNewMode } from "./whats-new-dialog"
+import type { AgentTerminalTab } from "@/components/agent-terminal-pane"
+import type { WhatsNewMode } from "@/components/whats-new-dialog"
 
 export const GW_KEY = "doops.gateway"
 export const LEGACY_DEMO_KEY = "doops.demo"

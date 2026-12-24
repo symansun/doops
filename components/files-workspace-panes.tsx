@@ -13,10 +13,10 @@ import {
   type FileLibraryStatus,
 } from "@/lib/file-library"
 import type { FileLibraryBindingResponse } from "@/lib/file-library-oss"
-import { formatBytes } from "@/lib/files-errors"
-import type { MaintenanceLog } from "@/lib/files-transfer"
+import { formatBytes } from "@/lib/file-library-errors"
+import type { MaintenanceLog } from "@/lib/file-library-transfer"
 import { extractMarkdownToc } from "@/lib/markdown-render"
-import type { EditorCursorStats } from "./file-markdown-editor"
+import type { EditorCursorStats } from "./files-markdown-editor"
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -90,7 +90,7 @@ export interface OpsDocTemplate {
 }
 
 const FileMarkdownEditor = dynamic(
-  () => import("./file-markdown-editor").then((m) => m.FileMarkdownEditor),
+  () => import("./files-markdown-editor").then((m) => m.FileMarkdownEditor),
   {
     ssr: false,
     loading: () => (

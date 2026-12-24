@@ -1,6 +1,6 @@
 import type { Target } from "./client.ts"
 import type { MonitorRunDetailData, MonitorRunItemRecord } from "./monitor-engine.ts"
-import type { PlatformSkillRecord } from "./skills-registry.ts"
+import type { PlatformSkillRecord } from "./skill-registry.ts"
 
 export type K8sNamespaceCategory = "project" | "system" | "empty"
 export type K8sProjectHealthStatus = "critical" | "warning" | "pass" | "empty"

@@ -22,7 +22,7 @@ import {
   formatBytesCompact,
   triggerMonitorRun,
 } from "@/lib/monitor-engine"
-import { fetchPlatformSkills } from "@/lib/skills-registry"
+import { fetchPlatformSkills } from "@/lib/skill-registry"
 import {
   Badge,
   Button,

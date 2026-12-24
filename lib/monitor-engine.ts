@@ -3,7 +3,7 @@ import { apiRequest } from "./api-client.ts"
 import type { Session, Target } from "./client.ts"
 import type { MonitorRunDiff } from "./monitor-metrics.ts"
 import { resolveFleetInspectionSkills } from "./agent-monitor.ts"
-import { type PlatformSkillRecord, fetchPlatformSkills } from "./skills-registry.ts"
+import { type PlatformSkillRecord, fetchPlatformSkills } from "./skill-registry.ts"
 
 export type MonitorRange = "1h" | "6h" | "24h" | "7d"
 

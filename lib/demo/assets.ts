@@ -1,6 +1,6 @@
 "use client"
 
-import type { AssetEndpoint } from "./assets.ts"
+import type { AssetEndpoint } from "../assets.ts"
 import {
   buildDemoCoverage,
   buildDemoTopology,
@@ -16,8 +16,8 @@ import {
   demoSystems,
   type DemoWebsite,
   ensureTargetManifest,
-} from "./demo/assets-fixtures.ts"
-import { demoAssetMonitorRead, demoAssetMonitorWrite } from "./demo/platform-monitor.ts"
+} from "./assets-fixtures.ts"
+import { demoAssetMonitorRead, demoAssetMonitorWrite } from "./platform-monitor.ts"
 
 const isoAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 

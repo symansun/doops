@@ -68,7 +68,7 @@ import {
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
 import type { PluginStateResponse, SecurityPillar } from "@/lib/plugins/types"
-import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
+import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skill-registry"
 import {
   createEmptySecurityAssetContext,
   fetchSecurityAssetContext,

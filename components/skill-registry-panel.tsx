@@ -57,7 +57,7 @@ import {
   type PlatformSkillRecord,
   type SkillSyncTargetResult,
   type SkillTargetMode,
-} from "@/lib/skills-registry"
+} from "@/lib/skill-registry"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
 import { Badge, Button, Card, CardContent, Checkbox, EmptyState, FilterBar, Inline, Input, Modal, PageHeader, PageSection, PageTabs, SegmentedControl, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 

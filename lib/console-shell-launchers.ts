@@ -25,9 +25,9 @@ import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 import { nextTerminalPrefill, type TerminalPrefill } from "@/lib/shell-blocks"
 import { dispatchTerminalPromptToAi } from "@/lib/terminal-ai"
-import type { AssetPage } from "./asset-inventory"
-import type { CredentialLaunchContext } from "./console-shell-views"
-import type { CatalogRow } from "./resource-catalog-panel"
+import type { AssetPage } from "@/components/asset-inventory"
+import type { CredentialLaunchContext } from "@/components/console-shell-views"
+import type { CatalogRow } from "@/components/resource-catalog-panel"
 
 export function buildConsoleLaunchers({
   session,

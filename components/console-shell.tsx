@@ -67,12 +67,12 @@ import {
   useConsolePluginController,
   useWhatsNewController,
   writeLocal,
-} from "./console-shell-hooks"
-import { buildConsoleLaunchers } from "./console-shell-launchers"
+} from "@/lib/use-console-shell"
+import { buildConsoleLaunchers } from "@/lib/console-shell-launchers"
 import {
   useConsoleRouteHistory,
   useConsoleSessionTargets,
-} from "./console-shell-route-sync"
+} from "@/lib/use-console-route-sync"
 import {
   ConsoleAgentSplitBanners,
   ConsoleSecondaryStatusBanners,

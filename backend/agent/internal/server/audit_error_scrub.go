@@ -5,13 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/user/doops/agent/internal/kernel"
+	"github.com/user/doops/agent/pkg/protocol"
 )
-
-// unparsableURLPlaceholder replaces a URL that cannot be parsed. The original
-// text is never kept: a URL the parser rejects is exactly the one whose
-// credential boundaries are unknown, so keeping it would persist a secret.
-const unparsableURLPlaceholder = "<unparsable-url>"
 
 // scrubURLCredentials rewrites every URL in text so that only the scheme, host
 // (with port) and path survive. Userinfo, query and fragment are removed: an
@@ -31,7 +26,7 @@ const unparsableURLPlaceholder = "<unparsable-url>"
 // that cannot be parsed is replaced as a whole by "<unparsable-url>": losing the
 // URL is preferable to persisting credentials in a shape we failed to identify.
 func scrubURLCredentials(text string) string {
-	return kernel.ScrubURLCredentials(text)
+	return protocol.ScrubURLCredentials(text)
 }
 
 // scrubAuditError is the audit boundary for FinishAudit.Error text the Gateway

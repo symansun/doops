@@ -8,7 +8,7 @@ import {
   mutateMonitorSchedule,
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
-import type { PlatformSkillRecord } from "@/lib/skills-registry"
+import type { PlatformSkillRecord } from "@/lib/skill-registry"
 import {
   Badge,
   Button,

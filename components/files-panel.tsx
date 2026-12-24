@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn"
 import { SessionInput } from "./session-input"
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react"
 import { Cloud, HardDrive } from "lucide-react"
-import type { EditorCursorStats } from "./file-markdown-editor"
+import type { EditorCursorStats } from "./files-markdown-editor"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import type { AiFollowUpRequest } from "@/lib/console-navigation"
@@ -46,20 +46,20 @@ import {
 } from "@/lib/file-library-oss"
 import { buildVulnReportImportPrompt } from "@/lib/security/vulnerabilities-core"
 import { workspaceRootPath } from "@/lib/file-library"
-import { listDirectoryCommand, parseDirectoryListing } from "@/lib/files-transfer"
+import { listDirectoryCommand, parseDirectoryListing } from "@/lib/file-library-transfer"
 import {
   assembleStatCommand,
   MAX_TRANSFER_BYTES,
   parseStatBlock,
   shq,
-} from "@/lib/files-transfer"
+} from "@/lib/file-library-transfer"
 import {
   executeRemoteShell,
   fetchRemoteFileBytes,
   mkdirRemoteDir,
   uploadChunkedRemoteFile,
   writeRemoteFileText,
-} from "./files-remote-ops"
+} from "@/lib/file-library-remote"
 import {
   cleanResultText,
   cleanWorkspaceRequest,
@@ -67,8 +67,8 @@ import {
   maintenanceFailure,
   maintenanceOutput,
   type MaintenanceLog,
-} from "@/lib/files-transfer"
-import { formatBytes, friendlyFileError } from "@/lib/files-errors"
+} from "@/lib/file-library-transfer"
+import { formatBytes, friendlyFileError } from "@/lib/file-library-errors"
 import {
   CopyIcon,
   FolderUpIcon,

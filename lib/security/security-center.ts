@@ -26,7 +26,7 @@ import type {
   SecurityPillar,
   SkillPluginCatalogSchema,
 } from "../plugins/types.ts"
-import type { PlatformSkillRecord } from "../skills-registry.ts"
+import type { PlatformSkillRecord } from "../skill-registry.ts"
 import {
   createEmptySecurityAssetContext,
   normalizeSecurityDomain,

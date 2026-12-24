@@ -32,7 +32,7 @@ import {
 } from "@/lib/agent-monitor"
 import { fetchMonitorMetrics, triggerMonitorRun, type MonitorMetricSeriesResponse } from "@/lib/monitor-engine"
 import { consoleFetch } from "@/lib/network-error"
-import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
+import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skill-registry"
 import { extractManifestNamespaces } from "@/lib/target-manifest"
 import { Badge, Button, EmptyState, Input, Select } from "./ui"
 

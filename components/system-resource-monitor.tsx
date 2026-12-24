@@ -49,7 +49,7 @@ import {
   visiblePageNumbers,
 } from "@/lib/machine-pagination"
 import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
-import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
+import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skill-registry"
 import { ActivityIcon, RefreshIcon, RocketIcon, ServerIcon } from "./icons"
 import {
   Badge,

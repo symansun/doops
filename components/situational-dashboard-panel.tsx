@@ -28,7 +28,7 @@ import {
   formatWebsitePanelBadge,
   selectLatestSecurityRuns,
 } from "@/lib/situational-dashboard"
-import { fetchPlatformSkills } from "@/lib/skills-registry"
+import { fetchPlatformSkills } from "@/lib/skill-registry"
 import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   analyzeInspectionWithAi,

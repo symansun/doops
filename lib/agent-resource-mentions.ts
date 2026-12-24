@@ -2,7 +2,7 @@ import type { AgentComposerReference, AgentComposerReferenceKind, AgentComposerR
 import type { Session, Target } from "./client.ts"
 import { assetGet, type ManifestResource, type TargetManifestResponse } from "./assets.ts"
 import { listCredentials, type CredentialResource, type CredentialType, type CredentialUse } from "./credentials.ts"
-import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skills-registry.ts"
+import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skill-registry.ts"
 import { formatCatalogAssetAddress, formatManifestAttributes } from "./asset-agent-link.ts"
 import { resourceKindLabel as manifestKindLabel } from "./target-manifest.ts"
 import type { MonitorTargetRef } from "./monitor-engine.ts"
