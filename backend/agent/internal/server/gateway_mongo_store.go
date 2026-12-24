@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"crypto/cipher"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -762,4 +765,90 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 		}
 	}
 	return models, nil
+}
+
+// AgentEnrollment is the stored record for one agent registration credential.
+// Plaintext is never stored.
+type AgentEnrollment struct {
+	ID        string    `json:"id"`
+	Cluster   string    `json:"cluster"`
+	Instance  string    `json:"instance"`
+	Prefix    string    `json:"prefix"`
+	Revoked   bool      `json:"revoked"`
+	Enforced  bool      `json:"enforced"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CreatedAgentEnrollment is returned once, when the credential is issued.
+type CreatedAgentEnrollment struct {
+	ID        string `json:"id"`
+	Prefix    string `json:"prefix"`
+	Plaintext string `json:"-"`
+	Cluster   string `json:"cluster"`
+	Instance  string `json:"instance"`
+}
+
+// TargetHasActiveAgentEnrollment reports whether this target already accepted
+// a connection carrying one of its enrollment tokens. Until then the target
+// stays open and an existing Agent keeps its current registration.
+
+// ConfirmAgentEnrollment records that the Agent for this target connected with
+// the issued token. Later connections to the same target must present one.
+
+func agentEnrollmentIDFromPlaintext(token string) string {
+	parts := strings.Split(strings.TrimSpace(token), "_")
+	if len(parts) != 5 || parts[0] != "dga" || parts[1] != "aen" || parts[2] != "aen" || parts[3] == "" || parts[4] == "" {
+		return ""
+	}
+	return "aen_" + parts[3]
+}
+
+type tokenUsageStamp struct {
+	at time.Time
+	ip string
+}
+
+// gatewayStoreBackend reads DOOPS_GATEWAY_STORE. DoOps Gateway uses MongoDB
+// exclusively as its control-plane storage engine; empty or "mongodb" selects
+// mongodb, and any other value (including retired "sqlite" or "mysql") fails
+// closed at startup rather than falling back silently.
+func gatewayStoreBackend() (string, error) {
+	switch backend := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_STORE")); backend {
+	case "", "mongodb":
+		return "mongodb", nil
+	default:
+		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: mongodb)", backend)
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func trimTail(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	return utf8Tail(s, max)
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func parseTime(s string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, s)
+}
+
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(buf)
 }

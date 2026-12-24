@@ -17,7 +17,7 @@ import {
   type MachineTagSummary,
   type TargetTelemetry,
 } from "@/lib/dashboard-summary"
-import { emptyTargetsCopy } from "@/lib/empty-targets"
+import { emptyTargetsCopy } from "@/lib/console-views"
 import { targetModeLabel } from "@/lib/gateway"
 import type { MonitorOverviewData } from "@/lib/monitor-engine"
 import {

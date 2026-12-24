@@ -32,7 +32,7 @@ import {
   type ClusterFilterMode,
   type MachineTagSummary,
 } from "@/lib/dashboard-summary"
-import { runFleetHealthInspection } from "@/lib/fleet-inspection"
+import { runFleetHealthInspection } from "@/lib/monitor-engine"
 import {
   humanizeAuditAction,
   humanizeAuditActor,

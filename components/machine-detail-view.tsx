@@ -24,7 +24,7 @@ import {
 } from "lucide-react"
 import { fetchAudit, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { fetchSystems } from "@/lib/assets"
-import { formatMachineCreatedDetail } from "@/lib/machine-created-at"
+import { formatMachineCreatedDetail } from "@/lib/machine-detail"
 import {
   classifyMachineHealth,
   formatGiBUsage,

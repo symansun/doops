@@ -20,7 +20,7 @@ import {
 // GFM tables), with article images served by /blog/images/….
 //
 // Blog content is repository content, so images are fetched normally; the
-// console's untrusted-agent rule (lib/markdown-images.ts) does not apply here.
+// console's untrusted-agent rule (lib/markdown-render.ts) does not apply here.
 
 type HastNode = { tagName?: string; value?: string; children?: HastNode[] }
 

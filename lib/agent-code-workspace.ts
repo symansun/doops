@@ -1,7 +1,7 @@
 import { workspaceFileArtifacts, type AgentArtifactItem, type CodeWorkspaceChange, type CodeWorkspaceChanges, type CodeWorkspaceDiff, type CodeWorkspaceEntry, type CodeWorkspaceFile, type CodeWorkspaceGitLog, type CodeWorkspaceGitSummary, type CodeWorkspaceSearchResult, type CodeWorkspaceSource } from "@agent-cloud/agent-ui"
 import { callTool, extractText, type Session, type Target } from "./client"
 import { TOOLS, type WebToolName } from "./gateway"
-import { workspaceRootPath } from "./workspace-path"
+import { workspaceRootPath } from "./file-library"
 
 const WORKSPACE_ARTIFACT_REPRESENTATION = "workspace"
 const INTERNAL_TARGET_TEMP_FILE = /^\.target-[0-9a-f]+\.tmp$/

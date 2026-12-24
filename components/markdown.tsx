@@ -16,8 +16,7 @@ import { math } from "@streamdown/math"
 import { cjk } from "@streamdown/cjk"
 import { CircleAlert, Info, Lightbulb, ShieldAlert, TriangleAlert } from "lucide-react"
 import { cn } from "@/lib/cn"
-import { imageAsText } from "@/lib/markdown-images"
-import { remarkDoopsEnhancements, type CalloutKind } from "@/lib/markdown-render"
+import { imageAsText, remarkDoopsEnhancements, type CalloutKind } from "@/lib/markdown-render"
 
 export type MarkdownVariant = "default" | "document" | "compact"
 
@@ -193,7 +192,7 @@ const CONTROLS_NO_IMAGES = {
   image: false,
 } as const
 
-// allowImages=false renders images as plain text (lib/markdown-images.ts); use it
+// allowImages=false renders images as plain text (lib/markdown-render.ts); use it
 // for Agent answers that may carry text from outside the console.
 export const Markdown = memo(function Markdown({
   content,

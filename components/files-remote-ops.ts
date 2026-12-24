@@ -23,7 +23,7 @@ import {
 } from "@/lib/files-transfer"
 import { TOOLS } from "@/lib/gateway"
 import { appendShellOutput, shellResultOutcome } from "@/lib/shell-blocks"
-import { workspaceRootPath } from "@/lib/workspace-path"
+import { workspaceRootPath } from "@/lib/file-library"
 
 export interface FilesRemoteTargetContext {
   session: Session

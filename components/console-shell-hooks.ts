@@ -6,7 +6,7 @@ import type { ChangelogRelease } from "@/lib/changelog"
 import type { Session, Target } from "@/lib/client"
 import { browserSessionStorage, type StorageLike } from "@/lib/console-persistence"
 import type { ConsoleView, TargetTab as Tab } from "@/lib/console-views"
-import { isDemoAllowed } from "@/lib/demo-policy"
+import { isDemoAllowed } from "@/lib/portal-config"
 import {
   fetchPluginState,
   readCachedPluginState,

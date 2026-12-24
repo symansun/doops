@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { workspaceRootPath } from "@/lib/workspace-path"
+import { workspaceRootPath } from "@/lib/file-library"
 import { cn } from "@/lib/cn"
 import { Input } from "./ui"
 

@@ -428,3 +428,63 @@ func gatewayAuthErrorResponse(err error) doopsErrorResponse {
 		NextAction: nextAction,
 	}
 }
+
+// authPersistence is the Gateway authentication boundary. HTTP handlers and
+// token verification depend on these domain operations rather than on the SQL
+// store representation.
+type authPersistence interface {
+	auditPersistence
+
+	VerifyUserPassword(name, password string) (GatewayUser, error)
+	lookupLoginAuditSubject(name string) (userID, userName string, disabled bool, found bool)
+	CreateToken(req CreateTokenRequest) (CreatedToken, error)
+	RevokeToken(id string) error
+	TouchTokenUsage(tokenID, clientIP string, now time.Time)
+	RevokeExcessPasswordLoginTokens(userID, keepTokenID string, cap int, now time.Time) (int, error)
+	CurrentUserTokenInfo(auth TokenAuth) (TokenInfo, bool, error)
+	VerifyUserToken(token string) (TokenAuth, error)
+	MaybeRenewPasswordLoginToken(auth TokenAuth, ttl, maxLifetime time.Duration, now time.Time) error
+}
+
+const (
+	DefaultLoginTokenTTL         = 30 * 24 * time.Hour
+	DefaultLoginTokenMaxLifetime = 90 * 24 * time.Hour
+	passwordLoginTokenCap        = 10
+	tokenIssuedViaPasswordLogin  = "password-login"
+)
+
+var identifiablePasswordLoginNames = []string{
+	"password login",
+	"doops-console",
+	"doops login",
+}
+
+func loginTokenRenewLead(ttl time.Duration) time.Duration {
+	lead := time.Hour
+	if ttl < 2*lead {
+		return ttl / 2
+	}
+	return lead
+}
+
+func normalizeLoginTokenLifetimes(ttl, maxLifetime time.Duration) (time.Duration, time.Duration) {
+	if ttl <= 0 {
+		ttl = DefaultLoginTokenTTL
+	}
+	if maxLifetime <= 0 {
+		maxLifetime = DefaultLoginTokenMaxLifetime
+	}
+	if maxLifetime < ttl {
+		maxLifetime = ttl
+	}
+	return ttl, maxLifetime
+}
+
+// Identifiable existing password-login rows (default console/CLI labels)
+// become renewable. Custom labels stay unchanged until the user logs in again.
+
+func logPasswordLoginRenewalError(tokenID string, err error) {
+	if err != nil {
+		log.Printf("[gateway] password-login token renewal failed: token_id=%s: %v", tokenID, err)
+	}
+}

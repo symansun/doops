@@ -36,8 +36,8 @@ import {
   findPluginView,
   isPluginEnabled,
 } from "@/lib/plugins/resolver"
-import type { PluginStateResponse, PluginViewSummary } from "@/lib/plugins/types"
-import type { VulnerabilityDraft } from "@/lib/security/vulnerabilities"
+import type { PluginStateResponse, PluginOwnerRef } from "@/lib/plugins/types"
+import type { VulnerabilityDraftInput } from "@/lib/security/vulnerabilities"
 import { pageNavigationBlocker } from "@/lib/shell-blocks"
 import { AgentOverviewPanel } from "./agent-overview-panel"
 import { AssetInventory, assetReturnLabel, type AssetPage } from "./asset-inventory"
@@ -344,7 +344,7 @@ export function ConsoleCatalogSection({
   selected: Target | null
   onlineSelected: Target | null
   pluginState: PluginStateResponse | null
-  currentOwningPlugin: PluginViewSummary | null
+  currentOwningPlugin: PluginOwnerRef | null
   blockTerminalSwitch: () => boolean
   selectTarget: (target: Target) => boolean
   setSessionId: (id: string) => void
@@ -516,7 +516,7 @@ export function ConsolePlatformHubView({
   clusterAvailable: boolean | undefined
   pluginState: PluginStateResponse | null
   pluginStatus: "loading" | "ready" | "unsupported" | "error"
-  currentOwningPlugin: PluginViewSummary | null
+  currentOwningPlugin: PluginOwnerRef | null
   assetPage: AssetPage
   observabilityPage: ObservabilityPage
   setObservabilityPage: (page: ObservabilityPage) => void
@@ -995,7 +995,7 @@ export function ConsoleAgentSplitBanners({
   setTerminalAiOpen: (open: boolean) => void
   terminalAiNotice: string
   setTerminalAiNotice: (msg: string) => void
-  detectedVulnImport: { signature: string; drafts: readonly VulnerabilityDraft[] }
+  detectedVulnImport: { signature: string; drafts: readonly VulnerabilityDraftInput[] }
   vulnImportReceipt: { signature: string; message: string } | null
   vulnImportBusy: boolean
   commitDetectedVulnImport: () => Promise<void>
@@ -1122,7 +1122,7 @@ export function ConsoleSecondaryStatusBanners({
   pluginError: string
   onRetryPlugins: () => void
   pluginDisabledInPage: boolean
-  currentOwningPlugin: PluginViewSummary | null
+  currentOwningPlugin: PluginOwnerRef | null
   onGoHome: () => void
   terminalCmdRunning: boolean
   onViewTerminal: () => void

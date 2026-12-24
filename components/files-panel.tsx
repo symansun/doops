@@ -45,8 +45,8 @@ import {
   type FileLibraryBindingResponse,
 } from "@/lib/file-library-oss"
 import { buildVulnReportImportPrompt } from "@/lib/security/vulnerabilities-core"
-import { workspaceRootPath } from "@/lib/workspace-path"
-import { listDirectoryCommand, parseDirectoryListing } from "@/lib/files-listing"
+import { workspaceRootPath } from "@/lib/file-library"
+import { listDirectoryCommand, parseDirectoryListing } from "@/lib/files-transfer"
 import {
   assembleStatCommand,
   MAX_TRANSFER_BYTES,
@@ -67,7 +67,7 @@ import {
   maintenanceFailure,
   maintenanceOutput,
   type MaintenanceLog,
-} from "@/lib/files-maintenance"
+} from "@/lib/files-transfer"
 import { formatBytes, friendlyFileError } from "@/lib/files-errors"
 import {
   CopyIcon,

@@ -11,7 +11,7 @@ import {
 } from "@/lib/impact-analysis"
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
-import { runFleetHealthInspection } from "@/lib/fleet-inspection"
+import { runFleetHealthInspection } from "@/lib/monitor-engine"
 import {
   formatResourceSnapshotAttentionDetail,
   formatResourceSnapshotAttentionTooltip,

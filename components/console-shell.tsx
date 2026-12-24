@@ -35,7 +35,7 @@ import {
   clearSelection,
   consoleScopeKey,
 } from "@/lib/console-persistence"
-import { interruptedBannerView } from "@/lib/interrupted-banner"
+import { interruptedBannerView } from "@/lib/console-persistence"
 import type { ChangelogRelease } from "@/lib/changelog"
 import { ConnectScreen } from "./connect-screen"
 import { TargetSwitcher } from "./target-switcher"
@@ -43,7 +43,7 @@ import { TerminalPanel } from "./terminal-panel"
 import { AgentTerminalPane } from "./agent-terminal-pane"
 import { navigationBlocker, nextTerminalPrefill, pageNavigationBlocker, prefillToApply, targetSwitchBlocker, TERMINAL_RUNNING_MESSAGE, type TerminalPrefill } from "@/lib/shell-blocks"
 import { isDoopsAgentSessionBusy } from "@/lib/agent-ui-runtime"
-import { agentBusyView } from "@/lib/agent-busy-banner"
+import { agentBusyView } from "@/lib/agent-error"
 import type { AdminGrantFilterContext } from "@/lib/authorization-links"
 import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"

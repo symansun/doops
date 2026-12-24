@@ -16,7 +16,7 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react"
-import { isDemoAllowed } from "@/lib/demo-policy"
+import { isDemoAllowed } from "@/lib/portal-config"
 import { SiteFooter, SiteHeader } from "./site-chrome"
 import { Button, PortalContainer, SegmentedControl } from "./ui"
 

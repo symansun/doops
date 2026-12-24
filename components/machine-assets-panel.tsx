@@ -29,7 +29,7 @@ import {
   type DataTableRowAction,
 } from "./ui"
 import { ChevronDown, Upload } from "lucide-react"
-import { formatMachineCreatedDate, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
+import { formatMachineCreatedDate, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-detail"
 import {
   DEFAULT_MACHINE_PAGE_SIZE,
   MACHINE_PAGE_SIZE_OPTIONS,

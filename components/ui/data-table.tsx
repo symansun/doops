@@ -19,7 +19,7 @@ import {
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Download, MoreHorizontal, SlidersHorizontal } from "lucide-react"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cn } from "@/lib/cn"
-import { downloadCsv, type CsvColumn } from "@/lib/csv-export"
+import { downloadCsv, type CsvColumn } from "@/lib/format"
 import { Button, type ButtonVariant } from "./button"
 import { Checkbox } from "./checkbox"
 import {

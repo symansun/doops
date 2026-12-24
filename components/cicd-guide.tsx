@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { sessionIsAdmin, type Session } from "@/lib/client"
-import { cicdGatewaySnippetValue } from "@/lib/cicd-gateway"
+import { cicdGatewaySnippetValue } from "@/lib/gateway"
 import { usePortalConfig } from "./portal-config-provider"
 import {
   KeyIcon,

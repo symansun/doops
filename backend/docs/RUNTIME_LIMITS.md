@@ -176,7 +176,7 @@
 |---|---|---|
 | `edgeOpeningAckSlack = 1s` | `backend/agent/internal/server/edge_config.go:18` | 是加在 `EdgeDialTimeout` 之上的握手余量（`EdgeDialTimeout + edgeOpeningAckSlack`），属于派生量而不是第二个默认值。若它单独进表，运维把拨号预算调大后余量仍是独立默认值，两个旋钮会各自漂移；保持一致的方式是永远跟着拨号预算算。使用点 `edge_conn.go:129`、`:389`、`edge_sched.go:116`。 |
 | `ActiveInstanceWindow = 7 * 24h` | `backend/agent/internal/server/instance_retention.go:16` | 决定默认实例列表的可见范围（"最近 7 天活跃"），是产品可见性策略，不是"一次操作能等多久"；记录保留窗口本身由 `OfflineInstanceRetention` 表字段驱动。 |
-| `DefaultLoginTokenTTL = 30 * 24h` 与 `30d` 查询窗口 | `backend/agent/internal/server/login_session.go:11`、`monitor_metric_store.go:106`、`platform_monitor_http.go:23` | 登录令牌有效期与指标查询区间是认证/查询语义，改它等于改安全策略与可见范围，需要单独评审；它们不描述"等待多久"，不应藏在超时表的 env 后面。 |
+| `DefaultLoginTokenTTL = 30 * 24h` 与 `30d` 查询窗口 | `backend/agent/internal/server/auth_http.go:11`、`monitor_metric_store.go:106`、`platform_monitor_http.go:23` | 登录令牌有效期与指标查询区间是认证/查询语义，改它等于改安全策略与可见范围，需要单独评审；它们不描述"等待多久"，不应藏在超时表的 env 后面。 |
 | `terminalReadWaitMax = 10s` | `backend/agent/internal/server/terminal_session.go` | `doops_terminal op=read` 单次长轮询 `wait_ms` 的协议级硬顶，远低于 Gateway `operation-timeout`，防止单次读调用触发 `toolDeadline`；与同文件的 `terminalIdleLimit`/`terminalCloseGrace` 同属终端内部固定边界，不作为运维可调 env。 |
 
 ## 1. 非法值就是启动失败（fatal，不回落）

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { Target } from "@/lib/client"
-import { targetSwitcherEmptyCopy } from "@/lib/empty-targets"
+import { targetSwitcherEmptyCopy } from "@/lib/console-views"
 import { targetModeLabel } from "@/lib/gateway"
 import { ServerIcon, RefreshIcon, ChevronDownIcon, CheckIcon } from "./icons"
 import { Badge, Button, Input } from "./ui"

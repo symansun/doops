@@ -14,7 +14,7 @@ import {
 } from "@/lib/file-library"
 import type { FileLibraryBindingResponse } from "@/lib/file-library-oss"
 import { formatBytes } from "@/lib/files-errors"
-import type { MaintenanceLog } from "@/lib/files-maintenance"
+import type { MaintenanceLog } from "@/lib/files-transfer"
 import { extractMarkdownToc } from "@/lib/markdown-render"
 import type { EditorCursorStats } from "./file-markdown-editor"
 import {

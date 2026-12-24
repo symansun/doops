@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"sync"
 )
 
@@ -135,4 +137,40 @@ func pushTunnelBodyFrame(body *tunnelBody, dataB64 string, eof bool) bool {
 		body.Finish()
 	}
 	return true
+}
+
+type doopsErrorResponse struct {
+	Error      string `json:"error"`
+	Code       string `json:"code"`
+	AuthDomain string `json:"auth_domain,omitempty"`
+	Message    string `json:"message"`
+	NextAction string `json:"next_action,omitempty"`
+}
+
+func writeDoopsError(w http.ResponseWriter, status int, challenge string, response doopsErrorResponse) {
+	if challenge != "" {
+		w.Header().Set("WWW-Authenticate", challenge)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func writeJSONHTTP(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+const retiredInboundWSBody = `410 Gone: inbound /ws has been removed.
+CLI clients must connect to /v1/rpc?cluster=&instance=
+Agents must connect to /v1/agent/connect
+Upgrade doops-cli; do not dial the agent directly.
+`
+
+func HandleRetiredInboundWS(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusGone)
+	_, _ = io.WriteString(w, retiredInboundWSBody)
 }

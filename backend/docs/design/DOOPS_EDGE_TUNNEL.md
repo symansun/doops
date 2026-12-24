@@ -467,7 +467,7 @@ CREATE TABLE IF NOT EXISTS edge_agent_status (
    `atomic.Pointer` 原子替换。**当前状态：`EdgeRegistry.Reload()` 只在 Gateway 启动时调用，
    写路由的 API/CLI 尚未上线，“运行中改路由立即生效”还不成立，需要重启 Gateway。**
 2. 数据面查路由只读快照：零锁竞争、**零 SQLite 查询**。
-   `gateway_store.go` 里 `SetMaxOpenConns(1)`，数据面在连接路径上查库会被串行化死锁级放大，
+   `gateway_mongo_store.go` 里 `SetMaxOpenConns(1)`，数据面在连接路径上查库会被串行化死锁级放大，
    所以快照是硬要求而非优化。
 3. 对受影响的 `cluster/instance` 推 `ROUTES` 帧更新 agent 视图。
 4. 禁用或删除路由**不断开已建立的连接**（避免误操作打断在考的学生），只拦新连接；
@@ -524,7 +524,7 @@ per-IP 配额依赖 §3.3 的真实 IP，两者是绑定的。
 | `/v1/admin/edge/enrollments` | 签发 / 吊销注册令牌 | 用户 token + `edge:admin` |
 | `/v1/admin/edge/status` | session、连接数、字节数、路由版本 | 用户 token + `edge:view` |
 
-`gateway_store.go` 的 `GatewayAction` 追加：
+`gateway_mongo_store.go` 的 `GatewayAction` 追加：
 
 ```go
 ActionEdgeAdmin GatewayAction = "edge:admin"

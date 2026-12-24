@@ -6,7 +6,9 @@ import (
 	"errors"
 	"log"
 
+	"github.com/user/doops/agent/api"
 	"github.com/user/doops/agent/internal/dispatcher"
+	"github.com/user/doops/agent/pkg/protocol"
 )
 
 // toolInvocation carries the per-request state shared by every tool handler.
@@ -130,4 +132,41 @@ func (gw *Gateway) handleToolCallOverWS(ctx context.Context, reqID interface{}, 
 		return
 	}
 	writeJSON(buildErrorResponse(reqID, -32601, "Unknown tool over WS: "+toolName))
+}
+
+const commandResultStructuredKind = protocol.CommandResultStructuredKind
+
+func buildSuccessResponse(reqID interface{}, text string) api.JSONRPCResponse {
+	return protocol.BuildSuccessResponse(reqID, text)
+}
+
+func buildStructuredSuccessResponse(reqID interface{}, text string, structuredContent map[string]interface{}) api.JSONRPCResponse {
+	return protocol.BuildStructuredSuccessResponse(reqID, text, structuredContent)
+}
+
+func buildStreamedCommandSuccessResponse(reqID interface{}) api.JSONRPCResponse {
+	return protocol.BuildStreamedCommandSuccessResponse(reqID)
+}
+
+func resultHasStreamedCommandContent(result map[string]interface{}) bool {
+	return protocol.ResultHasStreamedCommandContent(result)
+}
+
+func buildErrorResponse(reqID interface{}, code int, message string) api.JSONRPCResponse {
+	return protocol.BuildErrorResponse(reqID, code, message)
+}
+
+func buildToolErrorResponse(reqID interface{}, text string) api.JSONRPCResponse {
+	return protocol.BuildToolErrorResponse(reqID, text)
+}
+
+func buildStructuredToolErrorResponse(reqID interface{}, text string, fields map[string]interface{}) api.JSONRPCResponse {
+	return protocol.BuildStructuredToolErrorResponse(reqID, text, fields)
+}
+
+// Tool handler for in-cluster Agent upgrades.
+
+func (gw *Gateway) handleToolAgentUpgrade(call toolInvocation) {
+	reqID, argBytes, writeJSON := call.reqID, call.args, call.writeJSON
+	writeJSON(buildAgentUpgradeResponse(reqID, argBytes))
 }

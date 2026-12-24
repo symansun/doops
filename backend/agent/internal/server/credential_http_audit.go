@@ -1,7 +1,12 @@
 package server
 
 import (
+	"crypto/cipher"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -80,4 +85,121 @@ func (h *GatewayHub) completeCredentialAudit(
 		return false
 	}
 	return true
+}
+
+// credentialPersistence is the domain boundary used by Gateway credential
+// handlers and materialization flows. It keeps the credential lifecycle
+// independent of the SQL-backed GatewayStore representation.
+type credentialPersistence interface {
+	auditPersistence
+
+	UserCanUseTarget(string, string, string) bool
+	UserIsPlatformAdmin(string) bool
+	validateUserTokenAuth(TokenAuth) error
+	secretGCM() (cipher.AEAD, error)
+
+	CreateCredentialAudited(CredentialCreateRequest, int64) (CredentialResource, error)
+	CredentialByID(string) (CredentialResource, error)
+	ListCredentials(CredentialListFilter) ([]CredentialResource, error)
+	ListCredentialAccess(string, string, string) ([]CredentialListEntry, error)
+	BeginCredentialRevocation(string, string) (CredentialResource, error)
+	FinalizeCredentialRevocationAudited(string, int64) error
+	ForceFinalizeOfflineCredentialRevocation(string, string, int64) ([]string, error)
+	ClearPlatformSharedModelIfMatches(string, string) (bool, error)
+	PlatformModelPolicy() (PlatformModelPolicy, error)
+
+	PutCredentialVersionAudited(CredentialVersionPutRequest, int64) (CredentialVersion, error)
+	CredentialVersionByID(string, string) (CredentialVersion, error)
+	CredentialVersionByState(string, CredentialVersionState) (CredentialVersion, error)
+	CredentialVersions(string) ([]CredentialVersion, error)
+	ActiveCredentialVersion(string) (CredentialVersion, error)
+	ResolveCredentialPayload(string, string) (json.RawMessage, error)
+	PromoteCredentialVersionAudited(string, string, string, int64) error
+
+	CreateCredentialGrantAudited(CredentialGrantCreateRequest, int64) (CredentialGrant, error)
+	BeginCredentialGrantRevocation(string, string, string) (CredentialGrant, error)
+	FinalizeCredentialGrantRevocation(string, string, int64) (CredentialGrant, error)
+	ForceFinalizeOfflineCredentialGrantRevocation(string, string, string, int64) (CredentialGrant, []string, error)
+	ActiveCredentialGrants(string) ([]CredentialGrant, error)
+	CredentialGrants(string) ([]CredentialGrant, error)
+	CredentialGrantsForContext(string, CredentialGrantScope) ([]CredentialGrant, error)
+
+	RecordCredentialVerification(CredentialVerification) error
+	RecordCredentialVerificationsAudited([]CredentialVerification, int64, AuditFinish) error
+	CredentialVerifications(string, string) ([]CredentialVerification, error)
+
+	AuthorizeCredentialUse(CredentialUseRequest) (AuthorizedCredentialUse, error)
+
+	RecordCredentialMaterializationIntent(CredentialMaterializeRequest) (CredentialMaterializationRecord, error)
+	CompleteCredentialMaterialization(string, CredentialMaterialization) error
+	MarkCredentialMaterializationUnknown(string, string) error
+	MarkCredentialMaterializationFailed(CredentialMaterializationRecord, string) error
+	MarkCredentialMaterializationCleaned(CredentialMaterializeRequest) error
+	MarkCredentialMaterializationContextCleaned(CredentialMaterializeRequest) error
+	CredentialMaterializations(string, string, string) ([]CredentialMaterializationRecord, error)
+
+	ResolveCredentialBundle(string, string) (CredentialBundle, error)
+	CreateCredentialBundleAudited(CredentialBundleCreateRequest, int64) (CredentialBundle, error)
+}
+
+// Credential grant lifecycle: create, revoke, finalise and authorise grants.
+
+func credentialGrantDenialCategory(err error) (string, bool) {
+	switch {
+	case errors.Is(err, ErrCredentialBindingTargetMismatch):
+		return "credential_binding_target_mismatch", true
+	case errors.Is(err, ErrCredentialBindingScopeInvalid):
+		return "credential_binding_scope_invalid", true
+	case errors.Is(err, ErrCredentialGrantDenied):
+		return "credential_grant_denied", true
+	}
+	return "", false
+}
+
+// Each target takes at most one platform modelProvider and at most one
+// personal modelProvider per user, so platform and BYOK coexist cleanly.
+
+// Legacy rows may contain several execution-metadata variants for one
+// target/use authorization. Keep the stable first grant and refresh its
+// metadata instead of turning equivalent grants into an authorization block.
+
+// Clear evidence from grants revoked by older Gateway versions before
+// their stable IDs are reused by the upsert below.
+
+// credentialGrantSuccessAudit is the success audit of a created grant. It keeps
+// only the identifiers credentialTargetAudit accepts, so a request scope whose
+// cluster or instance is free text leaves the target columns and the stored
+// scope JSON empty.
+func credentialGrantSuccessAudit(existing CredentialGrant) AuditFinish {
+	target := credentialTargetAudit(existing.Scope, existing.ID)
+	target.Status = "success"
+	target.EndedAt = time.Now().UTC()
+	return target
+}
+
+// A use already under way when the revocation began can record or finish a
+// materialization after the cleanup list was read. The grant reaches revoked
+// only when none of its records may still own something on the target.
+
+// ForceFinalizeOfflineCredentialGrantRevocation abandons uncleaned
+// materializations for a revoking grant whose target is offline/decommissioned
+// and advances the grant to revoked inside one audited transaction.
+
+// Revoking a resource revokes all of its grants, so they follow it to
+// revoking. This also moves grants that a revocation started before this
+// rule left active, so no grant reads as active while it is being cleaned.
+
+// The same check as for a grant, over every grant of the resource.
+
+// ForceFinalizeOfflineCredentialRevocation abandons uncleaned materializations
+// across all grants of a revoking credential whose targets are offline and
+// advances the resource, versions, and grants to revoked in one audited
+// transaction.
+
+func forceOfflineRevocationAuditSummary(reason string, abandonedTargets []string) string {
+	targetsText := "none"
+	if len(abandonedTargets) > 0 {
+		targetsText = strings.Join(abandonedTargets, ",")
+	}
+	return sanitizeSecretText(fmt.Sprintf("force_offline=true abandoned_targets=%s reason=%s", targetsText, strings.TrimSpace(reason)))
 }

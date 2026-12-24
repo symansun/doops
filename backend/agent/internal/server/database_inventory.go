@@ -375,3 +375,15 @@ func stringValue(value interface{}) string {
 	text, _ := value.(string)
 	return text
 }
+
+// Tool handler for database inventory discovery.
+
+func (gw *Gateway) handleToolDatabaseInventory(call toolInvocation) {
+	ctx, reqID, writeJSON := call.ctx, call.reqID, call.writeJSON
+	result, err := discoverDatabaseCandidates(ctx)
+	if err != nil {
+		writeJSON(buildToolErrorResponse(reqID, err.Error()))
+	} else {
+		writeJSON(buildSuccessResponse(reqID, result))
+	}
+}

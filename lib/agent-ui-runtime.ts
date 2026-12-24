@@ -7,7 +7,7 @@ import {
   type SimpleAgentRuntime,
 } from "@agent-cloud/agent-ui"
 import type { Session, Target } from "./client"
-import { agentTurnRunning } from "./agent-busy-banner"
+import { agentTurnRunning } from "./agent-error"
 import { agentErrorMessage } from "./agent-error"
 import { createDoopsCodeWorkspace, loadDoopsWorkspaceArtifact } from "./agent-code-workspace"
 import {

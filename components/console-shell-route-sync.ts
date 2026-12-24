@@ -42,7 +42,7 @@ import type {
 import { DEMO_TOKEN } from "@/lib/demo"
 import { resolveDefaultGateway } from "@/lib/gateway"
 import { isLostGatewaySession } from "@/lib/gateway-auth"
-import { interruptedBannerNotices } from "@/lib/interrupted-banner"
+import { interruptedBannerNotices } from "@/lib/console-persistence"
 import { isNetworkError, subscribeNetworkStatus } from "@/lib/network-error"
 import { pageNavigationBlocker } from "@/lib/shell-blocks"
 import { installJournalUnloadHandlers } from "@/lib/unload-journal"

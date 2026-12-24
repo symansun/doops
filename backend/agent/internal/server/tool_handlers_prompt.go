@@ -1,13 +1,14 @@
 package server
 
-// Tool handler for prompt-driven Agent work (doagent session and SSE relay).
-
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/user/doops/agent/api"
 )
+
+// Tool handler for prompt-driven Agent work (doagent session and SSE relay).
 
 func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 	ctx, reqID, argBytes, writeJSON, sessionID, pushProgress := call.ctx, call.reqID, call.args, call.writeJSON, call.sessionID, call.pushProgress
@@ -167,4 +168,15 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 		pushProgress,
 		writeJSON,
 	)
+}
+
+func validatePromptCredentialAccess(operation string, hasCredentials bool) error {
+	if !hasCredentials {
+		return nil
+	}
+	operation = strings.ToLower(strings.TrimSpace(operation))
+	if operation == "" || operation == "ask" || operation == "apply" {
+		return nil
+	}
+	return errors.New("credential bindings require an ask or apply operation")
 }

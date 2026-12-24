@@ -24,7 +24,7 @@ import {
   Terminal,
   Webhook,
 } from "lucide-react"
-import { isDemoAllowed } from "@/lib/demo-policy"
+import { isDemoAllowed } from "@/lib/portal-config"
 import { DOCS_CATALOG, GITHUB_REPO_URL } from "@/lib/docs-catalog"
 import { usePortalConfig } from "./portal-config-provider"
 import { SiteFooter, SiteHeader } from "./site-chrome"

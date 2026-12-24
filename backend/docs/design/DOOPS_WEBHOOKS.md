@@ -39,7 +39,7 @@ P0 之前代码没有任何 Webhook、outbox 或通知出站实现，事件只�
 
 | 事件源 | 现状 | 相关位置 |
 | :--- | :--- | :--- |
-| 执行终态 | `audit_events` 的 `success/error/outcome_unknown` | `execution_audit.go`、`client_service.go` |
+| 执行终态 | `audit_events` 的 `success/error/outcome_unknown` | `audit_access.go`、`client_service.go` |
 | 后台任务终态 | `detached_tasks` 的 `status` | `detached_tasks.go` |
 | Agent 上下线 | `agent_connection_events` | `gateway_store_agents.go` |
 | 阈值告警 | `asset_monitor_alerts` 的 `open/recovered/interrupted/reconfigured` | `asset_monitor_store.go` |
@@ -469,7 +469,7 @@ envelope：
 | 巡检 run | `monitor_engine_store.go` 的 `PersistMonitorRunResults` | 与该 run 的 UPDATE 同一事务 |
 | 执行终态 | `client_service.go` 的终态持久化 | 新增 `FinishExecutionAudit`：事务内读行、更新、写事件；只有 `RowsAffected=1` 才写 |
 | 执行 outcome_unknown | `client_service.go` 的 `FinalizeExecution` 调用点 | P0 先提交 `outcome_unknown` 状态，再 best-effort 入队；极端窗口内可能丢一条通知，P1 收紧为同事务。`MarkExecutionUncertain` 的回收路径暂不发事件 |
-| 启动恢复 | `execution_audit.go` 的 `RecoverInterruptedExecutions` | P0 只收口状态，不补发事件；逐行入队留 P1 |
+| 启动恢复 | `audit_access.go` 的 `RecoverInterruptedExecutions` | P0 只收口状态，不补发事件；逐行入队留 P1 |
 | 凭据生命周期 | `credential_store*.go` 的 create/promote/grant/revoke 事务 | 同一事务；P1 |
 | Agent 上下线 | `gateway_store_agents.go` | 状态写成功后 best-effort 写事件；失败只记日志，不让连接失败 |
 | 后台任务终态 | `detached_tasks.go` 的 `finishDetachedTask` | 更新成功后 best-effort；P1 |
@@ -858,7 +858,7 @@ pending -> delivering -> delivered
 ### P0（MVP，建议先做）
 
 - 四张表 + SQLite/MySQL schema + 迁移/冻结导出。
-- `webhook_store.go`：CRUD、加密、订阅、fan-out、claim、终态写回、保留清理。
+- `webhook_dispatcher.go`：CRUD、加密、订阅、fan-out、claim、终态写回、保留清理。
 - `webhook_dispatcher.go`：事件驱动 worker（全局 8/单端点 2）、唤醒、租约、退避、启动恢复、
   按小时节流的保留清理。
 - `webhook_http.go`：Admin API。
@@ -931,7 +931,7 @@ Webhook 涉及 Gateway 行为、CLI 与安全边界。按仓库验证分级，�
 
 | 文件/目录 | 变更 |
 | :--- | :--- |
-| `backend/agent/internal/server/webhook_store.go` | 新表访问、端点 CRUD、订阅、fan-out、claim、终态、保留清理 |
+| `backend/agent/internal/server/webhook_dispatcher.go` | 新表访问、端点 CRUD、订阅、fan-out、claim、终态、保留清理 |
 | `backend/agent/internal/server/webhook_dispatcher.go` | worker、唤醒、租约、退避、签名、HTTP client、SSRF 拨号；10s 请求、5s 连接/握手/响应头、30s 租约、全局 8/端点 2 并发为包级常量 |
 | `backend/agent/internal/server/webhook_types.go` | URL 策略、SSRF 网段、事件目录、envelope |
 | `backend/agent/internal/server/webhook_http.go` | Admin API handlers |

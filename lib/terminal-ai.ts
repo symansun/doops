@@ -1,4 +1,4 @@
-import { agentTurnRunning, type AgentBusySnapshot } from "./agent-busy-banner.ts"
+import { agentTurnRunning, type AgentBusySnapshot } from "./agent-error.ts"
 
 // 对话接口单次上限为 64 KiB（见 lib/server/agent-session.ts）；留出提示词外框与多字节裕量，
 // 超长终端滚屏保留首尾关键输出并显式标注省略字符数，绝不让右键发送直接撞 400。

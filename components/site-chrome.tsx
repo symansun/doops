@@ -17,7 +17,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "./ui"
-import { isDemoAllowed } from "@/lib/demo-policy"
+import { isDemoAllowed } from "@/lib/portal-config"
 import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
 import { usePortalConfig } from "./portal-config-provider"
 

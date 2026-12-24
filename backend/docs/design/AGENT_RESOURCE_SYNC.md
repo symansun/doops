@@ -141,7 +141,7 @@ Given/When/Then 矩阵。
 | :--- | :--- | :--- | :--- | :--- |
 | P1-1 | Agent 判定接入模式与 K8s API 可达性 | `backend/agent/internal/server/target_runtime.go`（已有探测草稿） | 三种模式各有单测；可达性探测有超时与缓存 | T1 |
 | P1-2 | 注册与心跳上报接入模式、K8s 可达性 | `tunnel_hub.go`、Agent 侧连接代码 | 新老 Agent 与新老 Gateway 四种组合均可连接；老 Agent 显示“未上报” | T1 |
-| P1-3 | Gateway 持久化并经 API 返回接入模式 | `gateway_store.go`、目标列表接口 | 重启 Gateway 后仍可读；离线 Agent 保留最后上报值 | T1 |
+| P1-3 | Gateway 持久化并经 API 返回接入模式 | `gateway_mongo_store.go`、目标列表接口 | 重启 Gateway 后仍可读；离线 Agent 保留最后上报值 | T1 |
 | P1-4 | AI 工具清单与提示词由上报结果决定 | `doagent_tools.go`、`handler_ws.go`、`skills/system_prompt.md` | 非 K8s 目标的 ask/apply 均不含 `mcp_doops_k8s_read` 与 `mcp_doops_helm`；独立 Docker 目标巡检不再整轮报错 | T1 |
 | P1-5 | 控制台展示接入模式 | 目标选择器、Agent 概览 | 徽标显示 K8s / Docker / Linux / 未上报；浏览器实测 | T1 |
 

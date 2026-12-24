@@ -2,7 +2,7 @@ import { callTool, extractText, type Session, type Target } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import { buildFileLibraryProbeCommand, DEFAULT_FILE_LIBRARY_ROOT, parseFileLibraryProbeOutput } from "@/lib/file-library"
 import { fetchFileLibraryBinding, syncFileLibraryObjectToAgent, uploadFileToOSS } from "@/lib/file-library-oss"
-import { workspaceRootPath } from "@/lib/workspace-path"
+import { workspaceRootPath } from "@/lib/file-library"
 import {
   assembleUploadCommand,
   encodeBase64Chunk,
