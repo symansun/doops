@@ -1,5 +1,6 @@
 ARG DOOPS_AGENT_BASE_IMAGE=invalid.invalid/doops-agent-base-image-must-be-specified
 ARG DO_AGENT_IMAGE=invalid.invalid/doagent-image-must-be-specified
+ARG DO_AGENT_RUNTIME_IMAGE=invalid.invalid/doagent-image-must-be-specified
 ARG DO_AGENT_VERSION
 ARG DO_AGENT_REVISION
 ARG DO_AGENT_INDEX_DIGEST
@@ -39,7 +40,7 @@ RUN CGO_ENABLED=0 go build \
     && echo "${expected_sha}  /app/kubernetes-mcp-server" | sha256sum -c - \
     && chmod 0755 /app/kubernetes-mcp-server
 
-FROM ${DO_AGENT_IMAGE} AS doagent-runtime
+FROM ${DO_AGENT_RUNTIME_IMAGE} AS doagent-runtime
 
 # Stage 2: Lightweight app image.
 # The base image owns sandbox/doagent/buildkit/system packages. This layer only

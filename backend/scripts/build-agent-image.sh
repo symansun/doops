@@ -30,13 +30,24 @@ if [[ ! "${BASE_IMAGE}" =~ @sha256:[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-docker pull "${DO_AGENT_IMAGE}"
-ACTUAL_DOAGENT_VERSION="$(docker run --rm --entrypoint /usr/local/bin/do-agent "${DO_AGENT_IMAGE}" --version | awk '{print $NF}')"
+DO_AGENT_RUNTIME_IMAGE="${DO_AGENT_IMAGE}"
+if docker pull "${DO_AGENT_IMAGE}"; then
+  ACTUAL_DOAGENT_REVISION="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "${DO_AGENT_IMAGE}")"
+else
+  echo "DO_AGENT_IMAGE unavailable (${DO_AGENT_IMAGE}); falling back to verified pinned base image (${BASE_IMAGE})" >&2
+  docker pull "${BASE_IMAGE}"
+  test "$(docker inspect --format '{{ index .Config.Labels "org.l8ai.doagent.version" }}' "${BASE_IMAGE}")" = "${DO_AGENT_VERSION}"
+  test "$(docker inspect --format '{{ index .Config.Labels "org.l8ai.doagent.revision" }}' "${BASE_IMAGE}")" = "${DO_AGENT_REVISION}"
+  test "$(docker inspect --format '{{ index .Config.Labels "org.l8ai.doagent.index.digest" }}' "${BASE_IMAGE}")" = "${DO_AGENT_INDEX_DIGEST}"
+  test "$(docker inspect --format '{{ index .Config.Labels "org.l8ai.doagent.platform.digest" }}' "${BASE_IMAGE}")" = "${DO_AGENT_PLATFORM_DIGEST}"
+  DO_AGENT_RUNTIME_IMAGE="${BASE_IMAGE}"
+  ACTUAL_DOAGENT_REVISION="$(docker inspect --format '{{ index .Config.Labels "org.l8ai.doagent.revision" }}' "${DO_AGENT_RUNTIME_IMAGE}")"
+fi
+ACTUAL_DOAGENT_VERSION="$(docker run --rm --entrypoint /usr/local/bin/do-agent "${DO_AGENT_RUNTIME_IMAGE}" --version | awk '{print $NF}')"
 test "${ACTUAL_DOAGENT_VERSION}" = "${DO_AGENT_VERSION}"
-ACTUAL_DOAGENT_REVISION="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "${DO_AGENT_IMAGE}")"
 test "${ACTUAL_DOAGENT_REVISION}" = "${DO_AGENT_REVISION}"
 printf '%s\n' '{"jsonrpc":"2.0","id":"verify-admission","method":"initialize","params":{}}' |
-  docker run --rm -i --entrypoint /usr/local/bin/do-agent "${DO_AGENT_IMAGE}" acp --cwd /tmp |
+  docker run --rm -i --entrypoint /usr/local/bin/do-agent "${DO_AGENT_RUNTIME_IMAGE}" acp --cwd /tmp |
   python3 -c '
 import json, sys
 replies = [json.loads(line) for line in sys.stdin if line.strip()]
@@ -52,6 +63,7 @@ docker build \
   --platform linux/amd64 \
   --build-arg DOOPS_AGENT_BASE_IMAGE="${BASE_IMAGE}" \
   --build-arg DO_AGENT_IMAGE="${DO_AGENT_IMAGE}" \
+  --build-arg DO_AGENT_RUNTIME_IMAGE="${DO_AGENT_RUNTIME_IMAGE}" \
   --build-arg DO_AGENT_VERSION="${DO_AGENT_VERSION}" \
   --build-arg DO_AGENT_REVISION="${DO_AGENT_REVISION}" \
   --build-arg DO_AGENT_INDEX_DIGEST="${DO_AGENT_INDEX_DIGEST}" \

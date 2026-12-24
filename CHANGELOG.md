@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.316] — 2026-12-24
+
+### Fixed
+
+- **回退 `doagent` 基准至 `0.4.1` 并支持从已固定摘要的 `base-light` 校验复用运行时**：
+  - `doagent 0.5.7`（`>= 0.5.0`）切换至 ACP v2 并移除了 `rejectWhenBusy` 准入能力（同会话并发改为自动 `steer_turn`），与当前 `doops-agent` 契约不兼容，`v0.3.315` 已在发布前取消；现将 `backend/runtime-versions.env` 与 `test_doagent_runtime_lock.py` 回退至 `doagent 0.4.1`。
+  - 在 `build-agent-image.sh` 与 `backend/Dockerfile` 中新增 `DO_AGENT_RUNTIME_IMAGE` 回退机制：当上游仓库已清理 `DO_AGENT_IMAGE` 时，严格核验 `base-light` 不可变镜像上的 `version` / `revision` / `index.digest` / `platform.digest` 标签、`do-agent --version` 与 `rejectWhenBusy=true` 后复用，避免上游镜像保留策略阻断 `doops-agent` 发布。
+
 ## [0.3.315] — 2026-12-24
 
 ### Changed
