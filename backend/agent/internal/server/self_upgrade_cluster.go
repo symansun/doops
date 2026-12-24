@@ -257,6 +257,73 @@ func nodeNameForVolume(volume json.RawMessage, nodeName string) (string, error) 
 	return "", nil
 }
 
+func (p upgradeProcess) checkDiskPressureBeforeUpgrade(ctx context.Context, pod selfUpgradePod) error {
+	out, err := p.run(ctx, "kubectl", "get", "nodes", "-o", "json")
+	if err != nil {
+		// Clusters with namespace-only RBAC or legacy test stubs may not allow listing nodes.
+		return nil
+	}
+	pinnedNode := ""
+	if pod.volume != nil {
+		pinnedNode = strings.TrimSpace(pod.nodeName)
+	}
+	return checkNodesDiskPressure(out, pinnedNode)
+}
+
+func checkNodesDiskPressure(raw []byte, pinnedNode string) error {
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Unschedulable bool `json:"unschedulable"`
+			} `json:"spec"`
+			Status struct {
+				Conditions []struct {
+					Type   string `json:"type"`
+					Status string `json:"status"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil || len(list.Items) == 0 {
+		return nil
+	}
+	readySchedulable := 0
+	diskPressured := 0
+	for _, node := range list.Items {
+		name := strings.TrimSpace(node.Metadata.Name)
+		isReady := false
+		hasDiskPressure := false
+		for _, cond := range node.Status.Conditions {
+			if cond.Type == "Ready" && cond.Status == "True" {
+				isReady = true
+			}
+			if cond.Type == "DiskPressure" && cond.Status == "True" {
+				hasDiskPressure = true
+			}
+		}
+		if pinnedNode != "" {
+			if name == pinnedNode && hasDiskPressure {
+				return fmt.Errorf("node_disk_pressure: pinned node %s has DiskPressure=True; free disk space before upgrading", name)
+			}
+			continue
+		}
+		if node.Spec.Unschedulable || !isReady {
+			continue
+		}
+		readySchedulable++
+		if hasDiskPressure {
+			diskPressured++
+		}
+	}
+	if pinnedNode == "" && readySchedulable > 0 && diskPressured == readySchedulable {
+		return fmt.Errorf("node_disk_pressure: all %d schedulable Ready nodes have DiskPressure=True; free disk space before upgrading", readySchedulable)
+	}
+	return nil
+}
+
 func detectAgentUpgradeMode() string {
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
 		return "k8s"

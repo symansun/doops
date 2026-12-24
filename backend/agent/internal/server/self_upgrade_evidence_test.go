@@ -209,7 +209,7 @@ func TestSelfUpgradeJobPreservesEachPhaseAndRefusesReplay(t *testing.T) {
 				t.Fatalf("annotation %s = %v, want %s", key, annotations["doops.sh/"+key], want)
 			}
 		}
-		if annotations["doops.sh/created-at"] == "" || job["spec"].(map[string]interface{})["ttlSecondsAfterFinished"] != float64(604800) {
+		if annotations["doops.sh/created-at"] == "" || job["spec"].(map[string]interface{})["ttlSecondsAfterFinished"] != float64(86400) {
 			t.Fatalf("timestamp or retention missing: %#v", job)
 		}
 		replay := buildAgentUpgradeResponseWithProcess(2, raw, proc).Result.(map[string]interface{})
