@@ -1,4 +1,5 @@
 import { ApiClientError, apiRequest } from "./api-client.ts"
+import { setDemoRuntimeActive } from "./demo/world.ts"
 import type { Target } from "./gateway"
 
 export type AssetEndpoint = "catalog" | "images" | "cluster-profiles" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "target-manifest"
@@ -47,6 +48,11 @@ let demoAssetsActive = false
 
 export function setDemoAssetsActive(active: boolean) {
   demoAssetsActive = active
+  setDemoRuntimeActive(active)
+}
+
+export function isDemoAssetsActive(): boolean {
+  return demoAssetsActive
 }
 
 async function sendAssetRequest<T>(
@@ -56,7 +62,7 @@ async function sendAssetRequest<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (demoAssetsActive) {
-    const { demoAssetRequest } = await import("./demo-assets")
+    const { demoAssetRequest } = await import("./demo-assets.ts")
     return (await demoAssetRequest(kind, body, query)) as T
   }
   try {

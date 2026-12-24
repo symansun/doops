@@ -76,9 +76,22 @@ export function FilesOssBindingDialog({
     setBindError("")
 
     let active = true
-    apiRequest<{ credentials?: { name?: string; type?: string; scope?: string; state?: string }[] }>("/api/credentials", {
-      method: "GET",
-    })
+    ;(async () => {
+      const { isDemoRuntimeActive } = await import("@/lib/demo/world")
+      if (isDemoRuntimeActive()) {
+        const { demoListCredentials } = await import("@/lib/demo/credentials-store")
+        const rows = demoListCredentials(
+          { gateway: "demo://local", demo: true, isAdmin: true },
+          target,
+          "managed",
+        )
+        return { credentials: rows }
+      }
+      return apiRequest<{ credentials?: { name?: string; type?: string; scope?: string; state?: string }[] }>(
+        "/api/credentials",
+        { method: "GET" },
+      )
+    })()
       .then((res) => {
         if (!active) return
         const list = (res.credentials || [])
@@ -100,7 +113,7 @@ export function FilesOssBindingDialog({
     return () => {
       active = false
     }
-  }, [open, ossBinding, target.cluster, target.instance])
+  }, [open, ossBinding, target])
 
   async function handleSaveOssBinding() {
     if (!bindBucket.trim() || !bindCredRef.trim()) {

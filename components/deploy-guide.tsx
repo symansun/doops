@@ -204,7 +204,7 @@ function deploySteps(onEnterConsole?: () => void): Step[] {
               控制台
             </Link>
           )}{" "}
-          点击「刷新」，即可看到在线目标，随后可使用 AI 交互终端、DoSql、自动化巡检与 K8s 交付能力。
+          点击「刷新」，即可看到在线目标，随后可使用 AI 运维助手、Web 终端 / SFTP、统一文件库、自动化巡检、安全漏洞中心与 K8s 受控交付能力。
         </p>
       </div>
     ),
@@ -220,7 +220,7 @@ function RestrictedK8sHelmGenerator() {
   const [gatewayUrl, setGatewayUrl] = useState(() =>
     typeof window !== "undefined" && window.location?.host
       ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/v1/agent/connect`
-      : "wss://doops.example.com/v1/agent/connect",
+      : "wss://gateway.acme.example/v1/agent/connect",
   )
   const [scopeMode, setScopeMode] = useState<"namespaces" | "cluster_admin">("namespaces")
   const [namespacesInput, setNamespacesInput] = useState("app-a")
@@ -373,8 +373,31 @@ export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => voi
         )}
         <p className="mt-2.5 text-pretty text-sm leading-relaxed text-muted-foreground">
           DoOps 通过在服务器或 Kubernetes 集群内运行轻量 <code className="font-mono text-foreground">doops-agent</code> 工作。
-          Agent 主动建立反向隧道连接 Gateway，受管节点无需暴露任何入站端口。接入后即可统一使用 AI 终端、命令、DoSql、巡检与受控交付。
+          Agent 主动建立反向隧道连接 Gateway（唯一控制面存储为 MongoDB TLS 副本集），受管节点无需暴露任何入站端口。接入后即可统一使用 AI 运维助手、受管 SSH/SFTP、统一文件库、Skill-First 自动巡检与 K8s 受控交付。
         </p>
+        <div className="mt-5 grid gap-3 rounded-xl border border-border/70 bg-muted/20 p-4 sm:grid-cols-3">
+          <div className="space-y-1.5 rounded-lg bg-background/70 p-3">
+            <div className="font-mono text-2xs font-semibold text-accent">STEP 01 · 控制面与网关</div>
+            <div className="text-xs font-semibold text-foreground">启动 Gateway + MongoDB + Web</div>
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              配置 <span className="font-mono text-foreground">0600</span> 权限 <span className="font-mono text-foreground">/etc/doops-gateway.env</span>（64 位主密钥 + MongoDB TLS 副本集），初始化管理员并启动 Web 控制台。
+            </p>
+          </div>
+          <div className="space-y-1.5 rounded-lg bg-background/70 p-3">
+            <div className="font-mono text-2xs font-semibold text-accent">STEP 02 · 零入站端口接入</div>
+            <div className="text-xs font-semibold text-foreground">K8s Helm 或 Linux 一键自举</div>
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              签发目标专属 Enrollment Token：K8s 按命名空间 RBAC 部署 <span className="font-mono text-foreground">doops-agent</span> Chart；Linux 主机执行 <span className="font-mono text-foreground">bootstrap-host-agent.sh</span>。
+            </p>
+          </div>
+          <div className="space-y-1.5 rounded-lg bg-background/70 p-3">
+            <div className="font-mono text-2xs font-semibold text-accent">STEP 03 · 零明文交付与巡检</div>
+            <div className="text-xs font-semibold text-foreground">受管凭据物化 + 自然语言发布</div>
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              在「凭据」中暂存、绑定、验真并激活镜像/SSH/模型密钥，使用 AI 助手或 <span className="font-mono text-foreground">doops ask --apply</span> 发起可验证交付（详见「文件库 → 知识文档」4 篇实战手册）。
+            </p>
+          </div>
+        </div>
         <p className="mt-4 text-xs font-medium text-foreground/90">
           安装或升级前先核对完整 source commit 与不可变镜像 digest，再拉取已核验制品：
         </p>

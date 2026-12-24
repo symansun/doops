@@ -584,7 +584,7 @@ export function AgentMonitor({
     fetchPlatformSkills(session, {}, c.signal)
       .then((res) => { if (!c.signal.aborted) setSkills(res.skills || []) })
       .catch(() => {})
-    if (!demo && target.kubernetes_available !== false) {
+    if (target.kubernetes_available !== false) {
       assetGet<TargetManifestResponse>(
         "target-manifest", new URLSearchParams({ cluster: target.cluster, instance: target.instance }),
         c.signal,

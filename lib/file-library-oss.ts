@@ -1,5 +1,16 @@
-import { apiRequest } from "./api-client"
-import { mimeTypeForPath } from "./file-library"
+import { apiRequest } from "./api-client.ts"
+import {
+  demoFetchFileLibraryBinding,
+  demoFileContent,
+  demoListFileLibraryObjects,
+  demoMutateFileLibraryBinding,
+  demoPresignFileLibraryGet,
+  demoRunFileLibraryObjectAction,
+  demoSyncFileLibraryObjectToAgent,
+  demoUploadFileToOSS,
+} from "./demo/file-library.ts"
+import { isDemoRuntimeActive } from "./demo/world.ts"
+import { DEFAULT_FILE_LIBRARY_ROOT, mimeTypeForPath } from "./file-library.ts"
 
 export interface FileLibraryBucketBinding {
   id?: string
@@ -52,6 +63,7 @@ export async function fetchFileLibraryBinding(
   cluster: string,
   instance: string,
 ): Promise<FileLibraryBindingResponse> {
+  if (isDemoRuntimeActive()) return demoFetchFileLibraryBinding(cluster, instance)
   const qs = new URLSearchParams({ cluster, instance }).toString()
   return apiRequest<FileLibraryBindingResponse>(`/api/file-library/binding?${qs}`, {
     method: "GET",
@@ -70,6 +82,7 @@ export async function mutateFileLibraryBinding(payload: {
   auto_create_bucket?: boolean
   max_upload_bytes?: number
 }): Promise<FileLibraryBindingResponse> {
+  if (isDemoRuntimeActive()) return demoMutateFileLibraryBinding(payload)
   return apiRequest<FileLibraryBindingResponse>("/api/file-library/binding", {
     method: "POST",
     body: payload,
@@ -82,6 +95,7 @@ export async function listFileLibraryObjects(
   instance: string,
   prefix: string,
 ): Promise<{ bucket: string; prefix: string; entries: FileLibraryObjectEntry[] }> {
+  if (isDemoRuntimeActive()) return demoListFileLibraryObjects(cluster, instance, prefix)
   const qs = new URLSearchParams({ cluster, instance, prefix }).toString()
   return apiRequest<{ bucket: string; prefix: string; entries: FileLibraryObjectEntry[] }>(
     `/api/file-library/objects?${qs}`,
@@ -108,6 +122,7 @@ export async function presignFileLibraryGet(payload: {
   content_type: string
   text?: string
 }> {
+  if (isDemoRuntimeActive()) return demoPresignFileLibraryGet(payload)
   return apiRequest("/api/file-library/presign-get", {
     method: "POST",
     body: payload,
@@ -124,6 +139,7 @@ export async function runFileLibraryObjectAction(payload: {
   content?: string
   is_dir?: boolean
 }): Promise<{ ok: boolean; path?: string; size?: number; etag?: string }> {
+  if (isDemoRuntimeActive()) return demoRunFileLibraryObjectAction(payload)
   return apiRequest("/api/file-library/object/action", {
     method: "POST",
     body: payload,
@@ -137,6 +153,7 @@ export async function syncFileLibraryObjectToAgent(payload: {
   path: string
   session_id?: string
 }): Promise<FileLibrarySyncResult> {
+  if (isDemoRuntimeActive()) return demoSyncFileLibraryObjectToAgent(payload)
   return apiRequest<FileLibrarySyncResult>("/api/file-library/sync-to-agent", {
     method: "POST",
     body: payload,
@@ -150,6 +167,12 @@ export function buildFileLibraryDownloadUrl(params: {
   path: string
   download?: boolean
 }): string {
+  if (isDemoRuntimeActive()) {
+    const cleanRel = params.path.trim().replace(/^\/+/, "")
+    const text = demoFileContent(`${DEFAULT_FILE_LIBRARY_ROOT}/${cleanRel}`)
+    const mime = mimeTypeForPath(cleanRel)
+    return `data:${mime};charset=utf-8,${encodeURIComponent(text)}`
+  }
   const qs = new URLSearchParams({
     cluster: params.cluster,
     instance: params.instance,
@@ -247,6 +270,9 @@ export async function uploadFileToOSS({
   onProgress?: (progress: FileLibraryUploadProgress) => void
   signal?: AbortSignal
 }): Promise<{ bucket: string; key: string; path: string; etag?: string }> {
+  if (isDemoRuntimeActive()) {
+    return demoUploadFileToOSS({ cluster, instance, path, file, onProgress, signal })
+  }
   const contentType = file.type || mimeTypeForPath(file.name)
   const init = await apiRequest<{
     mode: "single" | "multipart"

@@ -1,3 +1,4 @@
+import { isDemoRuntimeActive } from "./demo/world.ts"
 import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network-error.ts"
 
 export interface ControlPlaneFindingContext {
@@ -180,6 +181,10 @@ export async function requestControlPlaneAIPlan(
   message: string,
   finding?: ControlPlaneFindingContext | null,
 ): Promise<ControlPlaneAIPlanResponse> {
+  if (isDemoRuntimeActive()) {
+    const { demoControlPlaneAIPlan } = await import("./demo.ts")
+    return demoControlPlaneAIPlan(message, finding)
+  }
   const res = await consoleFetch("/api/control-plane/ai/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -210,6 +215,10 @@ export async function requestControlPlaneAIPlan(
 export async function executeControlPlaneAIPlan(
   plan: Pick<ControlPlaneAIPlan, "action" | "expected_revision" | "params">,
 ): Promise<ControlPlaneAIExecuteResponse> {
+  if (isDemoRuntimeActive()) {
+    const { demoControlPlaneAIExecute } = await import("./demo.ts")
+    return demoControlPlaneAIExecute(plan)
+  }
   const res = await consoleFetch("/api/control-plane/ai/execute", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -245,6 +254,10 @@ export async function executeControlPlaneAIPlan(
 }
 
 export async function triggerControlPlaneRetest(hint: ControlPlaneRetestHint): Promise<{ runId?: string }> {
+  if (isDemoRuntimeActive()) {
+    const { demoControlPlaneRetest } = await import("./demo.ts")
+    return demoControlPlaneRetest(hint)
+  }
   const res = await consoleFetch("/api/monitor/runs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

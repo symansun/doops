@@ -227,7 +227,7 @@ export function AdminModelPolicyPanel({
                   aria-label="选择平台公共模型凭据"
                   value={selectedCredentialId}
                   onChange={(e) => setSelectedCredentialId(e.target.value)}
-                  disabled={savingShared || Boolean(session.demo)}
+                  disabled={savingShared}
                 >
                   <option value="">不使用平台公共模型</option>
                   {eligibleCredentials.map((c) => (
@@ -242,7 +242,6 @@ export function AdminModelPolicyPanel({
                 variant="primary"
                 disabled={
                   savingShared ||
-                  Boolean(session.demo) ||
                   selectedCredentialId === (policy?.shared_credential_id || "")
                 }
                 onClick={() => void saveSharedModel(selectedCredentialId)}
@@ -253,7 +252,7 @@ export function AdminModelPolicyPanel({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={savingShared || Boolean(session.demo)}
+                  disabled={savingShared}
                   onClick={() => void saveSharedModel("")}
                 >
                   取消公共模型
@@ -294,14 +293,14 @@ export function AdminModelPolicyPanel({
             getRowId={(row) => `${row.cluster}/${row.instance}`}
             selectedIds={selectedKeys}
             onSelectedIdsChange={setSelectedKeys}
-            isRowSelectable={(row) => !row.archived && !session.demo}
+            isRowSelectable={(row) => !row.archived}
             selectionUnit="个实例"
             batchBar={({ selectedIds: keys }) => (
               <>
-                <Button size="sm" className="h-7 px-2 text-xs" disabled={!!busyKey || Boolean(session.demo)} onClick={() => void batchToggleTargets(keys, true)}>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={!!busyKey} onClick={() => void batchToggleTargets(keys, true)}>
                   批量启用公共模型
                 </Button>
-                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={!!busyKey || Boolean(session.demo)} onClick={() => void batchToggleTargets(keys, false)}>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={!!busyKey} onClick={() => void batchToggleTargets(keys, false)}>
                   批量设为专属模型
                 </Button>
               </>
@@ -342,7 +341,7 @@ export function AdminModelPolicyPanel({
                       <Switch
                         aria-label={`${key} 使用平台公共模型`}
                         checked={useShared}
-                        disabled={!!busyKey || row.original.archived || Boolean(session.demo)}
+                        disabled={!!busyKey || row.original.archived}
                         onCheckedChange={(checked) => void toggleTarget(row.original, checked)}
                       />
                       <span>{useShared ? "使用公共模型" : "仅自带 / 专属模型"}</span>

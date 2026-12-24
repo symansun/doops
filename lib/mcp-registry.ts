@@ -73,7 +73,8 @@ async function mcpRequest<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (session.demo) {
-    throw new Error("MCP 管理需要连接真实 Gateway 会话")
+    const { demoMCPRequest } = await import("./demo.ts")
+    return (await demoMCPRequest(body)) as T
   }
   const url = !path ? "/api/mcp-servers" : path.startsWith("?") ? `/api/mcp-servers${path}` : `/api/mcp-servers/${path}`
   const res = await consoleFetch(url, {
@@ -89,34 +90,7 @@ async function mcpRequest<T>(
   return data as T
 }
 
-const DEMO_MCP_SERVERS: PlatformMCPServerRecord[] = [
-  {
-    slug: "doops",
-    name: "DoOps Core MCP",
-    description: "内置主机、Kubernetes、Helm、网站与知识库受控运维工具服务",
-    scope: "system",
-    transport: "stdio",
-    command: "/usr/local/bin/doops-mcp",
-    enabled: true,
-    auto_start: true,
-    tool_timeout_secs: 120,
-    last_probe_status: "ok",
-    last_latency_ms: 42,
-    tools: [
-      { name: "doops_shell", description: "受审计的节点命令执行工具" },
-      { name: "doops_k8s", description: "受控 Kubernetes 与 Helm 操作工具" },
-      { name: "doops_kb_read", description: "读取节点持久化文件库运维文档" },
-    ],
-    owner_id: "system",
-    owner_name: "系统内置",
-    created_at_ms: 1764000000000,
-    updated_at_ms: 1764000000000,
-    can_edit: false,
-    can_delete: false,
-  },
-]
-
-export function fetchPlatformMCPServers(
+export async function fetchPlatformMCPServers(
   session: Session,
   opts: { target?: string; probe?: boolean } = {},
   signal?: AbortSignal,
@@ -126,7 +100,15 @@ export function fetchPlatformMCPServers(
   agent_error?: string
 }> {
   if (session.demo) {
-    return Promise.resolve({ servers: DEMO_MCP_SERVERS })
+    const { demoMCPRequest } = await import("./demo.ts")
+    return (await demoMCPRequest({
+      ...(opts.target ? { target: opts.target } : {}),
+      ...(opts.probe ? { probe: true } : {}),
+    })) as {
+      servers: PlatformMCPServerRecord[]
+      agent_servers?: MCPInspectServerResult[]
+      agent_error?: string
+    }
   }
   const qs = new URLSearchParams()
   if (opts.target) qs.set("target", opts.target)

@@ -233,8 +233,7 @@ function CreateBundle({
       <div className="flex justify-end">
         <Button
           onClick={submit}
-          disabled={busy || session.demo}
-          title={session.demo ? "演示模式不执行凭据写操作" : undefined}
+          disabled={busy}
           variant="primary"
           size="sm"
         >

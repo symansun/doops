@@ -113,13 +113,6 @@ export function MachineSFTPBrowserModal({
       setListError("")
       setNotice("")
 
-      if (session.demo) {
-        setEntries([])
-        setTruncated(false)
-        setLoading(false)
-        setListError("演示模式不连接真实主机的只读 SFTP 文件系统。")
-        return
-      }
       if (!availability.ok || !relay) {
         setEntries([])
         setTruncated(false)
@@ -161,7 +154,7 @@ export function MachineSFTPBrowserModal({
         if (!controller.signal.aborted) setLoading(false)
       }
     },
-    [availability.ok, availability.reason, machine, relay, session.demo],
+    [availability.ok, availability.reason, machine, relay],
   )
 
   useEffect(() => {
@@ -303,17 +296,17 @@ export function MachineSFTPBrowserModal({
               aria-label="远端目录路径"
               placeholder="/etc"
               value={pathInput}
-              disabled={loading || session.demo || !relay}
+              disabled={loading || !relay}
               onChange={(e) => setPathInput(e.target.value)}
             />
-            <Button type="submit" size="sm" variant="primary" disabled={loading || session.demo || !relay}>
+            <Button type="submit" size="sm" variant="primary" disabled={loading || !relay}>
               前往
             </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={loading || currentPath === "/" || session.demo || !relay}
+              disabled={loading || currentPath === "/" || !relay}
               onClick={() => void loadDirectory(parentSFTPPath(currentPath))}
             >
               上一级
@@ -322,7 +315,7 @@ export function MachineSFTPBrowserModal({
               type="button"
               size="sm"
               variant="ghost"
-              disabled={loading || session.demo || !relay}
+              disabled={loading || !relay}
               onClick={() => void loadDirectory(currentPath)}
             >
               {loading ? "加载中…" : "刷新"}

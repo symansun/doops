@@ -273,7 +273,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
   const [endpointStatusFilter, setEndpointStatusFilter] = useState<"all" | "enabled" | "disabled">("all")
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<"all" | "ok" | "failed">("all")
 
-  const readonly = session.demo === true
+  const readonly = session.isAdmin === false
   const isBusy = busyAction !== null
   const forbidden = errorStatus(error) === 403
 

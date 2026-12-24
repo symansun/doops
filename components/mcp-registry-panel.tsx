@@ -376,8 +376,8 @@ export function MCPRegistryPanel({
       </FilterBar>
 
       {session.demo && (
-        <StatusBanner tone="info">
-          演示模式：当前展示内置工具服务示例清单；接入自定义工具服务、执行在线 tools/list 探测或同步到节点需连接真实 Gateway 会话。
+        <StatusBanner tone="info" compact>
+          演示模式：支持在浏览器内存中体验自定义 MCP 服务注册、在线 tools/list 探测演练与多节点下发同步（不连接真实生产环境）。
         </StatusBanner>
       )}
       {error && <StatusBanner tone="error">{error}</StatusBanner>}

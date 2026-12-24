@@ -47,6 +47,9 @@ export async function getTunnelStatus(
   instance: string,
   signal?: AbortSignal,
 ): Promise<TunnelStatus> {
+  if (session.demo) {
+    return (await import("./demo.ts")).demoGetTunnelStatus(cluster, instance)
+  }
   const qs = new URLSearchParams({ cluster, instance })
   const data = await apiGet<Partial<TunnelStatus>>(`/api/tunnels/status?${qs.toString()}`, {
     headers: authHeaders(session),
@@ -79,6 +82,9 @@ export async function issueTunnelPreviewGrant(
     mountKind?: "app-live" | "sandbox"
   },
 ): Promise<TunnelPreviewGrant> {
+  if (session.demo) {
+    return (await import("./demo.ts")).demoIssueTunnelPreviewGrant(params)
+  }
   return apiPost<TunnelPreviewGrant>(
     "/api/tunnels/preview-grant",
     {
@@ -100,6 +106,9 @@ export async function issueTunnelAgentToken(
   cluster: string,
   instance: string,
 ): Promise<TunnelAgentTokenResult> {
+  if (session.demo) {
+    return (await import("./demo.ts")).demoIssueTunnelAgentToken(cluster, instance)
+  }
   return apiPost<TunnelAgentTokenResult>(
     "/api/tunnels/agent-token",
     { cluster, instance },

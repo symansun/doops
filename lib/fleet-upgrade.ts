@@ -254,6 +254,7 @@ async function upgradeReq<T>(session: Session, subpath: string, init?: RequestIn
 }
 
 export async function fetchFleetUpgradeOverview(session: Session): Promise<FleetUpgradeOverview> {
+  if (session.demo) return (await import("./demo.ts")).demoFetchFleetUpgradeOverview()
   return upgradeReq<FleetUpgradeOverview>(session, "/overview")
 }
 
@@ -269,6 +270,7 @@ export async function upsertFleetRelease(
     notes?: string
   },
 ): Promise<FleetReleaseRecord> {
+  if (session.demo) return (await import("./demo.ts")).demoUpsertFleetRelease(input)
   const res = await upgradeReq<{ release: FleetReleaseRecord }>(session, "/releases", {
     method: "POST",
     body: JSON.stringify(input),
@@ -277,6 +279,7 @@ export async function upsertFleetRelease(
 }
 
 export async function deleteFleetRelease(session: Session, idOrVersion: string): Promise<void> {
+  if (session.demo) return (await import("./demo.ts")).demoDeleteFleetRelease(idOrVersion)
   await upgradeReq<{ deleted: boolean }>(session, `/releases?id=${encodeURIComponent(idOrVersion)}`, {
     method: "DELETE",
   })
@@ -286,6 +289,7 @@ export async function upsertFleetClusterPolicy(
   session: Session,
   policy: FleetClusterPolicy,
 ): Promise<FleetClusterPolicy> {
+  if (session.demo) return (await import("./demo.ts")).demoUpsertFleetClusterPolicy(policy)
   const res = await upgradeReq<{ policy: FleetClusterPolicy }>(session, "/policies", {
     method: "PUT",
     body: JSON.stringify(policy),
@@ -294,6 +298,7 @@ export async function upsertFleetClusterPolicy(
 }
 
 export async function deleteFleetClusterPolicy(session: Session, cluster: string): Promise<void> {
+  if (session.demo) return (await import("./demo.ts")).demoDeleteFleetClusterPolicy(cluster)
   await upgradeReq<{ deleted: boolean }>(session, `/policies?cluster=${encodeURIComponent(cluster)}`, {
     method: "DELETE",
   })
@@ -303,6 +308,7 @@ export async function createFleetRollout(
   session: Session,
   input: FleetRolloutCreateInput,
 ): Promise<FleetRollout> {
+  if (session.demo) return (await import("./demo.ts")).demoCreateFleetRollout(input)
   const res = await upgradeReq<{ rollout: FleetRollout }>(session, "/rollouts", {
     method: "POST",
     body: JSON.stringify(input),
@@ -311,6 +317,7 @@ export async function createFleetRollout(
 }
 
 export async function resumeFleetRollout(session: Session, id: string): Promise<FleetRollout> {
+  if (session.demo) return (await import("./demo.ts")).demoResumeFleetRollout(id)
   const res = await upgradeReq<{ rollout: FleetRollout }>(session, `/rollouts/${encodeURIComponent(id)}/resume`, {
     method: "POST",
   })
@@ -318,6 +325,7 @@ export async function resumeFleetRollout(session: Session, id: string): Promise<
 }
 
 export async function cancelFleetRollout(session: Session, id: string): Promise<FleetRollout> {
+  if (session.demo) return (await import("./demo.ts")).demoCancelFleetRollout(id)
   const res = await upgradeReq<{ rollout: FleetRollout }>(session, `/rollouts/${encodeURIComponent(id)}/cancel`, {
     method: "POST",
   })
@@ -329,6 +337,7 @@ export async function rollbackFleetRollout(
   id: string,
   targets?: { cluster: string; instance: string }[],
 ): Promise<FleetRollout> {
+  if (session.demo) return (await import("./demo.ts")).demoRollbackFleetRollout(id, targets)
   const res = await upgradeReq<{ rollout: FleetRollout }>(session, `/rollouts/${encodeURIComponent(id)}/rollback`, {
     method: "POST",
     body: JSON.stringify(targets ? { targets } : {}),
@@ -340,6 +349,7 @@ export async function discoverFleetTarget(
   session: Session,
   input: { cluster: string; instance: string; delegate_instance?: string; namespace?: string },
 ): Promise<FleetDiscoverResult> {
+  if (session.demo) return (await import("./demo.ts")).demoDiscoverFleetTarget(input)
   const res = await upgradeReq<{ discovery: FleetDiscoverResult }>(session, "/discover", {
     method: "POST",
     body: JSON.stringify(input),

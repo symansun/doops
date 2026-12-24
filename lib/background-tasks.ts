@@ -33,7 +33,7 @@ function queryTarget(target: Target): string {
 
 export async function listBackgroundTasks(session: Session, target: Target): Promise<BackgroundTaskView[]> {
   if (session.demo) {
-    const { demoBackgroundTasks } = await import("./demo")
+    const { demoBackgroundTasks } = await import("./demo.ts")
     return demoBackgroundTasks(target)
   }
   const res = await consoleFetch(`/api/background-tasks?${queryTarget(target)}`, { cache: "no-store" })
@@ -44,7 +44,7 @@ export async function listBackgroundTasks(session: Session, target: Target): Pro
 
 export async function getBackgroundTask(session: Session, id: number): Promise<BackgroundTaskView> {
   if (session.demo) {
-    const { demoBackgroundTask } = await import("./demo")
+    const { demoBackgroundTask } = await import("./demo.ts")
     return demoBackgroundTask(id)
   }
   const res = await consoleFetch(`/api/background-tasks/${id}`, { cache: "no-store" })
@@ -55,7 +55,7 @@ export async function getBackgroundTask(session: Session, id: number): Promise<B
 
 export async function stopBackgroundTask(session: Session, id: number): Promise<"requested" | "already_finished"> {
   if (session.demo) {
-    const { demoStopBackgroundTask } = await import("./demo")
+    const { demoStopBackgroundTask } = await import("./demo.ts")
     return demoStopBackgroundTask(id)
   }
   const res = await consoleFetch(`/api/background-tasks/${id}/cancel`, { method: "POST" })

@@ -333,7 +333,7 @@ async function webhookReq<T>(s: Session, path: string, init?: RequestInit, expec
 
 // ---------- 用户 ----------
 export async function listUsers(s: Session): Promise<AdminUser[]> {
-  if (s.demo) return (await import("./demo")).demoListUsers()
+  if (s.demo) return (await import("./demo.ts")).demoListUsers()
   return (await req<{ users: AdminUser[] }>(s, "users")).users || []
 }
 
@@ -347,7 +347,7 @@ export interface PlatformModelPolicy {
 }
 
 export async function fetchAdminModelPolicy(s: Session): Promise<PlatformModelPolicy> {
-  if (s.demo) return { shared_credential_id: "", shared_model_configured: false, target_overrides: {} }
+  if (s.demo) return (await import("./demo.ts")).demoFetchModelPolicy()
   return req<PlatformModelPolicy>(s, "model-policy")
 }
 
@@ -355,7 +355,7 @@ export async function setPlatformSharedModel(
   s: Session,
   sharedCredentialId: string,
 ): Promise<PlatformModelPolicy> {
-  if (s.demo) return { shared_credential_id: sharedCredentialId, shared_model_configured: Boolean(sharedCredentialId) }
+  if (s.demo) return (await import("./demo.ts")).demoSetPlatformSharedModel(sharedCredentialId)
   return req<PlatformModelPolicy>(s, "model-policy", {
     method: "PUT",
     body: JSON.stringify({ shared_credential_id: sharedCredentialId }),
@@ -366,7 +366,7 @@ export async function setTargetModelPolicy(
   s: Session,
   body: { cluster: string; instance: string; use_platform_model: boolean },
 ): Promise<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }> {
-  if (s.demo) return { ...body }
+  if (s.demo) return (await import("./demo.ts")).demoSetTargetModelPolicy(body)
   return req<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }>(
     s,
     "targets/model-policy",
@@ -381,7 +381,7 @@ export async function createUser(
   s: Session,
   body: { name: string; password: string; admin?: boolean },
 ): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoCreateUser(body)
+  if (s.demo) return (await import("./demo.ts")).demoCreateUser(body)
   await req(s, "users", { method: "POST", body: JSON.stringify(body) })
 }
 
@@ -425,7 +425,7 @@ export async function setUserDisabled(
   s: Session,
   body: { user_id: string; disabled: boolean },
 ): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoSetUserDisabled(body)
+  if (s.demo) return (await import("./demo.ts")).demoSetUserDisabled(body)
   try {
     await req(s, "users/disable", { method: "POST", body: JSON.stringify(body) })
   } catch (err) {
@@ -437,7 +437,7 @@ export async function setUserAdmin(
   s: Session,
   body: { user_id: string; is_admin: boolean },
 ): Promise<{ user_id: string; is_admin: boolean }> {
-  if (s.demo) return (await import("./demo")).demoSetUserAdmin(body)
+  if (s.demo) return (await import("./demo.ts")).demoSetUserAdmin(body)
   try {
     return await req<{ user_id: string; is_admin: boolean }>(s, "users", {
       method: "PATCH",
@@ -452,7 +452,7 @@ export async function deleteUser(
   s: Session,
   body: { user_id: string },
 ): Promise<{ user_id: string; deleted: boolean }> {
-  if (s.demo) return (await import("./demo")).demoDeleteUser(body)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteUser(body)
   try {
     return await req<{ user_id: string; deleted: boolean }>(s, "users/delete", {
       method: "POST",
@@ -465,7 +465,7 @@ export async function deleteUser(
 
 // ---------- 授权 ----------
 export async function listGrants(s: Session, userId?: string): Promise<AdminGrant[]> {
-  if (s.demo) return (await import("./demo")).demoListGrants(userId)
+  if (s.demo) return (await import("./demo.ts")).demoListGrants(userId)
   const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : ""
   return (await req<{ grants: AdminGrant[] }>(s, `grants${qs}`)).grants || []
 }
@@ -474,18 +474,18 @@ export async function createGrant(
   s: Session,
   body: { user_id: string; cluster: string; instance: string },
 ): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoCreateGrant(body)
+  if (s.demo) return (await import("./demo.ts")).demoCreateGrant(body)
   await req(s, "grants", { method: "POST", body: JSON.stringify(body) })
 }
 
 export async function deleteGrant(s: Session, id: number): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoDeleteGrant(id)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteGrant(id)
   await req(s, `grants?id=${id}`, { method: "DELETE" })
 }
 
 // ---------- 令牌 ----------
 export async function listTokens(s: Session): Promise<AdminToken[]> {
-  if (s.demo) return (await import("./demo")).demoListTokens()
+  if (s.demo) return (await import("./demo.ts")).demoListTokens()
   return (await req<{ tokens: AdminToken[] }>(s, "tokens")).tokens || []
 }
 
@@ -497,7 +497,7 @@ export async function createToken(
     expires?: string
   },
 ): Promise<{ token: string; token_id: string }> {
-  if (s.demo) return (await import("./demo")).demoCreateToken(body)
+  if (s.demo) return (await import("./demo.ts")).demoCreateToken(body)
   return req<{ token: string; token_id: string }>(s, "tokens", {
     method: "POST",
     body: JSON.stringify(body),
@@ -505,36 +505,36 @@ export async function createToken(
 }
 
 export async function revokeToken(s: Session, id: string): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoRevokeToken(id)
+  if (s.demo) return (await import("./demo.ts")).demoRevokeToken(id)
   await req(s, `tokens?id=${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
 // ---------- 代理路由 ----------
 export async function listProxyRoutes(s: Session): Promise<ProxyRoute[]> {
-  if (s.demo) return (await import("./demo")).demoListProxyRoutes()
+  if (s.demo) return (await import("./demo.ts")).demoListProxyRoutes()
   return (await req<{ routes: ProxyRoute[] | null }>(s, "proxy-routes")).routes || []
 }
 
 export async function setProxyRoute(s: Session, body: ProxyRouteBody): Promise<ProxyRoute> {
-  if (s.demo) return (await import("./demo")).demoSetProxyRoute(body)
+  if (s.demo) return (await import("./demo.ts")).demoSetProxyRoute(body)
   return req<ProxyRoute>(s, "proxy-routes", { method: "POST", body: JSON.stringify(body) })
 }
 
 export async function deleteProxyRoute(s: Session, id: string): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoDeleteProxyRoute(id)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteProxyRoute(id)
   await req(s, `proxy-routes?id=${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
 // ---------- 敏感词 ----------
 export async function listSensitiveFilter(s: Session): Promise<SensitiveFilterView> {
-  if (s.demo) return (await import("./demo")).demoListSensitiveFilter()
+  if (s.demo) return (await import("./demo.ts")).demoListSensitiveFilter()
   const view = await req<SensitiveFilterView>(s, "sensitive-filter")
   return { enabled: view.enabled === true, rules: view.rules || [], whitelist: view.whitelist || [] }
 }
 
 // 总开关默认关闭；只有管理员显式开启后，规则才会拦截新的请求。
 export async function setSensitiveFilterEnabled(s: Session, enabled: boolean): Promise<boolean> {
-  if (s.demo) return (await import("./demo")).demoSetSensitiveFilterEnabled(enabled)
+  if (s.demo) return (await import("./demo.ts")).demoSetSensitiveFilterEnabled(enabled)
   const data = await req<{ enabled?: boolean }>(s, "sensitive-filter", {
     method: "PATCH",
     body: JSON.stringify({ enabled }),
@@ -546,7 +546,7 @@ export async function addSensitiveRules(
   s: Session,
   rules: SensitiveRuleInput[],
 ): Promise<{ rules: SensitiveRule[]; skipped: string[] }> {
-  if (s.demo) return (await import("./demo")).demoAddSensitiveRules(rules)
+  if (s.demo) return (await import("./demo.ts")).demoAddSensitiveRules(rules)
   const data = await req<{ rules?: SensitiveRule[]; skipped?: string[] }>(s, "sensitive-filter/rules", {
     method: "POST",
     body: JSON.stringify({ rules }),
@@ -555,7 +555,7 @@ export async function addSensitiveRules(
 }
 
 export async function setSensitiveRuleEnabled(s: Session, id: string, enabled: boolean): Promise<SensitiveRule> {
-  if (s.demo) return (await import("./demo")).demoSetSensitiveRuleEnabled(id, enabled)
+  if (s.demo) return (await import("./demo.ts")).demoSetSensitiveRuleEnabled(id, enabled)
   return req<SensitiveRule>(s, "sensitive-filter/rules", {
     method: "PATCH",
     body: JSON.stringify({ id, enabled }),
@@ -563,7 +563,7 @@ export async function setSensitiveRuleEnabled(s: Session, id: string, enabled: b
 }
 
 export async function deleteSensitiveRule(s: Session, id: string): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoDeleteSensitiveRule(id)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteSensitiveRule(id)
   await req(s, `sensitive-filter/rules?id=${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
@@ -571,7 +571,7 @@ export async function addSensitiveWhitelist(
   s: Session,
   input: SensitiveWhitelistInput,
 ): Promise<SensitiveWhitelistEntry> {
-  if (s.demo) return (await import("./demo")).demoAddSensitiveWhitelist(input)
+  if (s.demo) return (await import("./demo.ts")).demoAddSensitiveWhitelist(input)
   return req<SensitiveWhitelistEntry>(s, "sensitive-filter/whitelist", {
     method: "POST",
     body: JSON.stringify(input),
@@ -579,7 +579,7 @@ export async function addSensitiveWhitelist(
 }
 
 export async function deleteSensitiveWhitelist(s: Session, input: SensitiveWhitelistInput): Promise<void> {
-  if (s.demo) return (await import("./demo")).demoDeleteSensitiveWhitelist(input)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteSensitiveWhitelist(input)
   const query = new URLSearchParams()
   query.set("kind", input.kind)
   if (input.user_id) query.set("user_id", input.user_id)
@@ -593,7 +593,7 @@ export async function listInstances(
   s: Session,
   options?: { includeHistory?: boolean },
 ): Promise<AdminInstance[]> {
-  if (s.demo) return (await import("./demo")).demoListInstances()
+  if (s.demo) return (await import("./demo.ts")).demoListInstances()
   const query = options?.includeHistory ? "?include=history" : ""
   return (await req<{ instances: AdminInstance[] }>(s, `instances${query}`)).instances || []
 }
@@ -611,12 +611,12 @@ export interface AdminInstanceDeleteResult {
 }
 
 export async function archiveInstance(s: Session, body: { cluster: string; instance: string }): Promise<AdminInstance> {
-  if (s.demo) return (await import("./demo")).demoArchiveInstance(body)
+  if (s.demo) return (await import("./demo.ts")).demoArchiveInstance(body)
   return req<AdminInstance>(s, "instances/archive", { method: "POST", body: JSON.stringify(body) })
 }
 
 export async function unarchiveInstance(s: Session, body: { cluster: string; instance: string }): Promise<AdminInstance> {
-  if (s.demo) return (await import("./demo")).demoUnarchiveInstance(body)
+  if (s.demo) return (await import("./demo.ts")).demoUnarchiveInstance(body)
   return req<AdminInstance>(s, "instances/unarchive", { method: "POST", body: JSON.stringify(body) })
 }
 
@@ -624,22 +624,16 @@ export async function deleteInstance(
   s: Session,
   body: { cluster: string; instance: string },
 ): Promise<AdminInstanceDeleteResult> {
-  if (s.demo) return (await import("./demo")).demoDeleteInstance(body)
+  if (s.demo) return (await import("./demo.ts")).demoDeleteInstance(body)
   return req<AdminInstanceDeleteResult>(s, "instances/delete", { method: "POST", body: JSON.stringify(body) })
 }
-const ADMIN_WEBHOOKS_READ_ONLY_ERROR = "Admin webhooks are read-only in demo sessions"
-
-function demoWebhookMutation(): never {
-  throw new Error(ADMIN_WEBHOOKS_READ_ONLY_ERROR)
-}
-
 function webhookIdPath(id: string): string {
   return encodeURIComponent(id)
 }
 
-/** List webhook endpoints. Demo sessions intentionally expose an empty read-only view. */
+/** List webhook endpoints (demo sessions expose redacted in-memory endpoints & delivery logs). */
 export async function listWebhooks(s: Session): Promise<AdminWebhookEndpoint[]> {
-  if (s.demo) return []
+  if (s.demo) return (await import("./demo.ts")).demoListWebhooks()
   const data = await webhookReq<{ endpoints?: AdminWebhookEndpoint[] }>(s, "webhooks")
   return data.endpoints || []
 }
@@ -652,7 +646,7 @@ export async function createWebhook(
   s: Session,
   input: AdminWebhookCreateInput,
 ): Promise<AdminWebhookCreateResult> {
-  if (s.demo) return demoWebhookMutation()
+  if (s.demo) return (await import("./demo.ts")).demoCreateWebhook(input)
   return webhookReq<AdminWebhookCreateResult>(s, "webhooks", {
     method: "POST",
     body: JSON.stringify(input),
@@ -664,7 +658,7 @@ export async function updateWebhook(
   id: string,
   input: AdminWebhookUpdateInput,
 ): Promise<AdminWebhookEndpoint> {
-  if (s.demo) return demoWebhookMutation()
+  if (s.demo) return (await import("./demo.ts")).demoUpdateWebhook(id, input)
   const data = await webhookReq<{ endpoint?: AdminWebhookEndpoint }>(s, `webhooks/${webhookIdPath(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
@@ -674,18 +668,18 @@ export async function updateWebhook(
 }
 
 export async function deleteWebhook(s: Session, id: string): Promise<void> {
-  if (s.demo) return demoWebhookMutation()
+  if (s.demo) return (await import("./demo.ts")).demoDeleteWebhook(id)
   await webhookReq(s, `webhooks/${webhookIdPath(id)}`, { method: "DELETE" })
 }
 
 /** Rotate the endpoint secret. The returned secret is one-time-only: never log or persist it. */
 export async function rotateWebhookSecret(s: Session, id: string): Promise<AdminWebhookSecretResult> {
-  if (s.demo) return demoWebhookMutation()
+  if (s.demo) return (await import("./demo.ts")).demoRotateWebhookSecret(id)
   return webhookReq<AdminWebhookSecretResult>(s, `webhooks/${webhookIdPath(id)}/rotate-secret`, { method: "POST" })
 }
 
 export async function testWebhook(s: Session, id: string): Promise<AdminWebhookTestResult> {
-  if (s.demo) return demoWebhookMutation()
+  if (s.demo) return (await import("./demo.ts")).demoTestWebhook(id)
   return webhookReq<AdminWebhookTestResult>(s, `webhooks/${webhookIdPath(id)}/test`, { method: "POST" })
 }
 
@@ -694,7 +688,7 @@ export async function listWebhookDeliveries(
   id: string,
   options?: AdminWebhookDeliveryOptions,
 ): Promise<AdminWebhookDelivery[]> {
-  if (s.demo) return []
+  if (s.demo) return (await import("./demo.ts")).demoListWebhookDeliveries(id, options)
   const query = new URLSearchParams()
   if (options?.limit !== undefined) query.set("limit", String(options.limit))
   if (options?.status !== undefined) query.set("status", options.status)

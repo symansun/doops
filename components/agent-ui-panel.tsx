@@ -716,7 +716,7 @@ export function AgentUiPanel({
               <span className={splitMode ? "sr-only" : "hidden sm:inline"}>沉淀复盘</span>
             </Button>
           )}
-          {!session.demo && sessionIsAdmin(session) && (
+          {sessionIsAdmin(session) && (
             <Button
               aria-label="台账与规则"
               variant="ghost"

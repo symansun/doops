@@ -289,58 +289,8 @@ export async function listCredentials(
   options?: { includeDetails?: boolean },
 ): Promise<CredentialResource[]> {
   if (s.demo) {
-    const managed: CredentialResource[] = [
-      {
-        id: "cred_demo_registry",
-        name: "registry-production",
-        description: "生产镜像仓库拉取与推送凭据",
-        scope: "personal",
-        type: "registry",
-        state: "active",
-        updated_at: "2026-07-18T03:20:00Z",
-      },
-      {
-        id: "cred_demo_tls",
-        name: "gateway-tls",
-        description: "网关入口 HTTPS 证书",
-        scope: "platform",
-        type: "tls",
-        state: "active",
-        updated_at: "2026-07-17T08:00:00Z",
-      },
-      {
-        id: "cred_demo_database",
-        name: "database-app",
-        description: "业务应用数据库连接密钥",
-        scope: "personal",
-        type: "opaque",
-        state: "active",
-        updated_at: "2026-07-19T02:10:00Z",
-      },
-    ]
-    if (view === "managed") return managed.filter((credential) => credential.scope === "personal")
-    if (!target) throw new Error("请选择目标 Agent")
-    return [
-      {
-        ...managed[0],
-        bindings: [
-          {
-            id: "credgrant_demo_registry",
-            credential_id: managed[0].id,
-            state: "active",
-            scope: {
-              cluster: target.cluster,
-              instance: target.instance,
-              namespace: "apps",
-              use: "imagePull",
-              workload: { kind: "deployment", name: "demo-api" },
-              image_repository: "registry.example.com/demo/api",
-              image_digest: `sha256:${"a".repeat(64)}`,
-            },
-          },
-        ],
-      },
-    ]
+    const { demoListCredentials } = await import("./demo.ts")
+    return demoListCredentials(s, target, view, options?.includeDetails)
   }
   const qs = new URLSearchParams({ view })
   if (view === "target") {
@@ -365,7 +315,7 @@ export async function listCredentialVersions(
   credentialID: string,
   signal?: AbortSignal,
 ): Promise<CredentialVersion[]> {
-  if (s.demo) throw new Error("演示模式不查询凭据版本")
+  if (s.demo) return (await import("./demo.ts")).demoListCredentialVersions(credentialID)
   const response = await request<{ versions?: unknown }>(
     s,
     `/${encodeURIComponent(credentialID)}/versions`,
@@ -382,7 +332,7 @@ export async function listCredentialBindings(
   credentialID: string,
   signal?: AbortSignal,
 ): Promise<CredentialBinding[]> {
-  if (s.demo) throw new Error("演示模式不查询凭据绑定")
+  if (s.demo) return (await import("./demo.ts")).demoListCredentialBindings(credentialID)
   const response = await request<{ grants?: unknown }>(
     s,
     `/${encodeURIComponent(credentialID)}/grants`,
@@ -398,7 +348,7 @@ export async function createCredential(
   s: Session,
   body: { name: string; description?: string; scope: CredentialScope; type: CredentialType },
 ): Promise<CredentialResource> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoCreateCredential(s, body)
   return request<CredentialResource>(s, "", {
     method: "POST",
     body: JSON.stringify(body),
@@ -410,7 +360,7 @@ export async function updateCredentialDescription(
   credentialID: string,
   description: string,
 ): Promise<CredentialResource> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoUpdateCredentialDescription(credentialID, description)
   return request<CredentialResource>(s, `/${encodeURIComponent(credentialID)}`, {
     method: "PATCH",
     body: JSON.stringify({ description }),
@@ -422,7 +372,7 @@ export async function putCredentialPayload(
   credentialID: string,
   payload: string,
 ): Promise<CredentialVersion> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoPutCredentialPayload(credentialID, payload)
   return request<CredentialVersion>(s, `/${encodeURIComponent(credentialID)}/payload`, {
     method: "PUT",
     body: payload,
@@ -434,7 +384,7 @@ export async function bindCredentialToTarget(
   credentialID: string,
   scope: CredentialBindingScope,
 ): Promise<CredentialBinding> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoBindCredentialToTarget(credentialID, scope)
   return request<CredentialBinding>(s, `/${encodeURIComponent(credentialID)}/grants`, {
     method: "POST",
     body: JSON.stringify({ scope }),
@@ -491,7 +441,7 @@ export async function verifyCredentialVersion(
     scope: CredentialBindingScope
   },
 ): Promise<CredentialVerificationResponse> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoVerifyCredentialVersion(credentialID, body)
   return request<CredentialVerificationResponse>(s, `/${encodeURIComponent(credentialID)}/verify`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -503,7 +453,7 @@ export async function promoteCredentialVersion(
   credentialID: string,
   versionID: string,
 ): Promise<{ credential_id: string; version_id: string; promoted: boolean }> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoPromoteCredentialVersion(credentialID, versionID)
   return request<{ credential_id: string; version_id: string; promoted: boolean }>(
     s,
     `/${encodeURIComponent(credentialID)}/promote`,
@@ -519,7 +469,7 @@ export async function revokeCredentialBinding(
   credentialID: string,
   bindingID: string,
 ): Promise<CredentialBinding> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoRevokeCredentialBinding(credentialID, bindingID)
   return request<CredentialBinding>(s, `/${encodeURIComponent(credentialID)}/grants`, {
     method: "DELETE",
     body: JSON.stringify({ grant_id: bindingID }),
@@ -527,7 +477,7 @@ export async function revokeCredentialBinding(
 }
 
 export async function revokeCredential(s: Session, credentialID: string): Promise<void> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  if (s.demo) return (await import("./demo.ts")).demoRevokeCredential(credentialID)
   await request(s, `/${encodeURIComponent(credentialID)}/revoke`, { method: "POST" })
 }
 
@@ -757,13 +707,7 @@ export async function importCredentialFromSecret(
   body: SecretImportRequest,
 ): Promise<CredentialVersion> {
   if (s.demo) {
-    return {
-      id: `credver_demo_${body.secret_name.replace(/[^a-z0-9]/g, "")}`,
-      credential_id: credentialID,
-      payload_digest: `sha256:${"0".repeat(64)}`,
-      state: "staged",
-      created_at: new Date().toISOString(),
-    }
+    return (await import("./demo.ts")).demoImportCredentialFromSecret(credentialID, body)
   }
   const version = await importSecretRequest(s, `/${encodeURIComponent(credentialID)}/import-secret`, {
     method: "POST",
@@ -906,9 +850,11 @@ export async function createCredentialBundle(
   s: Session,
   input: CredentialBundleCreateInput,
 ): Promise<CredentialBundle> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   const invalid = validateCredentialBundleInput(input)
   if (invalid) throw new Error(invalid)
+  if (s.demo) {
+    return (await import("./demo.ts")).demoCreateCredentialBundle(s, input)
+  }
   return bundleRequest("", {
     method: "POST",
     body: JSON.stringify({
@@ -923,16 +869,9 @@ export async function getCredentialBundle(s: Session, name: string): Promise<Cre
   const trimmed = name.trim()
   if (!trimmed) throw new Error("请填写凭据组名称")
   if (s.demo) {
-    if (trimmed !== "release-demo") throw new Error(BUNDLE_ERROR_MESSAGES.credential_bundle_not_found)
-    return {
-      id: "credbundle_demo_release",
-      name: "release-demo",
-      scope: "personal",
-      state: "active",
-      created_at: "2026-07-18T03:30:00Z",
-      updated_at: "2026-07-18T03:30:00Z",
-      items: [{ credential_id: "cred_demo_registry" }],
-    }
+    const found = (await import("./demo.ts")).demoGetCredentialBundle(trimmed)
+    if (!found) throw new Error(BUNDLE_ERROR_MESSAGES.credential_bundle_not_found)
+    return found
   }
   return bundleRequest(`?${new URLSearchParams({ name: trimmed })}`)
 }

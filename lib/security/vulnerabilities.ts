@@ -1,6 +1,6 @@
-import { apiRequest } from "@/lib/api-client"
-import type { Session } from "@/lib/client"
-import { fetchVulnerabilityCMDBCatalog } from "./asset-context"
+import { assetGet, assetPost } from "../assets.ts"
+import type { Session } from "../client.ts"
+import { fetchVulnerabilityCMDBCatalog } from "./asset-context.ts"
 import {
   buildVulnerabilityFingerprint,
   extractVulnerabilityEndpointPath,
@@ -14,15 +14,15 @@ import {
   type VulnerabilityDraftInput,
   type VulnerabilityRecord,
   type VulnerabilityTimelineEntry,
-} from "./vulnerabilities-core"
+} from "./vulnerabilities-core.ts"
 
 export { fetchVulnerabilityCMDBCatalog }
-export * from "./vulnerabilities-core"
+export * from "./vulnerabilities-core.ts"
 
 export async function fetchVulnerabilities(_session: Session): Promise<VulnerabilityRecord[]> {
-  const data = await apiRequest<{ records?: RawCatalogVulnerabilityRow[] }>(
-    "/api/assets/catalog?kind=vulnerability",
-    { method: "GET", fallbackError: "加载漏洞台账失败" },
+  const data = await assetGet<{ records?: RawCatalogVulnerabilityRow[] }>(
+    "catalog",
+    new URLSearchParams({ kind: "vulnerability" }),
   )
   const rows = Array.isArray(data.records) ? data.records : []
   return rows.map(parseCatalogVulnerabilityRow)
@@ -127,23 +127,18 @@ export async function upsertVulnerability(
     },
   }
 
-  const data = await apiRequest<{ id?: string }>("/api/assets/catalog", {
-    method: "POST",
-    body: payload,
-    fallbackError: "保存漏洞记录失败",
-  })
-  return { id: data.id || opts?.existing?.id || "", mode: opts?.existing ? "updated" : "created" }
+  const data = await assetPost<{ id?: string; record?: { id?: string } }>("catalog", payload)
+  return {
+    id: data.id || data.record?.id || opts?.existing?.id || "",
+    mode: opts?.existing ? "updated" : "created",
+  }
 }
 
 export async function deleteVulnerability(_session: Session, record: VulnerabilityRecord): Promise<void> {
-  await apiRequest("/api/assets/catalog", {
-    method: "POST",
-    body: {
-      op: "delete",
-      id: record.id,
-      revision: record.revision,
-      kind: "vulnerability",
-    },
-    fallbackError: "删除漏洞记录失败",
+  await assetPost("catalog", {
+    op: "delete",
+    id: record.id,
+    revision: record.revision,
+    kind: "vulnerability",
   })
 }

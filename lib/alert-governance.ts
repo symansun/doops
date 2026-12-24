@@ -125,8 +125,8 @@ export function parseTargetKeyScope(targetKey?: string): { cluster?: string; ins
 
 async function governanceRequest<T>(session: Session, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   if (session.demo) {
-    const empty: AlertGovernanceSnapshot = { silences: [], acks: [], now_ms: Date.now() }
-    return (body ? { snapshot: empty } : empty) as T
+    const { demoAlertGovernanceRequest } = await import("./demo.ts")
+    return (await demoAlertGovernanceRequest(body)) as T
   }
   return apiRequest<T>("/api/monitor/alert-governance", {
     method: body ? "POST" : "GET",

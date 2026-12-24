@@ -151,7 +151,7 @@ export async function fetchTargets(s: Session): Promise<Target[]> {
   if (s.demo) {
     // ?demo=1&targets=none 模拟没有可用目标，用来查看空状态。
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("targets") === "none") return []
-    const { DEMO_TARGETS } = await import("./demo")
+    const { DEMO_TARGETS } = await import("./demo.ts")
     return DEMO_TARGETS
   }
   const res = await consoleFetch("/api/targets", { headers: authHeaders(s) })
@@ -325,7 +325,7 @@ export async function callTool(
   onEvent: (ev: RpcEvent) => void,
 ): Promise<void> {
   if (s.demo) {
-    const { demoCallTool } = await import("./demo")
+    const { demoCallTool } = await import("./demo.ts")
     const demoController = new AbortController()
     opts.onCancelReady?.(async () => {
       demoController.abort()

@@ -333,10 +333,6 @@ export function SkillRegistryPanel({
     const file = e.target.files?.[0]
     e.target.value = ""
     if (!file || !isAdmin || busy) return
-    if (session.demo) {
-      setError("演示模式下暂不支持安装外部插件包，请连接真实 Gateway 后上传 .zip 插件包。")
-      return
-    }
     setBusy(true)
     setError("")
     setNotice("")
@@ -791,7 +787,7 @@ export function SkillRegistryPanel({
         <Upload width={14} height={14} />
         上传 / 新建技能包
       </Button>
-      {isAdmin && !session.demo && (
+      {isAdmin && (
         <>
           <input
             ref={pluginZipInputRef}
@@ -1467,7 +1463,7 @@ export function SkillRegistryPanel({
                               配置凭据
                             </Button>
                           )}
-                          {sk.scope === "custom" && isAdmin && !session.demo && (
+                          {sk.scope === "custom" && isAdmin && (
                             <Button
                               size="sm"
                               variant="outline"

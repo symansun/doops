@@ -27,6 +27,7 @@ import {
   extractFindingUrls,
   type ControlPlaneAIPlanResponse,
 } from "./control-plane-ai.ts"
+import { createDemoDoopsAcpTransport } from "./demo/acp-transport.ts"
 
 export const AGENT_HISTORY_SCHEMA = "doops.sh/agent-history/v1"
 export const AGENT_SESSIONS_SCHEMA = "doops.sh/agent-sessions/v1"
@@ -386,7 +387,7 @@ export function createDoopsAcpTransport(options: {
   shouldBypassControlPlane?: (text: string) => boolean
 }): DoopsAcpTransport {
   if (options.session.demo) {
-    return createDemoDoopsAcpTransport(options.sessionId, options.readOnly)
+    return createDemoDoopsAcpTransport(options)
   }
 
   const { target, sessionId, readOnly = false } = options
@@ -1429,106 +1430,5 @@ export function createDoopsAcpTransport(options: {
           })
           return { id, name, mediaType, bytes: bytes.byteLength }
         },
-  }
-}
-
-function createDemoDoopsAcpTransport(sessionId: string, readOnly = false): SimpleAgentTransport {
-  const demoModel = "demo/doops-preview"
-  let activeAbort: AbortController | null = null
-
-  async function waitMs(ms: number, signal: AbortSignal) {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, ms)
-      const onAbort = () => {
-        clearTimeout(timer)
-        reject(new Error("演示任务已停止"))
-      }
-      if (signal.aborted) {
-        onAbort()
-        return
-      }
-      signal.addEventListener("abort", onAbort, { once: true })
-    })
-  }
-
-  return {
-    async loadHistory(): Promise<SimpleAgentSessionSeed> {
-      return {
-        title: "AI 运维助手",
-        agentLabel: "AI 运维助手",
-        status: "idle",
-        interactionMode: "acp",
-        items: [],
-        configuration: [
-          {
-            id: "model",
-            label: "模型",
-            value: demoModel,
-            options: [{ value: demoModel, label: demoModel }],
-            readOnly: true,
-          },
-        ],
-        capabilities: {
-          sendMessage: !readOnly,
-          queueMessage: !readOnly,
-          interrupt: !readOnly,
-          resolvePermission: false,
-          updateConfiguration: false,
-          terminal: false,
-          executeToolAction: false,
-          extensions: readOnly ? [] : [APPLY_EXTENSION],
-        },
-      }
-    },
-
-    async send(params: SimpleAgentSendParams): Promise<void> {
-      if (readOnly) throw new Error("原发布回执只读，请返回当前发布会话提交")
-      const controller = new AbortController()
-      activeAbort = controller
-      const onOuterAbort = () => controller.abort()
-      params.signal.addEventListener("abort", onOuterAbort, { once: true })
-      try {
-        await waitMs(120, controller.signal)
-        const id = `${params.commandId}:msg`
-        params.emit({ type: "text-start", id, role: "assistant" })
-        params.emit({
-          type: "text-delta",
-          id,
-          delta: `演示模式回复（${sessionId}）：已收到「${params.input.text}」。`,
-        })
-        params.emit({ type: "text-end", id })
-        params.emit({ type: "run-finish", status: "idle" })
-      } catch {
-        params.emit({ type: "run-cancelled", status: "idle" })
-      } finally {
-        params.signal.removeEventListener("abort", onOuterAbort)
-        if (activeAbort === controller) activeAbort = null
-      }
-    },
-
-    async executeExtension(params: SimpleAgentExtensionParams): Promise<void> {
-      if (readOnly) throw new Error("原发布回执只读，请返回当前发布会话提交")
-      const controller = new AbortController()
-      activeAbort = controller
-      try {
-        await waitMs(120, controller.signal)
-        const id = `${params.commandId}:apply`
-        params.emit({ type: "text-start", id, role: "assistant" })
-        params.emit({ type: "text-delta", id, delta: "演示模式 Helm release 已完成部署验证。" })
-        params.emit({ type: "text-end", id })
-        params.emit({ type: "run-finish", status: "completed" })
-      } catch {
-        params.emit({ type: "run-cancelled", status: "completed" })
-      } finally {
-        if (activeAbort === controller) activeAbort = null
-      }
-    },
-
-    async interrupt(params: SimpleAgentInterruptParams): Promise<void> {
-      if (readOnly) throw new Error("原发布回执只读，请返回当前发布会话提交")
-      activeAbort?.abort()
-      params.abortLocal()
-      await params.waitForActiveRun()
-    },
   }
 }

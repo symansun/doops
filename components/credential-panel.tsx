@@ -204,38 +204,36 @@ export function CredentialPanel({
       })
     }
     try {
-      if (!session.demo) {
-        fetchMachines(signal)
-          .then((machines) => {
-            if (signal.aborted) return
-            const map: Record<string, BoundMachineRef[]> = {}
-            for (const m of machines) {
-              const cid = m.ssh_credential?.credential_id?.trim()
-              const cname = m.ssh_credential?.credential_name?.trim()
-              if (!cid && !cname) continue
-              const ref: BoundMachineRef = {
-                asset_id: m.asset_id,
-                name: m.name || m.asset_id,
-                address: m.address,
-                cluster: m.cluster,
-                instance: m.instance,
-                username: m.ssh_credential?.username,
-                ssh_port: m.ssh_credential?.ssh_port,
-              }
-              if (cid) {
-                map[cid] = map[cid] ? [...map[cid], ref] : [ref]
-              }
-              if (cname && cname !== cid) {
-                map[cname] = map[cname] ? [...map[cname], ref] : [ref]
-              }
+      fetchMachines(signal)
+        .then((machines) => {
+          if (signal.aborted) return
+          const map: Record<string, BoundMachineRef[]> = {}
+          for (const m of machines) {
+            const cid = m.ssh_credential?.credential_id?.trim()
+            const cname = m.ssh_credential?.credential_name?.trim()
+            if (!cid && !cname) continue
+            const ref: BoundMachineRef = {
+              asset_id: m.asset_id,
+              name: m.name || m.asset_id,
+              address: m.address,
+              cluster: m.cluster,
+              instance: m.instance,
+              username: m.ssh_credential?.username,
+              ssh_port: m.ssh_credential?.ssh_port,
             }
-            setMachinesByCredential(map)
-          })
-          .catch(() => {
-            // Non-fatal: machines list may be unavailable in restricted/test contexts
-          })
-      }
-      if (effectiveIsAdmin && !session.demo) {
+            if (cid) {
+              map[cid] = map[cid] ? [...map[cid], ref] : [ref]
+            }
+            if (cname && cname !== cid) {
+              map[cname] = map[cname] ? [...map[cname], ref] : [ref]
+            }
+          }
+          setMachinesByCredential(map)
+        })
+        .catch(() => {
+          // Non-fatal: machines list may be unavailable in restricted/test contexts
+        })
+      if (effectiveIsAdmin) {
         fetchAdminModelPolicy(session).then(
           (policy) => {
             if (!signal.aborted) setModelPolicy(policy)
@@ -244,12 +242,7 @@ export function CredentialPanel({
         )
       }
 
-      if (session.demo) {
-        const nextRows = await listCredentials(session, target, view)
-        if (signal.aborted) return
-        setRows(nextRows)
-        setVersionsByCredential({})
-      } else if (view === "managed") {
+      if (view === "managed") {
         // Prefer the Gateway's single-request batch payload (include_details=1);
         // paint the credential list immediately so the table never sits blank at
         // 全部 (0), and only fall back to per-credential fetches against older
@@ -601,8 +594,7 @@ export function CredentialPanel({
           {/* CredentialBundleDialog hidden until list/edit/revoke lifecycle is complete */}
           <Button
             onClick={() => openCreateForm()}
-            disabled={session.demo}
-            title={session.demo ? "演示模式不执行凭据写操作" : "新建凭据"}
+            title="新建凭据"
             variant="primary"
             size="sm"
           >
@@ -776,8 +768,8 @@ export function CredentialPanel({
           headerClassName="bg-muted/30"
           data={loading && visibleRows.length === 0 ? [] : visibleRows}
           getRowId={(resource) => resource.id}
-          selectedIds={view === "managed" && !session.demo ? selectedIds : undefined}
-          onSelectedIdsChange={view === "managed" && !session.demo ? setSelectedIds : undefined}
+          selectedIds={view === "managed" ? selectedIds : undefined}
+          onSelectedIdsChange={view === "managed" ? setSelectedIds : undefined}
           isRowSelectable={(resource) => resource.state === "active"}
           selectionUnit="条凭据"
           toolbarMeta={
@@ -842,16 +834,14 @@ export function CredentialPanel({
                       显示全部 ({rows.length})
                     </Button>
                   )}
-                  {!session.demo && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => openCreateForm(typeFilter)}
-                      type="button"
-                    >
-                      <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => openCreateForm(typeFilter)}
+                    type="button"
+                  >
+                    <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
+                  </Button>
                 </div>
               </div>
             ) : view === "target" ? (
@@ -896,7 +886,7 @@ export function CredentialPanel({
                     <>
                       <div className="flex items-center gap-1.5">
                         <span className="min-w-0 break-all font-medium text-foreground">{resource.name}</span>
-                        {view === "managed" && resource.state === "active" && !session.demo && (
+                        {view === "managed" && resource.state === "active" && (
                           <Button
                             type="button"
                             size="sm"
@@ -915,7 +905,7 @@ export function CredentialPanel({
                         <div className="mt-0.5 break-words text-xs leading-snug text-muted-foreground">
                           {resource.description}
                         </div>
-                      ) : view === "managed" && resource.state === "active" && !session.demo ? (
+                      ) : view === "managed" && resource.state === "active" ? (
                         <div className="mt-0.5 text-2xs text-muted-foreground/70">未填写备注</div>
                       ) : null}
                       {showStageCue && stage && (
@@ -1024,7 +1014,7 @@ export function CredentialPanel({
                       <BindingSummary
                         resource={resource}
                         version={version}
-                        disabled={view === "target" || Boolean(session.demo)}
+                        disabled={view === "target"}
                         busy={mutating}
                         onVerify={(binding) =>
                           version &&
@@ -1097,7 +1087,7 @@ export function CredentialPanel({
                           verified: Boolean(verification),
                         })
                       : null
-                  const canManage = view === "managed" && resource.state === "active" && !session.demo
+                  const canManage = view === "managed" && resource.state === "active"
                   const primaryActions: DataTableRowAction[] = [
                     {
                       key: "detail",
@@ -1307,11 +1297,11 @@ export function CredentialPanel({
             busy={mutating}
             verification={activeVersion && verificationStatuses[`${action.credential.id}:${activeVersion.id}`]}
             onSelectVersion={(versionID) => selectVersion(action.credential.id, versionID)}
-            onEditDescription={view === "managed" && !session.demo && action.credential.state === "active"
+            onEditDescription={view === "managed" && action.credential.state === "active"
               ? () => setAction({ kind: "description", credential: action.credential })
               : undefined}
             onClose={() => setAction(null)}
-            onPromote={view === "managed" && !session.demo && action.credential.state === "active"
+            onPromote={view === "managed" && action.credential.state === "active"
               ? (version) => promote(action.credential, version) : undefined}
           />
         )

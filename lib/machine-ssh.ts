@@ -1,3 +1,4 @@
+import { isDemoRuntimeActive } from "./demo/world.ts"
 import { consoleFetch } from "./network-error.ts"
 import type { TerminalFetch, TerminalPayload } from "./terminal-transport.ts"
 
@@ -630,6 +631,21 @@ async function callMachineRpcTool(opts: {
   signal?: AbortSignal
   fetchImpl?: TerminalFetch
 }): Promise<unknown> {
+  if (!opts.fetchImpl && isDemoRuntimeActive()) {
+    try {
+      const { demoCallTool } = await import("./demo.ts")
+      const text = await demoCallTool(
+        { cluster: opts.cluster, instance: opts.instance },
+        opts.tool,
+        opts.arguments,
+      )
+      return { content: [{ type: "text", text }] }
+    } catch (err) {
+      if (err instanceof MachineSSHError) throw err
+      const mapped = mapMachineSSHError(err, opts.context)
+      throw new MachineSSHError(mapped.hint, { code: mapped.code, hint: mapped.hint })
+    }
+  }
   const fetcher = opts.fetchImpl ?? consoleFetch
   const res = await fetcher("/api/rpc", {
     method: "POST",

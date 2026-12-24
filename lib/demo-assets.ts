@@ -1,525 +1,137 @@
 "use client"
 
-import type { AssetEndpoint } from "./assets"
+import type { AssetEndpoint } from "./assets.ts"
+import {
+  buildDemoCoverage,
+  buildDemoTopology,
+  buildTargetManifestResponse,
+  type DemoCatalogRecord,
+  demoCatalogRows,
+  demoClusterProfiles,
+  demoClusters,
+  type DemoMachine,
+  demoMachines,
+  demoNodeLinks,
+  type DemoSystem,
+  demoSystems,
+  type DemoWebsite,
+  ensureTargetManifest,
+} from "./demo/assets-fixtures.ts"
+import { demoAssetMonitorRead, demoAssetMonitorWrite } from "./demo/platform-monitor.ts"
 
-const now = () => Date.now()
-const isoAgo = (minutes: number) => new Date(now() - minutes * 60_000).toISOString()
+const isoAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 
-type DemoMachine = {
-  asset_id: string
-  name: string
-  kind: "physical" | "vm"
-  address: string
-  cpu_count: number
-  memory_gib: number
-  disk_gib: number
-  host_asset_id?: string
-  cluster?: string
-  instance?: string
-  created_at?: string
-  last_seen?: string
-  last_sample_ms?: number
-  tags: string[]
-  revision: number
-}
-
-const demoMachines: DemoMachine[] = [
-  {
-    asset_id: "phy-host-01",
-    name: "核心虚拟化宿主机 A01",
-    kind: "physical",
-    address: "10.0.0.10",
-    cpu_count: 64,
-    memory_gib: 256,
-    disk_gib: 4000,
-    cluster: "prod-cn",
-    instance: "web-01",
-    last_seen: isoAgo(1),
-    last_sample_ms: now() - 45_000,
-    tags: ["env=prod", "rack=A01", "role=hypervisor"],
-    revision: 3,
-  },
-  {
-    asset_id: "phy-gpu-01",
-    name: "科研算力 GPU 物理机 G01",
-    kind: "physical",
-    address: "10.0.0.20",
-    cpu_count: 64,
-    memory_gib: 512,
-    disk_gib: 8000,
-    cluster: "prod-cn",
-    instance: "web-02",
-    last_seen: isoAgo(1),
-    last_sample_ms: now() - 35_000,
-    tags: ["env=prod", "rack=G01", "gpu=a100", "dept=research"],
-    revision: 2,
-  },
-  {
-    asset_id: "vm-web-01",
-    name: "核心门户节点 01",
-    kind: "vm",
-    address: "10.0.1.11",
-    cpu_count: 8,
-    memory_gib: 16,
-    disk_gib: 100,
-    host_asset_id: "phy-host-01",
-    cluster: "prod-cn",
-    instance: "web-01",
-    last_seen: isoAgo(0.5),
-    last_sample_ms: now() - 25_000,
-    tags: ["env=prod", "dept=edu", "role=web"],
-    revision: 4,
-  },
-  {
-    asset_id: "vm-web-02",
-    name: "核心应用与容器节点 02",
-    kind: "vm",
-    address: "10.0.1.12",
-    cpu_count: 16,
-    memory_gib: 32,
-    disk_gib: 200,
-    host_asset_id: "phy-host-01",
-    cluster: "prod-cn",
-    instance: "web-02",
-    last_seen: isoAgo(0.5),
-    last_sample_ms: now() - 30_000,
-    tags: ["env=prod", "dept=edu", "role=k8s-node"],
-    revision: 5,
-  },
-  {
-    asset_id: "vm-db-01",
-    name: "数据库主节点 01",
-    kind: "vm",
-    address: "10.0.2.21",
-    cpu_count: 16,
-    memory_gib: 64,
-    disk_gib: 1000,
-    host_asset_id: "phy-host-01",
-    cluster: "staging",
-    instance: "db-01",
-    last_seen: isoAgo(1),
-    last_sample_ms: now() - 40_000,
-    tags: ["env=staging", "dept=finance", "role=db"],
-    revision: 3,
-  },
-  {
-    asset_id: "ssh-legacy-01",
-    name: "存量业务主机 (SSH)",
-    kind: "vm",
-    address: "10.0.3.41",
-    cpu_count: 4,
-    memory_gib: 8,
-    disk_gib: 100,
-    host_asset_id: "phy-host-01",
-    cluster: "prod-cn",
-    instance: "web-01",
-    last_seen: isoAgo(2),
-    last_sample_ms: now() - 90_000,
-    tags: ["env=prod", "dept=edu", "via=ssh"],
-    revision: 2,
-  },
-  {
-    asset_id: "ssh-archive-02",
-    name: "财务归档服务器 (SSH)",
-    kind: "vm",
-    address: "10.0.3.42",
-    cpu_count: 8,
-    memory_gib: 16,
-    disk_gib: 500,
-    host_asset_id: "phy-host-01",
-    cluster: "prod-cn",
-    instance: "web-01",
-    last_seen: isoAgo(2),
-    last_sample_ms: now() - 110_000,
-    tags: ["env=prod", "dept=finance", "via=ssh"],
-    revision: 1,
-  },
-  {
-    asset_id: "vm-music-01",
-    name: "智慧琴房与音视频节点 01",
-    kind: "vm",
-    address: "10.0.1.18",
-    cpu_count: 16,
-    memory_gib: 32,
-    disk_gib: 500,
-    host_asset_id: "phy-host-01",
-    cluster: "prod-cn",
-    instance: "web-01",
-    last_seen: isoAgo(0.5),
-    last_sample_ms: now() - 20_000,
-    tags: ["env=prod", "dept=music", "role=media"],
-    revision: 2,
-  },
-]
-
-const demoClusters = [
-  {
-    asset_id: "k8s-prod-cn",
-    name: "核心业务生产集群",
-    cluster: "prod-cn",
-    instance: "web-02",
-    verified_at: isoAgo(12),
-    namespaces: [
-      { name: "apps", verified_at: isoAgo(12), scope: "list_namespaces" as const },
-      { name: "auth", verified_at: isoAgo(12), scope: "list_namespaces" as const },
-      { name: "batch", verified_at: isoAgo(12), scope: "list_namespaces" as const },
-      { name: "monitoring", verified_at: isoAgo(12), scope: "list_namespaces" as const },
-    ],
-  },
-  {
-    asset_id: "k8s-staging",
-    name: "预发验证集群",
-    cluster: "staging",
-    instance: "db-01",
-    verified_at: isoAgo(25),
-    namespaces: [
-      { name: "staging-apps", verified_at: isoAgo(25), scope: "list_namespaces" as const },
-      { name: "data-ops", verified_at: isoAgo(25), scope: "list_namespaces" as const },
-    ],
-  },
-]
-
-const demoClusterProfiles = [
-  { id: "k8s-prod-cn", name: "核心业务生产集群", environment: "生产", contact: "张敏 (平台运维组)", revision: 2 },
-  { id: "k8s-staging", name: "预发验证集群", environment: "预发", contact: "李强 (测试保障组)", revision: 1 },
-]
-
-const demoNodeLinks = [
-  { asset_id: "k8s-prod-cn", cluster: "prod-cn", instance: "web-02", node_name: "node-web-02", machine_id: "vm-web-02", source: "manual" as const },
-  { asset_id: "k8s-prod-cn", cluster: "prod-cn", instance: "web-02", node_name: "node-gpu-01", machine_id: "phy-gpu-01", source: "manual" as const },
-  { asset_id: "k8s-staging", cluster: "staging", instance: "db-01", node_name: "stg-node-01", machine_id: "vm-db-01", source: "manual" as const },
-]
-
-type DemoWebsite = {
-  name: string
-  environment?: string
-  scheme: "https" | "http"
-  domain: string
-  path: string
-  cluster?: string
-  instance?: string
-}
-
-type DemoSystem = {
-  asset_id: string
-  name: string
-  owner: string
-  active: boolean
-  revision: number
-  deployments: { cluster: string; instance: string; namespace: string; application: string; database: string; verified_at: string }[]
-  websites: DemoWebsite[]
-}
-
-const demoSystems: DemoSystem[] = [
-  {
-    asset_id: "sys-edu-portal",
-    name: "核心业务管理系统",
-    owner: "张敏",
-    active: true,
-    revision: 3,
-    deployments: [
-      { cluster: "prod-cn", instance: "web-02", namespace: "apps", application: "edu-portal", database: "pg-main-01", verified_at: isoAgo(20) },
-      { cluster: "prod-cn", instance: "web-01", namespace: "apps", application: "nginx-gateway", database: "", verified_at: isoAgo(20) },
-    ],
-    websites: [
-      { name: "核心门户官网", environment: "生产", scheme: "https", domain: "portal.app.example", path: "/", cluster: "prod-cn", instance: "web-01" },
-      { name: "统一数据开放网关", environment: "生产", scheme: "https", domain: "api.edu.example", path: "/healthz", cluster: "prod-cn", instance: "web-01" },
-    ],
-  },
-  {
-    asset_id: "sys-sso-auth",
-    name: "统一身份认证平台 (SSO)",
-    owner: "李强",
-    active: true,
-    revision: 2,
-    deployments: [
-      { cluster: "prod-cn", instance: "web-02", namespace: "auth", application: "sso-gateway", database: "pg-main-01", verified_at: isoAgo(45) },
-    ],
-    websites: [
-      { name: "统一身份认证入口", environment: "生产", scheme: "https", domain: "auth.edu.example", path: "/login", cluster: "prod-cn", instance: "web-02" },
-    ],
-  },
-  {
-    asset_id: "sys-music-room",
-    name: "智慧琴房与音视频平台",
-    owner: "陈晨",
-    active: true,
-    revision: 2,
-    deployments: [
-      { cluster: "prod-cn", instance: "web-01", namespace: "apps", application: "music-room-media", database: "mysql-edu-01", verified_at: isoAgo(18) },
-    ],
-    websites: [],
-  },
-  {
-    asset_id: "sys-ai-compute",
-    name: "科研算力与 AI 作曲平台",
-    owner: "王磊",
-    active: true,
-    revision: 2,
-    deployments: [
-      { cluster: "prod-cn", instance: "web-02", namespace: "batch", application: "gpu-trainer", database: "pg-main-01", verified_at: isoAgo(15) },
-    ],
-    websites: [],
-  },
-  {
-    asset_id: "sys-fin-reimburse",
-    name: "财务网上报销系统",
-    owner: "赵雪",
-    active: true,
-    revision: 1,
-    deployments: [
-      { cluster: "staging", instance: "db-01", namespace: "staging-apps", application: "fin-api", database: "pg-fin-01", verified_at: isoAgo(60) },
-    ],
-    websites: [
-      { name: "财务报销内网入口", environment: "预发", scheme: "https", domain: "fin-stg.edu.example", path: "/" },
-    ],
-  },
-]
-
-const demoCatalogRows = [
-  {
-    id: "db-pg-main",
-    kind: "database" as const,
-    name: "PostgreSQL 核心主库",
-    environment: "生产",
-    cluster: "staging",
-    instance: "db-01",
-    details: { engine: "PostgreSQL", host: "10.0.2.21", port: "5432", database: "campus_core" },
-    revision: 2,
-  },
-  {
-    id: "db-mysql-edu",
-    kind: "database" as const,
-    name: "MySQL 核心业务库",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-01",
-    details: { engine: "MySQL", host: "10.0.2.25", port: "3306", database: "edu_courses" },
-    revision: 1,
-  },
-  {
-    id: "db-pg-fin",
-    kind: "database" as const,
-    name: "PostgreSQL 财务报销库",
-    environment: "预发",
-    cluster: "staging",
-    instance: "db-01",
-    details: { engine: "PostgreSQL", host: "10.0.2.21", port: "5432", database: "finance_stg" },
-    revision: 1,
-  },
-  {
-    id: "img-doops-app",
-    kind: "image" as const,
-    name: "核心服务镜像",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-02",
-    details: { registry: "harbor.edu.example", repository: "apps/edu-portal", version: "2.4.1" },
-    revision: 2,
-  },
-  {
-    id: "img-sso-gateway",
-    kind: "image" as const,
-    name: "统一认证网关镜像",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-02",
-    details: { registry: "harbor.edu.example", repository: "auth/sso-gateway", version: "1.9.0" },
-    revision: 1,
-  },
-  {
-    id: "img-gpu-trainer",
-    kind: "image" as const,
-    name: "科研算力调度镜像",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-02",
-    details: { registry: "harbor.edu.example", repository: "ai/gpu-trainer", version: "3.1.0" },
-    revision: 1,
-  },
-  {
-    id: "repo-edu-portal",
-    kind: "repository" as const,
-    name: "核心门户源码仓库",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-01",
-    details: {
-      provider: "CNB",
-      url: "https://cnb.cool/edu/edu-portal",
-      default_branch: "main",
-      credential_ref: "git-cnb-edu",
-    },
-    revision: 1,
-  },
-  {
-    id: "repo-doops-ops",
-    kind: "repository" as const,
-    name: "集群运维编排仓库",
-    environment: "共享",
-    cluster: "prod-cn",
-    instance: "web-02",
-    details: {
-      provider: "GitHub",
-      url: "https://github.com/edu-ops/cluster-manifests",
-      default_branch: "main",
-      credential_ref: "",
-    },
-    revision: 1,
-  },
-] as {
-  id: string
-  kind: string
-  name: string
-  environment: string
-  cluster: string
-  instance: string
-  details: Record<string, string>
-  revision: number
-}[]
-
-function buildDemoTopology() {
-  const verified = isoAgo(15)
-  const nodes = [
-    { id: "sys:sys-edu-portal", kind: "system", ref: "sys-edu-portal", name: "核心业务管理系统" },
-    { id: "sys:sys-sso-auth", kind: "system", ref: "sys-sso-auth", name: "统一身份认证平台 (SSO)" },
-    { id: "sys:sys-music-room", kind: "system", ref: "sys-music-room", name: "智慧琴房与音视频平台" },
-    { id: "sys:sys-ai-compute", kind: "system", ref: "sys-ai-compute", name: "科研算力与 AI 作曲平台" },
-    { id: "sys:sys-fin-reimburse", kind: "system", ref: "sys-fin-reimburse", name: "财务网上报销系统" },
-    { id: "app:edu-portal", kind: "application", ref: "edu-portal", name: "edu-portal", namespace: "apps" },
-    { id: "app:sso-gateway", kind: "application", ref: "sso-gateway", name: "sso-gateway", namespace: "auth" },
-    { id: "app:music-room-media", kind: "application", ref: "music-room-media", name: "music-room-media", namespace: "apps" },
-    { id: "app:gpu-trainer", kind: "application", ref: "gpu-trainer", name: "gpu-trainer", namespace: "batch" },
-    { id: "app:fin-api", kind: "application", ref: "fin-api", name: "fin-api", namespace: "staging-apps" },
-    { id: "db:pg-main-01", kind: "database", ref: "pg-main-01", name: "PostgreSQL 核心主库" },
-    { id: "db:mysql-edu-01", kind: "database", ref: "mysql-edu-01", name: "MySQL 核心业务库" },
-    { id: "wl:edu-portal", kind: "workload", ref: "Deployment/edu-portal", name: "Deployment/edu-portal", namespace: "apps" },
-    { id: "wl:gpu-trainer", kind: "workload", ref: "StatefulSet/gpu-trainer", name: "StatefulSet/gpu-trainer", namespace: "batch" },
-    { id: "pod:edu-portal-7c9d", kind: "pod", ref: "edu-portal-7c9d8f-2kp1x", name: "edu-portal-7c9d8f-2kp1x", namespace: "apps" },
-    { id: "pod:gpu-trainer-0", kind: "pod", ref: "gpu-trainer-0", name: "gpu-trainer-0", namespace: "batch" },
-    { id: "node:node-web-02", kind: "node", ref: "node-web-02", name: "node-web-02" },
-    { id: "node:node-gpu-01", kind: "node", ref: "node-gpu-01", name: "node-gpu-01" },
-    { id: "mach:vm-web-02", kind: "machine", ref: "vm-web-02", name: "核心应用与容器节点 02" },
-    { id: "mach:vm-music-01", kind: "machine", ref: "vm-music-01", name: "智慧琴房与音视频节点 01" },
-    { id: "mach:phy-host-01", kind: "machine", ref: "phy-host-01", name: "核心虚拟化宿主机 A01" },
-    { id: "mach:phy-gpu-01", kind: "machine", ref: "phy-gpu-01", name: "科研算力 GPU 物理机 G01" },
-    { id: "cluster:k8s-prod-cn", kind: "cluster", ref: "k8s-prod-cn", name: "核心业务生产集群" },
-  ]
-  const edges = [
-    // Business layer
-    { from: "sys:sys-edu-portal", to: "app:edu-portal", kind: "contains", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-02", namespace: "apps", verified_at: verified }] },
-    { from: "sys:sys-sso-auth", to: "app:sso-gateway", kind: "contains", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-02", namespace: "auth", verified_at: verified }] },
-    { from: "sys:sys-music-room", to: "app:music-room-media", kind: "contains", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-01", namespace: "apps", verified_at: verified }] },
-    { from: "sys:sys-ai-compute", to: "app:gpu-trainer", kind: "contains", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-02", namespace: "batch", verified_at: verified }] },
-    { from: "sys:sys-fin-reimburse", to: "app:fin-api", kind: "contains", layer: "business", evidence: [{ record: "business_deployment", cluster: "staging", instance: "db-01", namespace: "staging-apps", verified_at: verified }] },
-    { from: "app:edu-portal", to: "db:pg-main-01", kind: "uses", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-02", namespace: "apps", verified_at: verified }] },
-    { from: "app:sso-gateway", to: "db:pg-main-01", kind: "uses", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-02", namespace: "auth", verified_at: verified }] },
-    { from: "app:music-room-media", to: "db:mysql-edu-01", kind: "uses", layer: "business", evidence: [{ record: "business_deployment", cluster: "prod-cn", instance: "web-01", namespace: "apps", verified_at: verified }] },
-    // Deployment layer
-    { from: "app:edu-portal", to: "wl:edu-portal", kind: "bound_workload", layer: "deployment", evidence: [{ record: "runtime_binding", cluster: "prod-cn", instance: "web-02", namespace: "apps", verified_at: verified }] },
-    { from: "app:gpu-trainer", to: "wl:gpu-trainer", kind: "bound_workload", layer: "deployment", evidence: [{ record: "runtime_binding", cluster: "prod-cn", instance: "web-02", namespace: "batch", verified_at: verified }] },
-    { from: "wl:edu-portal", to: "pod:edu-portal-7c9d", kind: "controls", layer: "deployment", evidence: [{ record: "controller_uid", cluster: "prod-cn", instance: "web-02", namespace: "apps", verified_at: verified }] },
-    { from: "wl:gpu-trainer", to: "pod:gpu-trainer-0", kind: "controls", layer: "deployment", evidence: [{ record: "controller_uid", cluster: "prod-cn", instance: "web-02", namespace: "batch", verified_at: verified }] },
-    { from: "pod:edu-portal-7c9d", to: "node:node-web-02", kind: "scheduled_on", layer: "deployment", evidence: [{ record: "pod_node_name", cluster: "prod-cn", instance: "web-02", namespace: "apps", verified_at: verified }] },
-    { from: "pod:gpu-trainer-0", to: "node:node-gpu-01", kind: "scheduled_on", layer: "deployment", evidence: [{ record: "pod_node_name", cluster: "prod-cn", instance: "web-02", namespace: "batch", verified_at: verified }] },
-    { from: "node:node-web-02", to: "cluster:k8s-prod-cn", kind: "member_of", layer: "deployment", evidence: [{ record: "cluster_inventory_sources", cluster: "prod-cn", instance: "web-02", verified_at: verified }] },
-    { from: "node:node-gpu-01", to: "cluster:k8s-prod-cn", kind: "member_of", layer: "deployment", evidence: [{ record: "cluster_inventory_sources", cluster: "prod-cn", instance: "web-02", verified_at: verified }] },
-    // Physical layer
-    { from: "node:node-web-02", to: "mach:vm-web-02", kind: "maps_to", layer: "physical", evidence: [{ record: "inventory_node_links", cluster: "prod-cn", instance: "web-02", verified_at: verified }] },
-    { from: "node:node-gpu-01", to: "mach:phy-gpu-01", kind: "maps_to", layer: "physical", evidence: [{ record: "inventory_node_links", cluster: "prod-cn", instance: "web-02", verified_at: verified }] },
-    { from: "mach:vm-web-02", to: "mach:phy-host-01", kind: "hosted_on", layer: "physical", evidence: [{ record: "inventory_machines.host_asset_id", verified_at: verified }] },
-    { from: "mach:vm-music-01", to: "mach:phy-host-01", kind: "hosted_on", layer: "physical", evidence: [{ record: "inventory_machines.host_asset_id", verified_at: verified }] },
-  ]
-  const runtime = [
-    {
-      cluster_id: "k8s-prod-cn",
-      cluster: "prod-cn",
-      instance: "web-02",
-      namespace: "apps",
-      status: "ok",
-      revision: "rev-20261122-01",
-      observed_at: verified,
-      applications: ["edu-portal"],
-      workloads: [{ uid: "uid-wl-edu-portal", kind: "Deployment", name: "edu-portal" }],
-      bindings: [{ application: "edu-portal", uid: "uid-wl-edu-portal", at: verified }],
-    },
-  ]
-  return { nodes, edges, runtime, can_bind: true }
-}
-
-function buildDemoCoverage(query?: URLSearchParams) {
-  const baselineId = query?.get("baseline_id") || "BL-2026-Q4"
-  const kindFilter = query?.get("kind") || "all"
-  const statusFilter = query?.get("status") || "all"
-  const isLive = baselineId === "live"
-  const frozenAt = isoAgo(180)
-  const verifiedAt = isoAgo(20)
-
-  const allRows = [
-    ...demoMachines.map((m) => ({
-      asset_id: m.asset_id,
-      name: m.name,
-      kind: "machines" as const,
-      covered: true,
-      evidence: [{
-        type: m.kind === "physical" ? ("hosts_vm" as const) : ("host" as const),
-        reference: m.host_asset_id || m.address,
-        source: { cluster: m.cluster || "prod-cn", instance: m.instance || "web-01" },
-        verified: true,
-        verified_at: verifiedAt,
-        revision: m.revision,
-      }],
-    })),
-    ...demoSystems.map((s) => ({
-      asset_id: s.asset_id,
-      name: s.name,
-      kind: "systems" as const,
-      covered: true,
-      evidence: s.deployments.map((d) => ({
-        type: "deployment" as const,
-        reference: `${d.namespace}/${d.application}`,
-        source: { cluster: d.cluster, instance: d.instance },
-        verified: true,
-        verified_at: d.verified_at,
-      })),
-    })),
-  ]
-
-  const rows = allRows.filter((row) => {
-    if (kindFilter !== "all" && row.kind !== kindFilter) return false
-    if (statusFilter === "covered" && !row.covered) return false
-    if (statusFilter === "gap" && row.covered) return false
-    return true
-  })
-
-  return {
-    scope: "platform" as const,
-    state: isLive ? ("live" as const) : ("frozen" as const),
-    baselines: [{ id: "BL-2026-Q4", frozen_at: frozenAt }],
-    baseline: isLive ? null : { id: "BL-2026-Q4", frozen_at: frozenAt },
-    document_ref: "ZYCM-ASSET-INV-2026-Q4",
-    register_revision: 4,
-    accepted: isLive ? null : true,
-    metrics: {
-      machines: { total: demoMachines.length, covered: demoMachines.length, shortfall: 0, percent: 100, passed: true },
-      systems: { total: demoSystems.length, covered: demoSystems.length, shortfall: 0, percent: 100, passed: true },
-    },
-    machine_lifecycle: demoMachines.map((m) => ({
-      asset_id: m.asset_id,
-      name: m.name,
-      active: true,
-      revision: m.revision,
-    })),
-    rows,
-  }
-}
-
-
-export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string, unknown>, query?: URLSearchParams): Promise<unknown> {
-  await new Promise((r) => setTimeout(r, 60))
+export async function demoAssetRequest(
+  kind: AssetEndpoint,
+  body?: Record<string, unknown>,
+  query?: URLSearchParams,
+): Promise<unknown> {
+  await new Promise((r) => setTimeout(r, 45))
   switch (kind) {
     case "machines": {
       const b = body as Record<string, unknown> | undefined
+      const ids = Array.isArray(b?.asset_ids) ? (b?.asset_ids as unknown[]).map(String) : []
+      if (b?.action === "verify_ssh") {
+        const results = ids.map((id) => {
+          const found = demoMachines.find((m) => m.asset_id === id)
+          const ok = Boolean(found?.ssh_credential?.credential_id)
+          return {
+            asset_id: id,
+            name: found?.name || id,
+            ok,
+            latency_ms: ok ? 18 : 0,
+            banner: ok ? "SSH-2.0-OpenSSH_9.6" : "",
+            error: ok ? "" : "尚未绑定受管 SSH 凭据",
+          }
+        })
+        const okCount = results.filter((r) => r.ok).length
+        return { total: results.length, ok: okCount, failed: results.length - okCount, results }
+      }
+      if (b?.action === "bind_credential") {
+        const credId = String(b.credential_id || "cred_demo_ssh_prod")
+        const credName = credId === "cred_demo_ssh_prod" ? "ssh-prod-ops" : credId
+        const sshPort = Number(b.ssh_port || 22)
+        const username = String(b.username || "ops")
+        let bound = 0
+        for (const m of demoMachines) {
+          if (ids.includes(m.asset_id)) {
+            m.ssh_credential = {
+              credential_id: credId,
+              credential_name: credName,
+              credential_state: "active",
+              username,
+              ssh_port: sshPort,
+            }
+            if (b.cluster) m.cluster = String(b.cluster)
+            if (b.instance) m.instance = String(b.instance)
+            m.revision += 1
+            bound += 1
+          }
+        }
+        return {
+          bound,
+          credential: credName,
+          ssh_port: sshPort,
+          active_version: true,
+          grant_ready: true,
+        }
+      }
+      if (b?.action === "unbind_credential") {
+        let unbound = 0
+        for (const m of demoMachines) {
+          if (ids.includes(m.asset_id) && m.ssh_credential) {
+            m.ssh_credential = null
+            m.revision += 1
+            unbound += 1
+          }
+        }
+        return { unbound }
+      }
+      if (b?.action === "set_lifecycle") {
+        const active = b.lifecycle_state !== "inactive"
+        let updated = 0
+        let unchanged = 0
+        for (const m of demoMachines) {
+          if (ids.includes(m.asset_id)) {
+            if ((m.active !== false) === active) unchanged += 1
+            else {
+              m.active = active
+              m.revision += 1
+              updated += 1
+            }
+          }
+        }
+        return { updated, unchanged }
+      }
+      if (b?.action === "set_tags") {
+        const addTags = Array.isArray(b.add_tags) ? (b.add_tags as unknown[]).map(String) : []
+        const removeSet = new Set(Array.isArray(b.remove_tags) ? (b.remove_tags as unknown[]).map(String) : [])
+        let updated = 0
+        let unchanged = 0
+        for (const m of demoMachines) {
+          if (ids.includes(m.asset_id)) {
+            const next = Array.from(new Set([...m.tags.filter((t) => !removeSet.has(t)), ...addTags]))
+            if (next.length === m.tags.length && next.every((t, idx) => t === m.tags[idx])) unchanged += 1
+            else {
+              m.tags = next
+              m.revision += 1
+              updated += 1
+            }
+          }
+        }
+        return { updated, unchanged }
+      }
+      if (b?.action === "delete" && ids.length > 0) {
+        let deleted = 0
+        for (const id of ids) {
+          const idx = demoMachines.findIndex((m) => m.asset_id === id)
+          if (idx >= 0) {
+            demoMachines.splice(idx, 1)
+            deleted += 1
+          }
+        }
+        return { deleted, asset_ids: ids }
+      }
       if (b?.action === "create" && b.machine && typeof b.machine === "object") {
         const m = b.machine as Partial<DemoMachine>
         const created: DemoMachine = {
@@ -527,11 +139,16 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           name: String(m.name || "新建演示主机"),
           kind: m.kind === "physical" ? "physical" : "vm",
           address: String(m.address || "10.0.9.99"),
+          os: m.os ? String(m.os) : "Ubuntu 24.04.1 LTS",
+          environment: m.environment ? String(m.environment) : "生产",
+          owner: m.owner ? String(m.owner) : "张敏",
+          active: m.active !== false,
           cpu_count: Number(m.cpu_count || 8),
           memory_gib: Number(m.memory_gib || 16),
           disk_gib: Number(m.disk_gib || 100),
           cluster: m.cluster ? String(m.cluster) : undefined,
           instance: m.instance ? String(m.instance) : undefined,
+          target_status: "online",
           created_at: m.created_at ? String(m.created_at) : new Date().toISOString(),
           tags: Array.isArray(m.tags) ? m.tags.map(String) : ["env=demo"],
           revision: 1,
@@ -546,13 +163,21 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           demoMachines[idx] = {
             ...demoMachines[idx],
             ...m,
+            tags: Array.isArray(m.tags) ? m.tags.map(String) : demoMachines[idx].tags,
             created_at: m.created_at ? String(m.created_at) : demoMachines[idx].created_at,
             revision: demoMachines[idx].revision + 1,
           }
           return { machine: demoMachines[idx] }
         }
       }
-      return { machines: demoMachines.map((m) => ({ ...m, created_at: m.created_at || "2025-10-20T00:00:00Z", tags: [...m.tags] })) }
+      return {
+        machines: demoMachines.map((m) => ({
+          ...m,
+          created_at: m.created_at || "2026-01-15T00:00:00Z",
+          tags: [...m.tags],
+          ssh_credential: m.ssh_credential ? { ...m.ssh_credential } : null,
+        })),
+      }
     }
     case "clusters":
       return { clusters: demoClusters }
@@ -575,6 +200,23 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           if (idx < 0) throw new Error("未找到对应业务系统")
           demoSystems.splice(idx, 1)
           return { asset_id: assetId, deleted: true }
+        }
+        if (b.action === "set_lifecycle" && Array.isArray(b.asset_ids)) {
+          const active = b.lifecycle_state !== "inactive"
+          let updated = 0
+          let unchanged = 0
+          for (const id of (b.asset_ids as unknown[]).map(String)) {
+            const found = demoSystems.find((s) => s.asset_id === id)
+            if (found) {
+              if (found.active === active) unchanged += 1
+              else {
+                found.active = active
+                found.revision += 1
+                updated += 1
+              }
+            }
+          }
+          return { updated, unchanged }
         }
         const sysInput = (b.system ?? {}) as Partial<DemoSystem>
         const nextWebsites: DemoWebsite[] = Array.isArray(sysInput.websites)
@@ -672,18 +314,24 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
         throw new Error("catalog_website_retired: 网站资产已并入业务系统，请前往业务系统管理")
       }
       if (b?.op === "create") {
-        const created = {
-          id: String(b.id || `cat-demo-${Date.now()}`),
+        const created: DemoCatalogRecord = {
+          id: String(b.id || `cat-demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
           kind: String(b.kind || "database"),
           name: String(b.name || "新建资产"),
           environment: String(b.environment || ""),
           cluster: String(b.cluster || ""),
           instance: String(b.instance || ""),
-          details: (b.details && typeof b.details === "object" ? { ...(b.details as Record<string, string>) } : {}),
+          details:
+            b.details && typeof b.details === "object"
+              ? { ...(b.details as Record<string, string>) }
+              : {},
+          ...(b.attributes && typeof b.attributes === "object"
+            ? { attributes: { ...(b.attributes as Record<string, unknown>) } }
+            : {}),
           revision: 1,
         }
         demoCatalogRows.push(created)
-        return { record: created }
+        return { id: created.id, revision: created.revision, record: created }
       }
       if (b?.op === "update" && b.id) {
         const idx = demoCatalogRows.findIndex((r) => r.id === String(b.id))
@@ -698,9 +346,20 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
               b.details && typeof b.details === "object"
                 ? { ...(b.details as Record<string, string>) }
                 : demoCatalogRows[idx].details,
+            attributes:
+              b.attributes && typeof b.attributes === "object"
+                ? {
+                    ...(demoCatalogRows[idx].attributes ?? {}),
+                    ...(b.attributes as Record<string, unknown>),
+                  }
+                : demoCatalogRows[idx].attributes,
             revision: demoCatalogRows[idx].revision + 1,
           }
-          return { record: demoCatalogRows[idx] }
+          return {
+            id: demoCatalogRows[idx].id,
+            revision: demoCatalogRows[idx].revision,
+            record: demoCatalogRows[idx],
+          }
         }
       }
       if (b?.op === "delete" && b.id) {
@@ -709,7 +368,45 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
         return { ok: true }
       }
       const k = query?.get("kind") || ""
-      return { records: demoCatalogRows.filter((r) => !k || r.kind === k).map((r) => ({ ...r, details: { ...r.details } })) }
+      return {
+        records: demoCatalogRows
+          .filter((r) => !k || r.kind === k)
+          .map((r) => ({
+            ...r,
+            details: { ...r.details },
+            ...(r.attributes ? { attributes: { ...r.attributes } } : {}),
+          })),
+      }
+    }
+    case "target-manifest": {
+      const b = body as Record<string, unknown> | undefined
+      const cluster = String(b?.cluster ?? query?.get("cluster") ?? "prod-cn")
+      const instance = String(b?.instance ?? query?.get("instance") ?? "web-01")
+      const state = ensureTargetManifest(cluster, instance)
+      if (b?.action === "refresh") {
+        state.revision += 1
+        state.applied_revision = state.revision
+        state.last_observed_at = new Date().toISOString()
+      } else if (b?.action === "register" && typeof b.ref === "string") {
+        const targetRes = state.resources.find((r) => r.ref === b.ref)
+        if (targetRes) {
+          targetRes.state = "verified"
+          targetRes.source = ["declared", "observed"]
+          targetRes.can_register = false
+          targetRes.reason = undefined
+          targetRes.observed_at = new Date().toISOString()
+          state.revision += 1
+          state.applied_revision = state.revision
+          state.last_observed_at = targetRes.observed_at
+        }
+      }
+      return buildTargetManifestResponse(cluster, instance)
+    }
+    case "monitor": {
+      if (body && Object.keys(body).length > 0) {
+        return demoAssetMonitorWrite(body)
+      }
+      return demoAssetMonitorRead(query?.toString() ?? "")
     }
     case "workspace": {
       const view = query?.get("view") || ""
@@ -741,14 +438,14 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
       const b = body as Record<string, unknown> | undefined
       const demoImageRepos = [
         {
-          id: "imgp_demo_edu",
+          id: "imgp_demo_portal",
           cluster: "prod-cn",
           instance: "web-02",
           registry_id: "imgr_demo_harbor",
-          registry: "harbor.edu.example",
+          registry: "harbor.acme.example",
           project: "apps",
-          repository: "apps/edu-portal",
-          image_name: "edu-portal",
+          repository: "apps/cloud-portal",
+          image_name: "cloud-portal",
           project_public: true,
           source_kind: "harbor",
           latest_tag: "2.4.1",
@@ -769,7 +466,7 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
             { name: "2.4.0", digest: "sha256:77b2d190f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab02", size_bytes: 62 * 1024 * 1024, pushed_at: isoAgo(1440), arch: "amd64", os: "linux", vuln_critical: 0, vuln_high: 2, vuln_medium: 5, vuln_low: 11, scan_status: "scanned" },
             { name: "2.3.9", digest: "sha256:66c3e290f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab03", size_bytes: 58 * 1024 * 1024, pushed_at: isoAgo(4320), arch: "amd64", os: "linux", vuln_critical: 1, vuln_high: 4, vuln_medium: 7, vuln_low: 14, scan_status: "scanned" },
           ],
-          workloads: [{ namespace: "apps", kind: "Deployment", name: "edu-portal", tag: "2.4.1" }],
+          workloads: [{ namespace: "apps", kind: "Deployment", name: "cloud-portal", tag: "2.4.1" }],
           first_seen_at: isoAgo(10080),
           last_seen_at: isoAgo(15),
           stale: false,
@@ -780,7 +477,7 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           cluster: "prod-cn",
           instance: "web-02",
           registry_id: "imgr_demo_harbor",
-          registry: "harbor.edu.example",
+          registry: "harbor.acme.example",
           project: "auth",
           repository: "auth/sso-gateway",
           image_name: "sso-gateway",
@@ -829,8 +526,8 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
             id: "imgr_demo_harbor",
             cluster: "prod-cn",
             instance: "web-02",
-            registry: "harbor.edu.example",
-            name: "集群 Harbor (harbor.edu.example)",
+            registry: "harbor.acme.example",
+            name: "企业内网 Harbor (harbor.acme.example)",
             endpoint_url: "http://harbor-core.harbor-system.svc",
             provider: "harbor",
             harbor_version: "v2.11.1",
@@ -852,8 +549,8 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string
           },
         ],
         projects: [
-          { cluster: "prod-cn", instance: "web-02", registry: "harbor.edu.example", project: "apps", public: true, source_kind: "harbor", repository_count: 1, tag_count: 3, running_count: 1, vuln_critical: 0, vuln_high: 1, latest_pushed_at: isoAgo(120) },
-          { cluster: "prod-cn", instance: "web-02", registry: "harbor.edu.example", project: "auth", public: false, source_kind: "harbor", repository_count: 1, tag_count: 2, running_count: 1, vuln_critical: 0, vuln_high: 0, latest_pushed_at: isoAgo(360) },
+          { cluster: "prod-cn", instance: "web-02", registry: "harbor.acme.example", project: "apps", public: true, source_kind: "harbor", repository_count: 1, tag_count: 3, running_count: 1, vuln_critical: 0, vuln_high: 1, latest_pushed_at: isoAgo(120) },
+          { cluster: "prod-cn", instance: "web-02", registry: "harbor.acme.example", project: "auth", public: false, source_kind: "harbor", repository_count: 1, tag_count: 2, running_count: 1, vuln_critical: 0, vuln_high: 0, latest_pushed_at: isoAgo(360) },
         ],
         repositories: demoImageRepos.map(({ tags: _t, workloads: _w, ...rest }) => rest),
         summary: {

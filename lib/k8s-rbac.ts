@@ -263,7 +263,7 @@ export function buildRestrictedAgentHelmSnippet(input: RestrictedHelmConfigInput
   const cluster = input.cluster.trim() || "prod"
   const instance = input.instance.trim() || "app-a"
   const sa = input.serviceAccount.trim() || "doops-agent"
-  const gw = input.gatewayUrl.trim() || "wss://doops.example.com/v1/agent/connect"
+  const gw = input.gatewayUrl.trim() || "wss://gateway.acme.example/v1/agent/connect"
 
   if (!isValidK8sDNSLabel(relNs)) {
     return { valuesYaml: "", helmCommand: "", valid: false, error: `安装命名空间「${relNs}」不符合 DNS-1123 规范` }
@@ -348,36 +348,52 @@ async function rbacRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return parsed as unknown as T
 }
 
+const demoRbacSpecs = new Map<string, K8sRBACSpec>()
+
+function buildDemoK8sRBACInspect(cluster: string, instance: string): K8sRBACInspectResponse {
+  const applied = demoRbacSpecs.get(`${cluster}/${instance}`)
+  const defaultNs = instance === "web-02" ? ["apps", "auth"] : instance === "db-01" ? ["staging-apps", "data-ops"] : ["apps"]
+  const namespaces = applied?.namespaces?.length ? applied.namespaces : defaultNs
+  const rules = applied?.custom_rules ?? buildDefaultRuleMatrix(applied?.preset ?? "app_ops")
+  const ruleMap = Object.fromEntries(rules.map((r) => [r.resource_group, r.access]))
+  return {
+    target: { cluster, instance, online: true, mode: "kubernetes" },
+    controller: { cluster, instance: "web-02", self: instance === "web-02", can_manage_rbac: true },
+    identity: { service_account: "doops-agent", namespace: "doops-system", pod_name: `doops-agent-${instance}-0` },
+    scope_summary: {
+      level: "namespace_scoped",
+      is_cluster_admin: false,
+      namespaces,
+      can_read_secrets: applied?.allow_secrets ?? (ruleMap.secrets !== "none"),
+      can_exec_pods: applied?.allow_pod_exec ?? (ruleMap.pod_exec !== "none"),
+      can_write_workloads: ruleMap.workloads === "write",
+      can_manage_rbac: instance === "web-02",
+      can_read_nodes: applied?.allow_node_metrics ?? true,
+    },
+    cluster_role_bindings: [],
+    role_bindings: namespaces.map((ns) => ({
+      kind: "RoleBinding" as const,
+      namespace: ns,
+      name: `doops-managed-${instance}-${ns}`,
+      role_kind: "Role",
+      role_name: `doops-managed-${instance}-role`,
+      managed_by_doops: true,
+    })),
+    available_namespaces: ["apps", "auth", "batch", "monitoring", "staging-apps", "data-ops"],
+    authorized_users: [
+      { user_id: "usr_ops01", username: "ops-zhang", is_admin: false, grant_scope: `${cluster}/${instance}` },
+    ],
+    risks: [],
+    controller_options: [{ cluster, instance: "web-02", online: true, mode: "kubernetes" }],
+  }
+}
+
 export async function inspectK8sRBAC(
   session: Session,
   params: { cluster: string; instance: string; controllerCluster?: string; controllerInstance?: string },
 ): Promise<K8sRBACInspectResponse> {
   if (session.demo) {
-    return {
-      target: { cluster: params.cluster, instance: params.instance, online: true, mode: "kubernetes" },
-      controller: { cluster: params.cluster, instance: "admin", self: params.instance === "admin", can_manage_rbac: true },
-      identity: { service_account: "doops-agent", namespace: params.instance, pod_name: "doops-agent-demo-0" },
-      scope_summary: {
-        level: params.instance === "admin" ? "cluster_admin" : "namespace_scoped",
-        is_cluster_admin: params.instance === "admin",
-        namespaces: [params.instance],
-        can_read_secrets: true,
-        can_exec_pods: true,
-        can_write_workloads: true,
-        can_manage_rbac: params.instance === "admin",
-        can_read_nodes: true,
-      },
-      cluster_role_bindings: params.instance === "admin"
-        ? [{ kind: "ClusterRoleBinding", name: "doops-agent-admin-cluster-admin", role_kind: "ClusterRole", role_name: "cluster-admin", managed_by_doops: false }]
-        : [],
-      role_bindings: params.instance === "admin"
-        ? []
-        : [{ kind: "RoleBinding", namespace: params.instance, name: `${params.instance}-doops-agent-edit`, role_kind: "ClusterRole", role_name: "edit", managed_by_doops: false }],
-      available_namespaces: ["default", "doops", params.instance, `${params.instance}-test`],
-      authorized_users: [{ user_id: "demo-u1", username: "ops-demo", is_admin: false, grant_scope: `${params.cluster}/${params.instance}` }],
-      risks: [],
-      controller_options: [{ cluster: params.cluster, instance: "admin", online: true, mode: "kubernetes" }],
-    }
+    return buildDemoK8sRBACInspect(params.cluster, params.instance)
   }
   const qs = new URLSearchParams({ cluster: params.cluster, instance: params.instance })
   if (params.controllerCluster) qs.set("controller_cluster", params.controllerCluster)
@@ -398,7 +414,55 @@ export async function planK8sRBAC(
   },
 ): Promise<K8sRBACPlanResponse> {
   if (session.demo) {
-    throw new Error("演示模式不执行 K8s RBAC 预演与变更，请连接真实 Gateway 后操作")
+    const before = buildDemoK8sRBACInspect(body.cluster, body.instance)
+    const preset: K8sRBACPreset =
+      body.spec?.preset ??
+      (body.message?.includes("只读") ? "readonly" : body.message?.includes("管理") ? "namespace_admin" : "app_ops")
+    const nextNs = body.spec?.namespaces?.length ? body.spec.namespaces : before.scope_summary.namespaces
+    const rules = body.spec?.custom_rules?.length ? body.spec.custom_rules : buildDefaultRuleMatrix(preset)
+    const spec: K8sRBACSpec = {
+      preset,
+      namespaces: nextNs,
+      custom_rules: rules,
+      allow_secrets: body.spec?.allow_secrets ?? false,
+      allow_pod_exec: body.spec?.allow_pod_exec ?? false,
+      allow_node_metrics: body.spec?.allow_node_metrics ?? true,
+      prune_managed_bindings: body.spec?.prune_managed_bindings ?? true,
+    }
+    const prevSet = new Set(before.scope_summary.namespaces)
+    const nextSet = new Set(nextNs)
+    const manifestYaml = nextNs
+      .map(
+        (ns) =>
+          `apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: doops-managed-${body.instance}-${ns}\n  namespace: ${ns}\n  labels:\n    app.kubernetes.io/managed-by: doops-gateway\nsubjects:\n  - kind: ServiceAccount\n    name: doops-agent\n    namespace: doops-system\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: doops-managed-${body.instance}-role`,
+      )
+      .join("\n---\n")
+    return {
+      ok: true,
+      intent: "mutate",
+      planner: body.mode === "natural_language" ? "llm" : "structured",
+      model: body.mode === "natural_language" ? "demo/ops-llm-72b" : undefined,
+      explanation: `已按最小权限原则为 ${body.cluster}/${body.instance} 生成命名空间级 RBAC 预演清单（预设：${preset}，覆盖命名空间：${nextNs.join(", ")}）。`,
+      target: before.target,
+      controller: before.controller!,
+      identity: before.identity,
+      spec,
+      diff: {
+        added_namespaces: nextNs.filter((n) => !prevSet.has(n)),
+        removed_namespaces: before.scope_summary.namespaces.filter((n) => !nextSet.has(n)),
+        kept_namespaces: nextNs.filter((n) => prevSet.has(n)),
+        rule_matrix: rules,
+        managed_objects: nextNs.map((ns) => `RoleBinding/${ns}/doops-managed-${body.instance}-${ns}`),
+        bindings_to_remove: [],
+        broad_legacy_bindings: [],
+        affected_users: ["ops-zhang"],
+      },
+      manifest_yaml: manifestYaml,
+      plan_digest: `sha256:demo-rbac-${body.cluster}-${body.instance}-${nextNs.join("-")}-${preset}`,
+      dry_run_ok: true,
+      dry_run_output: nextNs.map((ns) => `rolebinding.rbac.authorization.k8s.io/doops-managed-${body.instance}-${ns} configured (server dry run)`).join("\n"),
+      inspect_before: before,
+    }
   }
   return rbacRequest<K8sRBACPlanResponse>("plan", {
     method: "POST",
@@ -419,7 +483,36 @@ export async function applyK8sRBAC(
   },
 ): Promise<K8sRBACApplyResponse> {
   if (session.demo) {
-    throw new Error("演示模式不执行 K8s RBAC 写入，请连接真实 Gateway 后操作")
+    demoRbacSpecs.set(`${body.cluster}/${body.instance}`, body.spec)
+    const refreshed = buildDemoK8sRBACInspect(body.cluster, body.instance)
+    const ns = refreshed.scope_summary.namespaces[0] || "apps"
+    return {
+      ok: true,
+      applied: true,
+      verified: true,
+      apply_output: refreshed.scope_summary.namespaces
+        .map((n) => `role.rbac.authorization.k8s.io/doops-managed-${body.instance}-role configured in ${n}\nrolebinding.rbac.authorization.k8s.io/doops-managed-${body.instance}-${n} configured`)
+        .join("\n"),
+      verification: [
+        {
+          namespace: ns,
+          resource: "deployments",
+          verb: "patch",
+          expected: refreshed.scope_summary.can_write_workloads,
+          actual: refreshed.scope_summary.can_write_workloads,
+          passed: true,
+        },
+        {
+          namespace: ns,
+          resource: "secrets",
+          verb: "get",
+          expected: refreshed.scope_summary.can_read_secrets,
+          actual: refreshed.scope_summary.can_read_secrets,
+          passed: true,
+        },
+      ],
+      refreshed_inspect: refreshed,
+    }
   }
   return rbacRequest<K8sRBACApplyResponse>("apply", {
     method: "POST",

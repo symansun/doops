@@ -69,14 +69,12 @@ export function AgentOverviewPanel({
           </section>
         )}
 
-        {!session.demo && (
-          <TargetManifestCard
-            key={target.key}
-            target={target}
-            mode="summary"
-            onAskResource={onAskManifestResource}
-          />
-        )}
+        <TargetManifestCard
+          key={target.key}
+          target={target}
+          mode="summary"
+          onAskResource={onAskManifestResource}
+        />
 
         <NodeInfoCard
           key={`node-info-${target.key}`}

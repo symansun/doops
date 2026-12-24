@@ -89,35 +89,33 @@ export function IncidentPostmortemDialog({
     setStatus(null)
     try {
       let ossSaved = false
-      if (!session.demo) {
-        try {
-          const binding = await fetchFileLibraryBinding(target.cluster, target.instance)
-          if (binding.mode === "oss" && binding.binding) {
-            await runFileLibraryObjectAction({
-              cluster: target.cluster,
-              instance: target.instance,
-              op: "write_text",
-              path: relPath,
-              content,
-            })
-            void syncFileLibraryObjectToAgent({
-              cluster: target.cluster,
-              instance: target.instance,
-              path: relPath,
-              session_id: sessionId,
-            }).catch(() => {})
-            const fullOssPath = `${DEFAULT_FILE_LIBRARY_ROOT}/${relPath}`
-            setSavedPath(fullOssPath)
-            setStatus({
-              kind: "ok",
-              text: `已沉淀至对象存储文件库（s3://${binding.binding.bucket}/${relPath}）`,
-            })
-            ossSaved = true
-          }
-        } catch (err) {
-          if (err instanceof Error && !err.message.includes("查询文件库存储绑定失败")) {
-            throw err
-          }
+      try {
+        const binding = await fetchFileLibraryBinding(target.cluster, target.instance)
+        if (binding.mode === "oss" && binding.binding) {
+          await runFileLibraryObjectAction({
+            cluster: target.cluster,
+            instance: target.instance,
+            op: "write_text",
+            path: relPath,
+            content,
+          })
+          void syncFileLibraryObjectToAgent({
+            cluster: target.cluster,
+            instance: target.instance,
+            path: relPath,
+            session_id: sessionId,
+          }).catch(() => {})
+          const fullOssPath = `${DEFAULT_FILE_LIBRARY_ROOT}/${relPath}`
+          setSavedPath(fullOssPath)
+          setStatus({
+            kind: "ok",
+            text: `已沉淀至对象存储文件库（s3://${binding.binding.bucket}/${relPath}）`,
+          })
+          ossSaved = true
+        }
+      } catch (err) {
+        if (err instanceof Error && !err.message.includes("查询文件库存储绑定失败")) {
+          throw err
         }
       }
 
