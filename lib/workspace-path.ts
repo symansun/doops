@@ -1,13 +1,7 @@
+import { normalizeRelativePath } from "./file-library.ts"
+
 const WORKSPACE_ROOT = "/root/ws"
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-
-function normalizeRelativePath(path: string) {
-  if (!path || path === ".") return ""
-  if (path !== path.trim() || path.startsWith("/") || path.includes("\0")) return null
-  const parts = path.split("/")
-  if (parts.some((part) => !part || part === "." || part === "..")) return null
-  return parts.join("/")
-}
 
 export function workspaceRootPath(sessionId: string) {
   const id = sessionId.trim()

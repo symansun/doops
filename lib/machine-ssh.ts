@@ -147,6 +147,16 @@ export function resolveMachineSSHUser(machine: MachineSSHRecord | null | undefin
   return fromField || ""
 }
 
+export function formatMachineSSHEndpoint(
+  machine: MachineSSHRecord | null | undefined,
+  fallbackHost = "",
+): string {
+  const user = resolveMachineSSHUser(machine)
+  const host = resolveMachineSSHHost(machine) || fallbackHost
+  const port = resolveMachineSSHPort(machine)
+  return `${user ? `${user}@` : ""}${host}:${port}`
+}
+
 export function canOpenMachineSSH(machine: MachineSSHRecord | null | undefined): MachineSSHAvailability {
   if (!machine) {
     return { ok: false, reason: "未选择目标机器" }

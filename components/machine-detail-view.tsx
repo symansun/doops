@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   Activity,
@@ -410,12 +411,9 @@ export function MachineDetailView({
 
   const copyIp = useCallback(async () => {
     if (!machine.address) return
-    try {
-      await navigator.clipboard.writeText(machine.address)
+    if (await copyToClipboard(machine.address)) {
       setCopiedIp(true)
       setTimeout(() => setCopiedIp(false), 1800)
-    } catch {
-      /* noop */
     }
   }, [machine.address])
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
 import {
   createWebhook,
@@ -645,12 +646,8 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
 
   const copySecret = useCallback(async () => {
     if (!secretState) return
-    try {
-      await navigator.clipboard.writeText(secretState.secret)
-      setCopyState("copied")
-    } catch {
-      setCopyState("failed")
-    }
+    const ok = await copyToClipboard(secretState.secret)
+    setCopyState(ok ? "copied" : "failed")
   }, [secretState])
 
   const summary = useMemo(() => {

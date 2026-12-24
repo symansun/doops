@@ -1,4 +1,5 @@
 import type { Session } from "./client.ts"
+import { round2 } from "./format.ts"
 import { consoleFetch } from "./network-error.ts"
 import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "./plugins/types.ts"
 
@@ -474,10 +475,6 @@ export function diffHasChanges(diff: MonitorRunDiff | null | undefined): boolean
       (diff.changed_checks?.length || 0) > 0 ||
       diff.status_changed,
   )
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100
 }
 
 // SKILL_FIRST_INSPECTION_SPEC.md §3.2：artifact_state 的展示模型。

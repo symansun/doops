@@ -1,6 +1,5 @@
-import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
-import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
+import { readAuthenticatedJsonObject } from "@/lib/server/gateway-proxy"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -19,29 +18,9 @@ interface TerminalTicketBody {
 }
 
 export async function POST(req: Request) {
-  const rejected = rejectCrossOriginMutation(req)
-  if (rejected) return rejected
-
-  let gateway: string
-  let token: string
-  try {
-    ;({ gateway, token } = readAllowedAuth(req))
-  } catch (err) {
-    return gatewayPolicyResponse(err) || Response.json({ error: "gateway 策略检查失败" }, { status: 500 })
-  }
-  if (!gateway || !token) {
-    return Response.json({ error: "缺少 gateway 地址或 token" }, { status: 401 })
-  }
-
-  let body: TerminalTicketBody
-  try {
-    body = (await req.json()) as TerminalTicketBody
-  } catch {
-    return Response.json({ error: "请求体不是合法 JSON" }, { status: 400 })
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return Response.json({ error: "请求体必须为对象" }, { status: 400 })
-  }
+  const parsed = await readAuthenticatedJsonObject<TerminalTicketBody>(req)
+  if (!parsed.ok) return parsed.response
+  const { gateway, token, body } = parsed
 
   const cluster = typeof body.cluster === "string" ? body.cluster.trim() : ""
   const instance = typeof body.instance === "string" ? body.instance.trim() : ""

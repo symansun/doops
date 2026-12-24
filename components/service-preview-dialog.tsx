@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Check, Copy, ExternalLink, Eye, Globe, KeyRound, RefreshCw, X } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
@@ -136,11 +137,10 @@ export function ServicePreviewDialog({
   }, [session, cluster, instance])
 
   const copyValue = useCallback(async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyToClipboard(text)) {
       setCopiedKey(key)
       setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000)
-    } catch {
+    } else {
       setActionError("复制失败，请手动选中复制")
     }
   }, [])

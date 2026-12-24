@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import {
   Boxes,
   Clock,
@@ -563,12 +564,9 @@ export function ImageLedgerPanel({
   }
 
   async function copyText(key: string, text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyToClipboard(text)) {
       setCopiedKey(key)
       setTimeout(() => setCopiedKey((curr) => (curr === key ? "" : curr)), 1600)
-    } catch {
-      // clipboard unavailable in insecure contexts
     }
   }
 

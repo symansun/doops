@@ -297,9 +297,9 @@ func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
 	// Ceilings only shrink. Tightened in batch 2 after retiring native collectors
 	// and Tier C runtime CSV login writers (-19 God Object methods total).
 	const (
-		maxGatewayHubMethods        = 240
+		maxGatewayHubMethods        = 235
 		maxGatewayStoreMethods      = 0 // Retired SQLite GatewayStore must never return.
-		maxMongoGatewayStoreMethods = 353
+		maxMongoGatewayStoreMethods = 342
 		maxGatewayMethods           = 55
 	)
 

@@ -7,6 +7,8 @@
  * 颜色只由 series[].status 决定，与数值高低无关，因此这里不出现任何业务字段名。
  */
 
+import { round2 } from "./format.ts"
+
 export type InspectionChartTone = "success" | "warning" | "danger" | "neutral"
 export type InspectionChartKind = "bar" | "gauge" | "line"
 export type InspectionChartMaxSource = "declared" | "series"
@@ -97,10 +99,6 @@ export type InspectionChart = InspectionBarChart | InspectionGaugeChart | Inspec
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100
 }
 
 function clamp01(value: number): number {

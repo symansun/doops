@@ -6,7 +6,10 @@ import { FitAddon } from "@xterm/addon-fit"
 import { Unicode11Addon } from "@xterm/addon-unicode11"
 import "@xterm/xterm/css/xterm.css"
 import type { Session } from "@/lib/client"
+import { copyToClipboard } from "@/lib/clipboard"
 import { randomSession } from "@/lib/gateway"
+import { useFlashNotice } from "@/lib/use-flash-notice"
+import { MachineSSHRelayMeta } from "./machine-ssh-relay-meta"
 import { clipTerminalTextForAi } from "@/lib/terminal-ai"
 import { installTerminalImeGuard, isImeKeyEvent } from "@/lib/terminal-ime"
 import { formatBracketedPaste } from "@/lib/terminal-intent"
@@ -31,7 +34,6 @@ import {
   resolveMachineRelayTarget,
   resolveMachineSSHHost,
   resolveMachineSSHPort,
-  resolveMachineSSHUser,
   type MachineHostKeyMode,
   type MachineSSHRecord,
 } from "@/lib/machine-ssh"
@@ -87,7 +89,7 @@ export function MachineSSHTerminalModal({
   const [status, setStatus] = useState<ModalTerminalStatus>("idle")
   const [detail, setDetail] = useState("")
   const [errorMessage, setErrorMessage] = useState("")
-  const [actionNotice, setActionNotice] = useState("")
+  const [actionNotice, flashNotice, clearActionNotice] = useFlashNotice(2600)
   const [reconnectTick, setReconnectTick] = useState(0)
   const [aiQuestion, setAiQuestion] = useState("")
   const [aiState, setAiState] = useState<InlineAiState>({ status: "idle" })
@@ -105,7 +107,6 @@ export function MachineSSHTerminalModal({
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
   const openAbortRef = useRef<AbortController | null>(null)
   const aiAbortRef = useRef<AbortController | null>(null)
@@ -121,15 +122,6 @@ export function MachineSSHTerminalModal({
     () => jumpCandidates.find((item) => resolveMachineId(item) === jumpMachineId) ?? null,
     [jumpCandidates, jumpMachineId],
   )
-
-  const flashNotice = useCallback((text: string) => {
-    setActionNotice(text)
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null
-      setActionNotice("")
-    }, 2600)
-  }, [])
 
   const stopLoops = useCallback(() => {
     aliveRef.current = false
@@ -171,7 +163,7 @@ export function MachineSSHTerminalModal({
       aiAbortRef.current = null
       setAiState({ status: "idle" })
       setAiQuestion("")
-      setActionNotice("")
+      clearActionNotice()
       setErrorMessage("")
       return
     }
@@ -181,10 +173,9 @@ export function MachineSSHTerminalModal({
     setAiQuestion("")
     setErrorMessage("")
     setDetail("")
-  }, [open, machineId])
+  }, [clearActionNotice, open, machineId])
 
   useEffect(() => () => {
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     aiAbortRef.current?.abort()
   }, [])
 
@@ -306,8 +297,10 @@ export function MachineSSHTerminalModal({
       const isCopy = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c"
       if (isCopy && term.hasSelection()) {
         const selected = term.getSelection()
-        if (selected && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(selected).then(() => flashNotice("已复制选中文本")).catch(() => undefined)
+        if (selected) {
+          void copyToClipboard(selected).then((ok) => {
+            if (ok) flashNotice("已复制选中文本")
+          })
           return false
         }
       }
@@ -535,10 +528,9 @@ export function MachineSSHTerminalModal({
       flashNotice("请先在终端内拖选需要复制的内容")
       return
     }
-    try {
-      await navigator.clipboard.writeText(selected)
+    if (await copyToClipboard(selected)) {
       flashNotice("已复制选中内容")
-    } catch {
+    } else {
       flashNotice("浏览器未授权剪贴板写入，请使用快捷键复制")
     }
   }, [flashNotice])
@@ -667,10 +659,6 @@ export function MachineSSHTerminalModal({
     }
   }, [status])
 
-  const hostDisplay = resolveMachineSSHHost(machine)
-  const portDisplay = resolveMachineSSHPort(machine)
-  const userDisplay = resolveMachineSSHUser(machine)
-
   return (
     <Dialog
       open={open && Boolean(machine)}
@@ -693,17 +681,7 @@ export function MachineSSHTerminalModal({
               {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
             </div>
             <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-mono">
-                {userDisplay ? `${userDisplay}@` : ""}
-                {hostDisplay || machineId}:{portDisplay}
-              </span>
-              {relay ? (
-                <span className="font-mono">
-                  中转 Agent：{relay.cluster}/{relay.instance}
-                </span>
-              ) : (
-                <span>未绑定中转 Agent</span>
-              )}
+              <MachineSSHRelayMeta machine={machine} machineId={machineId} relay={relay} />
               {machine?.ssh_credential?.credential_name ? (
                 <span className="font-mono">凭据：{machine.ssh_credential.credential_name}</span>
               ) : null}

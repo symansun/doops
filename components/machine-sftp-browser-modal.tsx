@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import type { Session } from "@/lib/client"
+import { copyToClipboard } from "@/lib/clipboard"
 import { randomSession } from "@/lib/gateway"
+import { MachineSSHRelayMeta } from "./machine-ssh-relay-meta"
 import {
   canOpenMachineSSH,
   decodeBase64ToUint8Array,
@@ -15,9 +17,6 @@ import {
   readMachineSFTPFile,
   resolveMachineId,
   resolveMachineRelayTarget,
-  resolveMachineSSHHost,
-  resolveMachineSSHPort,
-  resolveMachineSSHUser,
   splitSFTPBreadcrumbs,
   type SFTPEntry,
   type SFTPReadResult,
@@ -261,17 +260,12 @@ export function MachineSFTPBrowserModal({
 
   const handleCopyPreview = useCallback(async () => {
     if (preview.status !== "ready" || preview.file.is_binary) return
-    try {
-      await navigator.clipboard.writeText(preview.file.text)
+    if (await copyToClipboard(preview.file.text)) {
       setNotice(`已复制 ${preview.name} 的文本内容`)
-    } catch {
+    } else {
       setNotice("无法写入剪贴板，请手动选中复制")
     }
   }, [preview])
-
-  const hostDisplay = resolveMachineSSHHost(machine)
-  const portDisplay = resolveMachineSSHPort(machine)
-  const userDisplay = resolveMachineSSHUser(machine)
 
   return (
     <Dialog
@@ -290,17 +284,7 @@ export function MachineSFTPBrowserModal({
               <Badge variant="outline">只读 SFTP</Badge>
             </div>
             <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-mono">
-                {userDisplay ? `${userDisplay}@` : ""}
-                {hostDisplay || machineId}:{portDisplay}
-              </span>
-              {relay ? (
-                <span className="font-mono">
-                  中转 Agent：{relay.cluster}/{relay.instance}
-                </span>
-              ) : (
-                <span>未绑定中转 Agent</span>
-              )}
+              <MachineSSHRelayMeta machine={machine} machineId={machineId} relay={relay} />
               <span>单次读取上限 {formatFileSize(DEFAULT_SFTP_MAX_BYTES)}，符号链接禁止穿透</span>
             </DialogDescription>
           </div>

@@ -9,40 +9,12 @@ import {
   summarizeTerminalSelection,
   type TerminalAiActionMode,
 } from "@/lib/terminal-ai"
+import { copyToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/cn"
 import { CopyIcon, SparkIcon } from "./icons"
 
 export async function copyTerminalText(raw: string): Promise<boolean> {
-  const text = normalizeTerminalCopyText(raw)
-  if (!text) return false
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // 非 HTTPS 内网地址或浏览器权限受限时走离线 textarea 复制兜底。
-  }
-  if (typeof document === "undefined") return false
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const textarea = document.createElement("textarea")
-  textarea.value = text
-  textarea.setAttribute("readonly", "true")
-  textarea.style.position = "fixed"
-  textarea.style.top = "-9999px"
-  textarea.style.left = "-9999px"
-  textarea.style.opacity = "0"
-  document.body.appendChild(textarea)
-  try {
-    textarea.focus()
-    textarea.select()
-    return document.execCommand("copy")
-  } catch {
-    return false
-  } finally {
-    textarea.remove()
-    active?.focus?.()
-  }
+  return copyToClipboard(normalizeTerminalCopyText(raw))
 }
 
 export function getSelectionTextWithin(container: HTMLElement | null): string {

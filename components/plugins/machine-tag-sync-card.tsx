@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import { useEffect, useMemo, useState } from "react"
 import { Check, Copy, RefreshCw, Tag } from "lucide-react"
 import { sessionIsAdmin, type Session } from "@/lib/client"
@@ -99,11 +100,10 @@ export function MachineTagSyncCard({
   }
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(selectedList.join(" "))
+    if (await copyToClipboard(selectedList.join(" "))) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
-    } catch {
+    } else {
       setSaveError("复制失败，请手动选中标签文本")
     }
   }

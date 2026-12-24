@@ -16,6 +16,7 @@ import {
   type TerminalPrefill,
 } from "@/lib/shell-blocks"
 import { commandJournal } from "@/lib/console-persistence"
+import { useFlashNotice } from "@/lib/use-flash-notice"
 import type { TerminalAiActionMode, TerminalModeKind } from "@/lib/terminal-ai"
 import type { TerminalAiDispatchMode } from "@/lib/terminal-intent"
 import { Badge, Button, SegmentedControl, Textarea } from "./ui"
@@ -154,19 +155,7 @@ export function TerminalPanel({
   }, [mode, command])
 
   const [menuState, setMenuState] = useState<TerminalContextMenuState | null>(null)
-  const [actionNotice, setActionNotice] = useState("")
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const flashNotice = useCallback((text: string) => {
-    setActionNotice(text)
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null
-      setActionNotice("")
-    }, 2400)
-  }, [])
-  useEffect(() => () => {
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-  }, [])
+  const [actionNotice, flashNotice] = useFlashNotice(2400)
   const [lines, setLines] = useState<Line[]>([])
   const detectedPreviewPorts = useMemo(() => {
     const fromText = extractPreviewCandidates(

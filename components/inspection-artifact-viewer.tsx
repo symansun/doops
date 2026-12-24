@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import { useEffect, useMemo, useState } from "react"
 import type { Session } from "@/lib/client"
 import {
@@ -876,12 +877,9 @@ export function InspectionArtifactViewer({
                 : "Markdown"
 
   async function handleCopy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyToClipboard(text)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // ignore clipboard denial in headless browsers
     }
   }
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { copyToClipboard } from "@/lib/clipboard"
 import {
   Badge,
   Button,
@@ -1638,11 +1639,10 @@ export function FilesPanel({
   const pushCommand = `doops -session ${sessionId} push --target <configured-target> --src ./your-folder`
 
   async function copyCommand() {
-    try {
-      await navigator.clipboard.writeText(pushCommand)
+    if (await copyToClipboard(pushCommand)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
-    } catch {
+    } else {
       setStatus({ kind: "err", text: "复制失败，请手动选择命令复制" })
     }
   }

@@ -50,6 +50,11 @@ export function formatDate(
   return date.toLocaleDateString("zh-CN")
 }
 
+/** 保留两位小数的数值四舍五入。 */
+export function round2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
 /** 千分位数字。可空时返回 fallback，而不是 "NaN"。 */
 export function formatNumber(
   value: number | null | undefined,

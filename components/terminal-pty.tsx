@@ -57,6 +57,7 @@ import {
   type TerminalAiDispatchMode,
 } from "@/lib/terminal-intent"
 import { installTerminalImeGuard, isImeKeyEvent } from "@/lib/terminal-ime"
+import { useFlashNotice } from "@/lib/use-flash-notice"
 import {
   connectTerminalWebSocket,
   TerminalWsUnavailableError,
@@ -221,7 +222,6 @@ export function TerminalPty({
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inputEchoWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const readLoopRef = useRef<(run: number) => Promise<void>>(async () => {})
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectAttemptRef = useRef(0)
   const reconnectBusyRef = useRef(false)
@@ -265,7 +265,7 @@ export function TerminalPty({
   const [autoDetect, setAutoDetect] = useState(false)
   const [singleShotState, setSingleShotState] = useState<TerminalSingleShotState>({ status: "idle" })
   const [menuState, setMenuState] = useState<TerminalContextMenuState | null>(null)
-  const [actionNotice, setActionNotice] = useState("")
+  const [actionNotice, flashNotice] = useFlashNotice(2400)
   const [aiMirrorEnabled, setAiMirrorEnabled] = useState(true)
   const [initialPromptReady, setInitialPromptReady] = useState(false)
   const initialPromptReadyRef = useRef(false)
@@ -324,17 +324,7 @@ export function TerminalPty({
     writeAutoIntentPref(next)
   }, [])
 
-  const flashNotice = useCallback((text: string) => {
-    setActionNotice(text)
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = setTimeout(() => {
-      noticeTimerRef.current = null
-      setActionNotice("")
-    }, 2400)
-  }, [])
-
   useEffect(() => () => {
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     if (promptReadyTimerRef.current) clearTimeout(promptReadyTimerRef.current)
     aiAbortRef.current?.abort()
   }, [])
