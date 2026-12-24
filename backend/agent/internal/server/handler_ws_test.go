@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 func TestAgentReverseTunnelReadyOnlyAfterGatewayRegistration(t *testing.T) {
@@ -217,6 +219,7 @@ func TestAgentWebSocketCancelKillsShellCommand(t *testing.T) {
 }
 
 func TestAgentWebSocketRejectsBlockedShellCommand(t *testing.T) {
+	t.Setenv(dispatcher.EnabledGuardsEnv, dispatcher.RuleDenyRmRootFilesystem)
 	t.Setenv("DOOPS_WORKSPACE_ROOT", t.TempDir())
 	gw := NewGateway()
 	ts := newGatewayAuthorizedAgentServer(t, gw)

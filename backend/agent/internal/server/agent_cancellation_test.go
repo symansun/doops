@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/user/doops/agent/internal/dispatcher"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -360,6 +362,7 @@ func TestAgentCancellationDisconnectJoinsTermResistantToolBeforeServeReturns(t *
 }
 
 func TestAgentRejectsBlockedShellAndBackgroundCommands(t *testing.T) {
+	t.Setenv(dispatcher.EnabledGuardsEnv, dispatcher.RuleDenyRmRootFilesystem)
 	commands := map[string]string{
 		"remove root":      "rm -rf /",
 		"remove root glob": "rm -rf /*",
