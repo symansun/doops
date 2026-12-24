@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
 	"log"
 	"strconv"
 	"strings"
@@ -273,21 +274,38 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
-	for _, segment := range sensitiveFilterSegmentsForTool(params.Name, params.Arguments) {
-		ruleID, blocked := h.store.MatchSensitiveText(auth.UserID, cluster, instance, segment.text, segment.scope)
-		if !blocked {
-			continue
+	segments := sensitiveFilterSegmentsForTool(params.Name, params.Arguments)
+	if len(segments) > 0 {
+		var guardPolicy dispatcher.GuardPolicy
+		if filterView, ferr := h.store.ListSensitiveFilter(); ferr == nil && len(filterView.GuardToggles) > 0 {
+			guardPolicy = dispatcher.GuardPolicy(filterView.GuardToggles)
 		}
-		category := "sensitive_command_blocked"
-		if segment.scope == sensitiveScopePrompt {
-			category = "sensitive_prompt_blocked"
+		for _, segment := range segments {
+			if segment.scope == sensitiveScopeCommand && len(guardPolicy.EnabledIDs()) > 0 {
+				if gerr := dispatcher.CheckWithPolicy(segment.text, guardPolicy); gerr != nil {
+					errMsg := gerr.Error()
+					log.Printf("[gateway] guard_policy_blocked: user=%s target=%s/%s err=%s",
+						auth.UserID, cluster, instance, errMsg)
+					finishAudit("blocked", errMsg, "", 0)
+					writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
+					return nil
+				}
+			}
+			ruleID, blocked := h.store.MatchSensitiveText(auth.UserID, cluster, instance, segment.text, segment.scope)
+			if !blocked {
+				continue
+			}
+			category := "sensitive_command_blocked"
+			if segment.scope == sensitiveScopePrompt {
+				category = "sensitive_prompt_blocked"
+			}
+			// The rule text stays private; the caller only learns the category.
+			log.Printf("[gateway] sensitive_filter_blocked: category=%s rule=%s user=%s target=%s/%s",
+				category, ruleID, auth.UserID, cluster, instance)
+			finishAudit("blocked", category, "", 0)
+			writeJSON(buildErrorResponse(req.ID, -32003, category))
+			return nil
 		}
-		// The rule text stays private; the caller only learns the category.
-		log.Printf("[gateway] sensitive_filter_blocked: category=%s rule=%s user=%s target=%s/%s",
-			category, ruleID, auth.UserID, cluster, instance)
-		finishAudit("blocked", category, "", 0)
-		writeJSON(buildErrorResponse(req.ID, -32003, category))
-		return nil
 	}
 	agent := h.registry.Wait(ctx, cluster, instance, h.targetReconnectGrace(params.Name))
 	if agent == nil || agent.Cluster != cluster || agent.Instance != instance {

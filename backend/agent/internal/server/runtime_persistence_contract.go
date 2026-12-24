@@ -33,6 +33,7 @@ type runtimePersistence interface {
 	ListSensitiveFilter() (SensitiveFilterView, error)
 	MatchSensitiveText(string, string, string, string, string) (string, bool)
 	SetSensitiveFilterEnabled(bool) error
+	SetGuardToggles(map[string]bool) (map[string]bool, error)
 	AddSensitiveRules([]SensitiveRuleInput) ([]SensitiveRule, []string, error)
 	SetSensitiveRuleEnabled(string, bool) (SensitiveRule, error)
 	DeleteSensitiveRule(string) error

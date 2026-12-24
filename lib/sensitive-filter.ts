@@ -23,10 +23,28 @@ export interface SensitiveWhitelistEntry {
   created_at?: string
 }
 
+export type GuardRecommendation = "strongly_recommended" | "recommended" | "optional"
+
+export interface GuardRuleMeta {
+  id: string
+  label: string
+  description: string
+  recommendation: GuardRecommendation
+  risk_note?: string
+}
+
 export interface SensitiveFilterView {
   enabled: boolean
   rules: SensitiveRule[]
   whitelist: SensitiveWhitelistEntry[]
+  guard_toggles?: Record<string, boolean>
+  guard_rules?: GuardRuleMeta[]
+}
+
+export function guardRecommendationBadge(rec: GuardRecommendation): { label: string; variant: "danger" | "warning" | "outline" } {
+  if (rec === "strongly_recommended") return { label: "强烈建议开启", variant: "danger" }
+  if (rec === "recommended") return { label: "建议开启", variant: "warning" }
+  return { label: "按需开启", variant: "outline" }
 }
 
 export interface SensitiveRuleInput {

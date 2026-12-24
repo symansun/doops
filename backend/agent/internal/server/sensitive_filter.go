@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 const (
@@ -61,9 +62,11 @@ type SensitiveWhitelistEntry struct {
 }
 
 type SensitiveFilterView struct {
-	Enabled   bool                      `json:"enabled" bson:"enabled"`
-	Rules     []SensitiveRule           `json:"rules" bson:"rules"`
-	Whitelist []SensitiveWhitelistEntry `json:"whitelist" bson:"whitelist"`
+	Enabled      bool                       `json:"enabled" bson:"enabled"`
+	Rules        []SensitiveRule            `json:"rules" bson:"rules"`
+	Whitelist    []SensitiveWhitelistEntry  `json:"whitelist" bson:"whitelist"`
+	GuardToggles map[string]bool            `json:"guard_toggles" bson:"guard_toggles,omitempty"`
+	GuardRules   []dispatcher.GuardRuleMeta `json:"guard_rules,omitempty" bson:"-"`
 }
 
 type SensitiveRuleInput struct {

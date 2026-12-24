@@ -5,10 +5,29 @@ import (
 	"testing"
 )
 
-func TestK8SGuardBlocksRawSecretExportWhileAllowingNormalOps(t *testing.T) {
+func TestK8SGuardDefaultsOpenAndBlocksWhenEnabled(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "")
+	t.Setenv(EnabledGuardsEnv, "")
 
-	// Normal daily SRE operations MUST NOT be blocked by default!
+	// By default ALL built-in guard rules are OFF (allow) until the administrator enables them.
+	for _, cmd := range []string{
+		"kubectl get secret db-pass -o yaml",
+		"kubectl get secrets -A -o json",
+		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
+		"kubectl get --raw /api/v1/namespaces/default/secrets",
+		"kubectl config view --raw",
+		"kubectl create token default -n default",
+		"rm -rf /",
+		"apt-get install -y jq",
+	} {
+		if err := Check(cmd); err != nil {
+			t.Fatalf("default open policy must allow %q, got %v", cmd, err)
+		}
+	}
+
+	t.Setenv(EnabledGuardsEnv, RuleDenyK8SSecretRead)
+
+	// Normal daily SRE operations MUST NOT be blocked even when deny_k8s_secret_read is enabled!
 	allowed := []string{
 		"kubectl get secrets -n oilan",
 		"kubectl describe secret/oilan-ai-wildcard-tls -n oilan",

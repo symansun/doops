@@ -1263,12 +1263,31 @@ const demoSensitiveWhitelist: SensitiveWhitelistEntry[] = [
 
 let demoSensitiveEnabled = false
 
+const demoGuardToggles: Record<string, boolean> = {
+  deny_rm_root_filesystem: false,
+  deny_k8s_secret_read: false,
+  agent_self_install_confirm: false,
+  deny_k8s_mutation_in_readonly: false,
+}
 export function demoListSensitiveFilter(): SensitiveFilterView {
   return {
     enabled: demoSensitiveEnabled,
     rules: demoSensitiveRules.map((rule) => ({ ...rule })),
     whitelist: demoSensitiveWhitelist.map((entry) => ({ ...entry })),
+    guard_toggles: { ...demoGuardToggles },
+    guard_rules: [
+      { id: "deny_rm_root_filesystem", label: "拦截删除根目录（rm -rf /）", description: "拦截针对根目录 / 或 /* 的递归强制删除命令。", recommendation: "strongly_recommended" },
+      { id: "deny_k8s_secret_read", label: "拦截导出 K8s Secret 明文与 Token", description: "拦截导出 Secret 明文与签发 SA Token。", recommendation: "recommended" },
+      { id: "agent_self_install_confirm", label: "拦截 Agent 容器内未确认软件安装", description: "拦截未确认的容器本地包安装命令。", recommendation: "recommended" },
+      { id: "deny_k8s_mutation_in_readonly", label: "全局 K8s / Helm 只读模式", description: "仅放行只读 kubectl/helm 动词。", recommendation: "optional" },
+    ],
   }
+}
+export function demoSetGuardToggles(patch: Record<string, boolean>): Record<string, boolean> {
+  for (const [k, v] of Object.entries(patch)) {
+    demoGuardToggles[k] = Boolean(v)
+  }
+  return { ...demoGuardToggles }
 }
 export function demoSetSensitiveFilterEnabled(enabled: boolean): boolean {
   demoSensitiveEnabled = enabled

@@ -58,6 +58,7 @@ func writePolicy(t *testing.T, body string) string {
 // TestBypassCorpusIsDeniedByStructuredLayer covers every bypass shape shell text
 // can take. The rule name per row proves which layer refused it.
 func TestBypassCorpusIsDeniedByStructuredLayer(t *testing.T) {
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	for _, tt := range bypassCorpus {
 		t.Run(tt.name, func(t *testing.T) {
 			err := Check(tt.command)
@@ -131,6 +132,7 @@ func TestPolicyFileRulesMatchParsedArgv(t *testing.T) {
 		"{\"name\":\"deny_rm_data_source\",\"tool\":\"rm\",\"hint\":\"keep /data\",\"args\":[{\"kind\":\"operandAt\",\"index\":0,\"match\":\"^/data$\"}]},"+
 		"{\"name\":\"deny_find_delete_under_etc\",\"tool\":\"find\",\"hint\":\"list first\",\"args\":[{\"kind\":\"pathUnder\",\"prefix\":\"/etc\"},{\"kind\":\"argument\",\"match\":\"^-delete$\"}]}"+
 		"]}")
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	t.Setenv(PolicyEnv, path)
 	if err := ValidateConfig(); err != nil {
 		t.Fatalf("valid policy file rejected: %v", err)
@@ -161,6 +163,7 @@ func TestPolicyFileRulesMatchParsedArgv(t *testing.T) {
 // match the same command.
 func TestStructuredRuleNameWinsOverRegex(t *testing.T) {
 	path := writePolicy(t, "{\"rules\":[{\"name\":\"deny_mv_root\",\"tool\":\"mv\",\"hint\":\"keep the root in place\",\"args\":[{\"kind\":\"operand\",\"match\":\"^/$\"}]}]}")
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	t.Setenv(PolicyEnv, path)
 	t.Setenv(RulesEnv, "[{\"name\":\"regex_mv_root\",\"match\":\"mv .* /$\",\"hint\":\"regex fallback\"}]")
 
@@ -185,6 +188,7 @@ func TestPolicyArgvParsingHandlesTerminatorsAndRedirections(t *testing.T) {
 		"{\"name\":\"deny_shred_root\",\"tool\":\"shred\",\"hint\":\"name the file\",\"args\":[{\"kind\":\"operandAt\",\"index\":0,\"match\":\"^/$\"}]},"+
 		"{\"name\":\"deny_touch_dash_file\",\"tool\":\"touch\",\"hint\":\"name the file\",\"args\":[{\"kind\":\"operandAt\",\"index\":0,\"match\":\"^-f$\"}]}"+
 		"]}")
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	t.Setenv(PolicyEnv, path)
 
 	tests := []struct {
@@ -283,6 +287,7 @@ func TestRegexLayerAloneAllowsBypasses(t *testing.T) {
 // text as one token.
 func TestWholeTextMatchingLosesArgvShapes(t *testing.T) {
 	path := writePolicy(t, "{\"rules\":[{\"name\":\"deny_rm_force_root\",\"tool\":\"rm\",\"hint\":\"keep the root\",\"args\":[{\"kind\":\"argument\",\"match\":\"^-f$\"},{\"kind\":\"operand\",\"match\":\"^/$\"}]}]}")
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	t.Setenv(PolicyEnv, path)
 	rules, err := structuredRules()
 	if err != nil {

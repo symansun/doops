@@ -27,6 +27,7 @@ import {
   listInstances,
   listSensitiveFilter,
   listUsers,
+  setGuardToggles,
   setSensitiveFilterEnabled,
   setSensitiveRuleEnabled,
   type AdminInstance,
@@ -40,6 +41,7 @@ import {
   describeSensitiveFilterError,
   filterSensitiveRules,
   filterSensitiveWhitelist,
+  guardRecommendationBadge,
   parseSensitiveRules,
   parseSensitiveWhitelist,
   sensitiveScopeLabel,
@@ -146,6 +148,14 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
       busyRef.current = false
       setBusy(false)
     }
+  }
+
+  async function toggleGuard(ruleId: string, label: string, current: boolean) {
+    await run("toggleFilter", async () => {
+      await setGuardToggles(session, { [ruleId]: !current })
+      setNotice((!current ? "已开启拦截：" : "已放行（关闭拦截）：") + label)
+      await refresh()
+    })
   }
 
   async function toggleFilter() {
@@ -400,6 +410,52 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
         {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
         {failed && !error && <StatusBanner tone="error">敏感词配置加载失败，请稍后重试。</StatusBanner>}
         {loading && !loaded && <StatusBanner tone="info">正在加载敏感词配置…</StatusBanner>}
+
+        {(view.guard_rules ?? []).length > 0 && (
+          <section className="rounded-lg border bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+              <div>
+                <h3 className="text-sm font-semibold">内置安全拦截策略（默认全部放行，按需开启）</h3>
+                <p className="text-xs text-muted-foreground">
+                  平台仅提供推荐建议，不强制写死拦截；开启后由 Gateway 对新提交的命令立即生效并记入审计。
+                </p>
+              </div>
+              <Badge variant="outline">
+                已开启 {(view.guard_rules ?? []).filter((r) => view.guard_toggles?.[r.id]).length}/{(view.guard_rules ?? []).length}
+              </Badge>
+            </div>
+            <div className="divide-y divide-border/60">
+              {(view.guard_rules ?? []).map((rule) => {
+                const enabled = Boolean(view.guard_toggles?.[rule.id])
+                const rec = guardRecommendationBadge(rule.recommendation)
+                return (
+                  <div key={rule.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">{rule.label}</span>
+                        <Badge variant={rec.variant}>{rec.label}</Badge>
+                        <Badge variant={enabled ? "success" : "outline"}>{enabled ? "已开启拦截" : "已放行"}</Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{rule.description}</p>
+                      {!enabled && rule.risk_note && (
+                        <p className="text-xs text-warning">{rule.risk_note}</p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={enabled ? "default" : "primary"}
+                      disabled={!loaded || loading || busy}
+                      onClick={() => void toggleGuard(rule.id, rule.label, enabled)}
+                    >
+                      {enabled ? "改为放行" : "开启拦截"}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )}
 
         <section className="rounded-lg border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">

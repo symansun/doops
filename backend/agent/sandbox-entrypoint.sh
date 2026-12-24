@@ -244,7 +244,7 @@ start_doagent() {
         echo "required /app/doops-shell is not executable" >&2
         return 1
     fi
-    DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD=1 DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
+    DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD="${DOOPS_AGENT_SELF_INSTALL_GUARD:-0}" DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
         start_background /usr/local/bin/do-agent acp-http --port "${DO_AGENT_PORT}" --cwd /root/ws
     local doagent_pid="${PIDS_TO_CLEANUP[-1]}"
     for _ in $(seq 1 30); do

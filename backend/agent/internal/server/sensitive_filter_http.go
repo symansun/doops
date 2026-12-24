@@ -30,21 +30,34 @@ func (h *GatewayHub) HandleAdminSensitiveFilter(w http.ResponseWriter, r *http.R
 		writeJSONHTTP(w, view)
 	case path == "/v1/admin/sensitive-filter" && r.Method == http.MethodPatch:
 		var body struct {
-			Enabled *bool `json:"enabled"`
+			Enabled      *bool           `json:"enabled"`
+			GuardToggles map[string]bool `json:"guard_toggles"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		if body.Enabled == nil {
+		if body.Enabled == nil && len(body.GuardToggles) == 0 {
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		if err := h.runtimeStore.SetSensitiveFilterEnabled(*body.Enabled); err != nil {
-			writeSensitiveFilterError(w, err)
-			return
+		resp := map[string]interface{}{}
+		if body.Enabled != nil {
+			if err := h.runtimeStore.SetSensitiveFilterEnabled(*body.Enabled); err != nil {
+				writeSensitiveFilterError(w, err)
+				return
+			}
+			resp["enabled"] = *body.Enabled
 		}
-		writeJSONHTTP(w, map[string]interface{}{"enabled": *body.Enabled})
+		if len(body.GuardToggles) > 0 {
+			updated, err := h.runtimeStore.SetGuardToggles(body.GuardToggles)
+			if err != nil {
+				writeSensitiveFilterError(w, err)
+				return
+			}
+			resp["guard_toggles"] = updated
+		}
+		writeJSONHTTP(w, resp)
 	case path == "/v1/admin/sensitive-filter/rules":
 		h.handleAdminSensitiveRules(w, r)
 	case path == "/v1/admin/sensitive-filter/whitelist":

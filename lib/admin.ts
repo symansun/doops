@@ -529,7 +529,25 @@ export async function deleteProxyRoute(s: Session, id: string): Promise<void> {
 export async function listSensitiveFilter(s: Session): Promise<SensitiveFilterView> {
   if (s.demo) return (await import("./demo")).demoListSensitiveFilter()
   const view = await req<SensitiveFilterView>(s, "sensitive-filter")
-  return { enabled: view.enabled === true, rules: view.rules || [], whitelist: view.whitelist || [] }
+  return {
+    enabled: view.enabled === true,
+    rules: view.rules || [],
+    whitelist: view.whitelist || [],
+    guard_toggles: view.guard_toggles || {},
+    guard_rules: view.guard_rules || [],
+  }
+}
+
+export async function setGuardToggles(
+  s: Session,
+  patch: Record<string, boolean>,
+): Promise<Record<string, boolean>> {
+  if (s.demo) return (await import("./demo")).demoSetGuardToggles(patch)
+  const data = await req<{ guard_toggles?: Record<string, boolean> }>(s, "sensitive-filter", {
+    method: "PATCH",
+    body: JSON.stringify({ guard_toggles: patch }),
+  })
+  return data.guard_toggles || {}
 }
 
 // 总开关默认关闭；只有管理员显式开启后，规则才会拦截新的请求。

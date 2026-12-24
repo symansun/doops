@@ -144,7 +144,7 @@ if [ ! -f /app/doops-shell ] || [ ! -x /app/doops-shell ]; then
     echo "required /app/doops-shell is not executable" >&2
     exit 1
 fi
-DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD=1 DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
+DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD="${DOOPS_AGENT_SELF_INSTALL_GUARD:-0}" DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
     /usr/local/bin/do-agent acp-http --port "${DO_AGENT_PORT}" --cwd /root/ws &
 DOAGENT_PID=$!
 PIDS_TO_CLEANUP+=("$DOAGENT_PID")

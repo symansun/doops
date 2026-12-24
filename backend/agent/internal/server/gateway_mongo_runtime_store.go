@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/user/doops/agent/internal/dispatcher"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -125,6 +126,8 @@ func buildMongoSensitiveFilterDoc(view SensitiveFilterView, now time.Time) bson.
 	if view.Whitelist == nil {
 		view.Whitelist = []SensitiveWhitelistEntry{}
 	}
+	view.GuardToggles = dispatcher.NormalizedGuardPolicy(view.GuardToggles)
+	view.GuardRules = nil
 	return bson.D{
 		{Key: "_id", Value: gatewayMongoSensitiveFilterDocID},
 		{Key: "kind", Value: "sensitive_filter"},
@@ -786,9 +789,11 @@ func (s *MongoGatewayStore) loadSensitiveFilterInCtx(ctx context.Context) (Sensi
 	}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return SensitiveFilterView{
-			Enabled:   false,
-			Rules:     []SensitiveRule{},
-			Whitelist: []SensitiveWhitelistEntry{},
+			Enabled:      false,
+			Rules:        []SensitiveRule{},
+			Whitelist:    []SensitiveWhitelistEntry{},
+			GuardToggles: dispatcher.NormalizedGuardPolicy(nil),
+			GuardRules:   dispatcher.GuardCatalog(),
 		}, nil
 	}
 	if err != nil {
@@ -801,6 +806,8 @@ func (s *MongoGatewayStore) loadSensitiveFilterInCtx(ctx context.Context) (Sensi
 	if view.Whitelist == nil {
 		view.Whitelist = []SensitiveWhitelistEntry{}
 	}
+	view.GuardToggles = dispatcher.NormalizedGuardPolicy(view.GuardToggles)
+	view.GuardRules = dispatcher.GuardCatalog()
 	return view, nil
 }
 
@@ -840,6 +847,40 @@ func (s *MongoGatewayStore) SetSensitiveFilterEnabled(enabled bool) error {
 		view.Enabled = enabled
 		return s.saveSensitiveFilterInCtx(txCtx, view)
 	})
+}
+
+// SetGuardToggles updates administrator-managed built-in guard rule switches
+// inside system_state.sensitive_filter. Unknown guard IDs are rejected.
+func (s *MongoGatewayStore) SetGuardToggles(patch map[string]bool) (map[string]bool, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	for id := range patch {
+		if !dispatcher.IsKnownGuardID(id) {
+			return nil, fmt.Errorf("%w: unknown guard rule %q", errSensitiveInvalid, id)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var updated map[string]bool
+	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		view, err := s.loadSensitiveFilterInCtx(txCtx)
+		if err != nil {
+			return err
+		}
+		next := dispatcher.NormalizedGuardPolicy(view.GuardToggles)
+		for id, on := range patch {
+			next[id] = on
+		}
+		view.GuardToggles = next
+		updated = next
+		return s.saveSensitiveFilterInCtx(txCtx, view)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // AddSensitiveRules validates and appends sensitive filter rules deduplicating existing entries.
