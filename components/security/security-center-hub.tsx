@@ -19,7 +19,7 @@ import {
   Sparkles,
   Zap,
 } from "lucide-react"
-import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
+import { InlineCatalogManager } from "@/components/plugin-catalog-manager"
 import { SecurityAiPlaybookDialog } from "@/components/security/security-ai-dialog"
 import {
   SecurityRiskSurfacesView,

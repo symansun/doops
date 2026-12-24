@@ -69,8 +69,7 @@ import {
 import { AgentRunOutput } from "@/components/agent-run-output"
 import { RepositoryVersionInput } from "@/components/repository-version-input"
 import { InspectionArtifactViewer } from "@/components/inspection-artifact-viewer"
-import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
-import { MachineTagSyncCard } from "@/components/plugins/machine-tag-sync-card"
+import { InlineCatalogManager } from "@/components/plugin-catalog-manager"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import {
   shouldAutoLiveProbe,
@@ -878,7 +877,6 @@ export function SkillPluginHost({
   const { liveViews, reportViews } = splitPluginViewsForTabs(views)
   const hasOperationsTab = actions.length > 0 || agentPresets.length > 0 || askPresets.length > 0
   const primaryAiPrompt = agentPresets[0]?.prompt || askPresets[0]?.prompt
-  const hasMachineTagSync = manifest.ui.slots.machine_tag_sync?.enabled === true
   const activeTargetLabel = activeItem
     ? `${activeItem.cluster}/${activeItem.instance}`
     : scopedTarget?.key || (targetScope && targetScope !== "all_online" ? targetScope : `全部在线节点 (${onlineTargets.length})`)
@@ -1206,14 +1204,6 @@ export function SkillPluginHost({
                   )}
                   {(!latestItemFailed || Boolean(fallbackActiveItem)) && displayItem && (
                     <>
-                      {hasMachineTagSync && (
-                        <MachineTagSyncCard
-                          session={session}
-                          cluster={displayItem.cluster}
-                          instance={displayItem.instance}
-                          artifactJson={displayItem.artifact_json}
-                        />
-                      )}
                       {liveViews.map((view, idx) => (
                         <SkillPluginViewBlock
                           key={`${view.type}-${idx}`}

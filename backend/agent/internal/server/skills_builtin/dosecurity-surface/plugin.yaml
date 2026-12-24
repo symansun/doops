@@ -23,7 +23,6 @@ capabilities:
   catalog_inputs:
     - website_urls
     - website_domains
-  companion_agent_skill: dosecurity
 catalog_schemas:
   - key: focus_rules
     label: 关注 Web 漏洞规则

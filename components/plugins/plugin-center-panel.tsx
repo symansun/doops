@@ -729,9 +729,6 @@ export function PluginCenterPanel({
                               <Badge variant="outline">自带工具服务: {plugin.manifest.mcp_server.slug}</Badge>
                             )}
                             {(plugin.manifest.ui.actions?.length ?? 0) > 0 && <Badge variant="outline">就地操作台</Badge>}
-                            {plugin.manifest.capabilities?.companion_agent_skill && (
-                              <Badge variant="outline">伴生技能包: {plugin.manifest.capabilities.companion_agent_skill}</Badge>
-                            )}
                             {plugin.manifest.schedule_template && <Badge variant="outline">推荐定时计划</Badge>}
                             {credReqs.length > 0 && onOpenCredentials && (
                               <Button

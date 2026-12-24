@@ -19,7 +19,6 @@ capabilities:
     - linux
   requires_skills:
     - host-security
-  companion_agent_skill: shell
 ui:
   slots:
     sidebar:

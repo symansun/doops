@@ -19,7 +19,6 @@ capabilities:
     - inspect-app-web
   catalog_inputs:
     - website_urls
-  companion_agent_skill: nginx-ops
 ui:
   slots:
     sidebar:

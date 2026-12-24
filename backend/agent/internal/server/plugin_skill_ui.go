@@ -251,9 +251,8 @@ type SkillPluginCapabilities struct {
 	TargetModes         []string `yaml:"target_modes,omitempty" json:"target_modes,omitempty"`
 	RequiresSkills      []string `yaml:"requires_skills,omitempty" json:"requires_skills,omitempty"`
 	RequiresMCP         []string `yaml:"requires_mcp,omitempty" json:"requires_mcp,omitempty"`
-	CatalogInputs       []string `yaml:"catalog_inputs,omitempty" json:"catalog_inputs,omitempty"`
-	CatalogOutputs      []string `yaml:"catalog_outputs,omitempty" json:"catalog_outputs,omitempty"`
-	CompanionAgentSkill string   `yaml:"companion_agent_skill,omitempty" json:"companion_agent_skill,omitempty"`
+	CatalogInputs  []string `yaml:"catalog_inputs,omitempty" json:"catalog_inputs,omitempty"`
+	CatalogOutputs []string `yaml:"catalog_outputs,omitempty" json:"catalog_outputs,omitempty"`
 }
 
 type SkillPluginUI struct {
@@ -265,15 +264,10 @@ type SkillPluginUI struct {
 }
 
 type SkillPluginSlots struct {
-	Sidebar        *SkillPluginSidebarSlot        `yaml:"sidebar,omitempty" json:"sidebar,omitempty"`
-	TargetTab      *SkillPluginTargetTabSlot      `yaml:"target_tab,omitempty" json:"target_tab,omitempty"`
-	HomeWidget     *SkillPluginHomeWidgetSlot     `yaml:"home_widget,omitempty" json:"home_widget,omitempty"`
-	AskPresets     []SkillPluginAskPreset         `yaml:"ask_presets,omitempty" json:"ask_presets,omitempty"`
-	MachineTagSync *SkillPluginMachineTagSyncSlot `yaml:"machine_tag_sync,omitempty" json:"machine_tag_sync,omitempty"`
-}
-
-type SkillPluginMachineTagSyncSlot struct {
-	Enabled bool `yaml:"enabled" json:"enabled"`
+	Sidebar    *SkillPluginSidebarSlot    `yaml:"sidebar,omitempty" json:"sidebar,omitempty"`
+	TargetTab  *SkillPluginTargetTabSlot  `yaml:"target_tab,omitempty" json:"target_tab,omitempty"`
+	HomeWidget *SkillPluginHomeWidgetSlot `yaml:"home_widget,omitempty" json:"home_widget,omitempty"`
+	AskPresets []SkillPluginAskPreset     `yaml:"ask_presets,omitempty" json:"ask_presets,omitempty"`
 }
 
 type SkillPluginSidebarSlot struct {
@@ -648,15 +642,6 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 	}
 	m.Capabilities.CatalogOutputs = cleanCatalogOutputs
 
-	if comp := strings.ToLower(strings.TrimSpace(m.Capabilities.CompanionAgentSkill)); comp != "" {
-		if !skillSlugPattern.MatchString(comp) {
-			return m, &pluginManifestError{Field: "capabilities.companion_agent_skill", Reason: "伴生 Agent Skill slug 格式无效"}
-		}
-		m.Capabilities.CompanionAgentSkill = comp
-	} else {
-		m.Capabilities.CompanionAgentSkill = ""
-	}
-
 	// UI Slots
 	if m.UI.Slots.Sidebar != nil {
 		label := strings.TrimSpace(m.UI.Slots.Sidebar.Label)
@@ -726,9 +711,6 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 			}
 			met.Aggregate = agg
 		}
-	}
-	if m.UI.Slots.MachineTagSync != nil && !m.UI.Slots.MachineTagSync.Enabled {
-		m.UI.Slots.MachineTagSync = nil
 	}
 	if len(m.UI.Slots.AskPresets) > maxPluginAskPresets {
 		return m, &pluginManifestError{Field: "ui.slots.ask_presets", Reason: fmt.Sprintf("最多声明 %d 个 AI 快捷指令", maxPluginAskPresets)}
@@ -940,11 +922,7 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		act.Mode = mode
 		actSkill := strings.ToLower(strings.TrimSpace(act.Skill))
 		if actSkill == "" {
-			if m.Capabilities.CompanionAgentSkill != "" {
-				actSkill = m.Capabilities.CompanionAgentSkill
-			} else {
-				actSkill = slug
-			}
+			actSkill = slug
 		}
 		if !skillSlugPattern.MatchString(actSkill) {
 			return m, &pluginManifestError{Field: prefix + ".skill", Reason: "关联 Skill slug 格式无效"}

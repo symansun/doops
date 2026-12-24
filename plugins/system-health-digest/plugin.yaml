@@ -17,7 +17,6 @@ capabilities:
     - system-health-digest
   catalog_inputs:
     - fleet_health_digest
-  companion_agent_skill: inspect-host
 catalog_schemas:
   - key: ignore_assets
     label: 运维监控忽略名单

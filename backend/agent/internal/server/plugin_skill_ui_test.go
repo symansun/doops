@@ -59,8 +59,8 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		t.Fatalf("decode machine workload manifest: %v", err)
 	}
 	slots := hostManifest["ui"].(map[string]any)["slots"].(map[string]any)
-	if enabled, ok := slots["machine_tag_sync"].(map[string]any)["enabled"].(bool); !ok || !enabled {
-		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
+	if _, legacy := slots["machine_tag_sync"]; legacy {
+		t.Fatalf("machine-workload-discovery must not carry retired domain slot machine_tag_sync: %v", slots)
 	}
 
 	// 2. GET /v1/plugins exposes all 6 Core builtin declarative L2+ plugins to platform admins,

@@ -141,7 +141,6 @@ export interface SkillPluginCapabilities {
   requires_mcp?: string[]
   catalog_inputs?: SkillPluginCatalogInput[]
   catalog_outputs?: string[]
-  companion_agent_skill?: string
 }
 
 export interface SkillPluginSidebarSlot {
@@ -182,11 +181,6 @@ export interface SkillPluginSlots {
   target_tab?: SkillPluginTargetTabSlot
   home_widget?: SkillPluginHomeWidgetSlot
   ask_presets?: SkillPluginAskPreset[]
-  machine_tag_sync?: SkillPluginMachineTagSyncSlot
-}
-
-export interface SkillPluginMachineTagSyncSlot {
-  enabled: boolean
 }
 
 export interface SkillPluginSelectOption {

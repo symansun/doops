@@ -17,7 +17,6 @@ capabilities:
     - inspect-k8s-cluster
   requires_mcp:
     - doops
-  companion_agent_skill: k8s
 ui:
   slots:
     sidebar:

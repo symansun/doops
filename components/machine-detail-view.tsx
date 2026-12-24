@@ -33,12 +33,15 @@ import { canShowMachineSSHActions } from "@/lib/machine-ssh"
 import {
   describeMonitorStatus,
   fetchMonitorResourceHistory,
+  fetchMonitorRunDetail,
   fetchMonitorRuns,
   type MonitorHistoryData,
   type MonitorRange,
   type MonitorResourceSnapshot,
   type MonitorRunRecord,
 } from "@/lib/monitor-engine"
+import { normalizeSuggestedTags } from "@/lib/machine-tag-discovery"
+import { MachineTagSyncCard } from "./machine-tag-sync-card"
 import {
   detectMachineOsRisk,
   filterMachineAuditEvents,
@@ -337,6 +340,7 @@ export function MachineDetailView({
 
   // Inspection runs & audit events (lazy loaded when opening Audit tab)
   const [runs, setRuns] = useState<MonitorRunRecord[] | null>(null)
+  const [discoveredTagArtifact, setDiscoveredTagArtifact] = useState<unknown>(null)
   const [auditEvents, setAuditEvents] = useState<AuditEvent[] | null>(null)
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditNotice, setAuditNotice] = useState("")
@@ -362,9 +366,34 @@ export function MachineDetailView({
         }),
       ])
       if (runsRes.status === "fulfilled") {
-        setRuns(Array.isArray(runsRes.value.runs) ? runsRes.value.runs : [])
+        const nextRuns = Array.isArray(runsRes.value.runs) ? runsRes.value.runs : []
+        setRuns(nextRuns)
+        if (admin && machine.cluster && machine.instance && nextRuns.length > 0) {
+          let matchedArtifact: unknown = null
+          for (const candidate of nextRuns.slice(0, 4)) {
+            try {
+              const detail = await fetchMonitorRunDetail(session, candidate.id, signal)
+              const hit = (detail.items ?? []).find(
+                (it) =>
+                  it.cluster === machine.cluster &&
+                  it.instance === machine.instance &&
+                  normalizeSuggestedTags(it.artifact_json).length > 0,
+              )
+              if (hit) {
+                matchedArtifact = hit.artifact_json
+                break
+              }
+            } catch {
+              // skip unreachable run detail
+            }
+          }
+          setDiscoveredTagArtifact(matchedArtifact)
+        } else {
+          setDiscoveredTagArtifact(null)
+        }
       } else {
         setRuns([])
+        setDiscoveredTagArtifact(null)
       }
       if (auditRes.status === "fulfilled") {
         setAuditEvents(filterMachineAuditEvents(auditRes.value.events ?? [], machine))
@@ -1010,6 +1039,14 @@ export function MachineDetailView({
       {/* 页签 4：巡检与审计 */}
       {tab === "audit" && (
         <div className="space-y-4">
+          {admin && machine.cluster && machine.instance && discoveredTagArtifact ? (
+            <MachineTagSyncCard
+              session={session}
+              cluster={machine.cluster}
+              instance={machine.instance}
+              artifactJson={discoveredTagArtifact}
+            />
+          ) : null}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
               <CardTitle className="text-sm">近期巡检记录</CardTitle>

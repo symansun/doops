@@ -18,7 +18,6 @@ capabilities:
     - security-posture-digest
   catalog_inputs:
     - security_posture_digest
-  companion_agent_skill: host-security
 catalog_schemas:
   - key: ignore_findings
     label: 安全监控忽略名单

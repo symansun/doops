@@ -96,7 +96,6 @@ export interface SecuritySkillDescriptor {
   effective: boolean
   hasWorkbench: boolean
   targetModes: string[]
-  companionAgentSkill: string
   catalogSchemas: SkillPluginCatalogSchema[]
   scheduleCount: number
   activeScheduleCount: number
@@ -387,7 +386,6 @@ export function discoverSecuritySkills(
       effective: Boolean(plugin.effective),
       hasWorkbench: Boolean(plugin.manifest && plugin.effective),
       targetModes: [...targetModes],
-      companionAgentSkill: plugin.manifest?.capabilities?.companion_agent_skill || "",
       catalogSchemas: [...(plugin.manifest?.catalog_schemas ?? [])],
       scheduleCount: 0,
       activeScheduleCount: 0,
@@ -414,7 +412,6 @@ export function discoverSecuritySkills(
       effective: sk.enabled,
       hasWorkbench: Boolean(sk.has_ui_plugin),
       targetModes: [],
-      companionAgentSkill: "",
       catalogSchemas: [],
       scheduleCount: 0,
       activeScheduleCount: 0,

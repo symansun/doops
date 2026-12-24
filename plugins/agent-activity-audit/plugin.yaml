@@ -18,7 +18,6 @@ capabilities:
     - agent-activity-audit
   catalog_inputs:
     - target_audit_sessions
-  companion_agent_skill: shell
 catalog_schemas:
   - key: risk_rules
     label: 自定义违规行为关键词
