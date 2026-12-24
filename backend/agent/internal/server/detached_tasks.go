@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/pkg/protocol"
 	"net/http"
 	"regexp"
 	"sort"
@@ -16,18 +17,15 @@ import (
 )
 
 const (
-	detachedBackgroundProtocol = "detachedBackground"
-	detachedBackgroundSchema   = "doops.sh/detached-background/v1"
+	detachedBackgroundProtocol = protocol.DetachedBackgroundProtocol
+	detachedBackgroundSchema   = protocol.DetachedBackgroundSchema
 	// Detached entries stay readable after their terminal state for lazy eviction.
 	detachedTaskRetention = 24 * time.Hour
 	detachedOutputLimit   = 64 * 1024
 )
 
 func detachedBackgroundCapability(maxDuration time.Duration) map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion": detachedBackgroundSchema,
-		"maxDuration":   maxDuration.String(),
-	}
+	return protocol.DetachedBackgroundCapability(maxDuration)
 }
 
 // isDetachedToolCallRequest is a cheap pre-dispatch peek used to pick the

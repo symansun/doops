@@ -10,22 +10,21 @@ import (
 	"unicode"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/pkg/protocol"
 )
 
 var upgradeAuditIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 var upgradeAuditSessionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var upgradeAuditCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-const upgradeAuditProtocol = "upgradeAudit"
+const upgradeAuditProtocol = protocol.UpgradeAuditProtocol
 
 func upgradeAuditCapability() map[string]interface{} {
-	return map[string]interface{}{"version": 1, "structuredResult": true}
+	return protocol.UpgradeAuditCapability()
 }
 
 func upgradeAuditCapabilityCompatible(value interface{}) bool {
-	capability, ok := value.(map[string]interface{})
-	version, valid := numericID(capability["version"])
-	return ok && valid && version == 1 && capability["structuredResult"] == true
+	return protocol.UpgradeAuditCapabilityCompatible(value)
 }
 
 func upgradeAuditPhase(arguments json.RawMessage) string {

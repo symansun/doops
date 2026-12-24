@@ -880,3 +880,40 @@ func TestArchitectureMonitorRunnerNoHardcodedSkillSlugs(t *testing.T) {
 		t.Errorf("monitor_engine_runner.go must stay generic (zero per-skill slug branches):\n  %s", strings.Join(violations, "\n  "))
 	}
 }
+
+// TestArchitectureProtocolPackageSingleDirectionDependency enforces RFC §3.1:
+// pkg/protocol owns pure protocol schemas, JSON-RPC envelopes, and secret
+// redaction primitives with zero reverse dependency on internal/server, HTTP
+// handlers, or database drivers.
+func TestArchitectureProtocolPackageSingleDirectionDependency(t *testing.T) {
+	protoDir := filepath.Join("..", "..", "pkg", "protocol")
+	entries, err := os.ReadDir(protoDir)
+	if err != nil {
+		t.Fatalf("read %s: %v", protoDir, err)
+	}
+	fset := token.NewFileSet()
+	prodCount := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		prodCount++
+		parsed, err := parser.ParseFile(fset, filepath.Join(protoDir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, imp := range parsed.Imports {
+			pkg := strings.Trim(imp.Path.Value, `"`)
+			if strings.Contains(pkg, "/internal/") ||
+				strings.Contains(pkg, "mongo-driver") ||
+				pkg == "database/sql" ||
+				pkg == "net/http" {
+				t.Errorf("pkg/protocol/%s imports forbidden control-plane/storage package %s", name, pkg)
+			}
+		}
+	}
+	if prodCount < 4 {
+		t.Fatalf("expected >=4 production files in pkg/protocol, got %d", prodCount)
+	}
+}

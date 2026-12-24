@@ -1,173 +1,75 @@
 package server
 
 import (
-	"github.com/user/doops/agent/pkg/release"
 	"time"
+
+	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/agent/pkg/release"
 )
 
 const (
-	structuredSSHProtocol         = "structuredSSH"
-	structuredSSHSchema           = "doops.sh/structured-ssh/v1"
-	nativeSSHProtocol             = "nativeSSH"
-	nativeSSHSchema               = "doops.sh/native-ssh/v1"
-	managedSudoProtocol           = "managedSudo"
-	managedSudoSchema             = "doops.sh/managed-sudo/v1"
-	executionLifecycleProtocol    = "executionLifecycle"
-	executionLifecycleSchema      = "doops.sh/execution-lifecycle/v1"
-	registryAuthfileProtocol      = "registryAuthfile"
-	registryAuthfileSchema        = "doops.sh/registry-authfile/v1"
-	cosSnapshotExecutableProtocol = "cosSnapshotExecutable"
-	cosSnapshotExecutableSchema   = "doops.sh/cos-snapshot-executable/v1"
-	toolDeadlineProtocol          = "toolDeadline"
-	toolDeadlineSchema            = "doops.sh/tool-deadline/v1"
-	delegateUpgradeProtocol       = "delegateUpgrade"
-	delegateUpgradeSchema         = "doops.sh/delegate-upgrade/v1"
+	structuredSSHProtocol         = protocol.StructuredSSHProtocol
+	structuredSSHSchema           = protocol.StructuredSSHSchema
+	nativeSSHProtocol             = protocol.NativeSSHProtocol
+	nativeSSHSchema               = protocol.NativeSSHSchema
+	managedSudoProtocol           = protocol.ManagedSudoProtocol
+	managedSudoSchema             = protocol.ManagedSudoSchema
+	executionLifecycleProtocol    = protocol.ExecutionLifecycleProtocol
+	executionLifecycleSchema      = protocol.ExecutionLifecycleSchema
+	registryAuthfileProtocol      = protocol.RegistryAuthfileProtocol
+	registryAuthfileSchema        = protocol.RegistryAuthfileSchema
+	cosSnapshotExecutableProtocol = protocol.COSSnapshotExecutableProtocol
+	cosSnapshotExecutableSchema   = protocol.COSSnapshotExecutableSchema
+	toolDeadlineProtocol          = protocol.ToolDeadlineProtocol
+	toolDeadlineSchema            = protocol.ToolDeadlineSchema
+	delegateUpgradeProtocol       = protocol.DelegateUpgradeProtocol
+	delegateUpgradeSchema         = protocol.DelegateUpgradeSchema
+	credentialPlanProtocolV2      = protocol.CredentialPlanProtocolV2
+	credentialPlanDeclarationV3   = protocol.CredentialPlanDeclarationV3
 )
 
-func delegateUpgradeCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion":  delegateUpgradeSchema,
-		"candidateJob":   true,
-		"mirrorSync":     true,
-		"autoDiscover":   true,
-		"nativeRollback": true,
-	}
-}
-
+func delegateUpgradeCapability() map[string]interface{} { return protocol.DelegateUpgradeCapability() }
 func delegateUpgradeCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, delegateUpgradeCapability())
+	return protocol.DelegateUpgradeCapabilityCompatible(value)
 }
-
-// toolDeadlineCapability lets the Gateway tell the Agent how long it will wait
-// for a tools/call. The Agent then replies with a definite timeout instead of
-// being abandoned, or reporting a cancellation, when its own deadline fires. An
-// Agent from before this work ignores the extra field, so the Gateway sends
-// timeout_ms only after the Agent declares this capability.
-func toolDeadlineCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion":  toolDeadlineSchema,
-		"gatewayTimeout": true,
-		"timeoutReply":   true,
-	}
-}
-
+func toolDeadlineCapability() map[string]interface{} { return protocol.ToolDeadlineCapability() }
 func toolDeadlineCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, toolDeadlineCapability())
+	return protocol.ToolDeadlineCapabilityCompatible(value)
 }
-
 func cosSnapshotExecutableCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion": cosSnapshotExecutableSchema,
-		"executable":    true,
-	}
+	return protocol.COSSnapshotExecutableCapability()
 }
-
 func cosSnapshotExecutableCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, cosSnapshotExecutableCapability())
+	return protocol.COSSnapshotExecutableCapabilityCompatible(value)
 }
-
-// registryAuthfileCapability says the Agent writes a registry credential to the
-// authfile its OCI tools read, and accepts the authfile-only materialization
-// the Gateway sends on reconnect. An Agent from before that work decodes
-// materialization arguments strictly and rejects the unknown field, so the
-// Gateway checks this before delivering.
-func registryAuthfileCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion": registryAuthfileSchema,
-		"authfileOnly":  true,
-	}
-}
-
+func registryAuthfileCapability() map[string]interface{} { return protocol.RegistryAuthfileCapability() }
 func registryAuthfileCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, registryAuthfileCapability())
+	return protocol.RegistryAuthfileCapabilityCompatible(value)
 }
-
-func structuredSSHCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion":  structuredSSHSchema,
-		"tool":           "doops_ssh",
-		"structuredArgv": true,
-	}
-}
-
+func structuredSSHCapability() map[string]interface{} { return protocol.StructuredSSHCapability() }
 func structuredSSHCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, structuredSSHCapability())
+	return protocol.StructuredSSHCapabilityCompatible(value)
 }
-
-// nativeSSHCapability advertises the converged pure-Go crypto/ssh engine that
-// supports memory-only password/keyboard-interactive/key auth for both doops_ssh
-// and doops_terminal without external sshpass/SSH_ASKPASS helpers.
-func nativeSSHCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion": nativeSSHSchema,
-		"passwordAuth":  true,
-		"terminalSSH":   true,
-	}
-}
-
+func nativeSSHCapability() map[string]interface{} { return protocol.NativeSSHCapability() }
 func nativeSSHCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, nativeSSHCapability())
+	return protocol.NativeSSHCapabilityCompatible(value)
 }
-
-// managedSudoCapability advertises prompt-driven managed sudo elevation for
-// both doops_ssh and doops_shell without placing plaintext passwords in argv,
-// remote ps output, or audit logs.
-func managedSudoCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion": managedSudoSchema,
-		"sshSudo":       true,
-		"shellSudo":     true,
-	}
-}
-
+func managedSudoCapability() map[string]interface{} { return protocol.ManagedSudoCapability() }
 func managedSudoCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, managedSudoCapability())
+	return protocol.ManagedSudoCapabilityCompatible(value)
 }
-
 func executionLifecycleCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion":      executionLifecycleSchema,
-		"terminalResponse":   true,
-		"backgroundLifetime": true,
-		"promptCancellation": true,
-	}
+	return protocol.ExecutionLifecycleCapability()
 }
-
 func executionLifecycleCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, executionLifecycleCapability())
+	return protocol.ExecutionLifecycleCapabilityCompatible(value)
 }
-
 func capabilityMatches(value interface{}, expected map[string]interface{}) bool {
-	capability, ok := value.(map[string]interface{})
-	if !ok || len(capability) != len(expected) {
-		return false
-	}
-	for key, want := range expected {
-		if capability[key] != want {
-			return false
-		}
-	}
-	return true
+	return protocol.CapabilityMatches(value, expected)
 }
-
-const (
-	credentialPlanProtocolV2    = "doops.sh/credential-plan/v2"
-	credentialPlanDeclarationV3 = "doops.sh/v3"
-)
-
-func credentialPlanCapability() map[string]interface{} {
-	return map[string]interface{}{
-		"schemaVersion":            credentialPlanProtocolV2,
-		"declarationSchemaVersion": credentialPlanDeclarationV3,
-		"sourceRevision":           true,
-		"targetBinding":            true,
-		"sessionBinding":           true,
-		"buildDefinition":          true,
-	}
-}
-
+func credentialPlanCapability() map[string]interface{} { return protocol.CredentialPlanCapability() }
 func credentialPlanCapabilityCompatible(value interface{}) bool {
-	return capabilityMatches(value, credentialPlanCapability())
+	return protocol.CredentialPlanCapabilityCompatible(value)
 }
 
 func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) map[string]interface{} {
@@ -195,7 +97,6 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	}
 	capabilities := map[string]interface{}{
 		"tools": map[string]interface{}{},
-		// Gateway-owned protocols apply even when the selected Agent is offline.
 		"gatewayProtocols": map[string]interface{}{
 			cosSnapshotExecutableProtocol: cosSnapshotExecutableCapability(),
 			detachedBackgroundProtocol:    detachedBackgroundCapability(detachedTimeout),

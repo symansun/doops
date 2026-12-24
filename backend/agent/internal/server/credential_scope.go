@@ -2,26 +2,15 @@ package server
 
 import (
 	"errors"
-	"net/url"
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/user/doops/agent/pkg/protocol"
 )
 
 var (
 	ErrInlineCredentialMaterial      = errors.New("inline credential material is forbidden")
-	credentialInlineMaterialPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\bgh[pousr]_[A-Za-z0-9]{20,255}\b`),
-		regexp.MustCompile(`(?i)\bgithub_pat_[A-Za-z0-9_]{20,255}\b`),
-		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,255}\b`),
-		regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
-		regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-		regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,255}\b`),
-		regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,255}\b`),
-		regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,255}\b`),
-		regexp.MustCompile(`(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+`),
-		regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=_-]{8,}\b`),
-	}
+	credentialInlineMaterialPatterns = protocol.InlineCredentialMaterialPatterns
 )
 
 type CredentialPlanReference struct {
@@ -183,66 +172,13 @@ func validDatabaseCredentialKeys(engine string, keys []string) bool {
 }
 
 func credentialScalarContainsInlineMaterial(value string) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return false
-	}
-	lower := strings.ToLower(value)
-	if strings.Contains(lower, "-----begin ") && strings.Contains(lower, "private key-----") {
-		return true
-	}
-	for _, pattern := range credentialInlineMaterialPatterns {
-		if pattern.MatchString(value) {
-			return true
-		}
-	}
-	parsed, err := url.Parse(value)
-	if err != nil {
-		return false
-	}
-	if parsed.User != nil {
-		return true
-	}
-	for key := range parsed.Query() {
-		if credentialSecretLikeKey(key) {
-			return true
-		}
-	}
-	return false
+	return protocol.CredentialScalarContainsInlineMaterial(value)
 }
-
-var credentialSecretLikeKeys = map[string]bool{
-	"token": true, "password": true, "auth": true, "authorization": true,
-	"cookie": true, "data": true, "stringdata": true, "secret": true,
-	"sig": true, "clientsecret": true, "apikey": true, "privatekey": true,
-	"registrypassword": true,
-}
-
-var credentialPATKeyPattern = regexp.MustCompile(`(?i:(^|[^a-z0-9])pat$)|[a-z0-9](?:Pat|PAT)$`)
 
 func normalizeCredentialKey(key string) string {
-	return strings.Map(func(char rune) rune {
-		switch char {
-		case '_', '-', '.', ' ':
-			return -1
-		default:
-			return char
-		}
-	}, strings.ToLower(strings.TrimSpace(key)))
+	return protocol.NormalizeCredentialKey(key)
 }
 
 func credentialSecretLikeKey(key string) bool {
-	normalized := normalizeCredentialKey(key)
-	if credentialSecretLikeKeys[normalized] || credentialPATKeyPattern.MatchString(strings.TrimSpace(key)) {
-		return true
-	}
-	for _, suffix := range []string{
-		"token", "password", "privatekey", "clientsecret", "apikey", "accesskey", "secretkey",
-		"credential", "githubpat", "gitlabpat", "passphrase", "dockerconfigjson", "sshidentity", "signature",
-	} {
-		if strings.HasSuffix(normalized, suffix) {
-			return true
-		}
-	}
-	return false
+	return protocol.CredentialSecretLikeKey(key)
 }
