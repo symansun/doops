@@ -77,6 +77,8 @@ type GatewayHub struct {
 	credentialMutationLocks sync.Map
 	monitorRunning          sync.Map
 	monitorRunnerRunning    atomic.Bool
+	housekeepingMu          sync.Mutex
+	housekeepingTasks       []*hubHousekeepingTask
 	loginFailures           *loginFailureLimiter
 	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/user/doops/agent/api"
@@ -50,24 +51,110 @@ func persistMonitorRunResultsAfterExecution(
 	return store.PersistMonitorRunResults(persistCtx, run, items, snapshots, seriesPoints)
 }
 
+type hubHousekeepingTask struct {
+	name     string
+	interval time.Duration
+	nextDue  time.Time
+	running  atomic.Bool
+	run      func()
+}
+
+func registerHubHousekeeping(h *GatewayHub, name string, interval time.Duration, fn func()) {
+	if h == nil || interval <= 0 || fn == nil {
+		return
+	}
+	h.housekeepingMu.Lock()
+	h.housekeepingTasks = append(h.housekeepingTasks, &hubHousekeepingTask{
+		name:     name,
+		interval: interval,
+		nextDue:  time.Now().UTC().Add(interval),
+		run:      fn,
+	})
+	h.housekeepingMu.Unlock()
+}
+
+func runDueHubHousekeeping(h *GatewayHub, now time.Time) {
+	if h == nil {
+		return
+	}
+	h.housekeepingMu.Lock()
+	var due []*hubHousekeepingTask
+	for _, task := range h.housekeepingTasks {
+		if !now.Before(task.nextDue) {
+			task.nextDue = now.Add(task.interval)
+			due = append(due, task)
+		}
+	}
+	h.housekeepingMu.Unlock()
+	for _, task := range due {
+		if !task.running.CompareAndSwap(false, true) {
+			continue
+		}
+		go func(t *hubHousekeepingTask) {
+			defer t.running.Store(false)
+			t.run()
+		}(task)
+	}
+}
+
 func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
-	if tickInterval <= 0 {
+	if h == nil {
+		return
+	}
+	loopTick := tickInterval
+	h.housekeepingMu.Lock()
+	hasHousekeeping := len(h.housekeepingTasks) > 0
+	for _, task := range h.housekeepingTasks {
+		if task.interval > 0 && (loopTick <= 0 || task.interval < loopTick) {
+			loopTick = task.interval
+		}
+	}
+	h.housekeepingMu.Unlock()
+	if loopTick <= 0 {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(tickInterval)
+		ticker := time.NewTicker(loopTick)
 		defer ticker.Stop()
-		for range ticker.C {
-			if !h.monitorRunnerRunning.CompareAndSwap(false, true) {
-				continue
+		var nextMonitorDue time.Time
+		if tickInterval > 0 && loopTick < tickInterval {
+			nextMonitorDue = time.Now().UTC().Add(tickInterval)
+		}
+		var stopCh <-chan struct{}
+		if h.bgCtx != nil {
+			stopCh = h.bgCtx.Done()
+		}
+		for {
+			select {
+			case <-stopCh:
+				return
+			case tickAt := <-ticker.C:
+				now := tickAt.UTC()
+				if hasHousekeeping {
+					runDueHubHousekeeping(h, now)
+				}
+				if tickInterval <= 0 {
+					continue
+				}
+				if loopTick < tickInterval {
+					if now.Before(nextMonitorDue) {
+						continue
+					}
+					nextMonitorDue = now.Add(tickInterval)
+				}
+				if !h.monitorRunnerRunning.CompareAndSwap(false, true) {
+					continue
+				}
+				go func() {
+					defer h.monitorRunnerRunning.Store(false)
+					h.RunDueMonitorSchedules(context.Background(), now)
+				}()
 			}
-			go func() {
-				defer h.monitorRunnerRunning.Store(false)
-				h.RunDueMonitorSchedules(context.Background(), time.Now().UTC())
-			}()
 		}
 	}()
-	log.Printf("[gateway] periodic monitor runner started (tick=%s)", tickInterval)
+	if tickInterval > 0 {
+		log.Printf("[gateway] periodic monitor runner started (tick=%s)", tickInterval)
+	}
 }
 
 // RunDueMonitorSchedules claims due enabled schedules and executes them.

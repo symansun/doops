@@ -487,6 +487,23 @@ func monitorMetricClampText(s string, limit int) string {
 // The strategy already produced a richer snapshot for this target;
 // bridging again would duplicate the same point.
 
+var standardResourceSnapshotProjectors = map[string]func(*monitorResourceSnapshot, float64){
+	"cpu_total_cores":    func(s *monitorResourceSnapshot, v float64) { s.CPUTotalCores = &v },
+	"cpu_cores":          func(s *monitorResourceSnapshot, v float64) { s.CPUCores = &v },
+	"cpu_percent":        func(s *monitorResourceSnapshot, v float64) { s.CPUPercent = &v },
+	"memory_percent":     func(s *monitorResourceSnapshot, v float64) { s.MemoryPercent = &v },
+	"disk_percent":       func(s *monitorResourceSnapshot, v float64) { s.DiskPercent = &v },
+	"load_1m":            func(s *monitorResourceSnapshot, v float64) { s.Load1m = &v },
+	"uptime_seconds":     func(s *monitorResourceSnapshot, v float64) { s.UptimeSeconds = &v },
+	"memory_used_bytes":  func(s *monitorResourceSnapshot, v float64) { s.MemoryUsedBytes = &v },
+	"memory_total_bytes": func(s *monitorResourceSnapshot, v float64) { s.MemoryTotalBytes = &v },
+	"disk_used_bytes":    func(s *monitorResourceSnapshot, v float64) { s.DiskUsedBytes = &v },
+	"disk_total_bytes":   func(s *monitorResourceSnapshot, v float64) { s.DiskTotalBytes = &v },
+	"net_bytes_per_sec":  func(s *monitorResourceSnapshot, v float64) { s.NetBytesPerSec = &v },
+	"disk_io_latency_ms": func(s *monitorResourceSnapshot, v float64) { s.DiskLatencyMs = &v },
+	"gpu_percent":        func(s *monitorResourceSnapshot, v float64) { s.GPUPercent = &v },
+}
+
 func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction) (monitorResourceSnapshot, bool) {
 	snap := monitorResourceSnapshot{
 		Cluster:         item.Cluster,
@@ -503,39 +520,11 @@ func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemReco
 	}
 	matched := false
 	for _, point := range extraction.Points {
-		value := point.Value
-		switch point.Key {
-		case "cpu_total_cores":
-			snap.CPUTotalCores = &value
-		case "cpu_cores":
-			snap.CPUCores = &value
-		case "cpu_percent":
-			snap.CPUPercent = &value
-		case "memory_percent":
-			snap.MemoryPercent = &value
-		case "disk_percent":
-			snap.DiskPercent = &value
-		case "load_1m":
-			snap.Load1m = &value
-		case "uptime_seconds":
-			snap.UptimeSeconds = &value
-		case "memory_used_bytes":
-			snap.MemoryUsedBytes = &value
-		case "memory_total_bytes":
-			snap.MemoryTotalBytes = &value
-		case "disk_used_bytes":
-			snap.DiskUsedBytes = &value
-		case "disk_total_bytes":
-			snap.DiskTotalBytes = &value
-		case "net_bytes_per_sec":
-			snap.NetBytesPerSec = &value
-		case "disk_io_latency_ms", "disk_latency_ms":
-			snap.DiskLatencyMs = &value
-		case "gpu_percent":
-			snap.GPUPercent = &value
-		default:
+		project, ok := standardResourceSnapshotProjectors[point.Key]
+		if !ok {
 			continue
 		}
+		project(&snap, point.Value)
 		matched = true
 	}
 	if !matched {

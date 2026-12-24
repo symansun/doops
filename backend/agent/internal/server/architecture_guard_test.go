@@ -697,18 +697,14 @@ func TestArchitectureGatewayInternalToolsReachable(t *testing.T) {
 // time.Tick site is pinned to its enclosing function; a new periodic loop must
 // be reviewed against the scheduler rule instead of arriving silently.
 var tickerSiteBaseline = map[string]bool{
-	// Sanctioned scheduler (StartMonitorRunner, -monitor-tick).
+	// Sanctioned Gateway scheduler + unified retention housekeeping driver (StartMonitorRunner, -monitor-tick).
 	"monitor_engine_runner.go:GatewayHub.StartMonitorRunner": true,
-	// 待第 2/3 批收敛: Gateway-side housekeeping / flush loops outside the monitor engine.
-	"audit_purge.go:GatewayHub.StartAuditRetention":               true,
-	"audit_purge.go:GatewayHub.StartExpiredTokenCleanup":          true,
-	"instance_retention.go:GatewayHub.StartOfflineInstanceReaper": true,
-	"tunnel_hub.go:GatewayHub.StartHeartbeatFlusher":              true,
-	// Agent-runtime housekeeping reapers (待第 2/3 批收敛 review).
+	// Agent-runtime local workspace/session/task reapers (confined to target Agent daemon).
 	"cleanup.go:StartWorkspaceGC":           true,
 	"gateway.go:Gateway.startSessionReaper": true,
 	"gateway.go:Gateway.startTaskReaper":    true,
-	// Connection keepalive, bounded wait/poll and progress heartbeats; not job schedulers.
+	// Connection keepalive, batched session heartbeat flush, bounded wait/poll and progress heartbeats; not job schedulers.
+	"tunnel_hub.go:GatewayHub.StartHeartbeatFlusher":        true,
 	"agent_registration.go:waitForInitialAgentHeartbeat":    true,
 	"command_process_group.go:waitProcessGroupWithHolder":   true,
 	"doagent_sse.go:subscribeDoagentSSEWithCollectorReady":  true,
@@ -748,52 +744,78 @@ func TestArchitectureTickerSchedulerAllowlist(t *testing.T) {
 }
 
 // G3: the metric engine must not grow domain-specific extractors. New metrics
-// emit generic EvidenceEnvelope.series[]; these baselines freeze the existing
-// domain mapping in buildInspectionMetricSnapshot and the native collect bridge.
+// emit generic EvidenceEnvelope.series[]; standardResourceSnapshotProjectors
+// freezes the 14 canonical host/resource snapshot projection keys, and retired
+// native collector files must never return.
 var inspectionSnapshotMetricKeyBaseline = map[string]bool{
-	// 待第 2/3 批收敛: fixed snapshot columns fed from Skill metric keys.
 	"cpu_total_cores": true, "cpu_cores": true, "cpu_percent": true, "memory_percent": true,
 	"disk_percent": true, "load_1m": true, "uptime_seconds": true, "memory_used_bytes": true,
 	"memory_total_bytes": true, "disk_used_bytes": true, "disk_total_bytes": true,
-	"net_bytes_per_sec": true, "disk_io_latency_ms": true, "disk_latency_ms": true, "gpu_percent": true,
-}
-
-var nativeMonitorExtractorFuncBaseline = map[string]bool{
-	// Cleared in batch 2: Go-native collect path (POST /v1/assets/monitor action=collect)
-	// and its bridge were retired in favor of Skill-First POST /v1/monitor/runs.
+	"net_bytes_per_sec": true, "disk_io_latency_ms": true, "gpu_percent": true,
 }
 
 func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
+	for _, retired := range []string{"asset_monitor_bridge.go", "asset_monitor_collect.go"} {
+		if _, err := os.Stat(retired); !os.IsNotExist(err) {
+			t.Fatalf("retired native collector file %s must not exist", retired)
+		}
+	}
 	files := parseProductionSources(t)
 	keys := map[string]bool{}
-	found := false
-	funcs := map[string]bool{}
-	forEachFuncDecl(files, func(src guardSourceFile, label string, fn *ast.FuncDecl) {
-		if src.name == "asset_monitor_bridge.go" || src.name == "asset_monitor_collect.go" {
-			funcs[src.name+":"+label] = true
+	foundFn := false
+	foundTable := false
+	for _, src := range files {
+		if src.name != "monitor_metric_store.go" {
+			continue
 		}
-		if src.name != "monitor_metric_store.go" || label != "buildInspectionMetricSnapshot" {
-			return
-		}
-		found = true
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			cc, ok := n.(*ast.CaseClause)
-			if !ok {
-				return true
-			}
-			for _, expr := range cc.List {
-				if v, ok := stringLiteralValue(expr); ok {
-					keys[v] = true
+		for _, decl := range src.file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Name.Name == "buildInspectionMetricSnapshot" && d.Body != nil {
+					foundFn = true
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						if _, ok := n.(*ast.SwitchStmt); ok {
+							t.Errorf("buildInspectionMetricSnapshot must use declarative standardResourceSnapshotProjectors instead of procedural switch branches")
+						}
+						return true
+					})
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, name := range vs.Names {
+						if name.Name != "standardResourceSnapshotProjectors" || i >= len(vs.Values) {
+							continue
+						}
+						comp, ok := vs.Values[i].(*ast.CompositeLit)
+						if !ok {
+							continue
+						}
+						foundTable = true
+						for _, elt := range comp.Elts {
+							kv, ok := elt.(*ast.KeyValueExpr)
+							if !ok {
+								continue
+							}
+							if v, ok := stringLiteralValue(kv.Key); ok {
+								keys[v] = true
+							}
+						}
+					}
 				}
 			}
-			return true
-		})
-	})
-	if !found {
+		}
+	}
+	if !foundFn {
 		t.Fatal("buildInspectionMetricSnapshot not found in monitor_metric_store.go")
 	}
-	checkShrinkOnlyBaseline(t, "G3 buildInspectionMetricSnapshot metric keys", keys, inspectionSnapshotMetricKeyBaseline)
-	checkShrinkOnlyBaseline(t, "G3 native monitor collect/bridge functions", funcs, nativeMonitorExtractorFuncBaseline)
+	if !foundTable {
+		t.Fatal("standardResourceSnapshotProjectors not found in monitor_metric_store.go")
+	}
+	checkShrinkOnlyBaseline(t, "G3 standardResourceSnapshotProjectors metric keys", keys, inspectionSnapshotMetricKeyBaseline)
 }
 
 // G4: Tier C legacy machine login vault and machine diagnostic Mongo kinds are

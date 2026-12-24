@@ -160,9 +160,9 @@ func serve(args []string) {
 	defer hub.StopWebhookDispatcher(server.HTTPShutdownTimeout())
 	hub.StartHeartbeatFlusher(server.AgentHeartbeatFlush())
 	hub.StartOfflineInstanceReaper(server.OfflineReaperInterval())
-	hub.StartMonitorRunner(*monitorTick)
 	hub.StartAuditRetention(*auditRetention, server.AuditRetentionInterval())
 	hub.StartExpiredTokenCleanup(server.ExpiredTokenSweepInterval())
+	hub.StartMonitorRunner(*monitorTick)
 
 	mux := http.NewServeMux()
 	hub.RegisterRoutes(mux)

@@ -106,8 +106,9 @@ var reclaimableGatewayTables = map[string]bool{
 	"monitor_resource_snapshots": true,
 }
 
-// StartAuditRetention runs audit retention once immediately and then every
-// interval. A non-positive retention keeps every row and starts nothing.
+// StartAuditRetention runs audit retention once immediately and then registers
+// periodic sweeps with the monitor runner housekeeping loop. A non-positive
+// retention keeps every row and starts nothing.
 func (h *GatewayHub) StartAuditRetention(retention, interval time.Duration) {
 	if retention <= 0 {
 		log.Printf("[gateway] audit retention disabled; audit events are kept forever (-audit-retention)")
@@ -118,14 +119,10 @@ func (h *GatewayHub) StartAuditRetention(retention, interval time.Duration) {
 	}
 	log.Printf("[gateway] audit retention started (retention=%s, interval=%s, batch=%d, actor=%s)",
 		retention, interval, AuditPurgeBatchSize, AuditRetentionActor)
-	go func() {
+	go h.runAuditRetention(retention)
+	registerHubHousekeeping(h, "audit_retention", interval, func() {
 		h.runAuditRetention(retention)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for range ticker.C {
-			h.runAuditRetention(retention)
-		}
-	}()
+	})
 }
 
 func (h *GatewayHub) runAuditRetention(retention time.Duration) {
@@ -143,21 +140,16 @@ func (h *GatewayHub) runAuditRetention(retention time.Duration) {
 }
 
 // StartExpiredTokenCleanup deletes tokens expired longer than ExpiredTokenGrace
-// once immediately and then every interval. It is independent of audit
-// retention: expired credentials must not accumulate either way.
+// once immediately and then registers periodic sweeps with the monitor runner
+// housekeeping loop. It is independent of audit retention: expired credentials
+// must not accumulate either way.
 func (h *GatewayHub) StartExpiredTokenCleanup(interval time.Duration) {
 	if interval <= 0 {
 		interval = ExpiredTokenSweepInterval()
 	}
 	log.Printf("[gateway] expired token cleanup started (grace=%s, interval=%s)", ExpiredTokenGrace, interval)
-	go func() {
-		h.pruneExpiredTokens()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for range ticker.C {
-			h.pruneExpiredTokens()
-		}
-	}()
+	go h.pruneExpiredTokens()
+	registerHubHousekeeping(h, "expired_token_cleanup", interval, h.pruneExpiredTokens)
 }
 
 func (h *GatewayHub) pruneExpiredTokens() {

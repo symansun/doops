@@ -78,8 +78,9 @@ func parseInstanceInclude(raw string) (bool, error) {
 // time is left in place, including one that reconnected after it was listed.
 
 // StartOfflineInstanceReaper removes offline instance records past the
-// retention window once immediately and then on interval. It is started by
-// the gateway process, not by tests that only construct a hub.
+// retention window once immediately and then registers periodic sweeps with the
+// monitor runner housekeeping loop. It is started by the gateway process, not
+// by tests that only construct a hub.
 func (h *GatewayHub) StartOfflineInstanceReaper(interval time.Duration) {
 	if hubRuntimeStore(h) == nil {
 		return
@@ -87,14 +88,8 @@ func (h *GatewayHub) StartOfflineInstanceReaper(interval time.Duration) {
 	if interval <= 0 {
 		interval = timeouts.OfflineReaperInterval
 	}
-	go func() {
-		h.pruneOfflineInstances()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for range ticker.C {
-			h.pruneOfflineInstances()
-		}
-	}()
+	go h.pruneOfflineInstances()
+	registerHubHousekeeping(h, "offline_instance_reaper", interval, h.pruneOfflineInstances)
 	log.Printf("[gateway] offline instance cleanup started (active=%s, retention=%s, interval=%s)",
 		ActiveInstanceWindow, offlineInstanceRetention(), interval)
 }
