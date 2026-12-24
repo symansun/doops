@@ -53,6 +53,9 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 		if strings.HasSuffix(name, ".sql") || strings.Contains(name, "sqlite") {
 			t.Fatalf("retired SQL/SQLite artifact %s must not exist in internal/server", entry.Name())
 		}
+		if strings.HasPrefix(name, "gateway_mongo_") || strings.HasPrefix(name, "gateway_store_") || name == "gateway.go" || name == "tunnel_hub.go" || name == "tunnel_hub_test.go" {
+			t.Fatalf("legacy storage-prefixed or inverted filename %s must not reappear in internal/server", entry.Name())
+		}
 	}
 
 	// Frozen 11-collection canonical MongoDB aggregate inventory per
@@ -94,9 +97,6 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 	files := parseProductionSources(t)
 	usedCollections := map[string]bool{}
 	for _, src := range files {
-		if !strings.HasPrefix(src.name, "gateway_mongo_") {
-			continue
-		}
 		ast.Inspect(src.file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok || len(call.Args) != 1 {
@@ -116,7 +116,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 		})
 	}
 	if len(usedCollections) == 0 {
-		t.Fatal("AST scan found zero .Collection(...) calls in gateway_mongo_*.go; check is vacuous")
+		t.Fatal("AST scan found zero .Collection(...) calls in server production files; check is vacuous")
 	}
 }
 
@@ -700,11 +700,11 @@ var tickerSiteBaseline = map[string]bool{
 	// Sanctioned Gateway scheduler + unified retention housekeeping driver (StartMonitorRunner, -monitor-tick).
 	"monitor_engine_runner.go:GatewayHub.StartMonitorRunner": true,
 	// Agent-runtime local workspace/session/task reapers (confined to target Agent daemon).
-	"cleanup.go:StartWorkspaceGC":           true,
-	"gateway.go:Gateway.startSessionReaper": true,
-	"gateway.go:Gateway.startTaskReaper":    true,
+	"cleanup.go:StartWorkspaceGC":                true,
+	"agent_daemon.go:Gateway.startSessionReaper": true,
+	"agent_daemon.go:Gateway.startTaskReaper":    true,
 	// Connection keepalive, batched session heartbeat flush, bounded wait/poll and progress heartbeats; not job schedulers.
-	"tunnel_hub.go:GatewayHub.StartHeartbeatFlusher":        true,
+	"gateway_hub.go:GatewayHub.StartHeartbeatFlusher":       true,
 	"agent_registration.go:waitForInitialAgentHeartbeat":    true,
 	"command_process_group.go:waitProcessGroupWithHolder":   true,
 	"doagent_sse.go:subscribeDoagentSSEWithCollectorReady":  true,

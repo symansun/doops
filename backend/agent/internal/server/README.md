@@ -7,29 +7,29 @@ it: `backend/gateway` (via `pkg/gatewaycmd`) and `backend/agent/cmd/agent`.
 
 | Type | Defined in | Runs in |
 |---|---|---|
-| `Gateway` / `NewGateway` | `gateway.go`, `handler_ws.go` | **Agent** process. Executes tool calls received over the tunnel. |
-| `GatewayHub` / `NewGatewayHub` | `tunnel_hub.go` | **Gateway** process. HTTP/WS entry, auth, routing, audit. |
-| `MongoGatewayStore` | `gateway_mongo_*.go` | Gateway. MongoDB persistence and shared domain types. |
+| `Gateway` / `NewGateway` | `agent_daemon.go`, `handler_ws.go` | **Agent** process. Executes tool calls received over the tunnel. |
+| `GatewayHub` / `NewGatewayHub` | `gateway_hub.go` | **Gateway** process. HTTP/WS entry, auth, routing, audit. |
+| `MongoGatewayStore` | `store.go`, `*_store.go` | Gateway. MongoDB persistence and shared domain types. |
 | `GatewayAgent` | `agent_session.go` | Gateway. Its handle on one connected Agent. |
 
 ## Files by prefix
 
 | Prefix | Side | Responsibility |
 |---|---|---|
-| `tunnel_hub.go`, `auth_http.go`, `tunnel_body.go` | Gateway | Hub construction, route registration, login and HTTP responses |
+| `gateway_hub.go`, `auth_http.go`, `tunnel_body.go` | Gateway | Hub construction, route registration, login and HTTP responses |
 | `client_rpc.go`, `client_tool_call.go`, `client_service.go` | Gateway | Client connection, individual call orchestration, active operation lifecycle |
 | `agent_registration.go`, `agent_registry.go`, `agent_session.go`, `agent_relay.go`, `agent_message_queue.go` | Gateway | Register an Agent, maintain its connection, forward calls and buffer replies |
 | `agent_leases.go`, `tool_resource_keys.go`, `admin_audit.go` | Gateway | Concurrency admission, resource keys and action vocabulary |
 | `execution_*` | Gateway | Execution lifecycle, terminal evidence, `outcome_unknown` |
 | `webhook_*` | Gateway | Outbound webhook endpoints, event fan-out, signed lease-based delivery and retention |
-| `gateway_mongo_*`, `audit_*`, `admin_*`, `platform_monitor_*`, `secret_box.go` | Gateway | Persistence, audit, admin API, platform monitoring, encryption at rest |
+| `store.go`, `*_store.go`, `audit_*`, `admin_*`, `platform_monitor_*`, `secret_box.go` | Gateway | Persistence, audit, admin API, platform monitoring, encryption at rest |
 | `credential_types.go`, `credential_validation.go`, `credential_http.go`, `credential_runtime.go`, `credential_lock.go`, `credential_import.go`, `credential_bundle_http.go`, `credential_materialization_store.go` | Gateway | Credential lifecycle, grants, verify/promote, materialization dispatch |
 | `credential_resolve.go`, `credential_verify_http.go`, `credential_cleanup.go`, `credential_errors.go`, `credential_http_audit.go` | Gateway | Credential resolution, verification, cleanup and HTTP outcomes |
 | `credential_materializer*.go`, `credential_tools.go`, `credential_scope.go` | Agent | Target-side credential materialization, Secret operations and verification probes |
 | `edge_*` | Both | Edge tunnel. `edge_listener`, `edge_registry`, `edge_sni`, `edge_route` are Gateway; `edge_agent`, `edge_backend` are Agent; frame/conn/sched are shared |
 | `proxy_*` | Both | HTTP proxy tunnel. `proxy_route_*` is Gateway; `proxy_tunnel.go` has both sides |
 | `git_*` | Both | Git HTTP reverse tunnel. `git_tunnel.go` is Gateway; `git_http.go`, `git_ws.go` are Agent |
-| `gateway.go`, `handler_ws.go`, `tool_notifications.go` | Agent | Agent runtime, inbound message loop and progress notifications |
+| `agent_daemon.go`, `handler_ws.go`, `tool_notifications.go` | Agent | Agent runtime, inbound message loop and progress notifications |
 | `command_exec.go`, `command_process_group.go`, `command_output.go` | Agent | Command start, process group lifecycle and output streams |
 | `ws_transport.go`, `model_secret_scrubber.go`, `tool_args.go`, `tool_operations.go` | Both | Wire I/O, secret scrubbing/redaction and shared tool argument/operation rules |
 | `tool_registry.go` | Gateway | Agent tool catalogue: client visibility, action and audit summary |

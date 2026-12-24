@@ -51,7 +51,7 @@ func TestWiredTimeoutSitesKeepNoHandWrittenLiteral(t *testing.T) {
 	// Needles are whitespace-free: gofmt writes "10 * time.Second" but hand
 	// edits write "10*time.Second", and only the expression matters.
 	forbidden := map[string][]string{
-		"tunnel_hub.go":  {"10*time.Second", "60*time.Minute", "24*time.Hour"},
+		"gateway_hub.go": {"10*time.Second", "60*time.Minute", "24*time.Hour"},
 		"audit_purge.go": {"50*time.Millisecond"},
 	}
 	if len(forbidden) != 2 {

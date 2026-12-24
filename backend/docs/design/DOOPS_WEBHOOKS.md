@@ -41,8 +41,8 @@ P0 之前代码没有任何 Webhook、outbox 或通知出站实现，事件只�
 | :--- | :--- | :--- |
 | 执行终态 | `audit_events` 的 `success/error/outcome_unknown` | `audit_access.go`、`client_service.go` |
 | 后台任务终态 | `detached_tasks` 的 `status` | `detached_tasks.go` |
-| Agent 上下线 | `agent_connection_events` | `gateway_store_agents.go` |
-| 阈值告警 | `asset_monitor_alerts` 的 `open/recovered/interrupted/reconfigured` | `asset_monitor_store.go` |
+| Agent 上下线 | `agent_connection_events` | `agent_connection_store.go` |
+| 阈值告警 | `asset_monitor_alerts` 的 `open/recovered/interrupted/reconfigured` | `asset_monitor_event.go` |
 | 巡检 run | `monitor_runs` 及计数 | `monitor_engine_store.go` |
 | 凭据生命周期 | `audit_events` 的 `credential:*` 动作 | `credential_store*.go` |
 
@@ -128,7 +128,7 @@ LinkLocalUnicast/Multicast、Unspecified、Multicast，**不挡 loopback、RFC19
 
 ### 3.7 入口
 
-Gateway 路由集中在 `tunnel_hub.go` 的 `RegisterRoutes`。管理路由通过：
+Gateway 路由集中在 `gateway_hub.go` 的 `RegisterRoutes`。管理路由通过：
 
 ```go
 admin := func(path string, handler http.HandlerFunc) {
@@ -136,8 +136,8 @@ admin := func(path string, handler http.HandlerFunc) {
 }
 ```
 
-注册。CLI 入口在 `backend/cli/cli/doops/main.go` 的 `admin` 分支；Web 控制台在 `app/`、`components/`、
-`lib/`。落地时 `tunnel_hub.go` 当前有其它会话的未提交改动，路由注册要与该会话协调后再改。
+注册。CLI 入口在 `backend/cli/cmd/doops/main.go` 的 `admin` 分支；Web 控制台在 `app/`、`components/`、
+`lib/`。落地时 `gateway_hub.go` 当前有其它会话的未提交改动，路由注册要与该会话协调后再改。
 
 ## 4. 设计原则
 
@@ -465,13 +465,13 @@ envelope：
 
 | 来源 | 实现位置 | 策略 |
 | :--- | :--- | :--- |
-| 阈值告警 | `asset_monitor_store.go` 的 `storeMonitorPoint` / `closeMonitorAlert` | 与样本、告警同一事务；只有实际插入/关闭到行才发事件 |
+| 阈值告警 | `asset_monitor_event.go` 的 `storeMonitorPoint` / `closeMonitorAlert` | 与样本、告警同一事务；只有实际插入/关闭到行才发事件 |
 | 巡检 run | `monitor_engine_store.go` 的 `PersistMonitorRunResults` | 与该 run 的 UPDATE 同一事务 |
 | 执行终态 | `client_service.go` 的终态持久化 | 新增 `FinishExecutionAudit`：事务内读行、更新、写事件；只有 `RowsAffected=1` 才写 |
 | 执行 outcome_unknown | `client_service.go` 的 `FinalizeExecution` 调用点 | P0 先提交 `outcome_unknown` 状态，再 best-effort 入队；极端窗口内可能丢一条通知，P1 收紧为同事务。`MarkExecutionUncertain` 的回收路径暂不发事件 |
 | 启动恢复 | `audit_access.go` 的 `RecoverInterruptedExecutions` | P0 只收口状态，不补发事件；逐行入队留 P1 |
 | 凭据生命周期 | `credential_store*.go` 的 create/promote/grant/revoke 事务 | 同一事务；P1 |
-| Agent 上下线 | `gateway_store_agents.go` | 状态写成功后 best-effort 写事件；失败只记日志，不让连接失败 |
+| Agent 上下线 | `agent_connection_store.go` | 状态写成功后 best-effort 写事件；失败只记日志，不让连接失败 |
 | 后台任务终态 | `detached_tasks.go` 的 `finishDetachedTask` | 更新成功后 best-effort；P1 |
 
 为什么连接上下线允许 best-effort：Agent 断线/重连不能因为通知表写入失败而失败；连接事件也不是审计
@@ -512,7 +512,7 @@ envelope：
 | `RecoverInterruptedExecutions`（Gateway 启动恢复） | `executing` / `running` | `outcome_unknown` / `error` | 对应上面两个事件 | `gateway_restart` |
 
 - `finishExecutionAudit` 是 ClientService 的方法（`client_service.go:221`），最终调用
-  `GatewayStore.FinishAudit`（`gateway_store_audit.go:109`）。`FinishAudit` 被 30 多个非执行路径共用，
+  `GatewayStore.FinishAudit`（`audit_writer_store.go:109`）。`FinishAudit` 被 30 多个非执行路径共用，
   不能在里面无条件发事件；新增 `GatewayStore.FinishExecutionAudit(id, finish, ev)`，在事务内复用
   `finishAuditWith` 的 UPDATE，只有 `RowsAffected=1` 时才 `enqueuePlatformEvent` 并提交，只有 ClientService
   调用它。
@@ -935,16 +935,16 @@ Webhook 涉及 Gateway 行为、CLI 与安全边界。按仓库验证分级，�
 | `backend/agent/internal/server/webhook_dispatcher.go` | worker、唤醒、租约、退避、签名、HTTP client、SSRF 拨号；10s 请求、5s 连接/握手/响应头、30s 租约、全局 8/端点 2 并发为包级常量 |
 | `backend/agent/internal/server/webhook_types.go` | URL 策略、SSRF 网段、事件目录、envelope |
 | `backend/agent/internal/server/webhook_http.go` | Admin API handlers |
-| `backend/agent/internal/server/tunnel_hub.go` | 创建 dispatcher、注册 `/v1/admin/webhooks*`、连接 `webhookWake`；不启动 worker，生命周期归 `gatewaycmd` |
+| `backend/agent/internal/server/gateway_hub.go` | 创建 dispatcher、注册 `/v1/admin/webhooks*`、连接 `webhookWake`；不启动 worker，生命周期归 `gatewaycmd` |
 | `backend/agent/pkg/gatewaycmd/gatewaycmd.go` | 注册 `-webhook-retention`（duration，0=永久），默认 720h，校验 >=0；`NewGatewayHub` 后 `hub.StartWebhookDispatcher()` 并 `defer hub.StopWebhookDispatcher(server.HTTPShutdownTimeout())`，覆盖正常关闭与启动失败两条路径 |
 | `backend/agent/internal/server/admin_audit.go` | 扩展 `adminAuditIDPattern` 接受 `wh_/dlv_` |
 | `backend/agent/internal/server/asset_monitor_store.go` | 告警 open/resolved 事件 |
 | `backend/agent/internal/server/monitor_engine_store.go` | 巡检 run 完成事件 |
 | `backend/agent/internal/server/client_service.go` | `execution.finished` 与审计终态同事务；`execution.outcome_unknown` 仍为提交后 best-effort |
-| `backend/agent/internal/server/gateway_store_agents.go` | 上下线事件（best-effort） |
+| `backend/agent/internal/server/agent_connection_store.go` | 上下线事件（best-effort） |
 | `backend/agent/internal/server/detached_tasks.go` | P1：后台任务终态事件 |
 | `backend/agent/internal/server/credential_store*.go` | P1：凭据事件 |
-| `backend/cli/cli/doops/admin_webhooks.go`、`admin_webhooks_http.go`、`main.go` | CLI 子命令、HTTP 客户端与 help |
+| `backend/cli/cmd/doops/admin_webhooks.go`、`admin_webhooks_http.go`、`main.go` | CLI 子命令、HTTP 客户端与 help |
 | `app/`、`components/`、`lib/` | P1：Web 控制台页面 |
 | `backend/docs/DOOPS_API_GUIDE.md` | 端点管理、签名验证、错误码与 CLI 的权威说明 |
 | `backend/docs/RUNTIME_LIMITS.md`、`CHANGELOG.md` | 超时/保留常量与用户可见变更 |

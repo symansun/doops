@@ -480,7 +480,7 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "doops")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cli/doops")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/doops")
 	build.Dir = "../../../cli"
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build cli: %v %s", err, output)

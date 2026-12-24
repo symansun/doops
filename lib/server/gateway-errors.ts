@@ -3,7 +3,7 @@ import { GATEWAY_AUTH_MESSAGES } from "../core/gateway-auth.ts"
 // Gateway 错误响应只用于服务端判断，原始响应体（英文 message、next_action、纯文本错误页）
 // 不回给浏览器。浏览器只拿到中文说明和 Gateway 的稳定 code。
 
-// 以 Gateway 源码为准：tunnel_hub.go 的 HandleAuthLogin 与 writeGatewayAuthError。
+// 以 Gateway 源码为准：gateway_hub.go 的 HandleAuthLogin 与 writeGatewayAuthError。
 // 登录失败不区分用户不存在、已停用和密码错误，避免枚举账号。
 const CODE_MESSAGES: Record<string, string> = {
   gateway_login_invalid_credentials: "用户名或密码错误",

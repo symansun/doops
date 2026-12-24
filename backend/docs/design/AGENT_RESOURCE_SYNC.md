@@ -140,8 +140,8 @@ Given/When/Then 矩阵。
 | 编号 | 任务 | 主要位置 | 验收标准 | 等级 |
 | :--- | :--- | :--- | :--- | :--- |
 | P1-1 | Agent 判定接入模式与 K8s API 可达性 | `backend/agent/internal/server/target_runtime.go`（已有探测草稿） | 三种模式各有单测；可达性探测有超时与缓存 | T1 |
-| P1-2 | 注册与心跳上报接入模式、K8s 可达性 | `tunnel_hub.go`、Agent 侧连接代码 | 新老 Agent 与新老 Gateway 四种组合均可连接；老 Agent 显示“未上报” | T1 |
-| P1-3 | Gateway 持久化并经 API 返回接入模式 | `gateway_mongo_store.go`、目标列表接口 | 重启 Gateway 后仍可读；离线 Agent 保留最后上报值 | T1 |
+| P1-2 | 注册与心跳上报接入模式、K8s 可达性 | `gateway_hub.go`、Agent 侧连接代码 | 新老 Agent 与新老 Gateway 四种组合均可连接；老 Agent 显示“未上报” | T1 |
+| P1-3 | Gateway 持久化并经 API 返回接入模式 | `store.go`、目标列表接口 | 重启 Gateway 后仍可读；离线 Agent 保留最后上报值 | T1 |
 | P1-4 | AI 工具清单与提示词由上报结果决定 | `doagent_tools.go`、`handler_ws.go`、`skills/system_prompt.md` | 非 K8s 目标的 ask/apply 均不含 `mcp_doops_k8s_read` 与 `mcp_doops_helm`；独立 Docker 目标巡检不再整轮报错 | T1 |
 | P1-5 | 控制台展示接入模式 | 目标选择器、Agent 概览 | 徽标显示 K8s / Docker / Linux / 未上报；浏览器实测 | T1 |
 
@@ -150,7 +150,7 @@ Given/When/Then 矩阵。
 | 编号 | 任务 | 主要位置 | 验收标准 | 等级 |
 | :--- | :--- | :--- | :--- | :--- |
 | P2-1 | 清单汇总查询与版本计算 | Gateway 新文件 | 每类资源有汇总单测；内容不变版本不变；大小有上限，超限时给数量与截断标记 | T2 |
-| P2-2 | 清单下发协议与 Agent 原子落盘 | `tunnel_hub.go`、Agent 侧 | 连接时下发；心跳版本落后时补发；写入中断不留半个文件 | T2 |
+| P2-2 | 清单下发协议与 Agent 原子落盘 | `gateway_hub.go`、Agent 侧 | 连接时下发；心跳版本落后时补发；写入中断不留半个文件 | T2 |
 | P2-3 | 台账变更触发推送 | 机器、集群、业务系统、目录、凭据 grant 的写入路径 | 每条写入路径变更后，在线 Agent 的清单版本更新 | T2 |
 | P2-4 | 会话快照与提示词摘要 | `handler_ws.go` | 每轮工作区有 `target.json`；摘要含版本；轮中清单更新不影响进行中的轮次 | T1 |
 | P2-5 | 工具清单改由清单决定 | `doagent_tools.go` | 取代 P1-4 中基于探测的判断；清单过期时提示词有标注 | T1 |

@@ -203,7 +203,7 @@ ui:
     - `zone`：小写合法域名（`catalogHost`）；`provider`：`bind | unbound | alidns | cloudflare | external`；`authority_server`：主机名或 IP（不含端口凭据）；`runtime_mode`：`host | docker | k8s | managed`。
   - **`mail_domain`**：`details = { domain, mail_hostname, namespace, deployment }`
     - `domain` / `mail_hostname`：小写合法域名；`namespace` / `deployment`：合法 K8s 资源名（`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`）。
-- 同步接入 `RES-01` `agent_resource_store.go` 清单对账范围（`kind IN ('website','database','image','dns_zone','mail_domain')`），让每个目标的资产清单统一可观测、可对账、可审计。
+- 同步接入 `RES-01` `agent_resource_codec.go` 清单对账范围（`kind IN ('website','database','image','dns_zone','mail_domain')`），让每个目标的资产清单统一可观测、可对账、可审计。
 
 ---
 

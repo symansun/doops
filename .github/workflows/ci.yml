@@ -67,8 +67,8 @@ jobs:
         working-directory: backend/cli
         run: |
           set -euo pipefail
-          GOOS=darwin GOARCH=arm64 go build -o "${RUNNER_TEMP}/doops-darwin-arm64" ./cli/doops
-          GOOS=windows GOARCH=amd64 go build -o "${RUNNER_TEMP}/doops-windows-amd64.exe" ./cli/doops
+          GOOS=darwin GOARCH=arm64 go build -o "${RUNNER_TEMP}/doops-darwin-arm64" ./cmd/doops
+          GOOS=windows GOARCH=amd64 go build -o "${RUNNER_TEMP}/doops-windows-amd64.exe" ./cmd/doops
           rm -f "${RUNNER_TEMP}/doops-darwin-arm64" "${RUNNER_TEMP}/doops-windows-amd64.exe"
 
       - name: Start single-node TLS MongoDB replica set

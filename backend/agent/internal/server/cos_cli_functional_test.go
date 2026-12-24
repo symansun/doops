@@ -87,14 +87,14 @@ func init(){ b,e:=os.ReadFile(os.Getenv("AWS_CA_BUNDLE"));if e!=nil{panic(e)};p:
 		t.Fatal(err)
 	}
 	overlay := filepath.Join(root, "overlay.json")
-	data, _ := json.Marshal(map[string]interface{}{"Replace": map[string]string{filepath.Join(cliRoot, "cli/doops/zz_cos_test_ca.go"): trustSource}})
+	data, _ := json.Marshal(map[string]interface{}{"Replace": map[string]string{filepath.Join(cliRoot, "cmd/doops/zz_cos_test_ca.go"): trustSource}})
 	if err := os.WriteFile(overlay, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(root, "doops")
 	buildCtx, stopBuild := context.WithTimeout(context.Background(), time.Minute)
 	defer stopBuild()
-	build := exec.CommandContext(buildCtx, "go", "build", "-overlay", overlay, "-o", binary, "./cli/doops")
+	build := exec.CommandContext(buildCtx, "go", "build", "-overlay", overlay, "-o", binary, "./cmd/doops")
 	build.Dir = cliRoot
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, out)

@@ -2,7 +2,7 @@ import type { ManifestResource, TargetManifestResponse } from "./assets.ts"
 
 // 资源 kind 的中文标签。kind 的取值以 backend/agent/internal/server 为准：
 // - Agent 观测（agent_resource_probe.go、agent_resource_inventory.go）：machine / cluster / namespace / container / site / database
-// - 台账登记（agent_resource_store.go 的 declaredAgentResourcesSQL）：system / credential / image（catalog 的 kind 原样透传，website 归一成 site）
+// - 台账登记（agent_resource_codec.go 的 declaredAgentResourcesSQL）：system / credential / image（catalog 的 kind 原样透传，website 归一成 site）
 // - container_engine 是历史写法，保留兼容，避免老快照回退成英文。
 const resourceKindLabels: Record<string, string> = {
   machine: "机器",

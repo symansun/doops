@@ -142,7 +142,7 @@ func TestK8SCLIWithoutConfirmThroughRealAgentGateway(t *testing.T) {
 	binary := filepath.Join(root, "doops")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cli/doops")
+	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/doops")
 	build.Dir = "../../../cli"
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, output)

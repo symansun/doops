@@ -8,7 +8,7 @@ import (
 )
 
 // HandleAdminSensitiveFilter serves the administrator-managed prompt and
-// command filter. Every route is wrapped by auditAdminMutation in tunnel_hub.go.
+// command filter. Every route is wrapped by auditAdminMutation in gateway_hub.go.
 func (h *GatewayHub) HandleAdminSensitiveFilter(w http.ResponseWriter, r *http.Request) {
 	auth, err := h.authenticateUser(r)
 	if err != nil {

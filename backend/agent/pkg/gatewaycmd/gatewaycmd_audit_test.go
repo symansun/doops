@@ -24,7 +24,7 @@ import (
 // write aborts before deleting any rows.
 //
 // Known MongoDB backend gaps vs legacy SQLite (not edited in this test-only
-// migration; see server/gateway_mongo_lifecycle_store.go:purgeMongoAuditBefore):
+// migration; see server/execution_lifecycle_store.go:purgeMongoAuditBefore):
 //   - outcome_unknown, historical audit:purge receipts, and pending
 //     agent:upgrade (accepted/observing) rows are not yet excluded by
 //     purgeMongoAuditBefore's DeleteMany filter.

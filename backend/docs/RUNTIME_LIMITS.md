@@ -102,13 +102,13 @@
 | `backend/agent/internal/server/mcp_agent.go:593` | `mcpToolTimeoutSeconds()` |
 | `backend/agent/internal/server/mcp_registry.go:53`、`:67` | `mcpToolTimeoutSeconds()` |
 | `backend/agent/internal/server/model_provider.go:144` | `mcpToolTimeoutSeconds()`（JSON schema） |
-| `backend/agent/internal/server/tunnel_hub.go:82` | `AgentLease`（hub 选项默认值） |
-| `backend/agent/internal/server/tunnel_hub.go:88` | `TargetQueueTimeout`（hub 队列等待兜底） |
-| `backend/agent/internal/server/tunnel_hub.go:232` | `AgentHeartbeatFlush`（flusher 无租约可除时的周期） |
-| `backend/agent/internal/server/tunnel_hub.go:85` | `OperationTimeout`（零值 hub 选项的兜底，不再是 60m 字面量） |
-| `backend/agent/internal/server/tunnel_hub.go:96` | `TargetReconnectGrace`（零值 hub 选项的兜底） |
-| `backend/agent/internal/server/tunnel_hub.go:109` | `DetachedTaskTimeout`（零值 hub 选项的兜底，不再是 24h 字面量） |
-| `backend/agent/internal/server/tunnel_hub.go:112`、`:115` | `executionResumeGrace()` / `executionResumeTTL()`（原 `executionResumeGraceFromEnv()` / `executionResumeTTLFromEnv()` 已删除，非法 env 现在启动即失败） |
+| `backend/agent/internal/server/gateway_hub.go:82` | `AgentLease`（hub 选项默认值） |
+| `backend/agent/internal/server/gateway_hub.go:88` | `TargetQueueTimeout`（hub 队列等待兜底） |
+| `backend/agent/internal/server/gateway_hub.go:232` | `AgentHeartbeatFlush`（flusher 无租约可除时的周期） |
+| `backend/agent/internal/server/gateway_hub.go:85` | `OperationTimeout`（零值 hub 选项的兜底，不再是 60m 字面量） |
+| `backend/agent/internal/server/gateway_hub.go:96` | `TargetReconnectGrace`（零值 hub 选项的兜底） |
+| `backend/agent/internal/server/gateway_hub.go:109` | `DetachedTaskTimeout`（零值 hub 选项的兜底，不再是 24h 字面量） |
+| `backend/agent/internal/server/gateway_hub.go:112`、`:115` | `executionResumeGrace()` / `executionResumeTTL()`（原 `executionResumeGraceFromEnv()` / `executionResumeTTLFromEnv()` 已删除，非法 env 现在启动即失败） |
 | `backend/agent/internal/server/execution_resume.go:225` | `executionResumeTTL()`（`newExecutionRegistry` 的零值兜底） |
 | `backend/agent/internal/server/execution_resume.go:519` | `executionResumeGrace()`（`Resume` 的 grace 兜底） |
 | `backend/agent/internal/server/agent_execution_resume.go:193` | `agentExecutionTTL()`（`newAgentExecutionRegistry` 的零值兜底） |
@@ -233,7 +233,7 @@ reserve 余量与 MCP 预算的比较），其余标注原因。
 | I2 | Agent 硬顶 `DOOPS_TOOL_TIMEOUT` 对 Gateway 广告超时的方向性：`margin < 硬顶`，且 margin 只在 Gateway 更短时生效 | **部分断言**：`margin < DOOPS_TOOL_TIMEOUT` 与 `margin < MCPToolTimeout−MCPCallSettle`；"Gateway 更短才生效"的分支逻辑在 `tool_deadline.go:34-51`，margin 本身已接表（`TestToolDeadlineMarginComesFromTheTable`），分支方向性仍只有单元级证据 |
 | I3 | 心跳：ping 周期 = 租约/3，Gateway 读超时 = 租约，flusher 周期 30s | **已接线 + 断言**：`DOOPS_AGENT_HEARTBEAT_FLUSH ≤ DOOPS_AGENT_LEASE/3`；租约、flusher 周期与队列等待都读表，行为断言见 `timeout_wiring_int96_test.go` |
 | I4 | 重连续接的 grace / TTL / 回放等待 / 取消确认四个值互不关联 | **部分断言**：grace、TTL 与 Agent 侧 TTL 三条已进表并由 I9 约束；"回放等待"与"取消确认"仍各自是独立常量，没有不等式，也没有行为断言 |
-| I5 | `tunnel_hub` 的 `TargetQueueTimeout` 默认 2m 是死默认值（flag 总覆盖它）；`DetachedTaskTimeout` 24h 有两份 | **已接线 + 断言**：`-operation-timeout` / `-detached-task-timeout` 的默认值读表（`gatewaycmd.go:64-65`），hub 的零值兜底也改成读表（`tunnel_hub.go:85`、`:96`、`:109`，不再是 60m / 10s / 24h 字面量），行为断言见 `timeout_wiring_int101_test.go` 的 `TestHubZeroOptionsTakeBudgetsFromTheTable`；第二份 24h（`defaultDetachedTaskTimeout`）已删除 |
+| I5 | `gateway_hub` 的 `TargetQueueTimeout` 默认 2m 是死默认值（flag 总覆盖它）；`DetachedTaskTimeout` 24h 有两份 | **已接线 + 断言**：`-operation-timeout` / `-detached-task-timeout` 的默认值读表（`gatewaycmd.go:64-65`），hub 的零值兜底也改成读表（`gateway_hub.go:85`、`:96`、`:109`，不再是 60m / 10s / 24h 字面量），行为断言见 `timeout_wiring_int101_test.go` 的 `TestHubZeroOptionsTakeBudgetsFromTheTable`；第二份 24h（`defaultDetachedTaskTimeout`）已删除 |
 | I6 | Edge：dial 5s 与 `-edge-dial-timeout` 5s 两份；预算另加 `edgeOpeningAckSlack` 1s | **未断言**：`edgeOpeningAckSlack` 在本轮仍**不进表**（它是握手预留余量而不是可运维预算，进表需要同时定义它与 dial 的不等式）；两份 5s 的归一化依赖 flag 解析 |
 | I7 | `AuditRetentionInterval` 6h 同时驱动审计清理与过期 token 清理；`-audit-retention` 只管"删多旧"不管"多久跑一次" | **已拆分**：清理周期拆成 `AuditRetentionInterval` 与 `ExpiredTokenSweepInterval` 两个字段、两个 env，各自独立；`-audit-retention` 语义不变；独立性只有 getter 级证据，没有执行级用例 |
 | I8 | `OfflineInstanceRetention=90d` 旁边，`platform_load_samples` 删除窗口写死 `30*24h` 字面量 | **已接线 + 断言**：两条保留窗口（`DOOPS_OFFLINE_INSTANCE_RETENTION` 90 天、`DOOPS_PLATFORM_LOAD_SAMPLE_RETENTION` 30 天）都读表；行为断言见 `timeout_wiring_int96_test.go`（1h 表值只留 30m 前的样本） |

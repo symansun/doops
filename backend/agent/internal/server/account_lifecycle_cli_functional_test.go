@@ -91,7 +91,7 @@ func TestAccountProvisioningLifecycleThroughCLIGatewayAndRealAgent(t *testing.T)
 	t.Setenv("DOOPS_WORKSPACE_ROOT", filepath.Join(root, "workspaces"))
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("a", 32))
 	binary := filepath.Join(root, "doops")
-	build := exec.Command("go", "build", "-o", binary, "./cli/doops")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/doops")
 	build.Dir = "../../../cli"
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, output)

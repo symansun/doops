@@ -7,10 +7,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 AGENT_RULES = ROOT / "AGENTS.md"
 BACKEND = ROOT / "backend"
-CLI = BACKEND / "cli" / "cli" / "doops" / "main.go"
-CREDENTIAL_CLI = BACKEND / "cli" / "cli" / "doops" / "credential_commands.go"
+CLI = BACKEND / "cli" / "cmd" / "doops" / "main.go"
+CREDENTIAL_CLI = BACKEND / "cli" / "cmd" / "doops" / "credential_commands.go"
 CREDENTIAL_PREFLIGHT = (
-    BACKEND / "cli" / "cli" / "doops" / "credential_preflight.go"
+    BACKEND / "cli" / "cmd" / "doops" / "credential_preflight.go"
 )
 SKILL = ROOT / "skills" / "doops" / "SKILL.md"
 DEPLOYMENT_DOC = BACKEND / "docs" / "NATURAL_LANGUAGE_DEPLOYMENT.md"

@@ -60,7 +60,7 @@ build_one() {
     CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
       go build -buildvcs=false -trimpath \
         -ldflags="-s -w -X main.cliBuildVersion=${CLI_VERSION} -X main.cliBuildCommit=${CLI_COMMIT}" \
-        -o "${out}" ./cli/doops/
+        -o "${out}" ./cmd/doops/
   )
 
   chmod +x "${out}"

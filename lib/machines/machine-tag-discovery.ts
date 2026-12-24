@@ -1,7 +1,7 @@
 export const MAX_MACHINE_TAGS = 20
 export const MAX_MACHINE_TAG_RUNES = 32
 
-// Matches Gateway machine_inventory_store.go machineTagPattern & normalizeMachineTags.
+// Matches Gateway machine_inventory_validate.go machineTagPattern & normalizeMachineTags.
 const MACHINE_TAG_PATTERN = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*(?:=[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*)?$/u
 const SENSITIVE_TAG_KEYWORDS = [
   "password",

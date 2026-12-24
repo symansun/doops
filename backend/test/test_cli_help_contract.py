@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = ROOT / "backend" / "cli" / "cli" / "doops" / "main.go"
+MAIN = ROOT / "backend" / "cli" / "cmd" / "doops" / "main.go"
 
 # Aliases that deliberately share another command's entry.
 ALIASES = {"rm"}

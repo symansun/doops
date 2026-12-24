@@ -1,7 +1,7 @@
 # ========================================
 # 编译产物 (绝对禁止入库)
 # ========================================
-# CLI 二进制（勿使用裸 doops，否则会忽略 cli/doops 源码目录）
+# CLI 二进制（勿使用裸 doops，否则会忽略 cmd/doops 源码目录）
 /doops
 bin/doops
 bin/doops-gateway
@@ -11,7 +11,7 @@ backend/bin/
 backend/cli/doops
 # 已误入库的开发机编译产物（2026-11-09 审计清理）
 /backend/gateway/gateway
-/backend/cli/cli/doops/doops
+/backend/cli/cmd/doops/doops
 
 # Agent 二进制 (所有变体)
 **/doops-agent

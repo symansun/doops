@@ -2,7 +2,7 @@ import { TOOLS } from "../core/gateway.ts"
 import { gatewayAuthMessage } from "../core/gateway-auth.ts"
 import { classifyAgentAdmission } from "../agent/agent-error.ts"
 // Web form for the Agent doops_k8s tool. The payload mirrors buildK8SRequest in
-// backend/cli/cli/doops/k8s.go so the console and `doops k8s` call the same contract.
+// backend/cli/cmd/doops/k8s.go so the console and `doops k8s` call the same contract.
 
 export const K8S_TOOL = TOOLS.k8s
 

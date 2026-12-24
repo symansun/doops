@@ -85,7 +85,7 @@ export function deploymentRequest(target: Target, input: DeploymentInput) {
   }
   const credential_refs = input.credentials.split(/[\s,]+/).filter(Boolean)
   if (credential_refs.some((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name))) throw new Error("凭据只能引用资源名")
-  // The Gateway refuses a repeated name (tunnel_hub.go validateExplicitCredentialNames).
+  // The Gateway refuses a repeated name (gateway_hub.go validateExplicitCredentialNames).
   const repeated = credential_refs.find((name, index) => credential_refs.indexOf(name) !== index)
   if (repeated) throw new Error(`凭据资源名重复：${repeated}`)
   if (containsPromptCredentialMaterial(input.message)) throw new Error("发布说明不能携带凭据内容")

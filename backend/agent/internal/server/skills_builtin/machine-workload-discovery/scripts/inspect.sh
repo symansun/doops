@@ -84,7 +84,7 @@ def java_major(ver):
     m = re.search(r'"?(?:1\.)?(\d+)(?:\.\d+)?', str(ver))
     return m.group(1) if m else ""
 
-# Match Gateway machine_inventory_store.go:
+# Match Gateway machine_inventory_validate.go:
 # ^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*(?:=[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*)?$
 # lowercase, <= 32 chars, no credential words, max 20 tags.
 SENSITIVE_TAG_WORDS = (

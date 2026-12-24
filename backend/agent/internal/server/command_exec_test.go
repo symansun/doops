@@ -84,7 +84,7 @@ func TestWaitCommandStreamsBoundsDescendantHoldingOutputPipe(t *testing.T) {
 }
 
 // isResidualProcessesTerminated is the assertion form of the classification
-// gateway.go:257 performs on the same helper.
+// agent_daemon.go:257 performs on the same helper.
 func isResidualProcessesTerminated(err error) bool {
 	return residualProcessesTerminatedFrom(err) != nil
 }

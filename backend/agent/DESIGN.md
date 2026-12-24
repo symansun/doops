@@ -111,7 +111,7 @@ CLI 只传递显式 credential resource name、target、session 和自然语言�
 | 能力 | 文件 |
 | :--- | :--- |
 | WebSocket/MCP 与 ACP 适配 | `internal/server/handler_ws.go` |
-| Gateway 隧道、授权和队列 | `internal/server/tunnel_hub.go` |
+| Gateway 隧道、授权和队列 | `internal/server/gateway_hub.go` |
 | 工作区同步与 commit 绑定 | `internal/server/workspace_upload.go` |
 | 请求类型 | `api/mcp.go` |
 | Agent 全局提示边界 | `skills/system_prompt.md` |

@@ -169,7 +169,7 @@ func TestTimeoutDefaultsKeepPreWiringValues(t *testing.T) {
 		{"EdgeWSReadTimeout", timeouts.EdgeWSReadTimeout, 20 * time.Second},
 		{"CredentialDeliveryTimeout", timeouts.CredentialDeliveryTimeout, 3 * time.Minute},
 		{"MonitorRetentionMinInterval", timeouts.MonitorRetentionMinInterval, 15 * time.Minute},
-		// INT-96 moved the last literals (tunnel_hub.go:82 / :232 and
+		// INT-96 moved the last literals (gateway_hub.go:82 / :232 and
 		// pkg/gatewaycmd/gatewaycmd.go:146) onto the same table.
 		{"AgentLease", timeouts.AgentLease, 90 * time.Second},
 		{"AgentHeartbeatFlush", timeouts.AgentHeartbeatFlush, 30 * time.Second},

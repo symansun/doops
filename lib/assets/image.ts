@@ -2,7 +2,7 @@ import { TOOLS } from "../core/gateway.ts"
 import { gatewayAuthMessage } from "../core/gateway-auth.ts"
 import { classifyAgentAdmission } from "../agent/agent-error.ts"
 // 镜像构建、复制与 Registry 同步的表单到 doops_shell 参数映射。
-// 命令沿用 CLI backend/cli/cli/doops/image.go、registry_sync.go 的工具和参数，另外：
+// 命令沿用 CLI backend/cli/cmd/doops/image.go、registry_sync.go 的工具和参数，另外：
 // - 每个失败点打印一行 doops_image_error=<类别> 标记并保留原退出码，界面据此给出原因；
 // - 开启 pipefail，inspect 失败不会被当成两侧 digest 相同；
 // - 结尾打印 manifest digest，便于界面展示 Agent 返回的结果。
