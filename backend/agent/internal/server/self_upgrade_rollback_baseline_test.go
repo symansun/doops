@@ -221,6 +221,7 @@ func TestSelfUpgradeRollbackBaselineProbeClassifiesTheRegistryAnswer(t *testing.
 		wantAuthfile bool
 	}{
 		{name: "the manifest is there, anonymous", skopeo: "ok"},
+		{name: "the manifest is there on a plain-HTTP private registry", skopeo: "http-only", pullSecret: "dockerconfig", wantAuthfile: true},
 		{name: "the manifest is there, with the Agent pull secret", skopeo: "ok", pullSecret: "dockerconfig", wantAuthfile: true},
 		{name: "the registry has no artifact for the digest", skopeo: "missing",
 			wantCategory: selfUpgradeCategoryRollbackBaselineUnavailable, wantReason: "the registry has no manifest for this image"},

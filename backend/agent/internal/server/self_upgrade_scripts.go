@@ -324,6 +324,14 @@ try:
         command.append("--no-creds")
     try:
         checked = subprocess.run(command + ["docker://" + image], capture_output=True, timeout=120)
+        if checked.returncode != 0:
+            err_lower = checked.stderr.decode("utf-8", "replace").lower()
+            if any(marker in err_lower for marker in (
+                "server gave http response to https client",
+                "first record does not look like a tls handshake",
+                "x509:",
+            )):
+                checked = subprocess.run(command + ["--tls-verify=false", "docker://" + image], capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
         fail(CATEGORY_PROBE_FAILED, "the registry did not answer in time")
     except OSError:

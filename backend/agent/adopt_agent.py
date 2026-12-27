@@ -148,11 +148,37 @@ def write_operation_receipt(outcome, category=""):
         run(["kubectl", "-n", namespace, "apply", "-f", "-"], stdin=json.dumps(manifest), timeout=30)
     except (AdoptError, OSError, subprocess.SubprocessError) as exc:
         raise AdoptError("operation receipt persistence failed", "verification_receipt_failed") from exc
+    prune_operation_receipts(namespace)
     # The shell must not rewrite a child's terminal result: environment changes
     # (notably an adoption restore outcome) cannot propagate to its parent.
     with open(os.path.join(os.environ.get("TMPDIR", "/tmp"), "doops-upgrade-terminal.json"), "w", encoding="utf-8") as fh:
-        json.dump(record, fh, sort_keys=True)
+        json.dump(record, sort_keys=True, fp=fh)
     return record
+
+
+def prune_operation_receipts(namespace, keep=20):
+    """Best-effort retention for doops-upgrade-receipt-* ConfigMaps."""
+    try:
+        listed = kget(namespace, "configmaps")
+    except (AdoptError, OSError, subprocess.SubprocessError, ValueError):
+        return
+    receipts = [
+        item for item in listed.get("items") or []
+        if str((item.get("metadata") or {}).get("name") or "").startswith("doops-upgrade-receipt-")
+    ]
+    if len(receipts) <= keep:
+        return
+    receipts.sort(key=lambda item: (
+        str((item.get("metadata") or {}).get("creationTimestamp") or ""),
+        str((item.get("metadata") or {}).get("name") or ""),
+    ))
+    for stale in receipts[:-keep]:
+        name = (stale.get("metadata") or {}).get("name") or ""
+        if name:
+            try:
+                run(["kubectl", "-n", namespace, "delete", "configmap", name, "--ignore-not-found"], timeout=15)
+            except (AdoptError, OSError, subprocess.SubprocessError):
+                pass
 
 
 def report_failure(category):

@@ -753,6 +753,17 @@ case "${SKOPEO_RESULT:-ok}" in
     echo 'level=fatal msg="pinging container registry registry.example: Get \"https://registry.example/v2/\": dial tcp: i/o timeout"' >&2
     exit 1
     ;;
+  http-only)
+    case "$*" in
+      *--tls-verify=false*)
+        printf '{"schemaVersion":2}\n'
+        ;;
+      *)
+        echo 'level=fatal msg="pinging container registry 10.3.63.137:30002: Get \"https://10.3.63.137:30002/v2/\": http: server gave HTTP response to HTTPS client"' >&2
+        exit 1
+        ;;
+    esac
+    ;;
 esac
 `,
 		"date": `#!/bin/sh

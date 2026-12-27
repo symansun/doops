@@ -504,7 +504,7 @@ func buildDelegateUpgradeJobManifest(jobName, jobNS string, pod selfUpgradePod, 
 		},
 		"spec": map[string]interface{}{
 			"backoffLimit":            0,
-			"ttlSecondsAfterFinished": 7 * 24 * 60 * 60,
+			"ttlSecondsAfterFinished": 24 * 60 * 60,
 			"activeDeadlineSeconds":   deadline,
 			"template": map[string]interface{}{
 				"metadata": map[string]interface{}{
