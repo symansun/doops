@@ -428,6 +428,8 @@ fi`)
 		_ = os.WriteFile(filepath.Join(varDir, "log", "secure"), []byte(authBuf.String()), 0o644)
 
 		writeFakeBin(t, dir, "ps", "100 1 sshd 0.1 1024 100 sshd: /usr/sbin/sshd -D\n")
+		// Supply a non-private address instead of inheriting the runner's network.
+		writeFakeBin(t, dir, "ip", "echo '2: eth0 inet 100.64.0.7/24 scope global eth0'")
 		writeFakeBin(t, dir, "docker", `
 if [ "$1" = "ps" ]; then
   echo "cid111"
@@ -436,16 +438,17 @@ elif [ "$1" = "inspect" ]; then
   echo "/autoheal|sock_rw=true;|"
   echo "/mysql-db||3306/tcp=0.0.0.0:3306;"
 fi`)
-		secPayload := runSkillWithFakeBin(t, hostSecScript, dir,
+		env := []string{
 			"DOOPS_INPUT_CHECK_UPDATES=false",
 			"DOOPS_SEC_CHECK_DOCKER=true",
-			"DOOPS_SEC_PROC_ROOT="+procDir,
-			"DOOPS_SEC_ETC_ROOT="+etcDir,
-			"DOOPS_SEC_VAR_ROOT="+varDir,
-			"DOOPS_SEC_ROOT_HOME="+rootHome,
-			"DOOPS_SEC_OPT_ROOT="+optDir,
-			"DOOPS_SEC_SYSTEMD_ROOTS="+systemdDir,
-		)
+			"DOOPS_SEC_PROC_ROOT=" + procDir,
+			"DOOPS_SEC_ETC_ROOT=" + etcDir,
+			"DOOPS_SEC_VAR_ROOT=" + varDir,
+			"DOOPS_SEC_ROOT_HOME=" + rootHome,
+			"DOOPS_SEC_OPT_ROOT=" + optDir,
+			"DOOPS_SEC_SYSTEMD_ROOTS=" + systemdDir,
+		}
+		secPayload := runSkillWithFakeBin(t, hostSecScript, dir, env...)
 		rawJSON, _ := json.Marshal(secPayload)
 		if strings.Contains(string(rawJSON), canary) {
 			t.Fatalf("tunnel config canary leaked into output!")
@@ -458,6 +461,15 @@ fi`)
 		}
 		if st, dt := checkStatusByID(t, secPayload, "sec.permissions"); st != "warning" || !strings.Contains(dt, "全局可写") || !strings.Contains(dt, "全局可读") || !strings.Contains(dt, "docker.sock") || !strings.Contains(dt, "3306") {
 			t.Fatalf("sec.permissions should flag opt 777, frpc.ini 644, docker.sock RW, and 0.0.0.0:3306 (with /opt baseline & docker.sock candidate, non-private 3306 warning), got %q (%s)", st, dt)
+		}
+
+		writeFakeBin(t, dir, "ip", "echo '2: eth0 inet 10.42.0.7/24 scope global eth0'")
+		private := runSkillWithFakeBin(t, hostSecScript, dir, env...)
+		if st, dt := checkStatusByID(t, private, "sec.permissions"); st != "info" || !strings.Contains(dt, "纯内网主机") || !strings.Contains(dt, "3306") {
+			t.Fatalf("private-only port binding must remain visible as info, got %q (%s)", st, dt)
+		}
+		if st, _ := checkStatusByID(t, private, "sec.auth"); st != "critical" {
+			t.Fatalf("private-only network must not suppress authentication incidents, got %q", st)
 		}
 	})
 
@@ -483,6 +495,8 @@ fi`)
 		}
 		_ = os.Chmod(vendorDir, 0o777)
 		writeFakeBin(t, dir, "ps", "100 1 sshd 0.1 1024 100 sshd: /usr/sbin/sshd -D\n")
+		// Supply a non-private address instead of inheriting the runner's network.
+		writeFakeBin(t, dir, "ip", "echo '2: eth0 inet 100.64.0.7/24 scope global eth0'")
 		writeFakeBin(t, dir, "docker", `
 if [ "$1" = "ps" ]; then
   echo "cid-self"
