@@ -220,6 +220,15 @@ func writeSessionTargetManifest(session string, manifest targetManifest) error {
 	return os.Rename(filepath.Join(directory, temporary), filepath.Join(directory, "target.json"))
 }
 
+func (m targetManifest) hasClusterResource() bool {
+	for _, r := range m.Resources {
+		if r.Kind == "cluster" {
+			return true
+		}
+	}
+	return false
+}
+
 func (m targetManifest) hasUsableCluster() bool {
 	if m.Target.KubernetesAvailable != nil && *m.Target.KubernetesAvailable {
 		for _, r := range m.Resources {
@@ -231,13 +240,36 @@ func (m targetManifest) hasUsableCluster() bool {
 	return false
 }
 
+// effectiveKubernetesAvailable unifies Kubernetes usability across promptFacts
+// and resolveDoagentTargetContext so the system prompt and MCP tool allowlist
+// never contradict each other.
+func (m targetManifest) effectiveKubernetesAvailable(fallback bool) bool {
+	if m.hasClusterResource() {
+		return m.hasUsableCluster()
+	}
+	if m.Target.KubernetesAvailable != nil {
+		if *m.Target.KubernetesAvailable {
+			return true
+		}
+		if m.Target.Mode == "kubernetes" && fallback {
+			return true
+		}
+		return false
+	}
+	return fallback
+}
+
 func (e executionTargetManifest) promptFacts(now time.Time) string {
+	return e.promptFactsWithKubernetes(now, e.Manifest.effectiveKubernetesAvailable(false))
+}
+
+func (e executionTargetManifest) promptFactsWithKubernetes(now time.Time, kubernetesAvailable bool) string {
 	m := e.Manifest
 	if m.Revision == 0 {
 		return "\n" + missingExecutionManifest + "\n"
 	}
 	var result strings.Builder
-	fmt.Fprintf(&result, "\n当前目标清单版本 %d，接入模式 %s，Kubernetes 可用集群：%t。详细元数据可用 Read 读取工作区 target.json。", m.Revision, m.Target.Mode, m.hasUsableCluster())
+	fmt.Fprintf(&result, "\n当前目标清单版本 %d，接入模式 %s，Kubernetes 可用集群：%t。详细元数据可用 Read 读取工作区 target.json。", m.Revision, m.Target.Mode, kubernetesAvailable)
 	lastObserved, err := parseTime(e.LastObservedAt)
 	if err != nil || now.Sub(lastObserved) > 3*time.Minute {
 		result.WriteString(" 资源观测可能过期，使用前请核对现场。")

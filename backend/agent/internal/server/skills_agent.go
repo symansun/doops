@@ -142,18 +142,17 @@ func (gw *Gateway) handleToolSkillSync(call toolInvocation) {
 	writeJSON(buildSuccessResponse(reqID, string(out)))
 }
 
-func (gw *Gateway) handleToolSkillsInspect(call toolInvocation) {
-	reqID, writeJSON := call.reqID, call.writeJSON
-	root := gw.skillsRootDir()
+func listAgentSkills(root string) ([]agentLoadedSkillInfo, error) {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return nil, nil
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			out, _ := json.Marshal(map[string]any{"root": root, "skills": []agentLoadedSkillInfo{}})
-			writeJSON(buildSuccessResponse(reqID, string(out)))
-			return
+			return []agentLoadedSkillInfo{}, nil
 		}
-		writeJSON(buildToolErrorResponse(reqID, "skills_inspect_failed: "+err.Error()))
-		return
+		return nil, err
 	}
 
 	skills := make([]agentLoadedSkillInfo, 0, len(entries))
@@ -218,6 +217,50 @@ func (gw *Gateway) handleToolSkillsInspect(call toolInvocation) {
 		}
 	}
 	sort.Slice(skills, func(i, j int) bool { return skills[i].Slug < skills[j].Slug })
+	return skills, nil
+}
+
+// formatDynamicSkillCatalog builds a concise 1-line-per-skill index of skills
+// actually installed under skillsRoot (including synced external plugins),
+// filtered to omit K8s-only skills on non-Kubernetes targets and internal helpers.
+func formatDynamicSkillCatalog(skillsRoot string, kubernetes bool) string {
+	skills, err := listAgentSkills(skillsRoot)
+	if err != nil || len(skills) == 0 {
+		return ""
+	}
+	var lines []string
+	for _, sk := range skills {
+		slug := strings.TrimSpace(sk.Slug)
+		if slug == "" || slug == "distill" {
+			continue
+		}
+		if !kubernetes && (slug == "k8s" || slug == "image-build" || slug == "inspect-k8s-cluster") {
+			continue
+		}
+		desc := strings.Join(strings.Fields(strings.TrimSpace(sk.Description)), " ")
+		if len([]rune(desc)) > 96 {
+			desc = string([]rune(desc)[:96]) + "…"
+		}
+		if desc != "" {
+			lines = append(lines, fmt.Sprintf("- `%s`：%s", slug, desc))
+		} else {
+			lines = append(lines, fmt.Sprintf("- `%s`", slug))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "# 当前目标已装载专项能力索引（按需加载）\n" + strings.Join(lines, "\n")
+}
+
+func (gw *Gateway) handleToolSkillsInspect(call toolInvocation) {
+	reqID, writeJSON := call.reqID, call.writeJSON
+	root := gw.skillsRootDir()
+	skills, err := listAgentSkills(root)
+	if err != nil {
+		writeJSON(buildToolErrorResponse(reqID, "skills_inspect_failed: "+err.Error()))
+		return
+	}
 	out, _ := json.Marshal(map[string]any{
 		"root":   root,
 		"skills": skills,

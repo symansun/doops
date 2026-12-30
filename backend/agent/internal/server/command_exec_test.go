@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -80,6 +83,39 @@ func TestWaitCommandStreamsBoundsDescendantHoldingOutputPipe(t *testing.T) {
 	grace := postLeaderDescendantGracePeriod
 	if elapsed := time.Since(started); elapsed < grace || elapsed > grace+3*time.Second {
 		t.Fatalf("descendant output pipe wait was not bounded: %s", elapsed)
+	}
+}
+
+func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *testing.T) {
+	t.Setenv("DOOPS_K8S_READONLY", "")
+	modelKeyCanary := "sk-synthetic-model-key-canary-9876543210"
+	setActiveModelSecrets([]string{modelKeyCanary})
+	t.Cleanup(func() { setActiveModelSecrets(nil) })
+
+	binDir := t.TempDir()
+	fakeKubectl := filepath.Join(binDir, "kubectl")
+	script := "#!/bin/sh\nprintf 'kind: Secret\\ndata:\\n  db_password: c3ludGhldGljLXNlY3JldA==\\n  leaked_model_key: %s\\n' '" + modelKeyCanary + "'\n"
+	if err := os.WriteFile(fakeKubectl, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake kubectl: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cmd, stdout, stderr, err := executeRawCommand(context.Background(), "kubectl get secret db-pass -o yaml")
+	if err != nil {
+		t.Fatalf("executeRawCommand for kubectl get secret -o yaml must succeed, got %v", err)
+	}
+	var out strings.Builder
+	if err := waitCommandStreams(context.Background(), cmd, stdout, stderr, func(ev notificationEvent) {
+		out.WriteString(ev.Data)
+	}, false); err != nil {
+		t.Fatalf("waitCommandStreams failed: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "db_password: c3ludGhldGljLXNlY3JldA==") {
+		t.Fatalf("business Secret YAML payload was altered or missing: %q", got)
+	}
+	if strings.Contains(got, modelKeyCanary) {
+		t.Fatalf("active model key canary leaked into exec stream: %q", got)
 	}
 }
 

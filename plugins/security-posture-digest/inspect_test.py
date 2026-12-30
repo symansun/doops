@@ -172,6 +172,55 @@ class SecurityPostureDigestTests(unittest.TestCase):
         self.assertEqual(payload["status"], "pass")
         self.assertFalse(payload["has_meaningful_activity"])
 
+    def test_upstream_ai_verdict_healthy_suppresses_false_positive_and_incident_uses_ai_actionable(self):
+        now_ms = int(time.time() * 1000)
+        payload, _ = run_plugin(
+            {
+                "cluster": "prod-east",
+                "security_skills_total": 6,
+                "pillars": [],
+                "security_runs": [
+                    {
+                        "run_id": "run_ai_healthy",
+                        "schedule_name": "全校活跃 Linux 业务机每日网络安全巡检",
+                        "skills": ["host-security"],
+                        "category": "security",
+                        "pillar": "runtime",
+                        "status": "critical",
+                        "finished_at_ms": now_ms - 600 * 1000,
+                        "critical_count": 2,
+                        "warning_count": 4,
+                        "ai_verdict_level": "healthy",
+                        "ai_headline": "候选信号均为已知厂商组件或静态基线欠账，无真实入侵",
+                        "ai_actionable_count": 0,
+                        "ai_actionable": [],
+                        "top_issues": ["历史误报条目"],
+                    },
+                    {
+                        "run_id": "run_ai_incident",
+                        "schedule_name": "主机运行态排查",
+                        "skills": ["host-security"],
+                        "category": "security",
+                        "pillar": "runtime",
+                        "status": "warning",
+                        "finished_at_ms": now_ms - 300 * 1000,
+                        "warning_count": 1,
+                        "ai_verdict_level": "incident",
+                        "ai_headline": "业务机检测到 /etc/ld.so.preload 劫持文件",
+                        "ai_actionable_count": 1,
+                        "ai_actionable": ["[严重] app-01 (10.0.0.8)：/etc/ld.so.preload 非空"],
+                        "top_issues": ["原始弱摘要"],
+                    },
+                ],
+                "auth_events": {},
+            }
+        )
+        self.assertEqual(payload["status"], "critical")
+        self.assertTrue(payload["has_meaningful_activity"])
+        self.assertEqual(len(payload["security_issues"]), 1)
+        self.assertEqual(payload["security_issues"][0]["source"], "主机运行态排查")
+        self.assertIn("ld.so.preload", payload["security_issues"][0]["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

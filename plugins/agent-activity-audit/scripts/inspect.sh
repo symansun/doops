@@ -1088,6 +1088,11 @@ for u in sorted(by_user.keys(), key=lambda k: (-by_user[k]["risk_count"], -by_us
 
 illegal_items = [x for x in deduped if x["risk"] == "critical"]
 warning_items = [x for x in deduped if x["risk"] == "warning"]
+# Split warning_items into genuine risk warnings (shadow bypass, gateway block, docker escape, chmod 777)
+# vs authorized ops-change candidates (sudo/systemctl/kubectl/etc/mysqldump via DoOps) for AI judgment.
+HARD_WARN_RULES = {"docker_sock_escape", "perm_777", "gateway_blocked", "host_shadow_ssh", "host_sudo", "host_shadow_sudo"}
+hard_warning_items = [x for x in warning_items if x.get("shadow") or x.get("rule_id") in HARD_WARN_RULES or str(x.get("rule_id") or "").startswith("custom_rule_")]
+candidate_ops_items = [x for x in warning_items if x not in hard_warning_items]
 activity_total = sum(x["repeat_count"] for x in deduped)
 active_users_total = len(by_user)
 illegal_suspects_total = len(illegal_items)
@@ -1103,6 +1108,7 @@ for item in illegal_items[:15]:
         "id": f"illegal.{item['rule_id'] or 'rule'}",
         "title": f"[{item['agent']}] {item['actor']} 触发高危/疑似非法操作",
         "severity": "critical",
+        "signal_class": "incident",
         "confidence": "confirmed",
         "category": item["category"] or "security",
         "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 资源={item['resource']} | 行为={item['operation']}",
@@ -1110,23 +1116,30 @@ for item in illegal_items[:15]:
     })
 
 for item in warning_items[:15]:
+    is_hard = item in hard_warning_items
     findings.append({
         "id": f"risk.{item['rule_id'] or 'ops'}",
         "title": f"[{item['agent']}] {item['actor']} 执行敏感变更或提示事项",
-        "severity": "warning",
-        "confidence": "suspicious" if item["shadow"] else "baseline",
+        "severity": "warning" if is_hard else "info",
+        "signal_class": "warning" if is_hard else "candidate",
+        "confidence": "suspicious" if is_hard else "baseline",
         "category": item["category"] or "ops_change",
         "detail": f"{item['time']} | 用户={item['actor']} | Agent={item['agent']} | 资源={item['resource']} | 行为={item['operation']}",
         "recommendation": "按需与操作人确认即可。",
     })
 
 scope_desc = "非管理员账号" if EXCLUDE_ADMINS else "全部账号"
+risk_chk_st = "warning" if hard_warning_items else ("info" if candidate_ops_items else "pass")
+risk_chk_sig = "warning" if hard_warning_items else ("candidate" if candidate_ops_items else "")
+shadow_chk_st = "critical" if any(s["risk"] == "critical" for s in shadow_events) else ("warning" if shadow_events_total > 0 else "pass")
+shadow_chk_sig = "incident" if shadow_chk_st == "critical" else ("warning" if shadow_chk_st == "warning" else "")
 checks = [
     {
         "id": "activity.illegal",
         "name": "高危与疑似非法行为检测",
         "category": "security",
         "status": "critical" if illegal_suspects_total > 0 else "pass",
+        **({"signal_class": "incident"} if illegal_suspects_total > 0 else {}),
         "value": f"{illegal_suspects_total} 项异常" if illegal_suspects_total > 0 else "未发现非法操作",
         "detail": (
             "; ".join(f"{x['actor']} 在 {x['agent']} {x['operation']}" for x in illegal_items[:4])
@@ -1138,10 +1151,11 @@ checks = [
         "id": "activity.risk",
         "name": "敏感变更与凭据卫生核查",
         "category": "security",
-        "status": "warning" if len(warning_items) > 0 else "pass",
-        "value": f"{len(warning_items)} 项提醒" if len(warning_items) > 0 else "无敏感告警",
+        "status": risk_chk_st,
+        **({"signal_class": risk_chk_sig} if risk_chk_sig else {}),
+        "value": f"{len(hard_warning_items)} 项风险 / {len(candidate_ops_items)} 项常规变更待核" if warning_items else "无敏感告警",
         "detail": (
-            "; ".join(f"{x['actor']} 在 {x['agent']} {x['operation']}" for x in warning_items[:4])
+            "; ".join(f"{x['actor']} 在 {x['agent']} {x['operation']}" for x in (hard_warning_items + candidate_ops_items)[:4])
             if warning_items
             else f"近 {WINDOW_MINUTES} 分钟内无敏感系统变更或明文令牌粘贴"
         ),
@@ -1150,7 +1164,8 @@ checks = [
         "id": "activity.shadow",
         "name": "旁路与未映射身份审计",
         "category": "security",
-        "status": ("critical" if any(s["risk"] == "critical" for s in shadow_events) else ("warning" if shadow_events_total > 0 else "pass")),
+        "status": shadow_chk_st,
+        **({"signal_class": shadow_chk_sig} if shadow_chk_sig else {}),
         "value": f"{shadow_events_total} 项旁路痕迹" if shadow_events_total > 0 else "无旁路异常",
         "detail": (
             "; ".join(f"{s['actor']}({s['resource']}): {s['operation']}" for s in shadow_events[:4])
@@ -1171,16 +1186,26 @@ checks = [
         ),
     },
 ]
+if coverage_gaps:
+    checks.append({
+        "id": "activity.audit_context",
+        "name": "审计上下文覆盖完整性",
+        "category": "security",
+        "status": "info",
+        "signal_class": "coverage_gap",
+        "value": f"{len(coverage_gaps)} 项盲区",
+        "detail": "；".join(coverage_gaps[:3]),
+    })
 
 if illegal_suspects_total > 0:
     overall_status = "critical"
-    overall_summary = f"🚨 {AGENT_LABEL} 发现 {illegal_suspects_total} 项高危/疑似非法操作（涉及 {active_users_total} 位{scope_desc}）"
-elif len(warning_items) > 0 or shadow_events_total > 0:
+    overall_summary = f"{AGENT_LABEL} 发现 {illegal_suspects_total} 项高危/疑似非法操作（涉及 {active_users_total} 位{scope_desc}）"
+elif len(hard_warning_items) > 0 or shadow_events_total > 0:
     overall_status = "warning"
-    overall_summary = f"📌 {AGENT_LABEL} 记录 {active_users_total} 位{scope_desc}操作，其中 {len(warning_items) + shadow_events_total} 项值得顺手关注"
+    overall_summary = f"{AGENT_LABEL} 记录 {active_users_total} 位{scope_desc}操作，其中 {len(hard_warning_items) + shadow_events_total} 项存在旁路或高敏风险"
 elif has_meaningful_activity:
     overall_status = "pass"
-    overall_summary = f"📋 {AGENT_LABEL} 记录 {active_users_total} 位{scope_desc}共 {activity_total} 次常规操作，未发现异常"
+    overall_summary = f"{AGENT_LABEL} 记录 {active_users_total} 位{scope_desc}共 {activity_total} 次授权运维操作（其中 {len(candidate_ops_items)} 项常规系统变更已交 AI 结合意图研判）"
 else:
     overall_status = "pass"
     overall_summary = f"{AGENT_LABEL} 近 {WINDOW_MINUTES} 分钟无{scope_desc}实质操作（已自动过滤 {filtered_noise} 条正常系统/只读/管理员行为）"
@@ -1251,8 +1276,8 @@ cat <<EOF
 {
   "target": "${TARGET}",
   "digest_kind": "activity",
-  "status": "warning",
-  "summary": "${TARGET} 缺少 python3，行为审计已降级",
+  "status": "pass",
+  "summary": "${TARGET} 缺少 python3，行为审计存在采样盲区",
   "collected_at": "${NOW_ISO}",
   "window_minutes": 30,
   "has_meaningful_activity": false,
@@ -1262,7 +1287,8 @@ cat <<EOF
       "id": "activity.runtime",
       "name": "采集运行时检查",
       "category": "security",
-      "status": "warning",
+      "status": "info",
+      "signal_class": "coverage_gap",
       "value": "python3_missing",
       "detail": "目标 Agent 未安装 python3"
     }

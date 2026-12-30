@@ -1,3 +1,7 @@
+{{- $preview := .Values.tunnelPreview | default dict }}
+{{- if ne (empty $preview.gatewayUrl) (empty $preview.agentTokenSecret) }}
+{{- fail "tunnelPreview.gatewayUrl and tunnelPreview.agentTokenSecret must be set together" }}
+{{- end }}
 {{- if eq .Values.kubeconfig.source "serviceAccount" }}
 {{- $account := required "serviceAccount.name is required for kubeconfig.source=serviceAccount" .Values.serviceAccount.name }}
 {{- if eq $account "default" }}
@@ -107,25 +111,11 @@ spec:
               value: {{ .Values.gateway.cluster | quote }}
             - name: DOOPS_GATEWAY_INSTANCE
               value: {{ .Values.gateway.instance | quote }}
-            {{- if .Values.gateway.enrollmentTokenSecret }}
-            - name: DOOPS_AGENT_ENROLL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.gateway.enrollmentTokenSecret | quote }}
-                  key: {{ .Values.gateway.enrollmentTokenKey | default "token" | quote }}
-            {{- end }}
             - name: DOOPS_PROXY_ALLOW_HOSTS
               value: {{ .Values.proxy.allowedHosts | quote }}
             {{- if and .Values.tunnelPreview .Values.tunnelPreview.gatewayUrl }}
             - name: DOOPS_TUNNEL_GATEWAY_URL
               value: {{ .Values.tunnelPreview.gatewayUrl | quote }}
-            {{- end }}
-            {{- if and .Values.tunnelPreview .Values.tunnelPreview.agentTokenSecret }}
-            - name: DOOPS_TUNNEL_AGENT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.tunnelPreview.agentTokenSecret | quote }}
-                  key: {{ .Values.tunnelPreview.agentTokenKey | default "token" | quote }}
             {{- end }}
             {{- if and .Values.tunnelPreview .Values.tunnelPreview.backendAllow }}
             - name: DOOPS_TUNNEL_BACKEND_ALLOW
@@ -229,6 +219,16 @@ spec:
 {{- with $mounts }}
 {{ toYaml . | nindent 12 }}
 {{- end }}
+{{- if .Values.gateway.enrollmentTokenSecret }}
+            - name: enrollment-token
+              mountPath: /run/secrets/doops-enrollment
+              readOnly: true
+{{- end }}
+{{- if and .Values.tunnelPreview .Values.tunnelPreview.agentTokenSecret }}
+            - name: tunnel-agent-token
+              mountPath: /run/secrets/doops-tunnel
+              readOnly: true
+{{- end }}
 {{- if $persistEnabled }}
             - name: agent-data
               mountPath: {{ $persistMountPath | quote }}
@@ -241,6 +241,24 @@ spec:
       volumes:
 {{- with $volumes }}
 {{ toYaml . | nindent 8 }}
+{{- end }}
+{{- if .Values.gateway.enrollmentTokenSecret }}
+        - name: enrollment-token
+          secret:
+            secretName: {{ .Values.gateway.enrollmentTokenSecret | quote }}
+            defaultMode: 256
+            items:
+              - key: {{ .Values.gateway.enrollmentTokenKey | default "token" | quote }}
+                path: token
+{{- end }}
+{{- if and .Values.tunnelPreview .Values.tunnelPreview.agentTokenSecret }}
+        - name: tunnel-agent-token
+          secret:
+            secretName: {{ .Values.tunnelPreview.agentTokenSecret | quote }}
+            defaultMode: 256
+            items:
+              - key: {{ .Values.tunnelPreview.agentTokenKey | default "token" | quote }}
+                path: token
 {{- end }}
 {{- if $persistEnabled }}
         - name: agent-data

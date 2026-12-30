@@ -8,6 +8,7 @@ import (
 )
 
 func TestConfiguredRuleRejectsShellAndArgv(t *testing.T) {
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	t.Setenv(RulesEnv, `[{"name":"test_rule","match":"^printf 'two words'$","hint":"use a single word"}]`)
 	_, argvErr := CommandContext(context.Background(), "printf", "two words")
 	for _, err := range []error{Check("printf 'two words'"), argvErr} {
@@ -36,7 +37,7 @@ func TestInvalidRuleConfigFailsClosed(t *testing.T) {
 }
 
 func TestCheckBlocksOnlyRootFilesystemDeletion(t *testing.T) {
-	t.Parallel()
+	t.Setenv(EnabledGuardsEnv, RuleDenyRmRootFilesystem)
 	tests := []struct {
 		name    string
 		command string
@@ -69,7 +70,6 @@ func TestCheckBlocksOnlyRootFilesystemDeletion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			err := Check(tt.command)
 			if tt.want == "" {
 				if err != nil {

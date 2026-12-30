@@ -26,13 +26,13 @@ entrypoint: scripts/inspect.sh
 
 | id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
 |---|---|---|---|---|---|
-| `discovery.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | `metrics[]` 为空 |
+| `discovery.python3` | 采集依赖 | 不出现 | — | — | 缺少 `python3` 记 `info`（`signal_class=coverage_gap`），`metrics[]` 为空 |
 | `discovery.os` | 操作系统识别 | 恒为通过（读取 `/etc/os-release`） | — | — | 识别不到时 `detail` 回落 `platform.platform()` |
 | `discovery.databases` | 数据库与数据存储识别 | 恒为通过，`detail` 列出名称与版本；0 个时写「未发现运行中数据库服务」 | — | — | — |
 | `discovery.runtimes` | 语言运行时识别 | 恒为通过；0 个时提示可开启 `INCLUDE_INSTALLED_RUNTIMES` | — | — | — |
 | `discovery.apps` | 业务系统与应用指纹 | 恒为通过；0 个时提示可用 AI 语义识别 | — | — | — |
 | `discovery.tags_compliance` | 机器台账标签合规校验 | 全部推荐标签通过校验，可预览并同步 | — | — | — |
-| `discovery.coverage_gaps` | 采集覆盖缺口 | 不出现 | 存在采集缺口（逐条写入 `detail` 与 `coverage_gaps[]`） | — | — |
+| `discovery.coverage_gaps` | 采集覆盖缺口 | 不出现 | — | — | 存在采集缺口时记 `info`（`signal_class=coverage_gap`），逐条写入 `detail` 与 `coverage_gaps[]`，整体 `status` 保持 `pass` |
 
 ## 指标
 
@@ -48,7 +48,7 @@ entrypoint: scripts/inspect.sh
 先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、`charts[]`（部署组件分类分布）、`workloads[]`（`name`、`version`、`category`）、`suggested_tags[]`、`sites[]`、`coverage_gaps[]`。
 
 ## 失败与降级
-缺 `python3` 只输出 `discovery.python3`；任一来源读不到时写入 `coverage_gaps[]` 并让 `discovery.coverage_gaps` 为 `warning`，不把缺失当作「没有部署」。
+缺 `python3` 只输出 `discovery.python3`（`info/coverage_gap`）；任一来源读不到时写入 `coverage_gaps[]` 并让 `discovery.coverage_gaps` 为 `info/coverage_gap`（整体 `status=pass`），不把缺失当作「没有部署」也不产生误告警。
 
 ## 页面呈现
 「部署与标签挖掘概览」KPI；「已部署数据库、运行时与业务系统清单」`workloads[]`；「挖掘标签建议（可直接同步台账）」`suggested_tags[]`；「部署组件分类分布」`charts[]`；「挖掘覆盖度与合规检查」`checks[]`；「部署组件数量变化趋势」（30 天）；「完整部署挖掘产物」。

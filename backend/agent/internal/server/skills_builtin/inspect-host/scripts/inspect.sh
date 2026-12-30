@@ -122,11 +122,11 @@ if ! command -v python3 >/dev/null 2>&1; then
 
   printf '## 主机资源与安全基线巡检（%s）\n\n' "$HOST"
   cat <<'MD'
-- **综合结论**：`warning` — 缺少 python3，已降级为 POSIX sh 模式采集基础 CPU / 内存 / 磁盘 / 进程指标
+- **综合结论**：`pass` — 缺少 python3，已降级为 POSIX sh 模式采集基础 CPU / 内存 / 磁盘 / 进程指标
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，已降级为 POSIX sh 模式采集基础资源指标","host":{"hostname":"%s","os":"%s","kernel":"%s"},"metrics":[%s],"top_cpu_processes":[%s],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"warning","value":"posix_fallback","detail":"未检测到 python3，已降级为 POSIX sh 模式采集基础 CPU/内存/磁盘/进程指标（建议安装 python3 以启用完整基线）"}]}\n' \
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"已降级为 POSIX sh 模式采集基础资源指标（缺少 python3）","host":{"hostname":"%s","os":"%s","kernel":"%s"},"metrics":[%s],"top_cpu_processes":[%s],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"posix_fallback","detail":"未检测到 python3，已降级为 POSIX sh 模式采集基础 CPU/内存/磁盘/进程指标（建议安装 python3 以启用完整基线）"}],"coverage_gaps":[{"module":"runtime","reason":"目标主机未安装 python3","impact":"仅采集基础资源指标，完整基线未覆盖"}]}\n' \
     "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" \
     "$HOST_J" "$OS_J" "$KERN_J" "$METRICS" "$PROCS_JSON"
   cat <<'MD'
@@ -147,15 +147,41 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-CPU_WARN, CPU_CRIT = 80.0, 90.0
-MEM_WARN, MEM_CRIT = 80.0, 90.0
-DISK_WARN, DISK_CRIT = 85.0, 95.0
-ZOMBIE_WARN = 5
-DISK_IO_WARN_MS, DISK_IO_CRIT_MS = 50.0, 200.0  # 对齐 monitor_engine_types.go:20 DiskLatencyWarnMs 默认 50ms
+def _env_float(name, default, lo, hi):
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+        return max(lo, min(hi, v))
+    except ValueError:
+        return default
+
+def _env_int(name, default, lo, hi):
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = int(float(raw))
+        return max(lo, min(hi, v))
+    except ValueError:
+        return default
+
+CPU_WARN = _env_float("DOOPS_INPUT_CPU_WARN", 80.0, 40.0, 99.0)
+CPU_CRIT = _env_float("DOOPS_INPUT_CPU_CRIT", 90.0, CPU_WARN, 100.0)
+MEM_WARN = _env_float("DOOPS_INPUT_MEM_WARN", 80.0, 40.0, 99.0)
+MEM_CRIT = _env_float("DOOPS_INPUT_MEM_CRIT", 90.0, MEM_WARN, 100.0)
+DISK_WARN = _env_float("DOOPS_INPUT_DISK_WARN", 85.0, 40.0, 99.0)
+DISK_CRIT = _env_float("DOOPS_INPUT_DISK_CRIT", 95.0, DISK_WARN, 100.0)
+ZOMBIE_WARN = _env_int("DOOPS_INPUT_ZOMBIE_WARN", 10, 1, 500)
+DISK_IO_WARN_MS = _env_float("DOOPS_INPUT_DISK_IO_WARN_MS", 50.0, 5.0, 5000.0)
+DISK_IO_CRIT_MS = _env_float("DOOPS_INPUT_DISK_IO_CRIT_MS", 200.0, DISK_IO_WARN_MS, 10000.0)
 NTP_OFFSET_WARN_MS, NTP_OFFSET_CRIT_MS = 500.0, 5000.0
 CLOCK_REF_SKEW_WARN_MS, CLOCK_REF_SKEW_CRIT_MS = 10000.0, 30000.0
-GPU_MEM_WARN, GPU_MEM_CRIT = 92.0, 98.0
-GPU_TEMP_WARN, GPU_TEMP_CRIT = 85.0, 92.0
+GPU_MEM_WARN = _env_float("DOOPS_INPUT_GPU_MEM_WARN", 92.0, 50.0, 99.0)
+GPU_MEM_CRIT = _env_float("DOOPS_INPUT_GPU_MEM_CRIT", 98.0, GPU_MEM_WARN, 100.0)
+GPU_TEMP_WARN = _env_float("DOOPS_INPUT_GPU_TEMP_WARN", 85.0, 50.0, 105.0)
+GPU_TEMP_CRIT = _env_float("DOOPS_INPUT_GPU_TEMP_CRIT", 92.0, GPU_TEMP_WARN, 110.0)
 GPU_MINER_UTIL_MIN = 85.0
 GPU_MINER_MEM_MAX_PCT = 5.0
 GPU_MINER_MEM_MAX_MIB = 512.0
@@ -425,6 +451,14 @@ def collect_cpu_and_network(prefer_host_net=False):
     return cores, cpu_pct, load1, (net_rows, net_rx_bps, net_tx_bps, net_total_bps, net_err_delta, net_note)
 
 def collect_memory():
+    extra = {
+        "shared_bytes": 0,
+        "avail_bytes": 0,
+        "buff_cache_bytes": 0,
+        "swap_total_bytes": 0,
+        "swap_used_bytes": 0,
+        "shared_pct": 0.0,
+    }
     if platform.system() == "Linux":
         info = {}
         for line in read_text("/proc/meminfo").splitlines():
@@ -435,10 +469,23 @@ def collect_memory():
                     info[k.strip()] = int(toks[0]) * 1024
         total = info.get("MemTotal", 0)
         avail = info.get("MemAvailable", info.get("MemFree", 0))
+        shared = info.get("Shmem", 0)
+        buff_cache = info.get("Buffers", 0) + info.get("Cached", 0) + info.get("SReclaimable", 0)
+        swap_total = info.get("SwapTotal", 0)
+        swap_free = info.get("SwapFree", 0)
+        swap_used = max(0, swap_total - swap_free)
         if total > 0:
             used = max(0, total - avail)
             pct = round((used / total) * 100.0, 2)
-            return total, used, pct, info.get("Slab", 0)
+            extra.update({
+                "shared_bytes": shared,
+                "avail_bytes": avail,
+                "buff_cache_bytes": buff_cache,
+                "swap_total_bytes": swap_total,
+                "swap_used_bytes": swap_used,
+                "shared_pct": round((shared / total) * 100.0, 2),
+            })
+            return total, used, pct, info.get("Slab", 0), extra
     elif platform.system() == "Darwin":
         raw_total = run_cmd(["sysctl", "-n", "hw.memsize"]).strip()
         if raw_total.isdigit():
@@ -461,8 +508,9 @@ def collect_memory():
             used_pages = pages.get("Pages active", 0) + pages.get("Pages wired down", 0) + pages.get("Pages occupied by compressor", 0)
             used = min(total, used_pages * page_size)
             pct = round((used / total) * 100.0, 2) if total > 0 else 0.0
-            return total, used, pct, 0
-    return 0, 0, None, 0
+            extra["avail_bytes"] = max(0, total - used)
+            return total, used, pct, 0, extra
+    return 0, 0, None, 0, extra
 
 def collect_mounts_dedup():
     """按设备/文件系统去重共享存储（spec 红线：同盘多挂载点不得重复累加）。
@@ -1154,7 +1202,7 @@ in_container, host_pid, view_scope = detect_view_scope()
 in_k8s_pod, k8s_ns, k8s_own_node, k8s_peer_nodes = detect_k8s_pod_scope()
 cores, cpu_pct, load1, net_info = collect_cpu_and_network(prefer_host_net=(in_container and host_pid))
 net_rows, net_rx_bps, net_tx_bps, net_total_bps, net_err_delta, net_note = net_info
-mem_total, mem_used, mem_pct, slab_bytes = collect_memory()
+mem_total, mem_used, mem_pct, slab_bytes, mem_extra = collect_memory()
 mounts, disk_total, disk_used, disk_pct, worst_mount, dedup_uncertain = collect_mounts_dedup()
 uptime_sec = collect_uptime()
 proc_total, zombies = collect_processes()
@@ -1165,8 +1213,12 @@ sysctl_rows = collect_sysctl()
 rate_series = collect_rate_series(slab_bytes)
 
 checks = []
-def add_check(cid, name, cat, st, val, detail):
-    checks.append({"id": cid, "name": name, "category": cat, "status": st, "value": val, "detail": detail})
+coverage_gaps = []
+def add_check(cid, name, cat, st, val, detail, signal_class=""):
+    row = {"id": cid, "name": name, "category": cat, "status": st, "value": val, "detail": detail}
+    if signal_class:
+        row["signal_class"] = signal_class
+    checks.append(row)
 
 if uptime_sec is not None:
     up_st = "pass" if uptime_sec >= 300 else "warning"
@@ -1179,17 +1231,45 @@ if cpu_pct is None:
 if mem_pct is None:
     missing_bits.append("内存使用率不可得")
 cpu_st = "critical" if (cpu_pct or 0) >= CPU_CRIT else ("warning" if (cpu_pct or 0) >= CPU_WARN else "pass")
-mem_st = "critical" if (mem_pct or 0) >= MEM_CRIT else ("warning" if (mem_pct or 0) >= MEM_WARN else "pass")
-res_st = "critical" if "critical" in (cpu_st, mem_st) else ("warning" if "warning" in (cpu_st, mem_st) else "pass")
+high_shared_prealloc = (
+    mem_pct is not None
+    and mem_pct >= MEM_WARN
+    and mem_extra["shared_pct"] >= 50.0
+    and (cpu_pct or 0) < CPU_WARN
+)
+if high_shared_prealloc:
+    mem_st = "info"
+else:
+    mem_st = "critical" if (mem_pct or 0) >= MEM_CRIT else ("warning" if (mem_pct or 0) >= MEM_WARN else "pass")
+res_st = "critical" if "critical" in (cpu_st, mem_st) else ("warning" if "warning" in (cpu_st, mem_st) else ("info" if high_shared_prealloc else "pass"))
+res_sig = "incident" if res_st == "critical" else ("warning" if res_st == "warning" else ("candidate" if high_shared_prealloc else ""))
 if missing_bits and res_st == "pass":
-    res_st = "warning"
+    res_st = "info"
+    res_sig = "coverage_gap"
+    coverage_gaps.append({"module": "cpu_memory", "reason": "、".join(missing_bits), "impact": "基础 CPU/内存水位未完整采集"})
+mem_ctx_detail = ""
+if mem_extra["shared_bytes"] > 0 or mem_extra["swap_used_bytes"] > 0:
+    mem_ctx_detail = "（共享内存 Shmem %s GiB/%.1f%% · 可用 %s GiB · Swap 已用 %s GiB）" % (
+        round(mem_extra["shared_bytes"] / (1024 ** 3), 2),
+        mem_extra["shared_pct"],
+        round(mem_extra["avail_bytes"] / (1024 ** 3), 2),
+        round(mem_extra["swap_used_bytes"] / (1024 ** 3), 2),
+    )
 add_check(
     "host.cpu_memory",
     "CPU 与内存水位 (M2)",
     "resource",
     res_st,
     "CPU %s%% / 内存 %s%%" % (cpu_pct if cpu_pct is not None else "-", mem_pct if mem_pct is not None else "-"),
-    "%d 核 · Load1m %s · 内存 %s/%s GiB%s" % (cores, load1 if load1 is not None else "-", round(mem_used / (1024 ** 3), 2), round(mem_total / (1024 ** 3), 2), ("；" + "、".join(missing_bits)) if missing_bits else ""),
+    "%d 核 · Load1m %s · 内存 %s/%s GiB%s%s" % (
+        cores,
+        load1 if load1 is not None else "-",
+        round(mem_used / (1024 ** 3), 2),
+        round(mem_total / (1024 ** 3), 2),
+        mem_ctx_detail,
+        ("；" + "、".join(missing_bits)) if missing_bits else "",
+    ),
+    signal_class=res_sig,
 )
 
 unique_vols = sum(1 for m in mounts if not m["shared_volume"])
@@ -1367,9 +1447,9 @@ else:
 
 if sysctl_rows:
     failed_sys = [r for r in sysctl_rows if r["status"] != "pass"]
-    sys_st = "warning" if failed_sys else "pass"
+    sys_st = "info" if failed_sys else "pass"
     detail = "全部内核安全参数符合基线" if not failed_sys else "偏离项：" + ", ".join("%s=%s(期望%s)" % (r["param"], r["value"], r["expected"]) for r in failed_sys)
-    add_check("host.sysctl", "内核参数合规 (M4)", "compliance", sys_st, "%d/%d 合规" % (len(sysctl_rows) - len(failed_sys), len(sysctl_rows)), detail)
+    add_check("host.sysctl", "内核参数合规 (M4)", "compliance", sys_st, "%d/%d 合规" % (len(sysctl_rows) - len(failed_sys), len(sysctl_rows)), detail, signal_class=("baseline" if failed_sys else ""))
 
 acct_hashes = {p: sha256_file(p) for p in ("/etc/passwd", "/etc/group") if os.path.exists(p)}
 if acct_hashes:
@@ -1393,20 +1473,31 @@ clk_val = (
     if (clock_info["ref_skew_ms"] is not None and abs(clock_info["ref_skew_ms"]) >= CLOCK_REF_SKEW_WARN_MS)
     else ("%0.2fms" % clock_info["effective_offset_ms"] if clock_info["effective_offset_ms"] is not None else ("未同步" if clock_info["synced"] is False else "正常"))
 )
-add_check("host.clock_sync", "时钟与 NTP 同步 (M9)", "availability", clock_info["status"], clk_val, "；".join(clk_parts))
+clk_is_gap = (clock_info["source"] == "unavailable" and clock_info["status"] == "pass")
+clk_st = "info" if clk_is_gap else clock_info["status"]
+clk_sig = "incident" if clk_st == "critical" else ("warning" if clk_st == "warning" else ("coverage_gap" if clk_is_gap else ""))
+if clk_is_gap:
+    coverage_gaps.append({"module": "clock_sync", "reason": "未检测到 chronyc/timedatectl/ntpq", "impact": "NTP 偏移量未采集"})
+add_check("host.clock_sync", "时钟与 NTP 同步 (M9)", "availability", clk_st, clk_val, "；".join(clk_parts), signal_class=clk_sig)
 
 if in_k8s_pod:
     own_label = k8s_own_node or hostname
     if len(k8s_peer_nodes) > 1:
         uncovered = [n for n in k8s_peer_nodes if n != k8s_own_node]
+        coverage_gaps.append({
+            "module": "k8s_single_node_scope",
+            "reason": "单 Pod Agent 仅覆盖 1/%d 节点（%s），未覆盖：%s" % (len(k8s_peer_nodes), own_label, ", ".join(uncovered)),
+            "impact": "其余宿主节点资源请结合 inspect-k8s-cluster 或 SSH 巡检查看",
+        })
         add_check(
             "host.k8s_single_node_scope",
             "K8s 单 Pod 宿主机范围",
             "availability",
-            "warning",
+            "info",
             "仅覆盖 1/%d 节点 (%s)" % (len(k8s_peer_nodes), own_label),
             "当前 Agent 运行于 K8s 单 Pod（命名空间 %s），本机 CPU/内存/磁盘仅反映所在节点 %s；同命名空间工作负载实际分布于 %d 台独立节点（未覆盖：%s），请结合 inspect-k8s-cluster（nodes/proxy 只读）或 SSH 主机巡检监测全部节点"
             % (k8s_ns or "-", own_label, len(k8s_peer_nodes), ", ".join(uncovered)),
+            signal_class="coverage_gap",
         )
     else:
         add_check(
@@ -1421,6 +1512,8 @@ if in_k8s_pod:
 
 overall = "pass"
 for c in checks:
+    if c.get("signal_class") in ("baseline", "coverage_gap") or c["status"] == "info":
+        continue
     if c["status"] == "critical":
         overall = "critical"
         break
@@ -1449,6 +1542,10 @@ if clock_info["effective_offset_ms"] is not None:
 if mem_total > 0:
     metrics.append({"key": "memory_total_bytes", "label": "内存总量", "value": mem_total, "unit": "B", "status": "pass"})
     metrics.append({"key": "memory_used_bytes", "label": "内存已用", "value": mem_used, "unit": "B", "status": mem_st})
+    metrics.append({"key": "memory_shared_bytes", "label": "共享内存 (Shmem)", "value": mem_extra["shared_bytes"], "unit": "B", "status": "pass"})
+    metrics.append({"key": "memory_available_bytes", "label": "可用内存", "value": mem_extra["avail_bytes"], "unit": "B", "status": "pass"})
+    if mem_extra["swap_total_bytes"] > 0:
+        metrics.append({"key": "swap_used_bytes", "label": "Swap 已用", "value": mem_extra["swap_used_bytes"], "unit": "B", "status": "pass"})
 if disk_total > 0:
     metrics.append({"key": "disk_total_bytes", "label": "磁盘去重总量", "value": disk_total, "unit": "B", "status": "pass"})
     metrics.append({"key": "disk_used_bytes", "label": "磁盘去重已用", "value": disk_used, "unit": "B", "status": disk_st})
@@ -1549,6 +1646,13 @@ payload = {
         "view_scope": view_scope,
         "disk_unique_volumes": unique_vols,
         "gpu_count": len(gpus),
+        "memory_total_bytes": mem_total,
+        "memory_used_bytes": mem_used,
+        "memory_shared_bytes": mem_extra["shared_bytes"],
+        "memory_available_bytes": mem_extra["avail_bytes"],
+        "swap_total_bytes": mem_extra["swap_total_bytes"],
+        "swap_used_bytes": mem_extra["swap_used_bytes"],
+        "memory_shared_percent": mem_extra["shared_pct"],
         **(
             {
                 "k8s_pod_scope": True,
@@ -1572,6 +1676,7 @@ payload = {
         }
     ],
     "checks": checks,
+    "coverage_gaps": coverage_gaps,
     "clock_sync": clock_info,
     "mounts": mounts,
     "sysctl": sysctl_rows,

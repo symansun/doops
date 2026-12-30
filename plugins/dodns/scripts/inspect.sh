@@ -10,7 +10,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未采集 DNS 指标","metrics":[],"checks":[{"id":"dns.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"dns-wire","reason":"python3 不可用","impact":"未执行任何 DNS 检查"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未采集 DNS 指标","metrics":[],"checks":[{"id":"dns.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"dns-wire","reason":"python3 不可用","impact":"未执行任何 DNS 检查"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -427,7 +427,7 @@ if QUERY_SCOPE != "catalog_only":
                     "recommendation": "执行 named-checkconf 定位语法错误并先修复后再 reload。",
                     "priority": "P1",
                 })
-            checks.append({"id": "dns.bind.checkconf", "name": "BIND 主配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out or "named-checkconf 通过"})
+            checks.append({"id": "dns.bind.checkconf", "name": "BIND 主配置语法", "category": "config", "status": st, **({"signal_class": "incident"} if st == "critical" else {}), "value": "valid" if rc == 0 else "invalid", "detail": out or "named-checkconf 通过"})
         else:
             coverage_gaps.append({"module": "named-checkconf", "reason": "目标未安装 bind9utils (named-checkconf)", "impact": "未对本机 named.conf 执行静态语法校验"})
 
@@ -464,7 +464,7 @@ if QUERY_SCOPE != "catalog_only":
                     "recommendation": "运行 unbound-checkconf 修复配置并确保仅监听私有地址。",
                     "priority": "P1",
                 })
-            checks.append({"id": "dns.unbound.checkconf", "name": "Unbound 配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out or "unbound-checkconf 通过"})
+            checks.append({"id": "dns.unbound.checkconf", "name": "Unbound 配置语法", "category": "config", "status": st, **({"signal_class": "incident"} if st == "critical" else {}), "value": "valid" if rc == 0 else "invalid", "detail": out or "unbound-checkconf 通过"})
         else:
             coverage_gaps.append({"module": "unbound-checkconf", "reason": "目标未安装 unbound-checkconf", "impact": "未校验 /etc/unbound/unbound.conf"})
 
@@ -531,7 +531,7 @@ if CHECK_OPEN_RECURSION and QUERY_SCOPE != "catalog_only" and (local_dns_target 
             "recommendation": "将 allow-recursion 收紧到明确的内网 ACL（例如 internal_clients），或在纯权威节点设置 recursion no。",
             "priority": "P1",
         })
-        checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "critical", "value": "allow-recursion any", "detail": recursion_conf_evidence})
+        checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "critical", "signal_class": "incident", "value": "allow-recursion any", "detail": recursion_conf_evidence})
     elif recursion_policy == "restricted":
         checks.append({
             "id": "dns.security.open_recursion",
@@ -549,6 +549,7 @@ if CHECK_OPEN_RECURSION and QUERY_SCOPE != "catalog_only" and (local_dns_target 
             "name": "开放递归安全检查",
             "category": "security",
             "status": "warning" if ra_open else "pass",
+            **({"signal_class": "candidate"} if ra_open else {}),
             "value": "证据不足",
             "detail": f"{recursion_conf_evidence}; probe {probe_detail}。仅有 RA=1 不能升级为 DNS-SEC-001 高危开放递归。",
         })
@@ -714,7 +715,8 @@ if not probe_targets:
         "id": "dns.resolution.scope",
         "name": "域名解析覆盖范围",
         "category": "availability",
-        "status": "warning",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": "0 个域名",
         "detail": "无本机 Zone 且无目录网站域名，待补充巡检范围",
     })

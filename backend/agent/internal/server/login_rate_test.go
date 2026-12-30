@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,8 +116,44 @@ func TestLoginFailureLimiterEvictsExpiredAndCapsTable(t *testing.T) {
 	if got := l.size(); got != 2 {
 		t.Fatalf("expired limiter keys kept: %d", got)
 	}
-	if l.limited("192.0.2.1", "user-1", start.Add(2*time.Minute), 1, time.Minute) {
+	if l.retryAfter("192.0.2.1", "user-1", start.Add(2*time.Minute), 1, time.Minute) != 0 {
 		t.Fatal("expired failures must not limit")
+	}
+}
+
+func TestDefaultLoginFailureLimitBlocksSixthAttempt(t *testing.T) {
+	store := openTestGatewayStore(t)
+	t.Cleanup(func() { store.Close() })
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	mux := http.NewServeMux()
+	hub.RegisterRoutes(mux)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	for i := 0; i < 5; i++ {
+		status, code := postLoginFrom(t, ts.URL, "198.51.100.42", `{"username":"admin","password":"wrong-password"}`)
+		if status != http.StatusUnauthorized || code != "gateway_login_invalid_credentials" {
+			t.Fatalf("attempt %d = %d %s, want 401 gateway_login_invalid_credentials", i+1, status, code)
+		}
+	}
+	status, code := postLoginFrom(t, ts.URL, "198.51.100.42", `{"username":"admin","password":"wrong-password"}`)
+	if status != http.StatusTooManyRequests || code != "gateway_login_rate_limited" {
+		t.Fatalf("6th attempt = %d %s, want 429 gateway_login_rate_limited", status, code)
+	}
+}
+
+func TestLoginRetryAfterUsesRemainingWindow(t *testing.T) {
+	store := openTestGatewayStore(t)
+	t.Cleanup(func() { store.Close() })
+	hub := NewGatewayHub(store, GatewayHubOptions{LoginFailureLimit: 1, LoginFailureWindow: time.Minute})
+	req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"username":"qa"}`))
+	req.RemoteAddr = "198.51.100.42:1234"
+	hub.loginFailures.record("198.51.100.42", "qa", time.Now().Add(-45*time.Second), time.Minute)
+	rec := httptest.NewRecorder()
+	hub.HandleAuthLogin(rec, req)
+	wait, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if rec.Code != http.StatusTooManyRequests || err != nil || wait < 14 || wait > 15 {
+		t.Fatalf("HTTP %d, Retry-After %d, want 429 and about 15 seconds", rec.Code, wait)
 	}
 }
 

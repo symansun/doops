@@ -55,7 +55,11 @@ exec_mode: auto
 - `sec_pending_updates`：待更新安全补丁包数（个）。
 
 ## 失败与降级
-- 当目标主机未安装 `python3` 时，脚本自动降级为 **POSIX `sh` 模式**，仍执行挖矿进程、反弹 Shell、`ld.so.preload`、`UID=0` 特权账号与 SSH 基础配置核查，并将运行状态标记为 `warning`（若发现高危威胁则升为 `critical`），通过 `sec.runtime` 检查项显式告知运维已降级运行。
+- 遵守「脚本只抓事实与上下文 → 代码做确定性硬底线分桶 → 理解全交 AI」三层契约：
+  - 仅已确认活跃入侵线索（挖矿进程、反弹 Shell、`(deleted)` 内存马、`/etc/ld.so.preload` 劫持、恶意 `cron`、矿池/C2 外联、`PermitEmptyPasswords=yes`、高频/回环 SSH 暴破）由代码直接标 `critical`（`signal_class=incident`）；
+  - 非 root `UID=0` 账号与容器挂载 `docker.sock` 携带关联进程、目录与容器镜像名作为 `signal_class=candidate` 交由 Stage 2 AI 结合上下文理解裁决（区分厂商运维组件/自愈容器与真实入侵）；
+  - 待更新软件包、`/opt` 全局可写权限、纯内网容器端口映射与 `PermitRootLogin=yes` 归入 `signal_class=baseline`（不标红、不上首页）；
+  - 缺失 `python3` 降级 POSIX `sh` 模式时仍输出带关联进程上下文的结构化 `findings[]`，并将运行环境降级记入 `coverage_gaps[]`（`signal_class=coverage_gap`），不再把降级本身标为告警。
 - 当 `ps`、`/var/log/auth.log`、`/var/log/secure` 或包管理器不可读时，仅对该维度输出只读降级提示，不静默按 0 误报通过，也不阻断其余维度检查。
 
 ## 页面呈现

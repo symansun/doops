@@ -13,7 +13,7 @@ MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未完成部署分析与标签挖掘","metrics":[],"checks":[{"id":"discovery.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"未检测到 python3，进程、容器与应用元数据均未采集"}],"workloads":[],"suggested_tags":[]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未完成部署分析与标签挖掘","metrics":[],"checks":[{"id":"discovery.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，进程、容器与应用元数据均未采集"}],"workloads":[],"suggested_tags":[],"coverage_gaps":[{"module":"runtime","reason":"缺少 python3","impact":"进程、容器与应用元数据均未采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -863,7 +863,7 @@ rt_count = sum(1 for w in clean_workloads if w["category"] == "runtime")
 app_count = sum(1 for w in clean_workloads if w["category"] == "business_app")
 web_mw_count = sum(1 for w in clean_workloads if w["category"] in ("web", "middleware"))
 
-overall = "warning" if coverage_gaps else "pass"
+overall = "pass"
 summary = (
     f"识别 {len(clean_workloads)} 项部署组件（数据库 {db_count}、语言运行时 {rt_count}、业务系统 {app_count}、Web/中间件 {web_mw_count}），"
     f"挖掘出 {len(suggested_tags)} 个符合机器台账规范的推荐标签"
@@ -926,7 +926,8 @@ if coverage_gaps:
         "id": "discovery.coverage_gaps",
         "name": "采集覆盖缺口",
         "category": "runtime",
-        "status": "warning",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": f"{len(coverage_gaps)} 项",
         "detail": "；".join(coverage_gaps),
     })

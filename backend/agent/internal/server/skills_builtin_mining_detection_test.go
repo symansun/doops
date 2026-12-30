@@ -456,8 +456,8 @@ fi`)
 		if st, dt := checkStatusByID(t, secPayload, "sec.proxy"); st != "warning" || !strings.Contains(dt, "frpc.ini") || !strings.Contains(dt, "frpc.service") {
 			t.Fatalf("dormant tunnel config/unit should warn in sec.proxy, got %q (%s)", st, dt)
 		}
-		if st, dt := checkStatusByID(t, secPayload, "sec.permissions"); st != "critical" || !strings.Contains(dt, "全局可写") || !strings.Contains(dt, "全局可读") || !strings.Contains(dt, "docker.sock") || !strings.Contains(dt, "3306") {
-			t.Fatalf("sec.permissions should flag opt 777, frpc.ini 644, docker.sock RW, and 0.0.0.0:3306, got %q (%s)", st, dt)
+		if st, dt := checkStatusByID(t, secPayload, "sec.permissions"); st != "warning" || !strings.Contains(dt, "全局可写") || !strings.Contains(dt, "全局可读") || !strings.Contains(dt, "docker.sock") || !strings.Contains(dt, "3306") {
+			t.Fatalf("sec.permissions should flag opt 777, frpc.ini 644, docker.sock RW, and 0.0.0.0:3306 (with /opt baseline & docker.sock candidate, non-private 3306 warning), got %q (%s)", st, dt)
 		}
 	})
 
@@ -512,18 +512,19 @@ fi`)
 			}
 			rsn, _ := m["reason"].(string)
 			sev, _ := m["severity"].(string)
+			sig, _ := m["signal_class"].(string)
 			rc, _ := m["root_cause"].(string)
 			comm, _ := m["comm"].(string)
 			if strings.Contains(comm, "doops-agent-") || strings.Contains(rsn, "doops-agent-") {
 				selfHits++
 			}
-			if strings.Contains(rsn, "6 个全局可写文件") && strings.Contains(rsn, "chmod -R o-w") && sev == "warning" && rc == "fs-perm" {
+			if strings.Contains(rsn, "6 个全局可写文件") && strings.Contains(rsn, "chmod -R o-w") && sig == "baseline" && rc == "fs-perm" {
 				fileGroupHits++
 			}
-			if strings.Contains(rsn, "目录存在全局可写权限") && strings.Contains(rsn, "vendorpack") && sev == "warning" && rc == "fs-perm" {
+			if strings.Contains(rsn, "目录存在全局可写权限") && strings.Contains(rsn, "vendorpack") && sig == "baseline" && rc == "fs-perm" {
 				dirHits++
 			}
-			if rc == "docker-sock" && sev == "high" {
+			if rc == "docker-sock" && sig == "candidate" && sev == "medium" {
 				sockHigh++
 			}
 			if rc == "docker-port" && sev == "high" {
@@ -580,8 +581,11 @@ EOF`)
 		if st, _ := checkStatusByID(t, payload, "sec.process"); st != "critical" {
 			t.Fatalf("fallback sec.process = %q, want critical", st)
 		}
-		if st, _ := checkStatusByID(t, payload, "sec.persistence"); st != "critical" {
-			t.Fatalf("fallback sec.persistence = %q, want critical", st)
+		if st, dt := checkStatusByID(t, payload, "sec.persistence"); st != "info" || !strings.Contains(dt, "evil0") {
+			t.Fatalf("fallback sec.persistence for non-root UID=0 candidate = %q (%s), want info(candidate) with evil0", st, dt)
+		}
+		if rawF, _ := payload["findings"].([]any); len(rawF) < 3 {
+			t.Fatalf("expected structured findings emitted in POSIX sh fallback, got %+v", payload["findings"])
 		}
 	})
 }

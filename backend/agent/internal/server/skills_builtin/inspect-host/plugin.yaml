@@ -53,6 +53,37 @@ ui:
       - title: 排查主机高负载与 I/O 瓶颈
         description: 结合 CPU、内存、块设备延迟与完整进程列表做只读根因定位
         prompt: 请使用 inspect-host Skill 检查当前主机的 CPU、内存、去重磁盘、物理块设备延迟、网卡吞吐与完整进程列表，定位主要资源瓶颈并输出只读优化建议。
+  inputs:
+    - key: CPU_WARN
+      label: CPU 告警阈值 (%)
+      type: number
+      default: 80
+      description: 达到该 CPU 使用率触发 warning（默认 80%）
+    - key: CPU_CRIT
+      label: CPU 严重阈值 (%)
+      type: number
+      default: 90
+      description: 达到该 CPU 使用率触发 critical（默认 90%）
+    - key: MEM_WARN
+      label: 内存告警阈值 (%)
+      type: number
+      default: 80
+      description: 达到该内存使用率触发 warning（数据库共享内存预分配将自动交由 AI 理解）
+    - key: MEM_CRIT
+      label: 内存严重阈值 (%)
+      type: number
+      default: 90
+      description: 达到该内存使用率触发 critical（默认 90%）
+    - key: DISK_WARN
+      label: 磁盘告警阈值 (%)
+      type: number
+      default: 85
+      description: 达到该磁盘占比触发 warning（默认 85%）
+    - key: DISK_CRIT
+      label: 磁盘严重阈值 (%)
+      type: number
+      default: 95
+      description: 达到该磁盘占比触发 critical（默认 95%）
   presets:
     - id: vm-quick-health
       title: 零 Token 全面主机体检

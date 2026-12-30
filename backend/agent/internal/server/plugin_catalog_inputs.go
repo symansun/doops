@@ -188,20 +188,24 @@ type fleetOfflineHostRow struct {
 }
 
 type fleetAbnormalRunDigest struct {
-	RunID         string   `json:"run_id"`
-	ScheduleName  string   `json:"schedule_name"`
-	Skills        []string `json:"skills"`
-	Category      string   `json:"category,omitempty"`
-	Pillar        string   `json:"pillar,omitempty"`
-	Status        string   `json:"status"`
-	FinishedAtMs  int64    `json:"finished_at_ms"`
-	CriticalCount int      `json:"critical_count"`
-	WarningCount  int      `json:"warning_count"`
-	OfflineCount  int      `json:"offline_count"`
-	TotalAssets   int      `json:"total_assets"`
-	Summary       string   `json:"summary,omitempty"`
-	AIVerdict     string   `json:"ai_verdict,omitempty"`
-	TopIssues     []string `json:"top_issues,omitempty"`
+	RunID             string   `json:"run_id"`
+	ScheduleName      string   `json:"schedule_name"`
+	Skills            []string `json:"skills"`
+	Category          string   `json:"category,omitempty"`
+	Pillar            string   `json:"pillar,omitempty"`
+	Status            string   `json:"status"`
+	FinishedAtMs      int64    `json:"finished_at_ms"`
+	CriticalCount     int      `json:"critical_count"`
+	WarningCount      int      `json:"warning_count"`
+	OfflineCount      int      `json:"offline_count"`
+	TotalAssets       int      `json:"total_assets"`
+	Summary           string   `json:"summary,omitempty"`
+	AIVerdict         string   `json:"ai_verdict,omitempty"`
+	AIVerdictLevel    string   `json:"ai_verdict_level,omitempty"`
+	AIHeadline        string   `json:"ai_headline,omitempty"`
+	AIActionableCount int      `json:"ai_actionable_count,omitempty"`
+	AIActionable      []string `json:"ai_actionable,omitempty"`
+	TopIssues         []string `json:"top_issues,omitempty"`
 }
 
 type securityPostureDigestPayload struct {

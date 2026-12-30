@@ -186,10 +186,19 @@ hot_resources_out = []
 critical_resource_count = 0
 warning_resource_count = 0
 
+def clean_asset_label(raw):
+    s = str(raw or "").strip()
+    if " · " in s:
+        head, tail = s.split(" · ", 1)
+        tail = tail.strip()
+        if tail.endswith("Skill") or "巡检" in tail or "治理" in tail:
+            s = head.strip()
+    return s
+
 for row in raw_hot:
     if not isinstance(row, dict):
         continue
-    name = short_text(row.get("asset_name") or row.get("asset_id") or "", 64)
+    name = short_text(clean_asset_label(row.get("asset_name") or row.get("asset_id") or ""), 64)
     aid = short_text(row.get("asset_id") or "", 48)
     if not name or is_ignored_asset(name, aid):
         continue
@@ -383,16 +392,34 @@ for run in raw_runs:
     if is_sec and not INCLUDE_SECURITY_RUNS:
         continue
     status = str(run.get("status") or "warning").lower()
-    sev = "critical" if status in ("critical", "failed") else "warning"
     crit_c = int(run.get("critical_count") or 0)
     warn_c = int(run.get("warning_count") or 0)
     off_c = int(run.get("offline_count") or 0)
+    ai_level = str(run.get("ai_verdict_level") or "").strip().lower()
+    ai_actionable_count = int(run.get("ai_actionable_count") or 0)
+    ai_actionable = [short_text(x, 120) for x in (run.get("ai_actionable") or []) if str(x).strip()]
+    ai_headline = short_text(run.get("ai_headline") or "", 130)
+    # Respect Stage-2 AI understanding: if AI judged everything normal/baseline with zero actionable items and no offline/failed execution, suppress noise.
+    if ai_level == "healthy" and ai_actionable_count == 0 and off_c == 0 and status != "failed":
+        continue
+    if status == "failed" or off_c > 0:
+        sev = "critical"
+    elif ai_level == "incident":
+        sev = "critical"
+    elif ai_level == "attention":
+        sev = "warning"
+    else:
+        sev = "critical" if status in ("critical", "failed") else "warning"
     top_issues = [short_text(x, 120) for x in (run.get("top_issues") or []) if str(x).strip()]
     verdict = short_text(run.get("ai_verdict") or "", 130)
     raw_sum = short_text(run.get("summary") or "", 120)
 
-    # Prefer concrete issue details over bare counters.
-    if top_issues:
+    # Prefer structured AI understanding over raw counters.
+    if ai_actionable:
+        concise = "；".join(ai_actionable[:2])
+    elif ai_headline:
+        concise = ai_headline
+    elif top_issues:
         concise = "；".join(top_issues[:2])
     elif verdict:
         concise = verdict
@@ -539,7 +566,7 @@ if offline_agents_total > 0 or critical_issues_total > 0:
         parts.append(f"{len(matched_abnormal_runs)} 项巡检异常")
     if open_alerts_active:
         parts.append(f"{len(open_alerts_active)} 条阈值告警")
-    overall_summary = f"🚨 {fleet_cluster} 系统运维发现严重异常：" + "、".join(parts)
+    overall_summary = f"{fleet_cluster} 系统运维发现严重异常：" + "、".join(parts)
 elif has_meaningful_activity:
     overall_status = "warning"
     parts = []
@@ -551,7 +578,7 @@ elif has_meaningful_activity:
         parts.append(f"{len(open_alerts_active)} 条阈值告警")
     if offline_hosts_flagged:
         parts.append(f"{len(offline_hosts_flagged)} 台远端主机失联")
-    overall_summary = f"📌 {fleet_cluster} 系统运维提醒：" + "、".join(parts)
+    overall_summary = f"{fleet_cluster} 系统运维提醒：" + "、".join(parts)
 else:
     overall_status = "pass"
     overall_summary = f"{fleet_cluster} 系统整体运行平稳（{online_agents} 个 Agent 全部在线，{monitored_assets_total} 台资产资源与巡检均正常）"
@@ -646,8 +673,8 @@ cat <<EOF
   "target": "${TARGET}",
   "cluster": "${CLUSTER}",
   "digest_kind": "health",
-  "status": "warning",
-  "summary": "${TARGET} 缺少 python3，系统运维监控已降级",
+  "status": "pass",
+  "summary": "${TARGET} 缺少 python3，系统运维监控存在采样盲区",
   "collected_at": "${NOW_ISO}",
   "has_meaningful_activity": false,
   "metrics": [],
@@ -656,7 +683,8 @@ cat <<EOF
       "id": "health.runtime",
       "name": "采集运行时检查",
       "category": "observability",
-      "status": "warning",
+      "status": "info",
+      "signal_class": "coverage_gap",
       "value": "python3_missing",
       "detail": "目标 Agent 未安装 python3"
     }

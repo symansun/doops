@@ -628,6 +628,26 @@ export function buildClusterGroups(
     })
 }
 
+const DIGEST_META_SKILLS = new Set(["system-health-digest", "security-posture-digest"])
+
+function isDigestMetaRun(skills?: readonly string[]): boolean {
+  if (!skills || skills.length === 0) return false
+  return skills.every((s) => DIGEST_META_SKILLS.has(String(s || "").trim().toLowerCase()))
+}
+
+function cleanDashboardAssetLabel(raw?: string): string {
+  const s = (raw || "").trim()
+  if (!s) return ""
+  const idx = s.indexOf(" · ")
+  if (idx > 0) {
+    const tail = s.slice(idx + " · ".length).trim()
+    if (tail.endsWith("Skill") || tail.includes("巡检") || tail.includes("治理")) {
+      return s.slice(0, idx).trim()
+    }
+  }
+  return s
+}
+
 export function buildAttentionItems(input: {
   onlineTargets: Target[]
   directoryTargets?: Target[]
@@ -690,18 +710,42 @@ export function buildAttentionItems(input: {
   }
 
   // 3. Recent failed or critical inspection runs (top 3 most recent).
+  // Respect Stage-2 AI understanding: skip digest meta-runs (to prevent double counting) and
+  // suppress runs whose AI verdict explicitly concluded "healthy" with zero actionable items.
   const failedRuns = (input.monitorOverview?.recent_runs ?? [])
-    .filter((run) => run.status === "failed" || run.status === "critical")
+    .filter((run) => {
+      if (isDigestMetaRun(run.skills)) return false
+      if (run.status === "failed") return true
+      const ai = run.ai_analysis
+      if (ai?.status === "completed") {
+        const lv = String(ai.verdict_level ?? "").trim().toLowerCase()
+        if (lv === "healthy" && (ai.actionable_items?.length ?? 0) === 0 && (run.offline_targets ?? 0) === 0) {
+          return false
+        }
+        if (lv === "incident") return true
+      }
+      return run.status === "critical"
+    })
     .slice(0, 3)
   for (const run of failedRuns) {
+    const ai = run.ai_analysis?.status === "completed" ? run.ai_analysis : undefined
+    const aiLevel = String(ai?.verdict_level ?? "").trim().toLowerCase()
+    const severity: DashboardAttentionItem["severity"] =
+      run.status === "failed" || aiLevel === "incident" || (!aiLevel && (run.status === "critical" || run.failed_checks > 0))
+        ? "critical"
+        : "warning"
+    const detail =
+      ai?.headline?.trim() ||
+      (ai?.actionable_items && ai.actionable_items.length > 0
+        ? `AI 研判确认 ${ai.actionable_items.length} 项待处理问题`
+        : run.failed_checks > 0
+          ? `巡检发现 ${run.failed_checks} 项严重异常${run.warning_checks > 0 ? ` · ${run.warning_checks} 项提醒` : ""}`
+          : run.summary || "巡检任务执行失败，请查看报告确认原因")
     items.push({
       id: `run:${run.id}`,
-      severity: run.status === "critical" || run.failed_checks > 0 ? "critical" : "warning",
+      severity,
       title: run.schedule_name || (run.skills?.length ? run.skills.join(", ") : "巡检任务"),
-      detail:
-        run.failed_checks > 0
-          ? `巡检发现 ${run.failed_checks} 项严重异常${run.warning_checks > 0 ? ` · ${run.warning_checks} 项提醒` : ""}`
-          : run.summary || "巡检任务执行失败，请查看报告确认原因",
+      detail,
       runId: run.id,
       kind: "failed_run",
     })
@@ -769,17 +813,66 @@ function compactAnomalyText(name: string, value?: string, detail?: string): { te
 export function summarizeRunAnomalies(
   items: readonly MonitorRunItemRecord[],
   maxHighlights = 3,
+  aiAnalysis?: {
+    status?: string
+    verdict_level?: string
+    actionable_items?: Array<{
+      severity?: string
+      asset?: string
+      title?: string
+      detail?: string
+    }>
+  } | null,
 ): RunAnomalySummary {
+  // Prefer Stage-2 AI structured actionable items when completed.
+  if (aiAnalysis?.status === "completed" && Array.isArray(aiAnalysis.actionable_items)) {
+    const aiRows: RunAnomalyHighlight[] = aiAnalysis.actionable_items
+      .filter((a) => (a.title || a.detail || "").trim().length > 0)
+      .map((a, idx) => {
+        const sev: RunAnomalyHighlight["severity"] =
+          String(a.severity || "").toLowerCase() === "incident" || String(a.severity || "").toLowerCase() === "critical"
+            ? "critical"
+            : "warning"
+        const target = cleanDashboardAssetLabel(a.asset) || "AI 研判"
+        const { text, fullText } = compactAnomalyText(a.title || "", "", a.detail || "")
+        return {
+          key: `ai:${idx}:${target}:${text}`,
+          severity: sev,
+          target,
+          targetKey: target,
+          text,
+          fullText,
+        }
+      })
+    if (aiRows.length > 0 || String(aiAnalysis.verdict_level || "").toLowerCase() === "healthy") {
+      return {
+        highlights: aiRows.slice(0, maxHighlights),
+        totalCount: aiRows.length,
+        remainingCount: Math.max(0, aiRows.length - maxHighlights),
+      }
+    }
+  }
+
   const entries: Array<RunAnomalyHighlight & { rank: number }> = []
   const seen = new Set<string>()
 
   for (const item of items) {
     const targetKey = item.cluster && item.instance ? `${item.cluster}/${item.instance}` : item.instance || item.cluster || item.asset_name || item.asset_id
-    const targetLabel = item.instance || item.cluster || item.asset_name || item.asset_id || "未知节点"
+    const cleanedAsset = cleanDashboardAssetLabel(item.asset_name)
+    const mAddr = typeof item.evidence?.machine_address === "string" ? item.evidence.machine_address.trim() : ""
+    const realHost =
+      cleanedAsset && (!mAddr || cleanedAsset.includes(mAddr))
+        ? cleanedAsset
+        : cleanedAsset && mAddr
+          ? `${cleanedAsset} (${mAddr})`
+          : item.instance || item.cluster || item.asset_id || "未知节点"
+    const targetLabel = realHost
     const checks = Array.isArray(item.checks) ? item.checks : []
-    const badChecks = checks.filter((c) =>
-      ["critical", "error", "failed", "warning"].includes(c.status),
-    )
+    const badChecks = checks.filter((c) => {
+      const sig = String(c.signal_class ?? "").trim().toLowerCase()
+      if (sig === "baseline" || sig === "coverage_gap") return false
+      return ["critical", "error", "failed", "warning"].includes(c.status)
+    })
 
     if (badChecks.length > 0) {
       for (const c of badChecks) {

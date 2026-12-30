@@ -13,7 +13,7 @@ MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未采集应用与 Web 指标","metrics":[],"checks":[{"id":"app.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"未检测到 python3，监听端口与 HTTP 探活均未执行"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未采集应用与 Web 指标","metrics":[],"checks":[{"id":"app.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，监听端口与 HTTP 探活均未执行"}],"coverage_gaps":[{"module":"runtime","reason":"缺少 python3","impact":"监听端口与 HTTP 探活均未执行"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -194,7 +194,7 @@ if listener_st == "pass":
 if shutil.which("nginx"):
     rc, out = run(["nginx", "-t"])
     nst = "pass" if rc == 0 else "critical"
-    checks.append({"id": "app.nginx_config", "name": "Nginx 配置语法", "category": "config", "status": nst, "value": "valid" if rc == 0 else "invalid", "detail": out or "nginx -t 完成"})
+    checks.append({"id": "app.nginx_config", "name": "Nginx 配置语法", "category": "config", "status": nst, **({"signal_class": "incident"} if nst == "critical" else {}), "value": "valid" if rc == 0 else "invalid", "detail": out or "nginx -t 完成"})
 
 URL_CRED = re.compile(r"://[^/@]*@")
 
@@ -249,8 +249,16 @@ def probe_endpoint(u):
     except Exception as e:
         lat = round((time.time() - t0) * 1000.0, 1)
         err = redact_url(str(e))
-    st = "critical" if (err or code >= 500) else ("warning" if (code >= 400 or (cert_days is not None and cert_days < 14)) else "pass")
-    return {"url": safe_u, "resolved_ip": resolved_ip, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err}
+    is_4xx = (not err) and (400 <= code < 500)
+    if err or code >= 500 or (cert_days is not None and cert_days <= 0):
+        st, sig = "critical", "incident"
+    elif cert_days is not None and cert_days < 14:
+        st, sig = "warning", "warning"
+    elif is_4xx:
+        st, sig = "info", "candidate"
+    else:
+        st, sig = "pass", ""
+    return {"url": safe_u, "resolved_ip": resolved_ip, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "signal_class": sig, "error": err}
 
 # 探测全部声明 URL（不设前 N 个上限）；并发执行避免长列表串行超时，结果顺序保持不变。
 if urls:
@@ -271,13 +279,21 @@ def stable_endpoint_id(url, taken):
 taken_ids = set()
 for ep in probed:
     endpoints.append(ep)
-    checks.append({"id": stable_endpoint_id(ep["url"], taken_ids), "name": f"HTTP 探活 {ep['url']}", "category": "availability", "status": ep["status"], "value": f"HTTP {ep['status_code']} · {ep['latency_ms']}ms" if ep["status_code"] else "失败", "detail": ep["error"] or f"安全头：{', '.join(ep['security_headers']) or '未配置'}"})
+    checks.append({
+        "id": stable_endpoint_id(ep["url"], taken_ids),
+        "name": f"HTTP 探活 {ep['url']}",
+        "category": "availability",
+        "status": ep["status"],
+        **({"signal_class": ep["signal_class"]} if ep.get("signal_class") else {}),
+        "value": f"HTTP {ep['status_code']} · {ep['latency_ms']}ms" if ep["status_code"] else "失败",
+        "detail": ep["error"] or f"安全头：{', '.join(ep['security_headers']) or '未配置'}",
+    })
 
 if not urls:
-    # 未登记站点不是故障（定时巡检覆盖全部在线目标，不能让无站点的主机整体变黄），但必须显式写出「0 个站点（未探活）」，不能让 0 个端点静默等同于通过。
-    checks.append({"id": "app.scope", "name": "HTTP 探活范围", "category": "availability", "status": "pass", "value": "0 个站点（未探活）", "detail": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空），未执行任何 HTTP/TLS 探活；请在「网站」台账登记后重试"})
+    # 未登记站点不是故障（定时巡检覆盖全部在线目标，不能让无站点的主机整体变黄），显式记为 coverage_gap。
+    checks.append({"id": "app.scope", "name": "HTTP 探活范围", "category": "availability", "status": "info", "signal_class": "coverage_gap", "value": "0 个站点（未探活）", "detail": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空），未执行任何 HTTP/TLS 探活；请在「网站」台账登记后重试"})
 else:
-    healthy = [e for e in endpoints if e["status"] == "pass"]
+    healthy = [e for e in endpoints if e["status"] in ("pass", "info")]
     metrics.append({"key": "endpoints_total", "label": "探测站点数", "value": len(endpoints), "unit": "个", "status": "pass"})
     metrics.append({"key": "endpoints_unhealthy", "label": "异常站点数", "value": len(endpoints) - len(healthy), "unit": "个", "status": "pass" if len(healthy) == len(endpoints) else "warning"})
     ok_lat = [e["latency_ms"] for e in endpoints if e["status_code"] and not e["error"]]
@@ -297,11 +313,13 @@ if clock_eps:
         "检测到 %d 个服务端 HTTP Date 时钟偏差：%s" % (len(drifted_eps), ", ".join("%s(%+.1fs)" % (e["url"], e["clock_skew_sec"]) for e in drifted_eps))
         if drifted_eps else "已探测 %d 个端点的 HTTP Date 响应头，与本机 UTC 最大偏差 %.1fs" % (len(clock_eps), max_clock_skew)
     )
-    checks.append({"id": "app.clock_sync", "name": "应用/HTTP 服务端时钟偏差", "category": "availability", "status": clk_st, "value": "%.1fs" % max_clock_skew, "detail": clk_detail})
+    checks.append({"id": "app.clock_sync", "name": "应用/HTTP 服务端时钟偏差", "category": "availability", "status": clk_st, **({"signal_class": "incident"} if clk_st == "critical" else ({"signal_class": "warning"} if clk_st == "warning" else {})), "value": "%.1fs" % max_clock_skew, "detail": clk_detail})
     metrics.append({"key": "app_clock_skew_max_sec", "label": "HTTP 服务端最大时钟偏差", "value": max_clock_skew, "unit": "s", "status": clk_st})
 
 findings = []
 coverage_gaps = []
+if not urls:
+    coverage_gaps.append({"module": "http_probe", "reason": "未登记 website 站点（DOOPS_INSPECT_URLS 为空）", "impact": "未执行任何 HTTP/TLS 探活"})
 if CHECK_SECURITY_SURFACE and urls:
     surface_requests = 0
     exposed_paths_total = 0
@@ -392,19 +410,20 @@ if CHECK_SECURITY_SURFACE and urls:
                     "recommendation": "立即在网关/Nginx 层阻断 %s 访问，并核查是否需要轮换可能泄露的凭据。" % spath,
                     "priority": "P1",
                 })
-    surf_st = "critical" if exposed_paths_total > 0 else ("warning" if missing_headers_total > 0 else "pass")
+    surf_st = "critical" if exposed_paths_total > 0 else ("info" if missing_headers_total > 0 else "pass")
     checks.append({
         "id": "app.security_surface",
         "name": "站点安全头与敏感路径暴露",
         "category": "security",
         "status": surf_st,
+        **({"signal_class": "incident"} if exposed_paths_total > 0 else ({"signal_class": "baseline"} if missing_headers_total > 0 else {})),
         "value": "暴露 %d 处 · 缺头 %d 项" % (exposed_paths_total, missing_headers_total),
         "detail": "低速只读安全扫描 %d 次请求（已抑制敏感正文回显）" % surface_requests,
     })
     metrics.append({"key": "surface_exposed_paths", "label": "敏感路径命中", "value": exposed_paths_total, "unit": "处", "status": "critical" if exposed_paths_total else "pass"})
-    metrics.append({"key": "surface_missing_headers", "label": "安全头缺失总数", "value": missing_headers_total, "unit": "项", "status": "warning" if missing_headers_total else "pass"})
+    metrics.append({"key": "surface_missing_headers", "label": "安全头缺失总数", "value": missing_headers_total, "unit": "项", "status": "info" if missing_headers_total else "pass"})
 
-overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
+overall = "critical" if any(c["status"] == "critical" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else ("warning" if any(c["status"] == "warning" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else "pass")
 summary = f"监听 {len(listeners)} 个 TCP 端口" + (f"，探测 {len(endpoints)} 个 HTTP 端点" if endpoints else "")
 
 series = []

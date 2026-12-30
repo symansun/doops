@@ -53,11 +53,21 @@ def test_agent_chart_hands_off_without_dropping_the_live_replica(host_access):
     assert pod["hostNetwork"] is False
     assert pod["hostPID"] is (host_access is not False)
     assert "/app/sandbox-entrypoint.sh" in container["command"][-1]
-    enrollment = next(item for item in container["env"] if item["name"] == "DOOPS_AGENT_ENROLL_TOKEN")
-    assert enrollment["valueFrom"]["secretKeyRef"] == {
-        "name": "doops-agent-enrollment", "key": "token",
+    env_names = [item["name"] for item in container["env"]]
+    assert "DOOPS_AGENT_ENROLL_TOKEN" not in env_names
+    assert "DOOPS_AGENT_ENROLL_TOKEN_FILE" not in env_names
+    enrollment_mount = next(item for item in container["volumeMounts"] if item["name"] == "enrollment-token")
+    assert enrollment_mount == {
+        "name": "enrollment-token",
+        "mountPath": "/run/secrets/doops-enrollment",
+        "readOnly": True,
     }
-    assert "value" not in enrollment
+    enrollment_vol = next(item for item in pod["volumes"] if item["name"] == "enrollment-token")
+    assert enrollment_vol["secret"] == {
+        "secretName": "doops-agent-enrollment",
+        "defaultMode": 256,
+        "items": [{"key": "token", "path": "token"}],
+    }
     for name, endpoint in (
         ("startupProbe", "live"), ("readinessProbe", "ready"), ("livenessProbe", "live")
     ):
@@ -82,6 +92,7 @@ def test_agent_chart_keeps_open_registration_without_enrollment_secret():
     deployment = next(item for item in yaml.safe_load_all(result.stdout) if item)
     names = [item["name"] for item in deployment["spec"]["template"]["spec"]["containers"][0]["env"]]
     assert "DOOPS_AGENT_ENROLL_TOKEN" not in names
+    assert "DOOPS_AGENT_ENROLL_TOKEN_FILE" not in names
 
 
 def test_agent_chart_requires_an_explicit_proxy_upstream_allowlist():

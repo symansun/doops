@@ -423,3 +423,50 @@ func TestAdminUserRoleMutationAndSafetyGuards(t *testing.T) {
 		t.Fatalf("demoted user should no longer be platform admin")
 	}
 }
+
+func TestAdminCreateUserGrantsNoTargetAccess(t *testing.T) {
+	f := newAdminAuditFixture(t)
+
+	// Ordinary user created via HTTP starts with zero grants and is not platform admin.
+	resp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/users", map[string]any{
+		"name":     "brand-new-operator",
+		"password": "synthetic-new-user-pass",
+	})
+	if resp.Code != http.StatusOK && resp.Code != http.StatusCreated {
+		t.Fatalf("create user = HTTP %d: %s", resp.Code, resp.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("decode created user: %v %s", err, resp.Body.String())
+	}
+	if f.store.UserIsPlatformAdmin(created.ID) {
+		t.Fatalf("new ordinary user %q must not be platform admin", created.ID)
+	}
+	if grants, err := f.store.ListGrants(created.ID); err != nil || len(grants) != 0 {
+		t.Fatalf("new ordinary user must start with zero target grants, got (%+v, %v)", grants, err)
+	}
+
+	// Explicit admin=true creates a platform admin while still adding no implicit per-target grant rows.
+	adminResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/users", map[string]any{
+		"name":     "brand-new-admin",
+		"password": "synthetic-new-admin-pass",
+		"admin":    true,
+	})
+	if adminResp.Code != http.StatusOK && adminResp.Code != http.StatusCreated {
+		t.Fatalf("create admin user = HTTP %d: %s", adminResp.Code, adminResp.Body.String())
+	}
+	var createdAdmin struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(adminResp.Body.Bytes(), &createdAdmin); err != nil || createdAdmin.ID == "" {
+		t.Fatalf("decode created admin user: %v %s", err, adminResp.Body.String())
+	}
+	if !f.store.UserIsPlatformAdmin(createdAdmin.ID) {
+		t.Fatalf("user created with admin=true must be platform admin")
+	}
+	if grants, err := f.store.ListGrants(createdAdmin.ID); err != nil || len(grants) != 0 {
+		t.Fatalf("new admin user must not receive implicit target grants, got (%+v, %v)", grants, err)
+	}
+}

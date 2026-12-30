@@ -235,6 +235,21 @@ Do not document intended behavior that the current CLI and Gateway do not implem
 
 ## Verification And Delivery
 
+### Testing Principles
+
+- **Test behavior at real boundaries, not source text**: Verify real exit codes, outputs, and side
+  effects through compiled binaries (`doops-shell`), real subprocess/pipe execution
+  (`executeRawCommand`, `handleK8STool`), or in-process mock RPC/HTTP servers (`handleAgentPromptWS`,
+  `handleSSHExecMCPCall`). Do not rely on source-file string grepping or prose keyword assertions as
+  behavioral proof.
+- **Falsifiable, bug-driven regressions**: Every fix should carry a minimal behavioral test that
+  would fail if the bug were reintroduced. Prune or merge tests that only wrap trivial pass-through
+  helpers or duplicate the same checks across files.
+- **Lean, non-overlapping coverage**: Cover default behavior, explicit opt-in/error boundaries, and
+  key edge cases once at the closest real entry point; do not stack redundant test walls.
+- **Never weaken assertions or bypass failing layers**: Fix the root cause or update the contract
+  explicitly; use isolated temp state and synthetic canaries only (never real credentials).
+
 Pick the highest tier the change touches:
 
 | Tier | Applies to | Done when |

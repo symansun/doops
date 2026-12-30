@@ -72,6 +72,27 @@ func (a *GatewayAgent) resourceRPC(ctx context.Context, method string, params an
 	}
 }
 
+var agentResourceConnectRetryDelays = []time.Duration{
+	5 * time.Second,
+	15 * time.Second,
+	30 * time.Second,
+}
+
+func agentNeedsColdStartReobserve(agent *GatewayAgent) bool {
+	agent.stateMu.RLock()
+	defer agent.stateMu.RUnlock()
+	if agent.Mode != "kubernetes" {
+		return false
+	}
+	if agent.KubernetesAvailable == nil || !*agent.KubernetesAvailable {
+		return true
+	}
+	if agent.resourceSync.manifest.Revision > 0 && agent.resourceSync.manifest.hasClusterResource() && !agent.resourceSync.manifest.hasUsableCluster() {
+		return true
+	}
+	return false
+}
+
 func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 	if !agent.AgentResourceSync {
 		return
@@ -81,20 +102,51 @@ func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 		log.Printf("[gateway] target resource sync disabled: apply agent_resource_sync migration and inventory prerequisites")
 		return
 	}
-	sync := func(observe bool) {
+	sync := func(observe bool) error {
 		ctx, cancel := context.WithTimeout(context.Background(), agentResourceProbeTimeout+8*time.Second)
 		defer cancel()
-		if err := h.syncAgentResources(ctx, agent, observe); err != nil && !errors.Is(err, errResourceSyncDisconnected) {
+		err := h.syncAgentResources(ctx, agent, observe)
+		if err != nil && !errors.Is(err, errResourceSyncDisconnected) {
 			log.Printf("[gateway] target resource sync failed: %s: %v", agent.Key, err)
 		}
+		return err
 	}
-	sync(true)
+	initialErr := sync(true)
+	retryIndex := 0
+	var retryTimer *time.Timer
+	var retryCh <-chan time.Time
+	scheduleRetryIfNeeded := func(err error) {
+		if retryTimer != nil {
+			retryTimer.Stop()
+			retryTimer = nil
+			retryCh = nil
+		}
+		if errors.Is(err, errResourceSyncDisconnected) || retryIndex >= len(agentResourceConnectRetryDelays) {
+			return
+		}
+		if err != nil || agentNeedsColdStartReobserve(agent) {
+			delay := agentResourceConnectRetryDelays[retryIndex]
+			retryIndex++
+			retryTimer = time.NewTimer(delay)
+			retryCh = retryTimer.C
+		}
+	}
+	scheduleRetryIfNeeded(initialErr)
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-agent.closed:
 			return
+		case <-retryCh:
+			retryTimer = nil
+			retryCh = nil
+			scheduleRetryIfNeeded(sync(true))
 		case <-agent.resourceSync.changed:
-			sync(false)
+			_ = sync(false)
 		}
 	}
 }

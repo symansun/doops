@@ -176,10 +176,10 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	}
 	opts.LoginTokenTTL, opts.LoginTokenMaxLifetime = normalizeLoginTokenLifetimes(opts.LoginTokenTTL, opts.LoginTokenMaxLifetime)
 	if opts.LoginFailureLimit <= 0 {
-		opts.LoginFailureLimit = 10
+		opts.LoginFailureLimit = 5
 	}
 	if opts.LoginFailureWindow <= 0 {
-		opts.LoginFailureWindow = time.Minute
+		opts.LoginFailureWindow = 5 * time.Minute
 	}
 	if opts.MaxQueuedPerTarget <= 0 {
 		opts.MaxQueuedPerTarget = 0
@@ -218,6 +218,9 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	)
 	hub.registration.consoleForwardSecret = opts.ConsoleForwardSecret
 	hub.registration.securityAudit = hub.securityAudit
+	registry.onSessionReplaced = func(cluster, instance, oldRemote, newRemote string) {
+		emitAuthWebhookEvent(hub, nil, GatewayAction("agent:session_replaced"), "", cluster+"/"+instance, newRemote, "warning", "agent_session_replaced", "/v1/agent/connect")
+	}
 	hub.client = NewClientService(store, registry, opts)
 	hub.client.hub = hub
 	hub.client.securityAudit = hub.securityAudit

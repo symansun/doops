@@ -50,7 +50,10 @@ export function gatewayErrorBody(status: number, text: string): GatewayErrorBody
 export async function gatewayErrorResponse(response: Response): Promise<Response> {
   const text = await response.text().catch(() => "")
   const status = responseStatus(response.status)
-  return Response.json(gatewayErrorBody(status, text), { status })
+  const headers = new Headers()
+  const delay = response.headers.get("Retry-After")
+  if (status === 429 && delay && /^\d+$/.test(delay)) headers.set("Retry-After", delay)
+  return Response.json(gatewayErrorBody(status, text), { status, headers })
 }
 
 function responseStatus(status: number): number {

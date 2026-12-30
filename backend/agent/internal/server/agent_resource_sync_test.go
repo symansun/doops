@@ -79,6 +79,66 @@ func TestMergeAgentResourcesPreservesDeclaredAttributesWithoutObservedAttributes
 	}
 }
 
+func TestTargetManifestEffectiveKubernetesMatchesPromptFacts(t *testing.T) {
+	k8sTrue := true
+	k8sFalse := false
+	now := time.Now().UTC()
+	ts := now.Format(time.RFC3339)
+
+	// Namespace-scoped K8s target (no cluster resource observed/registered, KubernetesAvailable=true)
+	nsManifest := executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 3,
+			Target: targetManifestTarget{
+				Cluster:             "prod",
+				Instance:            "ns-only",
+				Mode:                "kubernetes",
+				KubernetesAvailable: &k8sTrue,
+			},
+		},
+		LastObservedAt: ts,
+	}
+	if !nsManifest.Manifest.effectiveKubernetesAvailable(false) {
+		t.Fatal("expected effectiveKubernetesAvailable=true for namespace-scoped K8s target")
+	}
+	if facts := nsManifest.promptFacts(now); !strings.Contains(facts, "Kubernetes 可用集群：true") {
+		t.Fatalf("promptFacts must reflect unified Kubernetes usability, got: %q", facts)
+	}
+
+	// Explicit conflicting cluster resource must still fail closed.
+	conflictManifest := executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 4,
+			Target: targetManifestTarget{
+				Cluster:             "prod",
+				Instance:            "conflict",
+				Mode:                "kubernetes",
+				KubernetesAvailable: &k8sTrue,
+			},
+			Resources: []targetManifestResource{
+				{Ref: "cluster/c1", Kind: "cluster", State: "conflict"},
+			},
+		},
+		LastObservedAt: ts,
+	}
+	if conflictManifest.Manifest.effectiveKubernetesAvailable(true) {
+		t.Fatal("expected effectiveKubernetesAvailable=false when cluster resource is in conflict")
+	}
+	if facts := conflictManifest.promptFacts(now); !strings.Contains(facts, "Kubernetes 可用集群：false") {
+		t.Fatalf("promptFacts must stay false for conflicting cluster, got: %q", facts)
+	}
+
+	// Cold-start in-cluster agent with KubernetesAvailable=false needs re-observe.
+	coldAgent := &GatewayAgent{Mode: "kubernetes", KubernetesAvailable: &k8sFalse}
+	if !agentNeedsColdStartReobserve(coldAgent) {
+		t.Fatal("expected in-cluster kubernetes agent with KubernetesAvailable=false to schedule cold-start re-observe")
+	}
+	linuxAgent := &GatewayAgent{Mode: "linux", KubernetesAvailable: &k8sFalse}
+	if agentNeedsColdStartReobserve(linuxAgent) {
+		t.Fatal("non-kubernetes linux agent must not schedule cold-start K8s re-observe")
+	}
+}
+
 func TestBoundTargetManifestTruncatesPerKind(t *testing.T) {
 	manifest := targetManifest{Target: targetManifestTarget{Cluster: "ops", Instance: "left"}, Revision: 1}
 	for i := 0; i < 3000; i++ {

@@ -227,6 +227,43 @@ class SystemHealthDigestTests(unittest.TestCase):
         self.assertEqual(payload["status"], "pass")
         self.assertFalse(payload["has_meaningful_activity"])
 
+    def test_upstream_ai_verdict_healthy_suppresses_run_and_cleans_skill_suffix(self):
+        now_ms = int(time.time() * 1000)
+        payload, _ = run_plugin(
+            {
+                "cluster": "prod-east",
+                "agents": {"online": 7, "offline": 0},
+                "overview": {"total_assets": 50},
+                "hot_resources": [
+                    {
+                        "asset_name": "食堂进销存系统 (10.0.0.18) · 主机网络安全与合规治理 Skill",
+                        "asset_id": "10.0.0.18",
+                        "instance": "admin",
+                        "mem_pct": 92.0,
+                    }
+                ],
+                "abnormal_runs": [
+                    {
+                        "run_id": "run_ai_ok",
+                        "schedule_name": "主机基线巡检",
+                        "skills": ["inspect-host"],
+                        "status": "warning",
+                        "finished_at_ms": now_ms - 300 * 1000,
+                        "warning_count": 3,
+                        "ai_verdict_level": "healthy",
+                        "ai_headline": "核心门户数据库高内存为 Oracle SGA 共享内存正常预分配",
+                        "ai_actionable_count": 0,
+                        "ai_actionable": [],
+                        "top_issues": ["核心门户数据库 内存 95.2%"],
+                    }
+                ],
+            }
+        )
+        self.assertEqual(payload["status"], "warning")
+        self.assertEqual(payload["abnormal_issues"], [])
+        self.assertEqual(len(payload["hot_resources"]), 1)
+        self.assertEqual(payload["hot_resources"][0]["asset_name"], "食堂进销存系统 (10.0.0.18)")
+
 
 if __name__ == "__main__":
     unittest.main()

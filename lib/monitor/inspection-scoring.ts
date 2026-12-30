@@ -3,15 +3,20 @@
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info"
 
+export type InspectionSignalClass = "incident" | "warning" | "candidate" | "baseline" | "coverage_gap"
+
 export interface InspectionFinding {
   id: string
   severity: FindingSeverity
+  signal_class?: InspectionSignalClass
   confidence?: string
   root_cause: string
   root_cause_label?: string
   title: string
   asset: string
   evidence: string
+  context?: string
+  image?: string
   recommendation: string
   priority: "P1" | "P2" | "P3" | "P4"
   environment?: string
@@ -157,15 +162,23 @@ export function normalizeInspectionFindings(artifactJson: unknown): InspectionFi
     const priority = prioRaw === "P1" || prioRaw === "P2" || prioRaw === "P3" || prioRaw === "P4"
       ? prioRaw
       : defaultPriority(severity)
+    const sigRaw = String(obj.signal_class ?? "").trim().toLowerCase()
+    const signalClass =
+      sigRaw === "incident" || sigRaw === "warning" || sigRaw === "candidate" || sigRaw === "baseline" || sigRaw === "coverage_gap"
+        ? (sigRaw as InspectionSignalClass)
+        : undefined
     out.push({
       id: String(obj.id ?? `FND-${String(idx + 1).padStart(3, "0")}`),
       severity,
+      signal_class: signalClass,
       confidence: typeof obj.confidence === "string" ? obj.confidence : undefined,
       root_cause: rootCause,
       root_cause_label: typeof obj.root_cause_label === "string" && obj.root_cause_label.trim() ? obj.root_cause_label.trim() : undefined,
       title: String(obj.title ?? obj.reason ?? obj.name ?? rootCause),
       asset: String(obj.asset ?? obj.comm ?? obj.target ?? "—"),
       evidence: String(obj.evidence ?? obj.detail ?? obj.reason ?? "—"),
+      context: typeof obj.context === "string" && obj.context.trim() ? obj.context.trim() : undefined,
+      image: typeof obj.image === "string" && obj.image.trim() ? obj.image.trim() : undefined,
       recommendation: String(obj.recommendation ?? "按安全与运维基线复核并制定受控加固计划。"),
       priority,
       environment: typeof obj.environment === "string" ? obj.environment : undefined,

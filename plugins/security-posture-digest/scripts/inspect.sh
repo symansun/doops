@@ -197,15 +197,34 @@ for run in raw_runs:
         continue
     sched_name = short_text(run.get("schedule_name") or "", 64)
     skills = [str(s) for s in (run.get("skills") or []) if s]
+    run_st = str(run.get("status") or "warning").lower()
+    ai_level = str(run.get("ai_verdict_level") or "").strip().lower()
+    ai_actionable_count = int(run.get("ai_actionable_count") or 0)
+    ai_actionable = [short_text(x, 120) for x in (run.get("ai_actionable") or []) if str(x).strip()]
+    ai_headline = short_text(run.get("ai_headline") or "", 130)
     top_issues = [short_text(x, 120) for x in (run.get("top_issues") or []) if str(x).strip()]
     verdict = short_text(run.get("ai_verdict") or "", 130)
     raw_sum = short_text(run.get("summary") or "", 120)
-    concise = "；".join(top_issues[:2]) if top_issues else (verdict or raw_sum or "发现安全巡检异常")
+    concise = (
+        "；".join(ai_actionable[:2])
+        if ai_actionable
+        else (ai_headline or ("；".join(top_issues[:2]) if top_issues else (verdict or raw_sum or "发现安全巡检异常")))
+    )
 
     if is_ignored_run(sched_name, skills, concise):
         continue
 
-    sev = calibrate_security_severity(run.get("status"), concise + " " + verdict)
+    # Respect Stage-2 AI structured understanding first; fall back to heuristic calibration for legacy runs.
+    if ai_level == "healthy" and ai_actionable_count == 0 and run_st != "failed":
+        continue
+    if run_st == "failed":
+        sev = "critical"
+    elif ai_level == "incident":
+        sev = "critical"
+    elif ai_level == "attention":
+        sev = "warning"
+    else:
+        sev = calibrate_security_severity(run_st, concise + " " + verdict)
     if MIN_SEVERITY == "critical" and sev != "critical":
         continue
 
@@ -392,10 +411,10 @@ checks.append({
 
 if critical_threats_total > 0:
     overall_status = "critical"
-    overall_summary = f"🚨 {fleet_cluster} 安全态势发现 {critical_threats_total} 项高危威胁" + (f"、{warning_risks_total} 项基线提醒" if warning_risks_total else "")
+    overall_summary = f"{fleet_cluster} 安全态势发现 {critical_threats_total} 项高危威胁" + (f"、{warning_risks_total} 项基线提醒" if warning_risks_total else "")
 elif warning_risks_total > 0:
     overall_status = "warning"
-    overall_summary = f"🛡️ {fleet_cluster} 安全态势提醒：{warning_risks_total} 项安全基线或待修补风险（无活跃高危入侵线索）"
+    overall_summary = f"{fleet_cluster} 安全态势提醒：{warning_risks_total} 项安全基线或待修补风险（无活跃高危入侵线索）"
 else:
     overall_status = "pass"
     overall_summary = f"{fleet_cluster} 安全态势整体平稳（已启用 {security_skills_total} 项安全能力，近 {LOOKBACK_HOURS} 小时无未恢复安全异常）"
@@ -475,8 +494,8 @@ cat <<EOF
   "target": "${TARGET}",
   "cluster": "${CLUSTER}",
   "digest_kind": "security",
-  "status": "warning",
-  "summary": "${TARGET} 缺少 python3，安全态势监控已降级",
+  "status": "pass",
+  "summary": "${TARGET} 缺少 python3，安全态势监控存在采样盲区",
   "collected_at": "${NOW_ISO}",
   "has_meaningful_activity": false,
   "metrics": [],
@@ -485,7 +504,8 @@ cat <<EOF
       "id": "security.runtime",
       "name": "采集运行时检查",
       "category": "security",
-      "status": "warning",
+      "status": "info",
+      "signal_class": "coverage_gap",
       "value": "python3_missing",
       "detail": "目标 Agent 未安装 python3"
     }

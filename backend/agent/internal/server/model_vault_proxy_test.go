@@ -355,3 +355,29 @@ func TestModelVaultProxyMaterializeZeroOnDiskRestartAndLegacyMigration(t *testin
 		t.Fatalf("migrated legacy settings should remain configured via vault, got %+v", migratedStatus)
 	}
 }
+
+func TestReplayableModelVaultTransportSetsNilIdempotencyKeyForPost(t *testing.T) {
+	var seenHasKey bool
+	var seenValues []string
+	var seenMethod string
+	base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		seenMethod = req.Method
+		seenValues, seenHasKey = req.Header["X-Idempotency-Key"]
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+	rt := &replayableModelVaultTransport{base: base}
+
+	postReq, err := http.NewRequest(http.MethodPost, "https://models.example.com/v1/chat/completions", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RoundTrip(postReq); err != nil {
+		t.Fatal(err)
+	}
+	if seenMethod != http.MethodPost || !seenHasKey || seenValues != nil {
+		t.Fatalf("expected nil X-Idempotency-Key map entry for POST replayability, got method=%s has=%v vals=%#v", seenMethod, seenHasKey, seenValues)
+	}
+	if _, mutatedOrig := postReq.Header["X-Idempotency-Key"]; mutatedOrig {
+		t.Fatalf("replayable transport must not mutate caller request headers")
+	}
+}

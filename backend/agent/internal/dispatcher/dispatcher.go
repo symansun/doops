@@ -141,10 +141,16 @@ func ValidateConfig() error {
 	return err
 }
 
-// Check applies both layers to submitted shell text. Every parsed simple command
-// is checked structurally first; the regex fallback then sees the whole text,
-// exactly as before.
+// Check applies explicitly configured operator rules and any built-in guard
+// rules enabled via DOOPS_ENABLED_GUARDS / DOOPS_K8S_READONLY. By default all
+// built-in guard rules are OFF (allow).
 func Check(command string) error {
+	return CheckWithPolicy(command, GuardPolicyFromEnv())
+}
+
+// CheckWithPolicy checks command against custom operator rules plus only the
+// built-in guard rules enabled in policy.
+func CheckWithPolicy(command string, policy GuardPolicy) error {
 	structured, err := structuredRules()
 	if err != nil {
 		return err
@@ -153,14 +159,40 @@ func Check(command string) error {
 	if err != nil {
 		return err
 	}
-	if denied := checkK8SShellAST(command); denied != nil {
-		return denied
+	if !policy.Enabled(RuleDenyRmRootFilesystem) {
+		filteredStruct := make([]structuredRule, 0, len(structured))
+		for _, r := range structured {
+			if r.name != RuleDenyRmRootFilesystem {
+				filteredStruct = append(filteredStruct, r)
+			}
+		}
+		structured = filteredStruct
+
+		filteredRegex := make([]rule, 0, len(rules))
+		for _, r := range rules {
+			if r.name != "delete_root_filesystem" {
+				filteredRegex = append(filteredRegex, r)
+			}
+		}
+		rules = filteredRegex
+	}
+	if policy.Enabled(RuleDenyK8SSecretRead) || policy.Enabled(RuleDenyK8SMutationReadOnly) {
+		if denied := checkK8SShellASTWithPolicy(command, policy); denied != nil {
+			return denied
+		}
 	}
 	for _, argv := range splitSimpleCommands(command) {
 		if denied := matchStructured(structured, command, argv); denied != nil {
 			return denied
 		}
-		if denied := checkK8SCommandGuard(command, argv); denied != nil {
+		if policy.Enabled(RuleDenyK8SSecretRead) || policy.Enabled(RuleDenyK8SMutationReadOnly) {
+			if denied := checkK8SCommandGuardWithPolicy(command, argv, policy); denied != nil {
+				return denied
+			}
+		}
+	}
+	if policy.Enabled(RuleAgentSelfInstallConfirm) {
+		if denied := checkSelfInstallShellAST(command, 0); denied != nil {
 			return denied
 		}
 	}

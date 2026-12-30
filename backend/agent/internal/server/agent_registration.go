@@ -99,6 +99,7 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
+		recordAgentConnectRejected(h.registry.store, h.consoleForwardSecret, h.securityAudit, r, "agent", cluster, instance, "agent_connect_upgrade_failed")
 		log.Printf("[gateway] agent websocket upgrade failed: %v", err)
 		return
 	}

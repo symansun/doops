@@ -6,14 +6,27 @@ escj() { printf '%s' "${1:-}" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'
 # POSIX sh fallback when python3 is unavailable (older CentOS 7 / minimal Linux images).
 if ! command -v python3 >/dev/null 2>&1; then
   ETC_ROOT="${DOOPS_SEC_ETC_ROOT:-/etc}"
+  HOST_NAME="$(hostname 2>/dev/null || printf 'unknown')"
   MINING_HITS=0
   PROC_HITS=0
+  PRELOAD_HITS=0
+  UID0_HITS=0
   PERSIST_HITS=0
+  SSH_CRIT_HITS=0
+  SSH_BASE_HITS=0
   SSH_HITS=0
   MINING_DETAIL=""
   PROC_DETAIL=""
   PERSIST_DETAIL=""
   SSH_DETAIL=""
+  FINDINGS_JSON=""
+  append_finding() {
+    if [ -n "$FINDINGS_JSON" ]; then
+      FINDINGS_JSON="${FINDINGS_JSON},$1"
+    else
+      FINDINGS_JSON="$1"
+    fi
+  }
 
   PS_OUT=""
   if command -v ps >/dev/null 2>&1; then
@@ -24,46 +37,78 @@ if ! command -v python3 >/dev/null 2>&1; then
     if [ -n "$M_LINE" ]; then
       MINING_HITS="$(printf '%s\n' "$M_LINE" | wc -l | tr -d ' ')"
       MINING_DETAIL="$(printf '%s' "$M_LINE" | awk '{print $2 "(pid=" $1 ")"}' | paste -sd ';' -)"
+      append_finding "$(printf '{"category":"mining","root_cause":"mining","severity":"critical","signal_class":"incident","confidence":"confirmed","comm":"miner","reason":"检测到疑似挖矿进程：%s"}' "$(escj "$MINING_DETAIL")")"
     fi
     R_LINE="$(printf '%s\n' "$PS_OUT" | grep -Eiv 'inspect\.sh' | grep -Ei '(/dev/tcp/|bash -i|sh -i|nc -e|ncat -e|socat .*exec:|mkfifo /tmp/)' | head -n 3 || true)"
     if [ -n "$R_LINE" ]; then
       PROC_HITS="$(printf '%s\n' "$R_LINE" | wc -l | tr -d ' ')"
       PROC_DETAIL="$(printf '%s' "$R_LINE" | awk '{print $2 "(pid=" $1 ")"}' | paste -sd ';' -)"
+      append_finding "$(printf '{"category":"process","root_cause":"process","severity":"critical","signal_class":"incident","confidence":"confirmed","comm":"shell","reason":"检测到疑似反弹 Shell 进程：%s"}' "$(escj "$PROC_DETAIL")")"
     fi
   fi
 
   if [ -f "$ETC_ROOT/ld.so.preload" ] && grep -Eqv '^[[:space:]]*(#|$)' "$ETC_ROOT/ld.so.preload" 2>/dev/null; then
+    PRELOAD_HITS=1
     PERSIST_HITS=$((PERSIST_HITS + 1))
     PERSIST_DETAIL="${PERSIST_DETAIL}ld.so.preload非空; "
+    append_finding '{"category":"persistence","root_cause":"persistence","severity":"critical","signal_class":"incident","confidence":"confirmed","comm":"ld.so.preload","reason":"/etc/ld.so.preload 非空，疑似动态库劫持 Rootkit"}'
   fi
   if [ -f "$ETC_ROOT/passwd" ]; then
     EXTRA_UID0="$(awk -F: '$3 == 0 && $1 != "root" {print $1}' "$ETC_ROOT/passwd" 2>/dev/null | paste -sd ',' - || true)"
     if [ -n "$EXTRA_UID0" ]; then
+      UID0_HITS=1
       PERSIST_HITS=$((PERSIST_HITS + 1))
-      PERSIST_DETAIL="${PERSIST_DETAIL}非root特权账号:${EXTRA_UID0}; "
+      UID0_CTX=""
+      if [ -n "$PS_OUT" ]; then
+        FIRST_U="${EXTRA_UID0%%,*}"
+        MATCH_PS="$(printf '%s\n' "$PS_OUT" | grep -Ei "$FIRST_U" | head -n 2 | awk '{$1=""; sub(/^[[:space:]]+/, ""); print substr($0,1,120)}' | paste -sd '; ' - || true)"
+        if [ -n "$MATCH_PS" ]; then
+          UID0_CTX="关联进程: ${MATCH_PS}"
+        fi
+      fi
+      UID0_HOME="$(awk -F: '$3 == 0 && $1 != "root" {print $1 ":" $6 ":" $7}' "$ETC_ROOT/passwd" 2>/dev/null | head -n 3 | paste -sd ',' - || true)"
+      if [ -n "$UID0_HOME" ]; then
+        UID0_CTX="${UID0_CTX:+${UID0_CTX}; }passwd=${UID0_HOME}"
+      fi
+      PERSIST_DETAIL="${PERSIST_DETAIL}发现非 root 特权账号 (UID=0)：${EXTRA_UID0}${UID0_CTX:+（${UID0_CTX}）}; "
+      append_finding "$(printf '{"category":"persistence","root_cause":"persistence","severity":"medium","signal_class":"candidate","confidence":"suspicious","comm":"%s","title":"发现非 root 特权账号 (UID=0)：%s","reason":"发现非 root 特权账号 (UID=0)：%s","context":"%s"}' "$(escj "$EXTRA_UID0")" "$(escj "$EXTRA_UID0")" "$(escj "$EXTRA_UID0")" "$(escj "$UID0_CTX")")"
     fi
   fi
   if [ -f "$ETC_ROOT/ssh/sshd_config" ]; then
     if grep -Eiq '^[[:space:]]*PermitEmptyPasswords[[:space:]]+yes([[:space:]]|#|$)' "$ETC_ROOT/ssh/sshd_config" 2>/dev/null; then
+      SSH_CRIT_HITS=1
       SSH_HITS=$((SSH_HITS + 1))
       SSH_DETAIL="${SSH_DETAIL}PermitEmptyPasswords=yes; "
+      append_finding '{"category":"ssh","root_cause":"ssh","severity":"critical","signal_class":"incident","confidence":"confirmed","comm":"sshd","reason":"PermitEmptyPasswords 为 yes（严重高危，必须立即关闭）"}'
     fi
     if grep -Eiq '^[[:space:]]*PermitRootLogin[[:space:]]+yes([[:space:]]|#|$)' "$ETC_ROOT/ssh/sshd_config" 2>/dev/null; then
+      SSH_BASE_HITS=1
       SSH_HITS=$((SSH_HITS + 1))
       SSH_DETAIL="${SSH_DETAIL}PermitRootLogin=yes; "
+      append_finding '{"category":"ssh","root_cause":"ssh","severity":"low","signal_class":"baseline","confidence":"baseline","comm":"sshd","reason":"PermitRootLogin 为 yes（常规 SSH 基线建议改为 prohibit-password 或 no）"}'
     fi
   fi
 
-  RISK_TOTAL=$((MINING_HITS + PROC_HITS + PERSIST_HITS + SSH_HITS))
-  OVERALL="warning"
-  if [ "$MINING_HITS" -gt 0 ] || [ "$PROC_HITS" -gt 0 ] || [ "$PERSIST_HITS" -gt 0 ]; then
+  RISK_TOTAL=$((MINING_HITS + PROC_HITS + PRELOAD_HITS + SSH_CRIT_HITS))
+  OVERALL="pass"
+  if [ "$MINING_HITS" -gt 0 ] || [ "$PROC_HITS" -gt 0 ] || [ "$PRELOAD_HITS" -gt 0 ] || [ "$SSH_CRIT_HITS" -gt 0 ]; then
     OVERALL="critical"
   fi
-  M_ST="pass"; [ "$MINING_HITS" -gt 0 ] && M_ST="critical"
-  P_ST="pass"; [ "$PROC_HITS" -gt 0 ] && P_ST="critical"
-  PE_ST="pass"; [ "$PERSIST_HITS" -gt 0 ] && PE_ST="critical"
-  S_ST="pass"; [ "$SSH_HITS" -gt 0 ] && S_ST="warning"
-  SUMMARY="POSIX sh 降级模式完成核心安全检查（无 python3）：共检出 ${RISK_TOTAL} 项风险"
+  M_ST="pass"; M_SIG=""; [ "$MINING_HITS" -gt 0 ] && M_ST="critical" && M_SIG="incident"
+  P_ST="pass"; P_SIG=""; [ "$PROC_HITS" -gt 0 ] && P_ST="critical" && P_SIG="incident"
+  PE_ST="pass"; PE_SIG=""
+  if [ "$PRELOAD_HITS" -gt 0 ]; then
+    PE_ST="critical"; PE_SIG="incident"
+  elif [ "$UID0_HITS" -gt 0 ]; then
+    PE_ST="info"; PE_SIG="candidate"
+  fi
+  S_ST="pass"; S_SIG=""
+  if [ "$SSH_CRIT_HITS" -gt 0 ]; then
+    S_ST="critical"; S_SIG="incident"
+  elif [ "$SSH_BASE_HITS" -gt 0 ]; then
+    S_ST="info"; S_SIG="baseline"
+  fi
+  SUMMARY="POSIX sh 降级模式完成核心安全采集（主机 ${HOST_NAME}，无 python3）：硬告警 ${RISK_TOTAL} 项，待 AI 研判线索 ${UID0_HITS} 项"
 
   cat <<MD
 ## 主机安全与合规治理报告（POSIX sh 降级模式）
@@ -73,14 +118,16 @@ if ! command -v python3 >/dev/null 2>&1; then
 
 \`\`\`json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"%s","summary":"%s","runtime_mode":"posix_sh_fallback","metrics":[{"key":"sec_risk_total","label":"风险项合计","value":%d,"unit":"项","status":"%s"},{"key":"sec_mining_suspects","label":"疑似挖矿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_process_anomalies","label":"异常隐匿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_persistence_hits","label":"持久化后门线索","value":%d,"unit":"项","status":"%s"},{"key":"sec_ssh_issues","label":"SSH 基线缺口","value":%d,"unit":"项","status":"%s"}],"checks":[{"id":"sec.runtime","name":"安全巡检运行环境","category":"security","status":"warning","value":"POSIX sh 降级","detail":"目标主机未安装 python3，已降级为 POSIX sh 模式执行核心安全检查（建议安装 python3 启用全量基线与日志审计）"},{"id":"sec.mining","name":"挖矿与异常临时进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.process","name":"异常与隐匿进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.persistence","name":"持久化后门与特权账号","category":"security","status":"%s","value":"%d 项","detail":"%s"},{"id":"sec.ssh","name":"SSH 加固配置基线","category":"security","status":"%s","value":"%d 项缺口","detail":"%s"}],"findings":[]}\n' \
+  printf '{"target":{"cluster":%s,"instance":%s},"host":{"hostname":"%s"},"status":"%s","summary":"%s","runtime_mode":"posix_sh_fallback","metrics":[{"key":"sec_risk_total","label":"风险项合计","value":%d,"unit":"项","status":"%s"},{"key":"sec_mining_suspects","label":"疑似挖矿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_process_anomalies","label":"异常隐匿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_persistence_hits","label":"持久化后门线索","value":%d,"unit":"项","status":"%s"},{"key":"sec_ssh_issues","label":"SSH 基线缺口","value":%d,"unit":"项","status":"%s"}],"checks":[{"id":"sec.runtime","name":"安全巡检运行环境","category":"security","status":"info","signal_class":"coverage_gap","value":"POSIX sh 降级","detail":"目标主机未安装 python3，已降级为 POSIX sh 模式执行核心安全采集（日志审计、容器与补丁未覆盖）"},{"id":"sec.mining","name":"挖矿与异常临时进程扫描","category":"security","status":"%s","signal_class":"%s","value":"%d 个","detail":"%s"},{"id":"sec.process","name":"异常与隐匿进程扫描","category":"security","status":"%s","signal_class":"%s","value":"%d 个","detail":"%s"},{"id":"sec.persistence","name":"持久化与特权账号检查","category":"security","status":"%s","signal_class":"%s","value":"%d 项","detail":"%s"},{"id":"sec.ssh","name":"SSH 加固配置基线","category":"security","status":"%s","signal_class":"%s","value":"%d 项缺口","detail":"%s"}],"findings":[%s],"coverage_gaps":[{"module":"runtime","reason":"目标主机未安装 python3，已降级 POSIX sh 模式","impact":"SSH 登录日志审计、容器与补丁基线未覆盖"}]}\n' \
     "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" \
+    "$(escj "$HOST_NAME")" \
     "$OVERALL" "$(escj "$SUMMARY")" \
     "$RISK_TOTAL" "$OVERALL" "$MINING_HITS" "$M_ST" "$PROC_HITS" "$P_ST" "$PERSIST_HITS" "$PE_ST" "$SSH_HITS" "$S_ST" \
-    "$M_ST" "$MINING_HITS" "$(escj "${MINING_DETAIL:-未发现挖矿特征（POSIX sh 模式）}")" \
-    "$P_ST" "$PROC_HITS" "$(escj "${PROC_DETAIL:-未发现反弹 Shell 特征（POSIX sh 模式）}")" \
-    "$PE_ST" "$PERSIST_HITS" "$(escj "${PERSIST_DETAIL:-未发现 ld.so.preload 或额外 UID=0 账号}")" \
-    "$S_ST" "$SSH_HITS" "$(escj "${SSH_DETAIL:-未发现 SSH 弱配置或未安装 sshd}")"
+    "$M_ST" "$M_SIG" "$MINING_HITS" "$(escj "${MINING_DETAIL:-未发现挖矿特征（POSIX sh 模式）}")" \
+    "$P_ST" "$P_SIG" "$PROC_HITS" "$(escj "${PROC_DETAIL:-未发现反弹 Shell 特征（POSIX sh 模式）}")" \
+    "$PE_ST" "$PE_SIG" "$PERSIST_HITS" "$(escj "${PERSIST_DETAIL:-未发现 ld.so.preload 或额外 UID=0 账号}")" \
+    "$S_ST" "$S_SIG" "$SSH_HITS" "$(escj "${SSH_DETAIL:-未发现 SSH 弱配置或未安装 sshd}")" \
+    "$FINDINGS_JSON"
   cat <<'MD'
 ```
 MD
@@ -675,6 +722,26 @@ for root_dir in residual_roots:
                 stack.append((ent.path, depth + 1))
 
 # 4. Persistence, backdoor & privileged accounts (sec.persistence)
+def collect_local_non_loopback_ips():
+    ips = []
+    if shutil.which("ip"):
+        irc, iout = run_rc(["ip", "-4", "-o", "addr", "show"], timeout=3)
+        if irc == 0:
+            for ln in iout.splitlines():
+                m = re.search(r"inet\s+(\d+\.\d+\.\d+\.\d+)/", ln)
+                if m:
+                    ip_s = m.group(1)
+                    try:
+                        addr = ipaddress.ip_address(ip_s)
+                        if not addr.is_loopback and ip_s not in ips:
+                            ips.append(ip_s)
+                    except ValueError:
+                        pass
+    return ips
+
+local_ips = collect_local_non_loopback_ips()
+is_private_only_host = bool(local_ips) and all(ipaddress.ip_address(x).is_private for x in local_ips)
+
 uid0_accounts = []
 passwd_path = os.path.join(ETC_ROOT, "passwd")
 if os.path.isfile(passwd_path):
@@ -685,7 +752,35 @@ if os.path.isfile(passwd_path):
                 if len(parts) >= 3 and parts[2] == "0":
                     uid0_accounts.append(parts[0])
                     if parts[0] != "root":
-                        item = {"category": "persistence", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": parts[0], "reason": f"发现非 root 特权账号（UID=0）：{parts[0]}"}
+                        acct = parts[0]
+                        acct_home = parts[5] if len(parts) > 5 else ""
+                        acct_shell = parts[6] if len(parts) > 6 else ""
+                        related_procs = []
+                        if ps_out:
+                            acct_l = acct.lower()
+                            for pln in ps_out.splitlines():
+                                if acct_l in pln.lower() and "inspect.sh" not in pln.lower():
+                                    related_procs.append(pln.strip()[:120])
+                                    if len(related_procs) >= 2:
+                                        break
+                        ctx_parts = []
+                        if related_procs:
+                            ctx_parts.append("关联进程: " + "; ".join(related_procs))
+                        if acct_home or acct_shell:
+                            ctx_parts.append(f"home={acct_home or '-'}, shell={acct_shell or '-'}")
+                        ctx_str = "; ".join(ctx_parts)
+                        item = {
+                            "category": "persistence",
+                            "root_cause": "persistence",
+                            "severity": "medium",
+                            "signal_class": "candidate",
+                            "confidence": "suspicious",
+                            "pid": "-",
+                            "comm": acct,
+                            "title": f"发现非 root 特权账号（UID=0）：{acct}",
+                            "reason": f"发现非 root 特权账号（UID=0）：{acct}" + (f"（{ctx_str}）" if ctx_str else ""),
+                            "context": ctx_str,
+                        }
                         persistence_hits.append(item)
                         findings.append(item)
     except Exception:
@@ -697,7 +792,7 @@ if os.path.isfile(preload_path):
         with open(preload_path, "r", encoding="utf-8", errors="ignore") as f:
             preload_lines = [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
         if preload_lines:
-            item = {"category": "persistence", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "ld.so.preload", "reason": f"/etc/ld.so.preload 非空（{preload_lines[0][:64]}），疑似动态库劫持 Rootkit"}
+            item = {"category": "persistence", "root_cause": "persistence", "severity": "critical", "signal_class": "incident", "confidence": "confirmed", "pid": "-", "comm": "ld.so.preload", "reason": f"/etc/ld.so.preload 非空（{preload_lines[0][:64]}），疑似动态库劫持 Rootkit"}
             persistence_hits.append(item)
             findings.append(item)
     except Exception:
@@ -736,7 +831,9 @@ for cpath in cron_candidates[:60]:
             if CRON_MALICIOUS_RE.search(s_ln):
                 item = {
                     "category": "persistence",
+                    "root_cause": "persistence",
                     "severity": "critical",
+                    "signal_class": "incident",
                     "confidence": "confirmed",
                     "pid": "-",
                     "comm": os.path.basename(cpath),
@@ -758,11 +855,11 @@ if os.path.isfile(auth_keys_path):
         if ak_lines:
             auth_keys_sha = hashlib.sha256("\n".join(ak_lines).encode("utf-8", errors="ignore")).hexdigest()[:16]
             if any("command=" in ln.lower() for ln in ak_lines):
-                item = {"category": "persistence", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": "authorized_keys", "reason": "root authorized_keys 包含 command= 强制命令项，需核查是否被植入后门"}
+                item = {"category": "persistence", "root_cause": "persistence", "severity": "medium", "signal_class": "candidate", "confidence": "suspicious", "pid": "-", "comm": "authorized_keys", "reason": "root authorized_keys 包含 command= 强制命令项，需核查是否被植入后门"}
                 persistence_hits.append(item)
                 findings.append(item)
             elif len(ak_lines) > 15:
-                item = {"category": "persistence", "severity": "warning", "confidence": "suspicious", "pid": "-", "comm": "authorized_keys", "reason": f"root authorized_keys 公钥数量偏多（{len(ak_lines)} 条），建议定期核验清理"}
+                item = {"category": "persistence", "root_cause": "persistence", "severity": "low", "signal_class": "baseline", "confidence": "baseline", "pid": "-", "comm": "authorized_keys", "reason": f"root authorized_keys 公钥数量偏多（{len(ak_lines)} 条），建议定期核验清理"}
                 persistence_hits.append(item)
                 findings.append(item)
     except Exception:
@@ -855,15 +952,15 @@ if os.path.isfile(sshd_cfg):
                     continue
                 key, val = kv[0].lower(), kv[1].strip().lower()
                 if key == "permitemptypasswords" and val == "yes":
-                    issue = {"category": "ssh", "severity": "critical", "confidence": "confirmed", "pid": "-", "comm": "sshd", "reason": "PermitEmptyPasswords 为 yes（严重高危，必须立即关闭）"}
+                    issue = {"category": "ssh", "root_cause": "ssh", "severity": "critical", "signal_class": "incident", "confidence": "confirmed", "pid": "-", "comm": "sshd", "reason": "PermitEmptyPasswords 为 yes（严重高危，必须立即关闭）"}
                     ssh_issues.append(issue)
                     findings.append(issue)
                 elif key == "permitrootlogin" and val == "yes":
-                    issue = {"category": "ssh", "severity": "warning", "confidence": "baseline", "pid": "-", "comm": "sshd", "reason": "PermitRootLogin 为 yes（建议改为 prohibit-password 或 no）"}
+                    issue = {"category": "ssh", "root_cause": "ssh", "severity": "low", "signal_class": "baseline", "confidence": "baseline", "pid": "-", "comm": "sshd", "reason": "PermitRootLogin 为 yes（常规基线建议改为 prohibit-password 或 no）"}
                     ssh_issues.append(issue)
                     findings.append(issue)
                 elif SENSITIVITY == "strict" and key == "passwordauthentication" and val == "yes":
-                    issue = {"category": "ssh", "severity": "warning", "confidence": "baseline", "pid": "-", "comm": "sshd", "reason": "PasswordAuthentication 为 yes（严格模式建议改用密钥认证）"}
+                    issue = {"category": "ssh", "root_cause": "ssh", "severity": "low", "signal_class": "baseline", "confidence": "baseline", "pid": "-", "comm": "sshd", "reason": "PasswordAuthentication 为 yes（严格模式建议改用密钥认证）"}
                     ssh_issues.append(issue)
                     findings.append(issue)
     except Exception:
@@ -974,15 +1071,16 @@ if PROFILE != "quick":
                     except Exception:
                         pass
 
-        # Emit top-level /opt root as critical; nested subdirectories as warning with remediation hint.
+        # Emit /opt world-writable dirs as static baseline hygiene (never active incident critical).
         ww_dirs.sort(key=lambda pair: (0 if pair[0] == opt_root_norm else 1, pair[0]))
         for dpath, dmode in ww_dirs[:10]:
-            sev = "critical" if dpath == opt_root_norm else "warning"
+            sev = "medium" if dpath == opt_root_norm else "low"
             issue = {
                 "category": "permissions",
                 "root_cause": "fs-perm",
                 "severity": sev,
-                "confidence": "confirmed",
+                "signal_class": "baseline",
+                "confidence": "baseline",
                 "pid": "-",
                 "comm": "fs-perm",
                 "reason": f"目录存在全局可写权限（{oct(dmode)}）：{dpath}（建议复核后执行 chmod o-w {dpath}）",
@@ -1007,8 +1105,9 @@ if PROFILE != "quick":
             issue = {
                 "category": "permissions",
                 "root_cause": "fs-perm",
-                "severity": "warning",
-                "confidence": "confirmed",
+                "severity": "low",
+                "signal_class": "baseline",
+                "confidence": "baseline",
                 "pid": "-",
                 "comm": "fs-perm",
                 "reason": reason,
@@ -1027,7 +1126,7 @@ if PROFILE != "quick":
                     continue
                 mode_t = ent.stat(follow_symlinks=False).st_mode & 0o7777
                 if mode_t & 0o004:
-                    issue = {"category": "permissions", "root_cause": "fs-perm", "severity": "warning", "confidence": "confirmed", "pid": "-", "comm": "fs-perm", "reason": f"隧道配置存在全局可读权限（{oct(mode_t)}）：{ent.path}（建议收紧为 0600）"}
+                    issue = {"category": "permissions", "root_cause": "fs-perm", "severity": "low", "signal_class": "baseline", "confidence": "baseline", "pid": "-", "comm": "fs-perm", "reason": f"隧道配置存在全局可读权限（{oct(mode_t)}）：{ent.path}（建议收紧为 0600）"}
                     perm_issues.append(issue)
                     findings.append(issue)
         except Exception:
@@ -1039,7 +1138,7 @@ if PROFILE != "quick":
         if drc == 0 and dout.strip():
             docker_checked = True
             cids = [x.strip() for x in dout.splitlines() if x.strip()][:40]
-            fmt = '{{.Name}}|{{range .Mounts}}{{if eq .Destination "/var/run/docker.sock"}}sock_rw={{.RW}};{{end}}{{end}}|{{range $p,$b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}'
+            fmt = '{{.Name}}|{{.Config.Image}}|{{range .Mounts}}{{if eq .Destination "/var/run/docker.sock"}}sock_rw={{.RW}};{{end}}{{end}}|{{range $p,$b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}};{{end}}{{end}}'
             irc, iout = run_rc(["docker", "inspect", "--format", fmt] + cids, timeout=5)
             if irc == 0 and iout.strip():
                 seen_docker_ports = set()
@@ -1048,13 +1147,27 @@ if PROFILE != "quick":
                     if len(segs) < 3:
                         continue
                     cname = segs[0].lstrip("/")
+                    if len(segs) >= 4:
+                        cimage, mounts_meta, ports_meta = segs[1].strip(), segs[2], segs[3]
+                    else:
+                        cimage, mounts_meta, ports_meta = "", segs[1], segs[2]
                     # Skip DoOps's own agent containers from host security risk findings.
                     if "doops-agent-" in cname.lower():
                         continue
-                    mounts_meta = segs[1]
-                    ports_meta = segs[2]
                     if "sock_rw=true;" in mounts_meta:
-                        issue = {"category": "permissions", "root_cause": "docker-sock", "severity": "high", "confidence": "confirmed", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 以可写方式挂载 /var/run/docker.sock（存在容器逃逸风险）"}
+                        ctx = f"容器镜像: {cimage or 'unknown'}"
+                        issue = {
+                            "category": "permissions",
+                            "root_cause": "docker-sock",
+                            "severity": "medium",
+                            "signal_class": "candidate",
+                            "confidence": "suspicious",
+                            "pid": "-",
+                            "comm": cname or "docker",
+                            "image": cimage,
+                            "context": ctx,
+                            "reason": f"容器 {cname} 以可写方式挂载 /var/run/docker.sock" + (f"（镜像 {cimage}）" if cimage else ""),
+                        }
                         perm_issues.append(issue)
                         findings.append(issue)
                     for item_p in ports_meta.split(";"):
@@ -1068,7 +1181,22 @@ if PROFILE != "quick":
                             dedup_k = (cname, hport)
                             if dedup_k not in seen_docker_ports:
                                 seen_docker_ports.add(dedup_k)
-                                issue = {"category": "permissions", "root_cause": "docker-port", "severity": "high", "confidence": "suspicious", "pid": "-", "comm": cname or "docker", "reason": f"容器 {cname} 将敏感管理/数据库端口 {hport} 暴露至 {hip or '0.0.0.0'}（Docker 可能绕过宿主机防火墙）"}
+                                sig_cls = "baseline" if is_private_only_host else "warning"
+                                p_sev = "low" if is_private_only_host else "high"
+                                scope_tag = f"纯内网主机 {', '.join(local_ips[:2])}" if is_private_only_host else "可能暴露公网"
+                                ctx = f"{scope_tag}; 容器镜像: {cimage or 'unknown'}"
+                                issue = {
+                                    "category": "permissions",
+                                    "root_cause": "docker-port",
+                                    "severity": p_sev,
+                                    "signal_class": sig_cls,
+                                    "confidence": "baseline" if is_private_only_host else "suspicious",
+                                    "pid": "-",
+                                    "comm": cname or "docker",
+                                    "image": cimage,
+                                    "context": ctx,
+                                    "reason": f"容器 {cname} 将敏感管理/数据库端口 {hport} 暴露至 {hip or '0.0.0.0'}（{scope_tag}）",
+                                }
                                 perm_issues.append(issue)
                                 findings.append(issue)
 
@@ -1126,33 +1254,51 @@ if effective_check_updates:
     else:
         updates_note = "未检测到 apt-get / dnf / yum，跳过补丁统计"
 
-mining_st = "critical" if any(x["severity"] == "critical" for x in mining_suspects) else ("warning" if (mining_suspects or ps_note) else "pass")
-proc_st = "critical" if any(x["severity"] == "critical" for x in process_anomalies) else ("warning" if process_anomalies else "pass")
-persist_st = "critical" if any(x["severity"] == "critical" for x in persistence_hits) else ("warning" if persistence_hits else "pass")
-proxy_st = "pass" if not CHECK_PROXY else ("critical" if any(x["severity"] == "critical" for x in proxy_suspects) else ("warning" if proxy_suspects else "pass"))
-ssh_st = "critical" if any(x["severity"] == "critical" for x in ssh_issues) else ("warning" if ssh_issues else "pass")
-auth_st = "pass" if PROFILE == "quick" else ("critical" if any(x["severity"] == "critical" for x in auth_issues) else ("warning" if auth_issues else "pass"))
-perm_st = "pass" if PROFILE == "quick" else ("critical" if any(x["severity"] == "critical" for x in perm_issues) else ("warning" if perm_issues else "pass"))
-upd_st = "pass" if not effective_check_updates else ("critical" if pending_updates >= 50 else ("warning" if pending_updates >= 10 else "pass"))
+def _bucket_check(items, enabled=True, force_warn=False):
+    if not enabled:
+        return "pass", ""
+    if any(x.get("severity") == "critical" or x.get("signal_class") == "incident" for x in items):
+        return "critical", "incident"
+    if any(x.get("signal_class") == "warning" or (not x.get("signal_class") and x.get("severity") in ("high", "warning")) for x in items) or force_warn:
+        return "warning", "warning"
+    if any(x.get("signal_class") == "candidate" for x in items):
+        return "info", "candidate"
+    if any(x.get("signal_class") == "baseline" for x in items):
+        return "info", "baseline"
+    if items:
+        return "info", "baseline"
+    return "pass", ""
 
-confirmed_count = sum(1 for x in findings if x.get("confidence") == "confirmed")
-risk_total = (
-    len(mining_suspects)
-    + len(process_anomalies)
-    + len(persistence_hits)
-    + len(proxy_suspects)
-    + len(ssh_issues)
-    + len(auth_issues)
-    + len(perm_issues)
-    + (1 if upd_st in ("warning", "critical") else 0)
+mining_st, mining_sig = _bucket_check(mining_suspects, force_warn=bool(ps_note))
+proc_st, proc_sig = _bucket_check(process_anomalies)
+persist_st, persist_sig = _bucket_check(persistence_hits)
+proxy_st, proxy_sig = _bucket_check(proxy_suspects, enabled=CHECK_PROXY)
+ssh_st, ssh_sig = _bucket_check(ssh_issues)
+auth_st, auth_sig = _bucket_check(auth_issues, enabled=(PROFILE != "quick"))
+perm_st, perm_sig = _bucket_check(perm_issues, enabled=(PROFILE != "quick"))
+upd_st = "pass" if (not effective_check_updates or pending_updates < 10) else "info"
+upd_sig = "baseline" if (effective_check_updates and pending_updates >= 10) else ""
+
+coverage_gaps = []
+if ps_note:
+    coverage_gaps.append({"module": "process", "reason": ps_note, "impact": "进程入侵检测覆盖受限"})
+if auth_note:
+    coverage_gaps.append({"module": "auth_log", "reason": auth_note, "impact": "SSH 暴力破解日志未覆盖"})
+
+confirmed_count = sum(
+    1 for x in findings
+    if x.get("signal_class") == "incident" or (not x.get("signal_class") and x.get("confidence") == "confirmed" and x.get("severity") in ("critical", "high"))
 )
-statuses = [mining_st, proc_st, persist_st, proxy_st, ssh_st, auth_st, perm_st, upd_st]
+candidate_count = sum(1 for x in findings if x.get("signal_class") == "candidate")
+baseline_count = sum(1 for x in findings if x.get("signal_class") == "baseline") + (1 if upd_sig == "baseline" else 0)
+risk_total = sum(1 for x in findings if x.get("signal_class") not in ("baseline", "coverage_gap"))
+statuses = [mining_st, proc_st, persist_st, proxy_st, ssh_st, auth_st, perm_st]
 overall = "critical" if "critical" in statuses else ("warning" if "warning" in statuses else "pass")
 
 summary = (
-    f"共检出 {risk_total} 项安全风险（高确信 {confirmed_count} 项：挖矿 {len(mining_suspects)}、异常进程 {len(process_anomalies)}、持久化后门 {len(persistence_hits)}、代理/外联 {len(proxy_suspects)}、SSH 基线 {len(ssh_issues)}、爆破 {auth_fail_count} 次、文件/容器基线 {len(perm_issues)}、待更新包 {pending_updates}）"
-    if risk_total > 0
-    else f"主机网络安全基线通过（模式：{PROFILE}/{SENSITIVITY}，SSH 失败 {auth_fail_count} 次，待更新包 {pending_updates} 个）"
+    f"硬告警 {confirmed_count} 项、待 AI 研判线索 {candidate_count} 项、基线记录 {baseline_count} 项（挖矿 {len(mining_suspects)}、异常进程 {len(process_anomalies)}、持久化线索 {len(persistence_hits)}、代理/外联 {len(proxy_suspects)}、SSH 爆破 {auth_fail_count} 次、待更新包 {pending_updates}）"
+    if (confirmed_count > 0 or candidate_count > 0 or overall != "pass")
+    else f"主机未检出活跃安全威胁（模式：{PROFILE}/{SENSITIVITY}，基线记录 {baseline_count} 项，待更新包 {pending_updates} 个）"
 )
 
 metrics = [
@@ -1169,14 +1315,14 @@ metrics = [
 ]
 
 checks = [
-    {"id": "sec.mining", "name": "挖矿与异常算力进程扫描", "category": "security", "status": mining_st, "value": f"{len(mining_suspects)} 个", "detail": ps_note or ("未发现挖矿或异常算力进程" if not mining_suspects else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in mining_suspects))},
-    {"id": "sec.process", "name": "异常与隐匿进程扫描", "category": "security", "status": proc_st, "value": f"{len(process_anomalies)} 个", "detail": ps_note or ("未发现反弹 Shell、(deleted) 内存驻留或伪装内核线程" if not process_anomalies else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in process_anomalies))},
-    {"id": "sec.persistence", "name": "持久化后门与特权账号", "category": "security", "status": persist_st, "value": f"{len(persistence_hits)} 项", "detail": "未发现额外 UID=0 账号、ld.so.preload 劫持或恶意计划任务" if not persistence_hits else "; ".join(x["reason"] for x in persistence_hits)},
-    {"id": "sec.proxy", "name": "违规代理与高危外联检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理与外联检测" if not CHECK_PROXY else ("未发现违规代理进程、残留配置、代理端口或矿池/C2 外联" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
-    {"id": "sec.ssh", "name": "SSH 加固配置基线", "category": "security", "status": ssh_st, "value": f"{len(ssh_issues)} 项缺口", "detail": "未发现 SSH 弱配置或未安装 sshd" if not ssh_issues else "; ".join(x["reason"] for x in ssh_issues)},
-    {"id": "sec.auth", "name": "SSH 暴力破解审计", "category": "security", "status": auth_st, "value": "已跳过" if PROFILE == "quick" else f"{auth_fail_count} 次失败", "detail": "快速模式已跳过日志审计" if PROFILE == "quick" else (auth_note or (f"近 {AUTH_WINDOW_HOURS}h 记录 {auth_fail_count} 次失败尝试" + (f"（含回环 {auth_loopback_fail_count} 次，疑似隧道掩盖）" if auth_loopback_fail_count >= 20 else "") + (f"（Top IP：{', '.join(x['ip'] + '(' + str(x['count']) + ')' for x in auth_top_ips)}）" if auth_top_ips else "") + (f"；另有 {auth_stale_count} 条超过 {AUTH_WINDOW_HOURS}h 的历史记录未计入" if auth_stale_count else "")))},
-    {"id": "sec.permissions", "name": "文件与容器安全基线", "category": "security", "status": perm_st, "value": "已跳过" if PROFILE == "quick" else f"{len(perm_issues)} 项", "detail": "快速模式已跳过文件与容器基线" if PROFILE == "quick" else ("; ".join(x["reason"] for x in perm_issues) if perm_issues else f"未发现 /opt 全局可写、隧道配置全局可读或高危容器挂载/暴露（SELinux={selinux_mode}，Docker检查={'已执行' if docker_checked else '未启用/无权限'}）")},
-    {"id": "sec.updates", "name": "核心组件与待更新补丁", "category": "security", "status": upd_st, "value": "已跳过" if not effective_check_updates else f"{pending_updates} 个" + ("（需重启）" if reboot_required else ""), "detail": "已按输入参数关闭或快速模式跳过补丁检查" if not effective_check_updates else (updates_note or f"包管理器 {pkg_mgr} · 已盘点 {len(packages)} 个核心组件 · 待更新软件包 {pending_updates} 个" + (" · 存在 /var/run/reboot-required" if reboot_required else ""))},
+    {"id": "sec.mining", "name": "挖矿与异常算力进程扫描", "category": "security", "status": mining_st, "signal_class": mining_sig, "value": f"{len(mining_suspects)} 个", "detail": ps_note or ("未发现挖矿或异常算力进程" if not mining_suspects else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in mining_suspects))},
+    {"id": "sec.process", "name": "异常与隐匿进程扫描", "category": "security", "status": proc_st, "signal_class": proc_sig, "value": f"{len(process_anomalies)} 个", "detail": ps_note or ("未发现反弹 Shell、(deleted) 内存驻留或伪装内核线程" if not process_anomalies else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in process_anomalies))},
+    {"id": "sec.persistence", "name": "持久化与特权账号检查", "category": "security", "status": persist_st, "signal_class": persist_sig, "value": f"{len(persistence_hits)} 项", "detail": "未发现额外 UID=0 账号、ld.so.preload 劫持或恶意计划任务" if not persistence_hits else "; ".join(x["reason"] for x in persistence_hits)},
+    {"id": "sec.proxy", "name": "违规代理与高危外联检测", "category": "security", "status": proxy_st, "signal_class": proxy_sig, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理与外联检测" if not CHECK_PROXY else ("未发现违规代理进程、残留配置、代理端口或矿池/C2 外联" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
+    {"id": "sec.ssh", "name": "SSH 加固配置基线", "category": "security", "status": ssh_st, "signal_class": ssh_sig, "value": f"{len(ssh_issues)} 项缺口", "detail": "未发现 SSH 弱配置或未安装 sshd" if not ssh_issues else "; ".join(x["reason"] for x in ssh_issues)},
+    {"id": "sec.auth", "name": "SSH 暴力破解审计", "category": "security", "status": auth_st, "signal_class": auth_sig, "value": "已跳过" if PROFILE == "quick" else f"{auth_fail_count} 次失败", "detail": "快速模式已跳过日志审计" if PROFILE == "quick" else (auth_note or (f"近 {AUTH_WINDOW_HOURS}h 记录 {auth_fail_count} 次失败尝试" + (f"（含回环 {auth_loopback_fail_count} 次，疑似隧道掩盖）" if auth_loopback_fail_count >= 20 else "") + (f"（Top IP：{', '.join(x['ip'] + '(' + str(x['count']) + ')' for x in auth_top_ips)}）" if auth_top_ips else "") + (f"；另有 {auth_stale_count} 条超过 {AUTH_WINDOW_HOURS}h 的历史记录未计入" if auth_stale_count else "")))},
+    {"id": "sec.permissions", "name": "文件与容器安全基线", "category": "security", "status": perm_st, "signal_class": perm_sig, "value": "已跳过" if PROFILE == "quick" else f"{len(perm_issues)} 项", "detail": "快速模式已跳过文件与容器基线" if PROFILE == "quick" else ("; ".join(x["reason"] for x in perm_issues) if perm_issues else f"未发现 /opt 全局可写、隧道配置全局可读或高危容器挂载/暴露（SELinux={selinux_mode}，Docker检查={'已执行' if docker_checked else '未启用/无权限'}）")},
+    {"id": "sec.updates", "name": "核心组件与待更新补丁", "category": "security", "status": upd_st, "signal_class": upd_sig, "value": "已跳过" if not effective_check_updates else f"{pending_updates} 个" + ("（需重启）" if reboot_required else ""), "detail": "已按输入参数关闭或快速模式跳过补丁检查" if not effective_check_updates else (updates_note or f"包管理器 {pkg_mgr} · 已盘点 {len(packages)} 个核心组件 · 待更新软件包 {pending_updates} 个" + (" · 存在 /var/run/reboot-required" if reboot_required else ""))},
 ]
 
 charts = [
@@ -1226,6 +1372,7 @@ payload = {
     "checks": checks,
     "charts": charts,
     "findings": findings,
+    "coverage_gaps": coverage_gaps,
     "packages": packages,
     "suspect_processes": suspect_processes,
     "baseline": baseline,

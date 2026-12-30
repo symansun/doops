@@ -654,6 +654,9 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			executionFailure = true
 		}
 		for _, c := range item.Checks {
+			if monitorCheckIsNonAlert(c) {
+				continue
+			}
 			switch c.Status {
 			case "pass":
 				run.PassedChecks++

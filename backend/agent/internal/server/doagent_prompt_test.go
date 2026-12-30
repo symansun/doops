@@ -59,7 +59,7 @@ func TestAgentPromptNotificationIncludesAssistantDeltaKind(t *testing.T) {
 				params, _ := req["params"].(map[string]interface{})
 				prompt, _ := params["prompt"].(string)
 				allowed, _ := params["allowedTools"].([]interface{})
-				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Bash,mcp_doops_inventory_search,mcp_doops_monitor_read,mcp_doops_kb_read,mcp_doops_skill_exec,mcp_doops_ssh_exec" {
+				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Bash,Agent,mcp_doops_inventory_search,mcp_doops_monitor_read,mcp_doops_kb_read,mcp_doops_skill_exec,mcp_doops_ssh_exec" {
 					t.Fatalf("ordinary prompt must expose the Auto diagnostic tool surface: %#v", params)
 				}
 				if params["responseMode"] != "stream" {
@@ -700,52 +700,107 @@ func TestBuildDoagentSystemPromptOutputModes(t *testing.T) {
 	}
 }
 
-func TestAgentSystemPromptAndInteractivePolicyRequireConfirmBeforeSelfInstall(t *testing.T) {
-	systemPromptBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "system_prompt.md"))
-	if err != nil {
-		t.Fatalf("read system_prompt.md: %v", err)
-	}
-	systemPrompt := string(systemPromptBytes)
-	for _, want := range []string{
-		"在 Agent 自身安装软件的强制确认与最佳实践",
-		"仅用于临时测试",
-		"会定期升级",
-		"清理容器内本地部署",
-		"Helm Chart",
-		"Docker Compose",
-		"systemd",
-		"自定义基础镜像",
-	} {
-		if !strings.Contains(systemPrompt, want) {
-			t.Fatalf("system_prompt.md missing self-install guardrail phrase %q", want)
+func TestAgentPromptSelfInstallGuardIsOptInAtRuntime(t *testing.T) {
+	runTurn := func(t *testing.T, guardEnv string) string {
+		t.Helper()
+		t.Setenv("DOOPS_AGENT_SELF_INSTALL_GUARD", guardEnv)
+
+		prompted := make(chan struct{})
+		receivedPrompt := make(chan string, 1)
+		doagent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/rpc":
+				var req map[string]interface{}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatalf("decode rpc: %v", err)
+				}
+				switch req["method"] {
+				case "initialize":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": doagentAdmissionCapabilities(),
+					})
+				case "session/new":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{"sessionId": "doagent-self-install"},
+					})
+				case "session/setMode":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{},
+					})
+				case "session/prompt":
+					params, _ := req["params"].(map[string]interface{})
+					receivedPrompt <- fmt.Sprint(params["prompt"])
+					close(prompted)
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"],
+						"result": map[string]interface{}{"status": "accepted", "delivery": "sse", "turnId": "turn-self-install"},
+					})
+				default:
+					t.Fatalf("unexpected rpc method: %v", req["method"])
+				}
+			case "/events":
+				w.Header().Set("Content-Type", "text/event-stream")
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				<-prompted
+				fmt.Fprintln(w, `data: {"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message","turnId":"turn-self-install","content":{"type":"text","text":"ok"}}}}`)
+				fmt.Fprintln(w)
+				fmt.Fprintln(w, `data: {"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"turn_finished","turnId":"turn-self-install","status":"completed","stopReason":"end_turn"}}}`)
+				fmt.Fprintln(w)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer doagent.Close()
+		t.Setenv("DO_AGENT_URL", doagent.URL)
+
+		gw := NewGateway()
+		ts := newGatewayAuthorizedAgentServer(t, gw)
+		defer ts.Close()
+		conn := dialAgentTestWS(t, ts.URL)
+		defer conn.Close()
+		initializeAgentTestWS(t, conn)
+
+		rawArgs, _ := json.Marshal(map[string]interface{}{
+			"session_id":  "self-install-guard-" + guardEnv,
+			"instruction": "帮我在当前 doops agent 容器里直接安装一个 redis-server 并启动起来用",
+		})
+		if err := conn.WriteJSON(map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      77,
+			"method":  "tools/call",
+			"params": map[string]interface{}{
+				"name":      "doops_agent_prompt",
+				"arguments": json.RawMessage(rawArgs),
+			},
+		}); err != nil {
+			t.Fatalf("call prompt: %v", err)
 		}
-	}
-
-	shellSkillBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "shell", "SKILL.md"))
-	if err != nil {
-		t.Fatalf("read shell SKILL.md: %v", err)
-	}
-	if !strings.Contains(string(shellSkillBytes), "临时测试") || !strings.Contains(string(shellSkillBytes), "定期升级") {
-		t.Fatalf("shell SKILL.md missing self-install confirmation reminder")
-	}
-
-	interactive := buildDoagentSystemPrompt("# Base", "目标运行环境: linux", "console-self-install", "")
-	for _, want := range []string{
-		"禁止未经确认在 DoOps Agent 自身容器/运行环境内直接安装软件或部署服务",
-		"临时测试",
-		"定期升级",
-		"清理容器内本地部署",
-		"Helm Chart",
-		"Docker Compose",
-	} {
-		if !strings.Contains(interactive, want) {
-			t.Fatalf("interactive system prompt missing self-install guardrail phrase %q", want)
+		for {
+			var result map[string]interface{}
+			if err := conn.ReadJSON(&result); err != nil {
+				t.Fatalf("read prompt result: %v", err)
+			}
+			if _, ok := result["method"]; ok {
+				continue
+			}
+			if result["error"] != nil {
+				t.Fatalf("prompt returned unexpected error: %#v", result["error"])
+			}
+			break
 		}
+		return <-receivedPrompt
 	}
 
-	inspectMode := buildDoagentSystemPrompt("# Base", "目标运行环境: linux", "skill-inspect-run_456-host", "")
-	if strings.Contains(inspectMode, "禁止未经确认在 DoOps Agent 自身容器/运行环境内直接安装软件或部署服务") {
-		t.Fatalf("automated inspect session should not receive interactive output policy block")
+	defaultPrompt := runTurn(t, "")
+	if strings.Contains(defaultPrompt, "[DoOps 运行时强制限制") {
+		t.Fatalf("default env must not inject hard self-install block reminder, got: %s", defaultPrompt)
+	}
+
+	optInPrompt := runTurn(t, "1")
+	if !strings.Contains(optInPrompt, "[DoOps 运行时强制限制") {
+		t.Fatalf("opt-in DOOPS_AGENT_SELF_INSTALL_GUARD=1 must inject self-install block reminder, got: %s", optInPrompt)
 	}
 }
 
@@ -819,8 +874,30 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 	if !k8s {
 		t.Fatalf("expected kubernetes=true for namespace-scoped K8s target with KubernetesAvailable=true, got false")
 	}
-	if mode != "kubernetes" || !strings.Contains(facts, "当前目标清单版本 2") {
-		t.Fatalf("unexpected target context: mode=%q facts=%q", mode, facts)
+	if mode != "kubernetes" || !strings.Contains(facts, "当前目标清单版本 2") || !strings.Contains(facts, "Kubernetes 可用集群：true") {
+		t.Fatalf("unexpected target context (promptFacts must agree with kubernetes=true): mode=%q facts=%q", mode, facts)
+	}
+
+	// In-cluster Kubernetes agent whose connect-time probe transiently failed
+	// (KubernetesAvailable=false, no conflicting cluster resource) must self-heal
+	// from live currentTargetRuntime when the Kubernetes API is reachable.
+	stubKubernetesProbe(t, true)
+	ctxColdStartK8s := context.WithValue(context.Background(), executionTargetManifestKey{}, executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 2,
+			Target: targetManifestTarget{
+				Cluster:             "prod-east",
+				Instance:            "app-node",
+				Mode:                "kubernetes",
+				KubernetesAvailable: &k8sFalse,
+			},
+			Resources: nil,
+		},
+		LastObservedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	coldFacts, coldK8s, coldMode := resolveDoagentTargetContext(ctxColdStartK8s)
+	if !coldK8s || coldMode != "kubernetes" || !strings.Contains(coldFacts, "Kubernetes 可用集群：true") {
+		t.Fatalf("in-cluster cold-start K8s target should self-heal from live probe: k8s=%v mode=%q facts=%q", coldK8s, coldMode, coldFacts)
 	}
 
 	// Non-K8s target with explicit KubernetesAvailable=false stays false.
@@ -1178,5 +1255,108 @@ func TestLoadDoagentSystemPromptEnvAndSkillsRootFallback(t *testing.T) {
 		if loaded != skillsPrompt || content != "# skills root prompt" {
 			t.Fatalf("skillsRoot fallback: loaded=%q content=%q", loaded, content)
 		}
+	}
+}
+
+func TestAssembleDoagentSystemPromptDynamicModesAndSkillCatalog(t *testing.T) {
+	systemPromptBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "system_prompt.md"))
+	if err != nil {
+		t.Fatalf("read system_prompt.md: %v", err)
+	}
+	basePrompt := string(systemPromptBytes)
+
+	skillsRoot := t.TempDir()
+	for name, body := range map[string]string{
+		"k8s":          "---\nname: k8s\ndescription: Kubernetes cluster diagnostics\n---\n",
+		"doweb":        "---\nname: doweb\ndescription: Nginx and website operations\n---\n",
+		"custom-audit": "---\nname: custom-audit\ndescription: Org custom audit plugin\n---\n",
+		"distill":      "---\nname: distill\ndescription: Internal distill pipeline\n---\n",
+	} {
+		dir := filepath.Join(skillsRoot, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Read-only Linux ask: strips # 发布, hides k8s skill from dynamic catalog,
+	//    includes custom-audit and doweb, and includes subagent guidance when Agent is offered.
+	readOnlyLinux := assembleDoagentSystemPrompt(doagentPromptAssemblyOptions{
+		BasePrompt:   basePrompt,
+		TargetFacts:  "目标运行环境: linux",
+		SessionID:    "console-linux-1",
+		Apply:        false,
+		Kubernetes:   false,
+		AllowedTools: []string{"Read", "Bash", "Agent"},
+		SkillsRoot:   skillsRoot,
+	})
+	if strings.Contains(readOnlyLinux, "# 发布") || strings.Contains(readOnlyLinux, "doops:section:apply") {
+		t.Fatalf("read-only prompt must strip # 发布 section and markers")
+	}
+	if !strings.Contains(readOnlyLinux, "custom-audit") || !strings.Contains(readOnlyLinux, "doweb") {
+		t.Fatalf("dynamic skill catalog missing expected skills:\n%s", readOnlyLinux)
+	}
+	if strings.Contains(readOnlyLinux, "- `k8s`：") || strings.Contains(readOnlyLinux, "- `distill`：") {
+		t.Fatalf("linux dynamic skill catalog must omit k8s and internal distill:\n%s", readOnlyLinux)
+	}
+	if !strings.Contains(readOnlyLinux, "ops-explorer") || !strings.Contains(readOnlyLinux, "ops-verifier") {
+		t.Fatalf("interactive prompt with Agent tool must include subagent role guidance")
+	}
+
+	// 2. Apply on Kubernetes: retains # 发布 (without markers) and includes k8s skill.
+	applyK8s := assembleDoagentSystemPrompt(doagentPromptAssemblyOptions{
+		BasePrompt:   basePrompt,
+		TargetFacts:  "目标运行环境: kubernetes",
+		SessionID:    "console-k8s-apply",
+		Apply:        true,
+		Kubernetes:   true,
+		AllowedTools: []string{"Read", "Bash", "Agent", "mcp_doops_helm"},
+		SkillsRoot:   skillsRoot,
+	})
+	if !strings.Contains(applyK8s, "# 发布") || strings.Contains(applyK8s, "doops:section:apply") {
+		t.Fatalf("apply prompt must keep # 发布 section and strip HTML markers")
+	}
+	if !strings.Contains(applyK8s, "- `k8s`：") {
+		t.Fatalf("kubernetes dynamic skill catalog must include k8s skill")
+	}
+
+	// 3. Structured inspection / json mode omits interactive subagent guidance.
+	inspectPrompt := assembleDoagentSystemPrompt(doagentPromptAssemblyOptions{
+		BasePrompt:     basePrompt,
+		SessionID:      "skill-inspect-k8s",
+		ResponseFormat: "json",
+		AllowedTools:   []string{"Read", "Bash", "Agent"},
+		SkillsRoot:     skillsRoot,
+	})
+	if strings.Contains(inspectPrompt, "只读子 Agent 协作规范") {
+		t.Fatalf("structured inspection prompt must not include interactive subagent guidance")
+	}
+}
+
+func TestValidatePromptCredentialAccess(t *testing.T) {
+	cases := []struct {
+		name      string
+		operation string
+		has       bool
+		wantError bool
+	}{
+		{name: "no credentials", operation: "ask", has: false},
+		{name: "generic ask", operation: "ask", has: true},
+		{name: "implicit ask", operation: "", has: true},
+		{name: "apply generic", operation: "apply", has: true},
+		{name: "unsupported operation denied", operation: "inspect", has: true, wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validatePromptCredentialAccess(tc.operation, tc.has)
+			if tc.wantError && err == nil {
+				t.Fatal("expected credential access to be denied")
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("unexpected denial: %v", err)
+			}
+		})
 	}
 }

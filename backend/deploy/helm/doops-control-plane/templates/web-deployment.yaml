@@ -1,3 +1,10 @@
+{{- $hops := .Values.consoleForward.trustedProxyHops }}
+{{- if eq $hops nil }}
+{{- $hops = ternary 1 0 .Values.ingress.enabled }}
+{{- end }}
+{{- if not (regexMatch "^([0-9]|1[0-6])$" (toString $hops)) }}
+{{- fail "consoleForward.trustedProxyHops must be an integer from 0 to 16" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,6 +45,13 @@ spec:
             {{- end }}
             - name: DOOPS_SHOW_GITHUB_LINKS
               value: {{ .Values.web.showGithubLinks | quote }}
+            - name: DOOPS_CONSOLE_FORWARD_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.consoleForward.existingSecret | default (printf "%s-console-forward" .Release.Name) | quote }}
+                  key: DOOPS_CONSOLE_FORWARD_SECRET
+            - name: DOOPS_CONSOLE_TRUSTED_PROXY_HOPS
+              value: {{ $hops | quote }}
             {{- with .Values.web.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

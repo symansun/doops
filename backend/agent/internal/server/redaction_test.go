@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 func TestRedactSecretTextPEMLineCountAndTruncated(t *testing.T) {
@@ -234,5 +237,87 @@ func BenchmarkRedactSecretTextClean(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = redactSecretText(input)
+	}
+}
+
+// TestDenialMatchIsRedactedByTheCommandSummaryHelper proves the bridge the
+// package installs at startup: a denial excerpt in the server must be redacted
+// exactly like an audit command summary, and must never show a payload.
+func TestDenialMatchIsRedactedByTheCommandSummaryHelper(t *testing.T) {
+	t.Setenv(dispatcher.RulesEnv, `[{"name":"marker","match":"DENIED_MARKER","hint":"stop"}]`)
+	command := "curl -H 'Authorization: Bearer synthetic-canary' https://user:pw@example.test/x?token=synthetic DENIED_MARKER --retry 3"
+	denied, ok := dispatcher.Check(command).(*dispatcher.BlockedError)
+	if !ok {
+		t.Fatal("command was not denied")
+	}
+	if denied.Matched != redactSecretText(denied.Matched) {
+		t.Fatalf("matched excerpt was not redacted with the command-summary helper: %q", denied.Matched)
+	}
+	for _, secret := range []string{"synthetic-canary", "user:pw@"} {
+		if strings.Contains(denied.Error(), secret) {
+			t.Fatalf("denial leaked %q: %q", secret, denied.Error())
+		}
+	}
+	if !strings.Contains(denied.Matched, "REDACTED") || !strings.Contains(denied.Matched, "DENIED_MARKER") {
+		t.Fatalf("matched excerpt lost its redacted context: %q", denied.Matched)
+	}
+	if len(denied.Matched) > dispatcher.MatchedLimit+len("......") {
+		t.Fatalf("matched excerpt was not capped: %d bytes", len(denied.Matched))
+	}
+	if matcher := dispatcher.ReportedDenial("noise\n" + denied.Error() + "\nmore"); matcher == nil || matcher.Rule != "marker" {
+		t.Fatalf("ReportedDenial lost the current Agent message: %#v", matcher)
+	}
+}
+
+// A byte cut must never split a multi-byte UTF-8 rune into U+FFFD.
+func TestUTF8CutsKeepRuneBoundaries(t *testing.T) {
+	zh := strings.Repeat("凭", 500) + "猜测补全。"
+	for _, tt := range []struct {
+		name string
+		got  string
+		max  int
+		want string
+	}{
+		{"tail of short text is unchanged", utf8Tail("abc", 10), 10, "abc"},
+		{"head of short text is unchanged", utf8Head("abc", 10), 10, "abc"},
+		{"tail drops a split rune", utf8Tail("凭猜测", 7), 7, "猜测"},
+		{"head drops a split rune", utf8Head("凭猜测", 4), 4, "凭"},
+		{"zero tail is empty", utf8Tail("凭", 0), 0, ""},
+		{"zero head is empty", utf8Head("凭", 0), 0, ""},
+		{"sanitizeSecretText tail", sanitizeSecretText(zh), 1200, ""},
+		{"trimTail", trimTail(zh, 1001), 1001, ""},
+		{"tailText", tailText(zh, 1001), 1001, ""},
+		{"capToolOutput", capToolOutput(strings.Repeat("测", maxToolOutputBytes)), len(strings.Repeat("测", maxToolOutputBytes)), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if !utf8.ValidString(tt.got) || strings.ContainsRune(tt.got, utf8.RuneError) {
+				t.Fatalf("cut split a rune: %q", tt.got[:min(len(tt.got), 12)])
+			}
+			if len(tt.got) > tt.max {
+				t.Fatalf("cut kept %d bytes, max %d", len(tt.got), tt.max)
+			}
+			if tt.want != "" && tt.got != tt.want {
+				t.Fatalf("got %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAuditTailBufferKeepsBoundedUTF8Suffix(t *testing.T) {
+	buf := newAuditTailBuffer(16)
+	buf.WriteString(strings.Repeat("a", 1024))
+	if got := buf.Len(); got > 16 {
+		t.Fatalf("tail buffer grew past bound: %d", got)
+	}
+	buf.WriteString("0123456789abcdef")
+	buf.WriteString("XYZ")
+	if got := buf.String(); got != "3456789abcdefXYZ" {
+		t.Fatalf("unexpected tail suffix: %q", got)
+	}
+
+	zhBuf := newAuditTailBuffer(7)
+	zhBuf.WriteString("凭猜测")
+	if got := zhBuf.String(); got != "猜测" {
+		t.Fatalf("tail = %q, want 猜测", got)
 	}
 }

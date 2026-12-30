@@ -79,7 +79,7 @@ func isK8SReadOnlyMode() bool {
 // (the same parser pattern used by Google gke-labs/kubectl-ai) so nested
 // command substitutions $(...), subshells (...), and command/env wrappers are
 // inspected with real shell syntax fidelity.
-func checkK8SShellAST(command string) *BlockedError {
+func checkK8SShellASTWithPolicy(command string, policy GuardPolicy) *BlockedError {
 	parser := syntax.NewParser()
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -98,7 +98,7 @@ func checkK8SShellAST(command string) *BlockedError {
 		if len(argv) == 0 {
 			return true
 		}
-		if err := checkK8SCommandGuard(command, argv); err != nil {
+		if err := checkK8SCommandGuardWithPolicy(command, argv, policy); err != nil {
 			denied = err
 			return false
 		}
@@ -166,7 +166,7 @@ func astWordLiteral(w *syntax.Word) string {
 	return b.String()
 }
 
-func checkK8SCommandGuard(command string, argv []word) *BlockedError {
+func checkK8SCommandGuardWithPolicy(command string, argv []word, policy GuardPolicy) *BlockedError {
 	if len(argv) == 0 {
 		return nil
 	}
@@ -174,58 +174,55 @@ func checkK8SCommandGuard(command string, argv []word) *BlockedError {
 	args := argv[1:]
 	switch tool {
 	case "kubectl":
-		return checkKubectlGuard(command, args)
+		return checkKubectlGuardWithPolicy(command, args, policy)
 	case "helm":
-		return checkHelmGuard(command, args)
+		return checkHelmGuardWithPolicy(command, args, policy)
 	default:
 		return nil
 	}
 }
 
-func checkKubectlGuard(command string, args []word) *BlockedError {
+func checkKubectlGuardWithPolicy(command string, args []word, policy GuardPolicy) *BlockedError {
 	sub, rest := firstSubcommandWithRest(args, kubectlGuardValueFlags)
 	subLow := strings.ToLower(sub)
 
-	// Minimal hard security boundary: prevent raw Secret data dumps, raw kubeconfig
-	// key export, and minting raw SA JWT tokens — while allowing normal SRE inspection
-	// such as `kubectl get secrets`, `kubectl describe secret/<name>`, `kubectl get sa`,
-	// and daily cluster operations (`rollout restart`, `scale`, `delete pod`, etc.).
-	for i := 0; i < len(args); i++ {
-		v := strings.ToLower(args[i].value)
-		if v == "--raw" || strings.HasPrefix(v, "--raw=") {
-			rawTarget := ""
-			if strings.HasPrefix(v, "--raw=") {
-				rawTarget = strings.TrimPrefix(v, "--raw=")
-			} else if i+1 < len(args) {
-				rawTarget = strings.ToLower(args[i+1].value)
+	if policy.Enabled(RuleDenyK8SSecretRead) {
+		for i := 0; i < len(args); i++ {
+			v := strings.ToLower(args[i].value)
+			if v == "--raw" || strings.HasPrefix(v, "--raw=") {
+				rawTarget := ""
+				if strings.HasPrefix(v, "--raw=") {
+					rawTarget = strings.TrimPrefix(v, "--raw=")
+				} else if i+1 < len(args) {
+					rawTarget = strings.ToLower(args[i+1].value)
+				}
+				if subLow == "config" || containsSensitiveAPIPath(rawTarget) {
+					return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, args[i])
+				}
 			}
-			if subLow == "config" || containsSensitiveAPIPath(rawTarget) {
-				return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, args[i])
+		}
+
+		if subLow == "create" {
+			ops := operandsSkippingValueFlags(rest, kubectlGuardValueFlags)
+			if len(ops) > 0 && strings.ToLower(ops[0]) == "token" {
+				return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, rest[0])
+			}
+		}
+
+		// Only block `kubectl get secret(s)` when explicitly exporting data payloads (-o yaml/json/jsonpath/go-template).
+		if subLow == "get" && hasSecretDataExportFlag(rest) {
+			for _, w := range rest {
+				if w.flag || strings.HasPrefix(w.value, "-") {
+					continue
+				}
+				if mentionsSecretKind(w.value) {
+					return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, w)
+				}
 			}
 		}
 	}
 
-	if subLow == "create" {
-		ops := operandsSkippingValueFlags(rest, kubectlGuardValueFlags)
-		if len(ops) > 0 && strings.ToLower(ops[0]) == "token" {
-			return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, rest[0])
-		}
-	}
-
-	// Only block `kubectl get secret(s)` when explicitly exporting data payloads (-o yaml/json/jsonpath/go-template).
-	if subLow == "get" && hasSecretDataExportFlag(rest) {
-		for _, w := range rest {
-			if w.flag || strings.HasPrefix(w.value, "-") {
-				continue
-			}
-			if mentionsSecretKind(w.value) {
-				return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, w)
-			}
-		}
-	}
-
-	// Opt-in read-only mode (only when DOOPS_K8S_READONLY=1 is explicitly set).
-	if !isK8SReadOnlyMode() {
+	if !policy.Enabled(RuleDenyK8SMutationReadOnly) {
 		return nil
 	}
 	if subLow == "" || kubectlReadOnlyVerbs[subLow] {
@@ -249,8 +246,8 @@ func checkKubectlGuard(command string, args []word) *BlockedError {
 	return blockedK8S(ruleDenyK8SMutationReadOnly, hintDenyK8SMutationReadOnly, command, anchor)
 }
 
-func checkHelmGuard(command string, args []word) *BlockedError {
-	if !isK8SReadOnlyMode() {
+func checkHelmGuardWithPolicy(command string, args []word, policy GuardPolicy) *BlockedError {
+	if !policy.Enabled(RuleDenyK8SMutationReadOnly) {
 		return nil
 	}
 	sub, rest := firstSubcommandWithRest(args, helmGuardValueFlags)

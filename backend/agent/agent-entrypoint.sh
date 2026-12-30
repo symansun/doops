@@ -144,7 +144,8 @@ if [ ! -f /app/doops-shell ] || [ ! -x /app/doops-shell ]; then
     echo "required /app/doops-shell is not executable" >&2
     exit 1
 fi
-DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD=1 DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
+env -u DOOPS_AGENT_ENROLL_TOKEN -u DOOPS_TUNNEL_AGENT_TOKEN \
+    DO_AGENT_BASH_WAIT_FOR_EXIT=1 DO_AGENT_BASH_METADATA_HEADER="${DO_AGENT_BASH_METADATA_HEADER:-1}" DO_AGENT_SHELL=/app/doops-shell DOOPS_AGENT_SELF_INSTALL_GUARD="${DOOPS_AGENT_SELF_INSTALL_GUARD:-0}" DO_AGENT_MUTATION_AUTHORITY_SECRET="${DO_AGENT_MUTATION_AUTHORITY_SECRET}" \
     /usr/local/bin/do-agent acp-http --port "${DO_AGENT_PORT}" --cwd /root/ws &
 DOAGENT_PID=$!
 PIDS_TO_CLEANUP+=("$DOAGENT_PID")
@@ -159,7 +160,8 @@ fi
 # ========== BuildKit 守护进程 (开箱即用镜像构建) ==========
 if command -v buildkitd &>/dev/null && command -v buildctl &>/dev/null; then
     echo "🔨 Starting buildkitd (OCI worker)..."
-    buildkitd --containerd-worker=false \
+    env -u DOOPS_AGENT_ENROLL_TOKEN -u DOOPS_TUNNEL_AGENT_TOKEN -u DO_AGENT_MUTATION_AUTHORITY_SECRET \
+        buildkitd --containerd-worker=false \
         --addr unix:///run/buildkit/buildkitd.sock \
         &>/var/log/buildkitd.log &
     PIDS_TO_CLEANUP+=("$!")

@@ -419,21 +419,31 @@ export function MonitorRunDetailView({
 
               {run.summary && <p className="text-sm font-medium text-foreground">{run.summary}</p>}
               {run.ai_analysis && (
-                <div className="space-y-1.5 border-t pt-2.5 text-xs">
+                <div className="space-y-2 border-t pt-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-foreground">AI 批次研判</span>
+                      <span className="font-semibold text-foreground">AI 批次理解与研判</span>
                       <Badge
                         variant={
                           run.ai_analysis.status === "completed"
-                            ? "success"
+                            ? run.ai_analysis.verdict_level === "incident"
+                              ? "danger"
+                              : run.ai_analysis.verdict_level === "attention"
+                                ? "warning"
+                                : "success"
                             : run.ai_analysis.status === "degraded"
                               ? "warning"
                               : "outline"
                         }
                       >
                         {run.ai_analysis.status === "completed"
-                          ? "已研判"
+                          ? run.ai_analysis.verdict_level === "incident"
+                            ? "AI 研判：需处理"
+                            : run.ai_analysis.verdict_level === "attention"
+                              ? "AI 研判：建议关注"
+                              : run.ai_analysis.verdict_level === "healthy"
+                                ? "AI 研判：运行平稳"
+                                : "已研判"
                           : run.ai_analysis.status === "degraded"
                             ? "研判降级"
                             : "已跳过"}
@@ -448,6 +458,57 @@ export function MonitorRunDetailView({
                       </span>
                     )}
                   </div>
+                  {run.ai_analysis.status === "completed" && run.ai_analysis.headline && (
+                    <p className="font-medium text-foreground">{run.ai_analysis.headline}</p>
+                  )}
+                  {run.ai_analysis.status === "completed" &&
+                    Array.isArray(run.ai_analysis.actionable_items) &&
+                    run.ai_analysis.actionable_items.length > 0 && (
+                      <div className="space-y-1.5 border-t border-border/50 pt-2">
+                        <div className="font-medium text-foreground">
+                          AI 确认待处理项（{run.ai_analysis.actionable_items.length}）
+                        </div>
+                        {run.ai_analysis.actionable_items.map((act, idx) => (
+                          <div key={`ai-act-${idx}`} className="flex flex-wrap items-baseline gap-1.5 text-xs">
+                            <Badge variant={act.severity === "incident" ? "danger" : "warning"}>
+                              {act.severity === "incident" ? "需处理" : "关注"}
+                            </Badge>
+                            {act.asset && <span className="font-mono font-medium text-foreground">{act.asset}</span>}
+                            <span className="font-medium text-foreground">{act.title}</span>
+                            {act.detail && <span className="text-muted-foreground">· {act.detail}</span>}
+                            {act.recommendation && (
+                              <span className="text-muted-foreground">（建议：{act.recommendation}）</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  {run.ai_analysis.status === "completed" &&
+                    Array.isArray(run.ai_analysis.explained_normal) &&
+                    run.ai_analysis.explained_normal.length > 0 && (
+                      <div className="space-y-1 border-t border-border/50 pt-2">
+                        <div className="font-medium text-muted-foreground">
+                          AI 已识别为常态/基线（自动静音，{run.ai_analysis.explained_normal.length} 项）
+                        </div>
+                        {run.ai_analysis.explained_normal.map((ex, idx) => (
+                          <div key={`ai-exp-${idx}`} className="flex flex-wrap items-baseline gap-1.5 text-xs text-muted-foreground">
+                            <Badge variant="outline">
+                              {ex.classification === "baseline" ? "基线" : "已知常态"}
+                            </Badge>
+                            {ex.asset && <span className="font-mono text-foreground">{ex.asset}</span>}
+                            <span className="text-foreground">{ex.title}</span>
+                            {ex.reason && <span>— {ex.reason}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  {run.ai_analysis.status === "completed" &&
+                    Array.isArray(run.ai_analysis.coverage_notes) &&
+                    run.ai_analysis.coverage_notes.length > 0 && (
+                      <div className="text-2xs text-muted-foreground">
+                        覆盖说明：{run.ai_analysis.coverage_notes.join("；")}
+                      </div>
+                    )}
                   {run.ai_analysis.status === "completed" && run.ai_analysis.summary ? (
                     <Markdown content={run.ai_analysis.summary} variant="compact" allowImages={false} />
                   ) : (

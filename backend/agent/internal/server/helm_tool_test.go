@@ -442,3 +442,21 @@ func TestBuildHelmUpgradeInstallAtomicAndOwnershipAreCallerOptions(t *testing.T)
 		})
 	}
 }
+
+// Rollback restores an earlier revision of this release; adoption has no
+// meaning there, so the flag never reaches it.
+func TestBuildHelmRollbackNeverTakesOwnership(t *testing.T) {
+	_, _ = writeFakeHelm(t, "", "", "")
+	params := testHelmParams()
+	params.Operation = "rollback"
+	params.Chart = ""
+	params.Revision = 3
+	params.TakeOwnership = true
+	command, err := buildHelmCommand(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(command.args, "--take-ownership") {
+		t.Fatalf("rollback must not adopt objects: %q", command.args)
+	}
+}

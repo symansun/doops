@@ -261,14 +261,37 @@ func TestLoginFailureLimiterResetOnlyDropsTheAccountKey(t *testing.T) {
 	if got := len(l.byIP["198.51.100.7"]); got != 2 {
 		t.Fatalf("per-address failures = %d, want 2 (reset must not touch the address budget)", got)
 	}
-	if l.limited("198.51.100.7", "alice", now, 2, time.Minute) {
+	if l.retryAfter("198.51.100.7", "alice", now, 2, time.Minute) != 0 {
 		t.Fatal("reset address/username must not limit")
 	}
 	// Two failures recorded after the reset reach the account limit again.
 	l.record("198.51.100.7", "alice", now.Add(time.Second), time.Minute)
 	l.record("198.51.100.7", "alice", now.Add(2*time.Second), time.Minute)
-	if !l.limited("198.51.100.7", "alice", now.Add(2*time.Second), 2, time.Minute) {
+	if l.retryAfter("198.51.100.7", "alice", now.Add(2*time.Second), 2, time.Minute) != 59*time.Second {
 		t.Fatal("post-reset failures must count")
+	}
+}
+
+func TestLoginFailureLimiterWaitsForBothBudgets(t *testing.T) {
+	l := newLoginFailureLimiter()
+	start := time.Unix(1_700_000_000, 0)
+	const ip = "198.51.100.7"
+	for i, user := range []string{"a", "b", "c", "d", "e"} {
+		l.record(ip, user, start.Add(time.Duration(i)*time.Second), time.Minute)
+	}
+	l.record(ip, "e", start.Add(3*time.Second), time.Minute)
+	for _, tc := range []struct {
+		user     string
+		at, want time.Duration
+	}{
+		{"a", 10 * time.Second, 51 * time.Second},
+		{"e", 10 * time.Second, 54 * time.Second},
+		{"e", 64*time.Second - time.Millisecond, time.Millisecond},
+		{"e", 64 * time.Second, 0},
+	} {
+		if got := l.retryAfter(ip, tc.user, start.Add(tc.at), 1, time.Minute); got != tc.want {
+			t.Fatalf("retry after for %s at %s = %v, want %v", tc.user, tc.at, got, tc.want)
+		}
 	}
 }
 
@@ -282,7 +305,7 @@ func TestLoginFailureLimiterResetKeepsAccountBudgetBounded(t *testing.T) {
 		l.record("198.51.100.7", user, start.Add(time.Duration(i)*time.Second), time.Minute)
 		l.reset("198.51.100.7", user, start.Add(time.Duration(i)*time.Second+time.Millisecond))
 		l.record("198.51.100.7", user, start.Add(time.Duration(i)*time.Second+2*time.Millisecond), time.Minute)
-		if l.limited("198.51.100.7", user, start.Add(20*time.Second), 2*loginIPLimitMultiplier, time.Minute) {
+		if l.retryAfter("198.51.100.7", user, start.Add(20*time.Second), 2*loginIPLimitMultiplier, time.Minute) != 0 {
 			t.Fatalf("%s must have at most one live failure", user)
 		}
 	}
@@ -292,7 +315,7 @@ func TestLoginFailureLimiterResetKeepsAccountBudgetBounded(t *testing.T) {
 	if got := len(pruneLoginTimes(l.byIP, "198.51.100.7", start.Add(20*time.Second), time.Minute)); got != 20 {
 		t.Fatalf("per-address failures = %d, want 20 (successes must not reset them)", got)
 	}
-	if l.limited("198.51.100.7", "carol", start.Add(20*time.Second), 2*loginIPLimitMultiplier, time.Minute) {
+	if l.retryAfter("198.51.100.7", "carol", start.Add(20*time.Second), 2*loginIPLimitMultiplier, time.Minute) != 0 {
 		t.Fatal("per-address budget must not be reset by successes")
 	}
 }

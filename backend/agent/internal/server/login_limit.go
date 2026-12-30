@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,24 +60,29 @@ func loginAccountKey(ip, username string) string {
 	return ip + "\x00" + normalizeLoginName(username)
 }
 
-func (l *loginFailureLimiter) limited(ip, username string, now time.Time, limit int, window time.Duration) bool {
+func (l *loginFailureLimiter) retryAfter(ip, username string, now time.Time, limit int, window time.Duration) time.Duration {
 	if l == nil || limit <= 0 || window <= 0 {
-		return false
+		return 0
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	addressFailures := append([]time.Time(nil), pruneLoginTimes(l.byIP, ip, now, window)...)
+	addressFailures := pruneLoginTimes(l.byIP, ip, now, window)
 	key := loginAccountKey(ip, username)
 	accountFailures := pruneLoginTimes(l.byIPKey, key, now, window)
-	// Failures recorded before this pair's last success came from an earlier
-	// attempt sequence. They stop counting against the account once the address
-	// itself is over budget: the address budget counts every account, so an
-	// address-wide spray then still limits even after a successful sign-in.
-	if verifiedAt, ok := l.verifiedAt[key]; ok && len(addressFailures) < limit*loginIPLimitMultiplier {
+	// A successful login clears only this account's history, never the IP budget.
+	if verifiedAt, ok := l.verifiedAt[key]; ok {
 		accountFailures = failuresAfter(accountFailures, verifiedAt)
+		l.byIPKey[key] = accountFailures
 	}
-	l.byIPKey[key] = accountFailures
-	return len(accountFailures) >= limit || len(addressFailures) >= limit*loginIPLimitMultiplier
+	wait := func(failures []time.Time, budget int) time.Duration {
+		if len(failures) < budget {
+			return 0
+		}
+		// Concurrent checks can finish out of order and exceed the budget.
+		slices.SortFunc(failures, time.Time.Compare)
+		return failures[len(failures)-budget].Add(window).Sub(now)
+	}
+	return max(wait(accountFailures, limit), wait(addressFailures, limit*loginIPLimitMultiplier))
 }
 
 // failuresAfter drops the failures recorded before since.

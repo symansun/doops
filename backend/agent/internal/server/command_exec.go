@@ -15,6 +15,7 @@ import (
 
 var agentSensitiveEnvKeys = map[string]struct{}{
 	"DOOPS_AGENT_ENROLL_TOKEN":           {},
+	"DOOPS_TUNNEL_AGENT_TOKEN":           {},
 	"DO_AGENT_MUTATION_AUTHORITY_SECRET": {},
 }
 

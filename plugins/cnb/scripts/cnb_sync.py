@@ -221,7 +221,8 @@ def discover_cnb_orgs(
                 "id": "cnb.orgs.config",
                 "name": "CNB 同步组织配置",
                 "category": "config",
-                "status": "warning",
+                "status": "info",
+                "signal_class": "coverage_gap",
                 "value": f"0 已启用（共 {len(org_configs)} 条）",
                 "detail": "尚未启用任何 CNB 同步组织，请在插件工作台「CNB 同步组织配置」中登记组织路径（如 example-org）。",
             }
@@ -408,9 +409,10 @@ def discover_cnb_orgs(
                 "id": f"cnb.org.{slug}",
                 "name": f"组织 {slug}",
                 "category": "discovery",
-                "status": "warning" if org_partial else "pass",
+                "status": "info" if org_partial else "pass",
+                **({"signal_class": "coverage_gap"} if org_partial else {}),
                 "value": f"{len(org_repos)} 仓库 / {len(org_subgroups)} 子组织",
-                "detail": f"角色 {org_data.get('access_role', 'unknown')}，发现 {len(org_repos)} 个仓库（含子组织={include_sub}，含归档={include_arch}）。",
+                "detail": f"角色 {org_data.get('access_role', 'unknown')}，发现 {len(org_repos)} 个仓库（含子组织={include_sub}，含归档={include_arch}）。" + ("部分私有/受限仓库不可见（采样盲区）。" if org_partial else ""),
             }
         )
 
@@ -420,8 +422,8 @@ def discover_cnb_orgs(
     fail_total = len(set(failed_orgs)) + len(set(restricted_orgs))
 
     overall_status = "pass"
-    if len(enabled_orgs) == 0 or fail_total > 0 or len(coverage_gaps) > 0:
-        overall_status = "critical" if (len(enabled_orgs) > 0 and len(repos_list) == 0 and fail_total > 0) else "warning"
+    if fail_total > 0:
+        overall_status = "critical" if (len(enabled_orgs) > 0 and len(repos_list) == 0) else "warning"
 
     resources_table = [
         {

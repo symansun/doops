@@ -271,8 +271,10 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
 `securityContext.privileged=false`（同时要求 `hostAccess.enabled=false`，否则渲染失败）
 会去掉特权并设置 `allowPrivilegeEscalation=false`、丢弃全部 capabilities；此时
 `nsenter` 和特权 BuildKit 不可用。`rbac.clusterRole` 可换成更小的 ClusterRole，
-`rbac.namespaces` 非空时改用命名空间级 RoleBinding。收窄 RBAC 后要单独验证
+`rbac.create=true` 且 Agent 非特权时必须填写 `rbac.namespaces`，每个命名空间生成一个 RoleBinding。收窄 RBAC 后要单独验证
 `doops upgrade` 所需权限。安装时优先固定 `image.digest`，不要依赖浮动标签。
+
+业务目标使用 `values-least-privilege.yaml` 时，应指定专用 ServiceAccount、业务命名空间和符合实际职责的角色。模板的 `edit` 角色可访问该命名空间的 Secret，控制面和其他租户的 Secret 必须独立隔离。现有目标需通过独立配置变更迁移，单独升级镜像不会应用该模板。迁移后核对生效的身份、全部绑定、宿主访问和实际业务功能。
 
 资源配额方面，Chart 默认设置 `resources.requests` 为 `cpu: 250m`、`memory: 512Mi`，
 `resources.limits` 为 `cpu: "2"`、`memory: 2Gi`，避免 Pod 落入 `BestEffort` 在节点内存紧张时被优先驱逐。

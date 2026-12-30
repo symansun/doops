@@ -11,7 +11,7 @@
 | 组件 | 推荐配置文件路径 | 仓库模板 | 生效机制 |
 | --- | --- | --- | --- |
 | **Gateway 控制面** | `/etc/doops-gateway.env`（`chmod 0600`）+ `/etc/systemd/system/doops-gateway.service` | `backend/deploy/config/doops-gateway.env.example`、`backend/deploy/systemd/doops-gateway.service.example` | 经 systemd `EnvironmentFile` 注入，修改后须 `systemctl restart doops-gateway` |
-| **Agent（Kubernetes）** | 集群 GitOps 仓库的 Helm `values.yaml` + Kubernetes Secret | `backend/deploy/helm/doops-agent/values.yaml` | 经 Helm values 与 `secretKeyRef` 渲染到 Pod `env`，不可通过明文写入 Git |
+| **Agent（Kubernetes）** | 集群 GitOps 仓库的 Helm `values.yaml` + Kubernetes Secret | 注册和预览令牌由 Secret 只读卷提供，values 只保存引用。禁止把令牌明文写入 Git。 |
 | **Agent（独立 Docker / 宿主机）** | `/opt/doops-agent/enrollment.env` / `/etc/doops-agent.env`（`chmod 0600`） | `backend/deploy/config/doops-agent.env.example` | 经 Docker Compose `env_file` 或 systemd `EnvironmentFile` 注入，修改后重启容器/服务 |
 | **Web 控制台（Next.js）** | 本地 `.env.local` 或容器运行环境 | `.env.example` | 启动 Node/Next.js 进程时读取（`NEXT_PUBLIC_*` 在构建期注入） |
 | **`doops` CLI** | `~/.agent/skills/doops/config.json` 与相邻 `auth.json` | 首次登录自动生成 | 每次执行命令行读取；仅 `DOOPS_CONFIG` 等少数环境变量可覆盖 |
@@ -157,7 +157,8 @@
 | `DOOPS_GATEWAY_INSTANCE` | Helm/容器模板必填 | 空 | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | 集群内唯一实例标识；同一 `cluster/instance` 不可被两台机器同时复用。直接运行裸二进制须显式传 `-instance`。 |
 | `DOOPS_CLUSTER` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_CLUSTER`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 所属集群标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
 | `DOOPS_INSTANCE` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_INSTANCE`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 实例标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
-| `DOOPS_AGENT_ENROLL_TOKEN` | 否（严格模式或已锁定 target 时必填） | 空 | `dga_aen_aen_<24hex>_<64hex>`（由 `doops-gateway enroll create` 签发） | Agent 专属注册密钥。**必须通过环境变量或 K8s `secretKeyRef`（`gateway.enrollmentTokenSecret`）注入，禁止放在命令行 `-enroll-token` 参数中**；不要填 Gateway user token。首次以此密钥连通过后，该 target 将永久锁定校验此密钥。 |
+| `DOOPS_AGENT_ENROLL_TOKEN_FILE` | 否 | 空 | 只读文件路径 | `-enroll-token-file` 优先于该变量。两者都未指定时读取约定路径 `/run/secrets/doops-enrollment/token`。Helm 通过 `gateway.enrollmentTokenSecret` 将文件挂载为 `0400`。显式指定的文件缺失、已选文件不可读或内容为空时，Agent 启动失败。 |
+| `DOOPS_AGENT_ENROLL_TOKEN` | 否 | 空 | 由 `doops-gateway enroll create` 签发 | 只用于未配置文件且约定路径不存在的独立部署。严格模式或已确认注册的目标必须提供有效注册令牌。禁止将令牌写入命令行参数或日志。 |
 | `DOOPS_ALLOW_INSECURE_GATEWAY` | 否（仅开发） | `0` | `1`（放开非回环明文 `http://`/`ws://` Gateway） | 默认仅允许 `https://`/`wss://` 及回环地址 `127.0.0.1`/`localhost`；生产环境严禁设为 `1`。 |
 | `DOOPS_KUBECONFIG_SOURCE` | 否（容器入口） | `mounted` | `mounted` \| `serviceAccount` | 由 `sandbox-entrypoint.sh` 读取（对应 Helm `kubeconfig.source`）：`mounted` 使用挂载的 `/root/.kube/config`；`serviceAccount` 使用 Pod 专用 ServiceAccount 短期投射 Token（拒绝 `default` SA）。 |
 
@@ -168,10 +169,11 @@
 | `DOOPS_PROXY_ALLOW_HOSTS` | 使用公网代理时必填 | 空（拒绝所有上游） | 逗号分隔的精确上游主机名，如 `127.0.0.1,internal.example.com` | Agent 侧公网网站代理出站主机名白名单（对应 Helm `proxy.allowedHosts`）；默认空值拒绝全部代理出站，且不跟随重定向。 |
 | `DOOPS_COMMAND_POLICY_FILE` | 否 | 空（仅内置结构化规则） | YAML 策略文件绝对路径（上限 256 KiB） | 加载额外的结构化 argv AST 拒绝策略，详见 [双层命令过滤](design/COMMAND_FILTER.md)。**Fail-closed**：文件不存在、超大、语法错误或规则名冲突时拒绝执行命令，绝不静默降级。 |
 | `DOOPS_K8S_READONLY` | 否 | 空（关闭） | `1` 启用 | 显式启用 `dispatcher` 层的 `kubectl`/`helm` 严格只读动词白名单（供只读自动化巡检任务按需启用；普通交互式运维默认关闭）。 |
-| `DOOPS_AGENT_SELF_INSTALL_GUARD` | 否（容器入口自动设为 `1`） | 空（关闭） | `1` 启用 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。由容器入口仅对 `do-agent` 的 `Bash` 环境设为 `1`，在 `/app/doops-shell` 执行前按 Shell AST 拦截未获临时测试确认的容器本地包安装（`apt`/`apk`/`yum`/`dnf`/`pip`/`npm`/`go install`/`cargo install` 与 `curl\|wget ... \| sh`），要求先向用户确认临时测试用途、告知定期升级与清理风险并给出最佳实践部署方案；放行 `kubectl`/`helm`/`ssh`/`docker`/`nsenter` 及只读/卸载命令，且不影响 `doops exec`。 |
+| `DOOPS_ENABLED_GUARDS` | 否 | 空（全部放行） | 逗号分隔的内置规则 ID：`deny_rm_root_filesystem`、`deny_k8s_secret_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` | 读自 `backend/agent/internal/dispatcher/guard_policy.go`。Agent 侧内置命令拦截规则默认全部关闭（放行），仅在管理员通过控制面「敏感词 → 内置安全拦截策略」或本环境变量显式开启时才拦截。 |
+| `DOOPS_AGENT_SELF_INSTALL_GUARD` | 否 | `0`（关闭） | `1` 启用 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。按需在 `/app/doops-shell` 执行前按 Shell AST 拦截未获临时测试确认的容器本地包安装（`apt`/`apk`/`yum`/`dnf`/`pip`/`npm`/`go install`/`cargo install` 与 `curl\|wget ... \| sh`）；默认关闭，可通过控制面「内置安全拦截策略」开关或显式设 `1` 启用。 |
 | `DOOPS_AGENT_SELF_INSTALL_STATE_DIR` | 否 | `/tmp/.doops-agent-self-install-confirm` | 目录路径 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。存放 `doops-agent` 暴露的只读 Unix Domain Socket（`guard.sock`，`0600`），供 `/app/doops-shell` 查询当前会话是否已在内存中获得用户明确的临时测试确认（无写入接口、不依赖环境变量密钥）。 |
 | `DOOPS_K8S_MCP_BIN` | 否 | `/usr/local/bin/kubernetes-mcp-server` | 二进制绝对路径 | 覆盖内嵌开源 Red Hat `containers/kubernetes-mcp-server` 只读 MCP 二进制路径（与 `DOOPS_K8S_MCP_CONFIG` 同时存在时自动挂载至 `doagent`）。 |
-| `DOOPS_K8S_MCP_CONFIG` | 否 | `/app/config/kubernetes-mcp-server.toml` | TOML 配置文件路径 | 覆盖开源 `kubernetes-mcp-server` 只读配置文件路径（含 `read_only = true` 与 `denied_resources` 策略）。 |
+| `DOOPS_K8S_MCP_CONFIG` | 否 | `/app/config/kubernetes-mcp-server.toml` | TOML 配置文件路径 | 覆盖开源 `kubernetes-mcp-server` 只读配置文件路径（`read_only = true`，禁止读取 Secret 和 TokenRequest，其余访问遵循集群 RBAC）。 |
 | `DOOPS_COMMAND_DENY_RULES` | 否 | 空（仅内置正则规则） | JSON 数组：`[{"name":"...","match":"...","hint":"..."}]` | 追加正则兜底命令拦截规则（对应 Helm `commandDenyRules`）；格式错误、正则非法或规则名冲突时 fail-closed 报错。 |
 
 ### 3.3 工作区、知识库、Skill、DoSql 与宿主诊断目录
@@ -205,13 +207,19 @@
 | --- | --- | --- |
 | `DO_AGENT_PORT` | `9000` | 容器内 `do-agent acp-http` 监听端口（仅监听回环，勿暴露公网）。 |
 | `DO_AGENT_URL` | `http://127.0.0.1:<DO_AGENT_PORT>` | Agent 访问内部 `doagent` ACP HTTP 服务的完整地址；自定义时须与 `DO_AGENT_PORT` 一致。 |
+| `DO_AGENT_BASH_METADATA_HEADER` | 容器入口默认 `1`（裸跑默认 `0`） | 设为 `1`/`true` 时，为 `Bash` 工具返回统一前置 `[exit_code=N \| utc=... \| cst=+08:00]` 结构化元数据头，防止模型误读非零退出码或混算 UTC/东八区时间。 |
+| `DO_AGENT_LONG_SESSION_CHECKPOINT_TURNS` | `20` | 顶层工具循环每隔多少轮（或在一次中段上下文压缩后）自动刷新单条非堆叠反确认偏误检查点（`0` 关闭）。 |
+| `DO_AGENT_MAX_SUBAGENTS_PER_RUN` | `12` | 单次顶层会话允许派生的只读子 Agent 总次数上限（`0` 关闭），防止异常循环反复派生子助手。 |
+| `DO_AGENT_ROLE_MODEL_OPS_EXPLORER` | 空（沿用主会话模型） | 可选只读子 Agent `ops-explorer` 的模型路由覆盖（模型中立，支持 `settings.json` 中已配置的模型别名或 `provider/model`；配置不可用时安全回退主会话模型，详见 [MODEL_STANDARDS.md](MODEL_STANDARDS.md)）。 |
+| `DO_AGENT_ROLE_MODEL_OPS_VERIFIER` | 空（沿用主会话模型） | 可选只读独立核验子 Agent `ops-verifier` 的模型路由覆盖（行为同上，不可用时安全回退主会话模型）。 |
 | `DOSQL_NODE` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 Node 路径（现行默认走原生 Go 引擎）。 |
 | `DOSQL_SCRIPT` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 DoSql 脚本路径。 |
 | `KUBECTL` | `kubectl` | 覆盖 DoSql / Agent 调用 `kubectl` 的二进制路径。 |
 | `DOOPS_TUNNEL_GATEWAY_URL` | 空 | 统一 `tunnel-gateway` 控制面地址（如 `http://tunnel-gateway.doops.svc.cluster.local:8095`），启用后支持 L7 在线端口预览与 L4 SNI 边缘路由管理。 |
 | `DOOPS_TUNNEL_GATEWAY_SECRET` | 空 | DoOps Gateway 访问 `tunnel-gateway` 控制面的共享密钥（仅服务端使用，绝不返回客户端）。 |
-| `DOOPS_TUNNEL_AGENT_TOKEN` | 空 | Agent 侧启动托管 `tunnel-agent` 进程时使用的签发 JWT（启动后立即从父进程环境擦除，仅传递给 `tunnel-agent`）。 |
-| `DOOPS_TUNNEL_AGENT_BIN` | `/usr/local/bin/tunnel-agent` | Agent 侧 `tunnel-agent` 二进制路径覆盖。 |
+| `DOOPS_TUNNEL_AGENT_TOKEN_FILE` | 空 | 预览令牌文件路径，未指定时使用 `/run/secrets/doops-tunnel/token`。Helm 须同时设置 `tunnelPreview.gatewayUrl` 和 `tunnelPreview.agentTokenSecret`，或同时省略。Secret 只读挂载为 `0400`。显式路径缺失、文件不可读或为空均导致启动失败。 |
+| `DOOPS_TUNNEL_AGENT_TOKEN` | 空 | 独立部署只有未配置文件且约定路径不存在时才读取。Agent 通过标准输入向托管的 `tunnel-agent` 交付令牌。地址、令牌缺一时启动失败。 |
+| `DOOPS_TUNNEL_AGENT_BIN` | `/usr/local/bin/tunnel-agent` | 自定义预览程序必须支持 `-token-stdin`，与 Agent 同步升级。配置启用后找不到程序、程序报告配置错误（退出码 2）都会导致 Agent 退出。 |
 | `DOOPS_TUNNEL_BACKEND_ALLOW` | 空 | 可选 `host:port` / `CIDR:port` 白名单；设置后 `tunnel-agent` 以 allowlist/edge 模式运行，否则默认 loopback-only 模式。 |
 | `DOOPS_TUNNEL_STATIC_PORTS` | 空 | 可选逗号分隔的静态端口列表，随自动发现端口一并上报给 `tunnel-gateway`。 |
 | `DOOPS_TUNNEL_RESERVE_PORTS` | 空 | 可选额外封禁的环回保留端口列表（默认始终封禁 `42222`）。 |
@@ -248,6 +256,10 @@
 ---
 
 ## 4. Web 控制台环境变量（Next.js BFF）
+
+控制面 Helm Chart 的 `consoleForward.trustedProxyHops` 接受 0 到 16 的整数。省略时，启用内置 Ingress 默认信任一层，关闭时默认不信任代理。使用外部代理或 CDN 时按实际链路显式设定，并核对审计记录中的来源地址。
+
+直接使用 Helm 安装时，Chart 自动创建并复用 `<release>-console-forward`。离线 GitOps 渲染无法读取集群中已有的密钥，每次都会重新生成随机值。离线部署请先在同一命名空间准备独立名称的 Secret，包含非空的 `DOOPS_CONSOLE_FORWARD_SECRET`，然后通过 `consoleForward.existingSecret` 引用它。此时 Chart 不生成密钥。迁移时不要复用 Helm 原来管理的资源名，轮换后同步重启 Web 和 Gateway。
 
 对应配置文件模板：仓库根目录 `.env.example`（生产部署脚本：`backend/scripts/deploy-web-console.sh`）。
 

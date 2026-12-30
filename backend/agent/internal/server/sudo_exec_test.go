@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 func TestSudoHelpersAndUsernameValidation(t *testing.T) {
@@ -367,6 +368,7 @@ func TestManagedShellSudoEndToEndAndSecurityMatrix(t *testing.T) {
 	})
 
 	t.Run("command filter still blocks dangerous commands under sudo", func(t *testing.T) {
+		t.Setenv(dispatcher.EnabledGuardsEnv, dispatcher.RuleDenyRmRootFilesystem)
 		resp, _ := callGatewayToolCollectOutput(t, f, opToken, "doops_shell", map[string]interface{}{
 			"session_id":          "shell-sudo-blocked",
 			"sudo":                true,

@@ -58,6 +58,11 @@ spec:
               value: {{ .Values.gateway.store | quote }}
             - name: DOOPS_GATEWAY_DATA_DIR
               value: {{ .Values.gateway.dataDir | quote }}
+            - name: DOOPS_CONSOLE_FORWARD_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.consoleForward.existingSecret | default (printf "%s-console-forward" .Release.Name) | quote }}
+                  key: DOOPS_CONSOLE_FORWARD_SECRET
             {{- if .Values.gateway.tunnelGatewayUrl }}
             - name: DOOPS_TUNNEL_GATEWAY_URL
               value: {{ .Values.gateway.tunnelGatewayUrl | quote }}

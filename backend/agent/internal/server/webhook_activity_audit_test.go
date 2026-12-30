@@ -207,8 +207,8 @@ func TestInspectionRunDingTalkCardAndQuietIdleSuppression(t *testing.T) {
 		}
 	}
 	instr := buildMonitorBatchAnalysisInstruction(activeRun, digest)
-	if !strings.Contains(instr, "禁止僵化套模板") {
-		t.Fatalf("AI instruction missing natural non-template briefing rule:\n%s", instr)
+	if !strings.Contains(instr, digest) {
+		t.Fatalf("AI instruction must include structured activity digest:\n%s", instr)
 	}
 }
 
@@ -501,8 +501,8 @@ func TestSystemHealthDigestDingTalkCardAndAIPrompt(t *testing.T) {
 		}
 	}
 	instr := buildMonitorBatchAnalysisInstruction(warnRun, digest)
-	if !strings.Contains(instr, "系统运维同事") || !strings.Contains(instr, "禁止僵化套模板") {
-		t.Fatalf("health AI instruction missing natural ops briefing rules:\n%s", instr)
+	if !strings.Contains(instr, digest) || !strings.Contains(instr, "系统运维同事") {
+		t.Fatalf("health AI instruction missing ops digest context:\n%s", instr)
 	}
 }
 
@@ -774,8 +774,8 @@ func TestSecurityPostureDigestDingTalkCardAndAIPrompt(t *testing.T) {
 		t.Fatalf("security AI digest missing highlights:\n%s", digest)
 	}
 	instr := buildMonitorBatchAnalysisInstruction(warnRun, digest)
-	if !strings.Contains(instr, "安全运营同事") || !strings.Contains(instr, "禁止僵化套模板") {
-		t.Fatalf("security AI instruction missing natural security briefing rules:\n%s", instr)
+	if !strings.Contains(instr, digest) || !strings.Contains(instr, "安全运营同事") {
+		t.Fatalf("security AI instruction missing security digest context:\n%s", instr)
 	}
 }
 

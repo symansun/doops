@@ -24,17 +24,46 @@ import (
 )
 
 const (
-	defaultAgentListenAddress = "0.0.0.0"
-	agentEnrollTokenEnv       = "DOOPS_AGENT_ENROLL_TOKEN"
+	defaultAgentListenAddress   = "0.0.0.0"
+	agentEnrollTokenEnv         = "DOOPS_AGENT_ENROLL_TOKEN"
+	agentEnrollTokenFileEnv     = "DOOPS_AGENT_ENROLL_TOKEN_FILE"
+	defaultAgentEnrollTokenFile = "/run/secrets/doops-enrollment/token"
 )
 
-func consumeAgentEnrollToken(flagValue string) (string, error) {
-	token := strings.TrimSpace(flagValue)
-	if token == "" {
-		token = strings.TrimSpace(os.Getenv(agentEnrollTokenEnv))
+func consumeAgentEnrollToken(flagValue, fileFlagValue string) (string, error) {
+	return consumeAgentEnrollTokenFrom(flagValue, fileFlagValue, defaultAgentEnrollTokenFile)
+}
+
+func consumeAgentEnrollTokenFrom(flagValue, fileFlagValue, defaultPath string) (string, error) {
+	return consumeAgentToken(agentEnrollTokenEnv, flagValue, strings.TrimSpace(fileFlagValue), agentEnrollTokenFileEnv, defaultPath)
+}
+
+// A configured file is authoritative even if it is empty or unreadable.
+// Standalone deployments can supply an environment value when no file exists.
+func consumeAgentToken(env, value, path, fileEnv, defaultPath string) (string, error) {
+	envValue := strings.TrimSpace(os.Getenv(env))
+	if err := os.Unsetenv(env); err != nil {
+		return "", fmt.Errorf("unset %s: %w", env, err)
 	}
-	if err := os.Unsetenv(agentEnrollTokenEnv); err != nil {
-		return "", fmt.Errorf("unset %s: %w", agentEnrollTokenEnv, err)
+	if token := strings.TrimSpace(value); token != "" {
+		return token, nil
+	}
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv(fileEnv))
+	}
+	if path == "" {
+		if _, err := os.Lstat(defaultPath); os.IsNotExist(err) {
+			return envValue, nil
+		}
+		path = defaultPath
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", fileEnv, err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", fmt.Errorf("%s: empty token file %q", fileEnv, path)
 	}
 	return token, nil
 }
@@ -107,7 +136,8 @@ func main() {
 	reconnectDelay := flag.Duration("reconnect-delay", time.Second, "Reverse tunnel reconnect delay")
 	edge := flag.Bool("edge", false, "Enable Edge public reverse tunnel")
 	edgeGatewayURL := flag.String("edge-gateway-url", "", "Edge gateway URL; defaults to -gateway-url with /v1/edge/connect")
-	enrollTokenFlag := flag.String("enroll-token", "", "Optional enrollment token for this cluster and instance; defaults to DOOPS_AGENT_ENROLL_TOKEN. Required only after this target has connected once with an issued token")
+	enrollTokenFlag := flag.String("enroll-token", "", "Optional enrollment token for this cluster and instance; file sources take precedence over DOOPS_AGENT_ENROLL_TOKEN. Required only after this target has connected once with an issued token")
+	enrollTokenFileFlag := flag.String("enroll-token-file", "", "Optional path to a read-only file containing the Agent enrollment token (DOOPS_AGENT_ENROLL_TOKEN_FILE or /run/secrets/doops-enrollment/token). Configured files must be readable and non-empty")
 	edgeEnrollToken := flag.String("edge-enroll-token", "", "Edge enrollment token")
 	edgeBackendAllow := flag.String("edge-backend-allow", "", "Comma-separated host:port or cidr:port backends the Edge tunnel may dial")
 	edgeConns := flag.Int("edge-conns", 1, "Parallel Edge WebSocket sessions")
@@ -123,7 +153,12 @@ func main() {
 		log.Fatal(err)
 	}
 
-	enrollToken, err := consumeAgentEnrollToken(*enrollTokenFlag)
+	enrollToken, err := consumeAgentEnrollToken(*enrollTokenFlag, *enrollTokenFileFlag)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	preview, err := consumeTunnelPreviewConfigFrom(defaultTunnelAgentTokenFile)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -154,7 +189,7 @@ func main() {
 
 	log.Printf("🚦 health endpoints: /health/live (always 200), /health/ready (200 when tunnel connected)")
 	gw.SetupGitHandler()
-	startTunnelPreviewSupervisor(context.Background())
+	startTunnelPreviewSupervisor(context.Background(), preview)
 
 	bindHost := strings.TrimSpace(*listen)
 	listenAddr := net.JoinHostPort(bindHost, *port)

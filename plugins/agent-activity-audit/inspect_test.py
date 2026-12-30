@@ -227,7 +227,18 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         self.assertGreaterEqual(metrics["shadow_events_total"], 2)
         check_map = {c["id"]: c for c in data["checks"]}
         self.assertEqual(check_map["activity.illegal"]["status"], "critical")
+        self.assertEqual(check_map["activity.illegal"]["signal_class"], "incident")
         self.assertIn(check_map["activity.shadow"]["status"], ("warning", "critical"))
+
+    def test_authorized_ops_change_emits_candidate_and_missing_context_emits_coverage_gap(self):
+        env = self.base_env([])
+        env["DOOPS_CATALOG_TARGET_AUDIT_SESSIONS"] = ""
+        _, data = run_inspect(env)
+        check_map = {c["id"]: c for c in data["checks"]}
+        self.assertEqual(data["status"], "pass")
+        self.assertIn("activity.audit_context", check_map)
+        self.assertEqual(check_map["activity.audit_context"]["status"], "info")
+        self.assertEqual(check_map["activity.audit_context"]["signal_class"], "coverage_gap")
 
 
 if __name__ == "__main__":

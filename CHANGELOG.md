@@ -6,6 +6,66 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Security
+
+- **修复多目标巡检 `ai_analysis` 跨目标越权泄露**：非管理员查看仅部分目标有权限的巡检记录（`GET /v1/monitor/runs`、`/v1/monitor/runs/{id}` 及 `/v1/monitor/overview`）时自动清空全集群共享的 `ai_analysis`，并在单目标记录中剥离未授权执行目标的 `target_cluster` / `target_instance` / `session_id`；平台管理员仍保留完整全局研判视图。
+- **收紧 Agent 令牌交付与审计**。Helm 用只读 `0400` Secret 卷挂载注册及预览令牌。指定文件无效时停止启动，托管 `tunnel-agent` 通过标准输入接收令牌，须随 Agent 同步升级。补充 `dga_*` 脱敏、连接升级失败审计、管理只读接口限频日志和异地接替会话的 Webhook 入队。
+- **限制业务 Agent 的授权范围**。非特权 Agent 由 Chart 创建 RBAC 时，必须填写 `rbac.namespaces`。管理员默认配置保持不变。
+- **收紧登录限流**。默认 5 分钟内同一 IP 与账号组合失败 5 次后限制登录，Gateway 和 Web 登录接口均返回实际剩余等待秒数。控制面 Chart 支持配置可信代理层数及引用外部转发 Secret。
+
+### Added
+
+- **只读子 Agent 运维角色协作与长会话防确认偏误护栏**：
+  - 在 `doops_agent_prompt` 工具白名单中开放原生 `Agent` 工具，配套 `doagent` 内置只读子角色 `ops-explorer`（大范围日志/多节点取证上下文防火墙，上限 20 轮）与 `ops-verifier`（零上下文因果反证与变更后现场核验，上限 15 轮）；只读子角色强制与父会话白名单取只读交集、禁止嵌套派生并剥离 `runtime_mutation_authorized`，绝不越权执行变更；运行时自动为子助手工具输出打 `[receipt=rN]` 收据并在返回时校验引用真实性，同时受 `DO_AGENT_MAX_SUBAGENTS_PER_RUN`（默认 `12`）上限约束。
+  - 支持模型中立的角色级模型覆盖环境变量 `DO_AGENT_ROLE_MODEL_OPS_EXPLORER` / `DO_AGENT_ROLE_MODEL_OPS_VERIFIER`（缺省或不可用时自动安全回退主会话模型），并在容器入口默认启用 `DO_AGENT_BASH_METADATA_HEADER=1` 为每次 `Bash` 输出前置 `[exit_code=N | utc=... | cst=+08:00]` 结构化元数据头。
+  - 在 `doagent` 顶层工具循环新增非堆叠长会话/压缩后反确认偏误检查点（可由 `DO_AGENT_LONG_SESSION_CHECKPOINT_TURNS` 配置，默认每 20 轮或每次中段压缩后触发一次），以及 `[SKILL_PRUNED]` 压缩重读提示、流式头尾日志缓冲、管道假绿 `masked_success` 与退出码语义解码、周期环/流中复读急停、侧效应感知孤儿恢复、LLM 故障精准分类与断流/文本工具调用兜底恢复。
+- **强化 CMDB 资产关联可信度与反代理空闲连接稳定性**：
+  - `inventory_search` 的 `related_machines` / `related_databases` 优先排序已核验的 CMDB 拓扑边并显式标注 `link_kind`（`verified_edge` vs `heuristic_match`）与 `relation`，命中多类同名资产时返回 `resolution_status=ambiguous` 与 `ambiguity_hint`，降低连错机器风险。
+  - `model_vault_proxy` 新增 `replayableModelVaultTransport` 与 HTTP/2 Ping 保活，透明重放命中 NAT/上游已关闭空闲连接的 POST 请求，减少长排障过程中的偶发 502。
+
+### Changed
+
+- **全面升级巡检信号分层（`signal_class`）与 Stage-2 结构化 AI 研判闭环，大幅消除静态基线与上下文误报**：
+  - **Gateway 两段式结构化研判引擎**：为检查项新增 `signal_class`（`incident` / `warning` / `candidate` / `baseline` / `coverage_gap`）五桶语义与 `status=info` 非告警归一化；升级 `monitor_ai_analysis` 输出结构化研判字段（`verdict_level`、`headline`、`actionable_items[]`、`explained_normal[]`、`coverage_notes[]`），并在聚合存储、每日汇总输入与出站 Webhook 全面透传，AI 判定 `healthy` 且无实质处置项时自动消音。
+  - **内置核心巡检与官方插件全面对齐**：`host-security` 补齐 POSIX 降级结构化 `findings[]`、宿主私网判定、容器镜像名与 `UID=0` 进程上下文，将待更新补丁、`/opt/*` 权限、纯内网端口暴露与 `PermitRootLogin=yes` 归入 `baseline`，将需业务语境判断的 `UID=0` 与 `docker.sock` 归入 `candidate` 交由 AI 理解；`inspect-host` 支持阈值环境变量覆盖并采集共享内存（`shared_bytes`/`shared_pct`）以识别 Oracle/DB SGA 场景；`inspect-k8s-cluster`、`inspect-app-web`、`dosecurity-surface`、`machine-workload-discovery` 与官方插件 `dodns`/`doemail`/`harbor`/`cnb`/`docodesec` 统一将缺依赖与采样盲区归入 `coverage_gap`、合规治理欠账归入 `baseline`；`system-health-digest` 与 `security-posture-digest` 优先消费上游 AI 结构化研判并清理资产名后缀。
+  - **Web 控制台首页、安全中心与报告详情**：首页「待处理异常」去重跳过汇总元巡检、优先展示 AI 研判结论与可处置项；安全中心按真实 SSH 目标主机名/IP 归属（不再错归中转 Agent、移除 ` · xxx Skill` 后缀）、结合 AI `explained_normal` 自动降噪并优化提示文案；巡检详情页新增结构化 AI 研判视图。
+
+- **重构 Agent 系统提示词动态拼装与结构平衡，补强排障取证硬纪律**：
+  - 将 `skills/agent/system_prompt.md` 瘦身去重并将「诊断与取证硬纪律」前置为首要章节，新增「陌生目录/对象必须下钻看内容并抽样对照正常样本」「错节点/空返回/非零 `exit_code` 属采样失败严禁脑补」「因果归因必须统一换算东八区 `+08:00` 核对时间先序并即时证伪旧假说」「路径深度/数量/容量禁止心算」等硬约束。
+  - 将系统提示词构建升级为按场景动态装配（`assembleDoagentSystemPrompt`）：只读 `ask` 自动裁剪 `# 发布` 段落，从当前 `skillsRoot` 动态注入已安装技能目录（含同步插件技能，并在非 Kubernetes 目标自动过滤 K8s 技能），仅在交互且允许 `Agent` 时注入只读子 Agent 协作指南，同时消除 `system_prompt.md` 与 `doagentInteractiveOutputPolicy` 的规则重复。
+
+### Fixed
+
+- **保留凭据访问保护**。SSH 执行代理继续拦截凭据文件读取，Kubernetes 只读工具继续限制凭据类资源访问。保留管理员配置的命令策略。
+- **修复托管清单模式下 `Kubernetes 可用集群：false` 与 `k8s` MCP 工具缺失的平台注入 Bug**：
+  - 统一 `targetManifest.effectiveKubernetesAvailable` 作为 `promptFacts()` 与 `resolveDoagentTargetContext()` 的单一判定口径，修复命名空间级 RBAC / 未登记 CMDB 集群目标在 `kubernetes=true` 时仍向系统提示词写入 `Kubernetes 可用集群：false` 的口径分裂。
+  - 修复 `target_runtime.go` 在 `kubectl auth whoami` 返回 `Forbidden` 时未回退探测、`probeAgentCluster` 单次瞬时抖动即失败、以及 `runAgentResourceSync` 仅建连探测一次无冷启动重试的问题；并对 `Mode=kubernetes` 且无冲突集群声明的冷启动失真目标允许由实时 `currentTargetRuntime` 自愈，同时修正 `# 诊断` 中与托管清单格式自相矛盾的跳过条件。
+
+## [0.3.316] — 2026-12-24
+
+### Fixed
+
+- **回退 `doagent` 基准至 `0.4.1` 并支持从已固定摘要的 `base-light` 校验复用运行时**：
+  - `doagent 0.5.7`（`>= 0.5.0`）切换至 ACP v2 并移除了 `rejectWhenBusy` 准入能力（同会话并发改为自动 `steer_turn`），与当前 `doops-agent` 契约不兼容，`v0.3.315` 已在发布前取消；现将 `backend/runtime-versions.env` 与 `test_doagent_runtime_lock.py` 回退至 `doagent 0.4.1`。
+  - 在 `build-agent-image.sh` 与 `backend/Dockerfile` 中新增 `DO_AGENT_RUNTIME_IMAGE` 回退机制：当上游仓库已清理 `DO_AGENT_IMAGE` 时，严格核验 `base-light` 不可变镜像上的 `version` / `revision` / `index.digest` / `platform.digest` 标签、`do-agent --version` 与 `rejectWhenBusy=true` 后复用，避免上游镜像保留策略阻断 `doops-agent` 发布。
+
+## [0.3.315] — 2026-12-24
+
+### Changed
+
+- **更新内置 `doagent` 运行时基线至 `0.5.7`**：因上游 CNB 镜像仓库已清理 `doagent 0.4.1`（`sha256:4989d9f9...`），将 `backend/runtime-versions.env` 与 `test_doagent_runtime_lock.py` 同步更新至不可变 `doagent 0.5.7` 摘要（index `sha256:32feae1c...`、`linux/amd64` `sha256:71db07e2...`、revision `fb82f490af3646895685c75c09a37cfbffe33433`），恢复 `doops-agent` 镜像构建以交付 `v0.3.314` 默认放行命令拦截策略。
+
+## [0.3.314] — 2026-12-24
+
+### Changed
+
+- **内置命令安全拦截规则改为默认全部放行，交由平台管理员按需开关**：
+  - 将 `deny_rm_root_filesystem`、`deny_k8s_secret_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` 四条内置拦截规则统一收敛至 [guard_policy.go](backend/agent/internal/dispatcher/guard_policy.go)，默认状态全部为关闭（放行），仅保留建议等级（强烈建议开启 / 建议开启 / 按需开启）与风险提示。
+  - 复用现有 MongoDB `system_state.sensitive_filter` 文档与 `PATCH /v1/admin/sensitive-filter` 接口保存开关状态，无需新增集合或路由，并在 Gateway `client_tool_call` 执行前即时生效。
+  - Agent 侧新增 `DOOPS_ENABLED_GUARDS` 环境变量（默认空）用于显式开启对应规则；`DOOPS_AGENT_SELF_INSTALL_GUARD` 默认值由 `1` 改为 `0`；同步更新管理后台「敏感词过滤」策略开关面板与 `CONFIGURATION.md`。
+
 ## [0.3.313] — 2026-12-23
 
 ### Fixed

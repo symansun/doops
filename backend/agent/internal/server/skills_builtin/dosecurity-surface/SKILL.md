@@ -21,7 +21,7 @@ exec_mode: auto
 - 不做什么：严格低速、只读、非破坏；绝不发送 POST/PUT/DELETE、绝不下载 `heapdump` 或备份归档正文、绝不执行爆破/漏洞利用/嗅探劫持；命中敏感路径**绝不回显响应正文**；URL 中的凭据信息强制脱敏。
 
 ## 执行方式与输入
-- 通道 `script`：`scripts/inspect.sh`（零第三方依赖 Python 3.6+ 实现；缺失 `python3` 时走 POSIX `sh` 降级分支返回 `warning` 并在 `coverage_gaps[]` 诚实声明）。
+- 通道 `script`：`scripts/inspect.sh`（零第三方依赖 Python 3.6+ 实现；缺失 `python3` 时走 POSIX `sh` 降级分支返回 `status=pass` 与 `info/coverage_gap` 检查项并在 `coverage_gaps[]` 诚实声明）。
 - 平台资产自动注入：`catalog_inputs: [website_urls, website_domains]` 与 `catalog_schemas: [focus_rules, focus_ports]`。
 
 | 输入 | 类型 | 默认 | 说明 |
@@ -59,9 +59,9 @@ exec_mode: auto
 - `surface_missing_headers`：缺失的 OWASP 安全响应头总数（项）。
 
 ## 失败与降级
-- 缺失 `python3` 时输出 `status: "warning"`、`checks[0].id = "surface.python3"` 与 `coverage_gaps[]`。
+- 缺失 `python3` 时输出 `status: "pass"`、`checks[0].id = "surface.python3"`（`status: "info"`, `signal_class: "coverage_gap"`）与 `coverage_gaps[]`；纯 OWASP 响应头缺失归 `signal_class: "baseline"` 不计入高危告警。
 - 未安装 `dig`/`dnsx` 或 `nuclei` 时，保留内置零依赖规则包结果并将外部工具缺口写入 `coverage_gaps[]`。
-- 单站点超时、自签名证书或达到 `MAX_REQUESTS` 预算上限时不阻断其他站点，如实写入 `coverage_gaps[]`。
+- 单站点超时、自签名证书或达到 `MAX_REQUESTS` 预算上限时不阻断其他站点，`surface.scope` 记 `info/coverage_gap` 并如实写入 `coverage_gaps[]`。
 
 ## 页面呈现
 - 「关注漏洞与暴露面安全态势」KPI 网格展示扫描站点数、风险合计、严重/高危、Actuator/Java 暴露、中间件与敏感路径、关注清单命中。

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -113,6 +114,14 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 				logAuthForbidden(h.securityAudit, r, auth, "admin_required")
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
+			}
+			if r.Method == http.MethodGet && (route == "/v1/admin/users" || route == "/v1/admin/tokens" || route == "/v1/admin/grants") {
+				now := time.Now().UTC()
+				key := "adminread\x00" + auth.UserID + "\x00" + auth.ClientIP + "\x00" + route
+				if h.securityAudit == nil || h.securityAudit.allow(key, now) {
+					log.Printf("[gateway] admin read: user_id=%s username=%s token_id=%s remote=%s route=%s",
+						auth.UserID, sanitizeAuditUsername(auth.UserName), auth.TokenID, sanitizeAuditClientIP(auth.ClientIP), route)
+				}
 			}
 			next(w, r)
 			return

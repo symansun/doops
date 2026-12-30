@@ -2,9 +2,53 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestAgentSessionReplacementWebhookDelivery(t *testing.T) {
+	t.Setenv(secretKeyEnv, "test-only-webhook-key")
+	store := openTestGatewayStore(t)
+	defer store.Close()
+	ctx := context.Background()
+	ep, _, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
+		Name: "qa", URL: "https://93.184.216.34/hook", EventTypes: []string{"auth.event"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	hub.registry.onSessionReplaced("qa", "node", "192.0.2.1", "192.0.2.2")
+	job, err := store.ClaimDueWebhookDelivery(ctx, time.Now().Add(time.Second))
+	if err != nil || job == nil || job.EndpointID != ep.ID {
+		t.Fatalf("session replacement event was not queued: %v", err)
+	}
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var event struct {
+			Type string            `json:"type"`
+			Data map[string]string `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&event); err != nil || event.Type != "auth.event" ||
+			event.Data["action"] != "agent:session_replaced" || event.Data["actor_username"] != "qa/node" ||
+			event.Data["client_ip"] != "192.0.2.2" || event.Data["status"] != "warning" {
+			t.Errorf("unexpected replacement notification: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	job.URL = receiver.URL
+	hub.webhook.client = receiver.Client()
+	hub.webhook.deliver(ctx, job)
+	rows, err := store.ListWebhookDeliveries(ctx, ep.ID, 2)
+	if err != nil || len(rows) != 1 || rows[0].Status != "delivered" || rows[0].ResponseStatus != http.StatusNoContent {
+		t.Fatalf("delivery readback = %+v err=%v", rows, err)
+	}
+}
 
 func TestWebhookFanoutScopeAndSecretRotation(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-fanout-key")

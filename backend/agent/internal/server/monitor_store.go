@@ -1252,6 +1252,8 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 		}
 		if len(vis) > 0 {
 			run = projectMonitorRunForVisibleItems(run, vis)
+		} else if run.TotalTargets > 0 || run.TotalAssets > 0 {
+			run.AIAnalysis = nil
 		}
 		if filter.Status != "" && run.Status != filter.Status {
 			continue
@@ -1298,6 +1300,8 @@ func (s *MongoGatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenA
 	}
 	if !isAdmin && len(items) > 0 {
 		run = projectMonitorRunForVisibleItems(run, items)
+	} else if !isAdmin && (run.TotalTargets > 0 || run.TotalAssets > 0) {
+		run.AIAnalysis = nil
 	}
 	attachMongoMonitorRunItemDiffs(ctx, s, run, items)
 	return run, items, nil
@@ -2150,6 +2154,9 @@ func queryMongoRecentAbnormalRunsForCluster(
 			}
 			hasCheckIssue := false
 			for _, ck := range it.checks {
+				if monitorCheckIsNonAlert(ck) {
+					continue
+				}
 				st := strings.ToLower(strings.TrimSpace(ck.Status))
 				if st != "critical" && st != "warning" && st != "error" {
 					continue
@@ -2234,8 +2241,33 @@ func queryMongoRecentAbnormalRunsForCluster(
 		}
 
 		verdict := ""
+		aiVerdictLevel := ""
+		aiHeadline := ""
+		var aiActionable []string
 		if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
 			verdict = truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.AIAnalysis.Verdict)), 140)
+			aiVerdictLevel = strings.ToLower(strings.TrimSpace(run.AIAnalysis.VerdictLevel))
+			aiHeadline = truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.AIAnalysis.Headline)), 140)
+			for _, act := range run.AIAnalysis.ActionableItems {
+				if len(aiActionable) >= 4 {
+					break
+				}
+				entry := strings.TrimSpace(redactSecretText(act.Title))
+				if asset := strings.TrimSpace(redactSecretText(act.Asset)); asset != "" {
+					entry = asset + " · " + entry
+				}
+				if detail := strings.TrimSpace(redactSecretText(act.Detail)); detail != "" {
+					entry = entry + "：" + detail
+				}
+				if entry != "" {
+					aiActionable = append(aiActionable, truncateMonitorIssueText(entry, 130))
+				}
+			}
+			// When Stage-2 AI explicitly understood all raw signals as normal/baseline and
+			// no target is offline or execution-failed, suppress the run from abnormal digests.
+			if aiVerdictLevel == "healthy" && len(run.AIAnalysis.ActionableItems) == 0 && run.OfflineTargets == 0 && run.Status != "failed" {
+				continue
+			}
 		}
 		runCat := ""
 		runPillar := ""
@@ -2257,20 +2289,24 @@ func queryMongoRecentAbnormalRunsForCluster(
 			runPillar = "defense"
 		}
 		out = append(out, fleetAbnormalRunDigest{
-			RunID:         run.ID,
-			ScheduleName:  truncateMonitorIssueText(strings.TrimSpace(redactSecretText(nonEmptyOr(run.ScheduleName, strings.Join(run.Skills, ",")))), 64),
-			Skills:        run.Skills,
-			Category:      runCat,
-			Pillar:        runPillar,
-			Status:        run.Status,
-			FinishedAtMs:  run.FinishedAtMs,
-			CriticalCount: run.FailedChecks,
-			WarningCount:  run.WarningChecks,
-			OfflineCount:  run.OfflineTargets,
-			TotalAssets:   run.TotalAssets,
-			Summary:       truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.Summary)), 120),
-			AIVerdict:     verdict,
-			TopIssues:     topIssues,
+			RunID:             run.ID,
+			ScheduleName:      truncateMonitorIssueText(strings.TrimSpace(redactSecretText(nonEmptyOr(run.ScheduleName, strings.Join(run.Skills, ",")))), 64),
+			Skills:            run.Skills,
+			Category:          runCat,
+			Pillar:            runPillar,
+			Status:            run.Status,
+			FinishedAtMs:      run.FinishedAtMs,
+			CriticalCount:     run.FailedChecks,
+			WarningCount:      run.WarningChecks,
+			OfflineCount:      run.OfflineTargets,
+			TotalAssets:       run.TotalAssets,
+			Summary:           truncateMonitorIssueText(strings.TrimSpace(redactSecretText(run.Summary)), 120),
+			AIVerdict:         verdict,
+			AIVerdictLevel:    aiVerdictLevel,
+			AIHeadline:        aiHeadline,
+			AIActionableCount: len(aiActionable),
+			AIActionable:      aiActionable,
+			TopIssues:         topIssues,
 		})
 		if len(out) >= limit {
 			break

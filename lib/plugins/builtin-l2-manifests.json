@@ -1158,7 +1158,50 @@
           }
         ]
       },
-      "inputs": [],
+      "inputs": [
+        {
+          "key": "CPU_WARN",
+          "label": "CPU 告警阈值 (%)",
+          "description": "达到该 CPU 使用率触发 warning（默认 80%）",
+          "type": "number",
+          "default": 80
+        },
+        {
+          "key": "CPU_CRIT",
+          "label": "CPU 严重阈值 (%)",
+          "description": "达到该 CPU 使用率触发 critical（默认 90%）",
+          "type": "number",
+          "default": 90
+        },
+        {
+          "key": "MEM_WARN",
+          "label": "内存告警阈值 (%)",
+          "description": "达到该内存使用率触发 warning（数据库共享内存预分配将自动交由 AI 理解）",
+          "type": "number",
+          "default": 80
+        },
+        {
+          "key": "MEM_CRIT",
+          "label": "内存严重阈值 (%)",
+          "description": "达到该内存使用率触发 critical（默认 90%）",
+          "type": "number",
+          "default": 90
+        },
+        {
+          "key": "DISK_WARN",
+          "label": "磁盘告警阈值 (%)",
+          "description": "达到该磁盘占比触发 warning（默认 85%）",
+          "type": "number",
+          "default": 85
+        },
+        {
+          "key": "DISK_CRIT",
+          "label": "磁盘严重阈值 (%)",
+          "description": "达到该磁盘占比触发 critical（默认 95%）",
+          "type": "number",
+          "default": 95
+        }
+      ],
       "presets": [
         {
           "id": "vm-quick-health",

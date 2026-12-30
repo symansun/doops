@@ -389,3 +389,26 @@ func TestGatewayMongoDiskBackedSkillHydration(t *testing.T) {
 		t.Fatalf("expected metadata-only summary with FileCount=2, got md=%d files=%d count=%d", len(summaryRec.SkillMD), len(summaryRec.Files), summaryRec.FileCount)
 	}
 }
+
+// TestMaterializedBuiltinScriptsAreExecutable pins the mode of a materialized
+// entry script: shipped inspect.sh is 0755 and SKILL.md is 0600.
+func TestMaterializedBuiltinScriptsAreExecutable(t *testing.T) {
+	store := openTestGatewayStore(t)
+	defer store.Close()
+	for _, slug := range []string{"inspect-host", "host-security"} {
+		script := filepath.Join(store.skillStorageRoot(), slug, "scripts", "inspect.sh")
+		info, err := os.Stat(script)
+		if err != nil {
+			t.Fatalf("%s was not materialized: %v", script, err)
+		}
+		if info.Mode().Perm()&0111 == 0 {
+			t.Errorf("%s mode = %v, want an executable bit", script, info.Mode().Perm())
+		}
+		skillMD := filepath.Join(store.skillStorageRoot(), slug, "SKILL.md")
+		if info, err := os.Stat(skillMD); err != nil {
+			t.Fatalf("%s was not materialized: %v", skillMD, err)
+		} else if info.Mode().Perm() != 0600 {
+			t.Errorf("%s mode = %v, want 0600", skillMD, info.Mode().Perm())
+		}
+	}
+}

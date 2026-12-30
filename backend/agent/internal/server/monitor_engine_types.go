@@ -170,19 +170,44 @@ type monitorRunRecord struct {
 	ArtifactState string `json:"artifact_state,omitempty" bson:"artifact_state,omitempty"`
 }
 
+// monitorRunAIActionableItem is one AI-confirmed issue requiring operator attention.
+type monitorRunAIActionableItem struct {
+	Severity       string `json:"severity" bson:"severity"` // incident | warning
+	Asset          string `json:"asset" bson:"asset"`
+	Title          string `json:"title" bson:"title"`
+	Detail         string `json:"detail,omitempty" bson:"detail,omitempty"`
+	Recommendation string `json:"recommendation,omitempty" bson:"recommendation,omitempty"`
+	Category       string `json:"category,omitempty" bson:"category,omitempty"`
+}
+
+// monitorRunAIExplainedItem records a candidate/raw signal that Stage-2 AI
+// understood from context to be expected architecture, vendor behavior, or
+// static compliance baseline debt rather than an active incident.
+type monitorRunAIExplainedItem struct {
+	Asset          string `json:"asset" bson:"asset"`
+	Title          string `json:"title" bson:"title"`
+	Classification string `json:"classification" bson:"classification"` // explained_normal | baseline
+	Reason         string `json:"reason" bson:"reason"`
+}
+
 // monitorRunAIAnalysis stores the Stage-2 batch AI synthesis generated after
 // Stage-1 deterministic collectors complete for a monitor run.
 type monitorRunAIAnalysis struct {
-	Status         string `json:"status" bson:"status"` // completed | degraded | skipped
-	Model          string `json:"model,omitempty" bson:"model,omitempty"`
-	SessionID      string `json:"session_id,omitempty" bson:"session_id,omitempty"`
-	TargetCluster  string `json:"target_cluster,omitempty" bson:"target_cluster,omitempty"`
-	TargetInstance string `json:"target_instance,omitempty" bson:"target_instance,omitempty"`
-	Verdict        string `json:"verdict,omitempty" bson:"verdict,omitempty"`
-	Summary        string `json:"summary,omitempty" bson:"summary,omitempty"`
-	Error          string `json:"error,omitempty" bson:"error,omitempty"`
-	AnalyzedAtMs   int64  `json:"analyzed_at_ms,omitempty" bson:"analyzed_at_ms,omitempty"`
-	DurationMs     int64  `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
+	Status          string                       `json:"status" bson:"status"` // completed | degraded | skipped
+	Model           string                       `json:"model,omitempty" bson:"model,omitempty"`
+	SessionID       string                       `json:"session_id,omitempty" bson:"session_id,omitempty"`
+	TargetCluster   string                       `json:"target_cluster,omitempty" bson:"target_cluster,omitempty"`
+	TargetInstance  string                       `json:"target_instance,omitempty" bson:"target_instance,omitempty"`
+	VerdictLevel    string                       `json:"verdict_level,omitempty" bson:"verdict_level,omitempty"` // healthy | attention | incident
+	Headline        string                       `json:"headline,omitempty" bson:"headline,omitempty"`
+	Verdict         string                       `json:"verdict,omitempty" bson:"verdict,omitempty"`
+	Summary         string                       `json:"summary,omitempty" bson:"summary,omitempty"`
+	ActionableItems []monitorRunAIActionableItem `json:"actionable_items,omitempty" bson:"actionable_items,omitempty"`
+	ExplainedNormal []monitorRunAIExplainedItem  `json:"explained_normal,omitempty" bson:"explained_normal,omitempty"`
+	CoverageNotes   []string                     `json:"coverage_notes,omitempty" bson:"coverage_notes,omitempty"`
+	Error           string                       `json:"error,omitempty" bson:"error,omitempty"`
+	AnalyzedAtMs    int64                        `json:"analyzed_at_ms,omitempty" bson:"analyzed_at_ms,omitempty"`
+	DurationMs      int64                        `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
 }
 
 // monitorRunItemRecord is one asset row of a monitor run. A Skill row carries the
@@ -394,6 +419,21 @@ func sanitizeMonitorEvidence(in map[string]any) map[string]any {
 	return out
 }
 
+func monitorCheckIsNonAlert(c api.MonitorInspectCheck) bool {
+	st := strings.ToLower(strings.TrimSpace(c.Status))
+	switch strings.ToLower(strings.TrimSpace(c.SignalClass)) {
+	case "baseline":
+		return true
+	case "coverage_gap":
+		// Respect explicit critical fail-closed gates (e.g., docodesec missing python3);
+		// info/warning coverage gaps remain non-alerting blindspots.
+		return st != "critical"
+	case "candidate":
+		return st == "info"
+	}
+	return st == "info"
+}
+
 func monitorCheckStatusRank(status string) int {
 	switch status {
 	case "critical":
@@ -404,7 +444,7 @@ func monitorCheckStatusRank(status string) int {
 		return 3
 	case "warning":
 		return 2
-	case "pass":
+	case "pass", "info":
 		return 1
 	default:
 		return 0
@@ -415,10 +455,14 @@ func aggregateCheckStatus(checks []api.MonitorInspectCheck) string {
 	best := "skipped"
 	bestRank := 0
 	for _, c := range checks {
-		r := monitorCheckStatusRank(c.Status)
+		st := c.Status
+		if monitorCheckIsNonAlert(c) {
+			st = "pass"
+		}
+		r := monitorCheckStatusRank(st)
 		if r > bestRank {
 			bestRank = r
-			best = c.Status
+			best = st
 		}
 	}
 	return best

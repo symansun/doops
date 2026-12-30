@@ -57,12 +57,26 @@ func collectAgentResourceSnapshot(ctx context.Context) agentResourceSnapshot {
 }
 
 func probeAgentCluster(ctx context.Context) ([]agentResourceObservation, bool) {
-	data, err := runAgentResourceProbe(ctx, 256, "kubectl", "--request-timeout=4s", "get", "namespace", "kube-system", "--output=jsonpath={.metadata.uid}")
-	uid := string(data)
-	if err != nil || !validObservationToken(uid) {
-		return nil, false
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		data, err := runAgentResourceProbe(ctx, 256, "kubectl", "--request-timeout=4s", "get", "namespace", "kube-system", "--output=jsonpath={.metadata.uid}")
+		uid := strings.TrimSpace(string(data))
+		if err == nil && validObservationToken(uid) {
+			return []agentResourceObservation{{Kind: "cluster", Key: "current", Name: "current", Identity: uid}}, true
+		}
+		if attempt == 0 {
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, false
+			case <-timer.C:
+			}
+		}
 	}
-	return []agentResourceObservation{{Kind: "cluster", Key: "current", Name: "current", Identity: uid}}, true
+	return nil, false
 }
 
 func probeAgentNamespaces(ctx context.Context) ([]agentResourceObservation, bool) {

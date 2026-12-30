@@ -89,9 +89,21 @@ required_mcp: doops
 
 ### 2.4 两段式巡检流水线（确定性采集 + 批次级 AI 研判）
 
-确定性脚本采集与 AI 分析不再互斥，而是按批次串联执行：
-1. **Stage 1（确定性采集）**：每台主机仍通过 `scripts/inspect.sh` 精确采事实（指标、检查项、`artifact.json` 与 `diff`），保真、零幻觉；
-2. **Stage 2（批次级只读 AI 研判）**：非纯提示词且非复检的 `run` 在 Stage 1 完成并聚合后，先在 Go 侧生成脱敏摘要（含跨主机重复 IP 聚类、回环信号与 `ps rc=1`/耗时异常/离线盲区，上限 `16 KiB`），再经受审计的 `doops_agent_prompt` 调用 1 次模型生成结构化结论并持久化至 `run.ai_analysis`（`status`: `completed` | `degraded` | `skipped`）。模型不可用或超时时显式降级为 `degraded`，绝不丢弃 Stage 1 原始证据或伪造分析成功。
+确定性脚本采集与 AI 语义理解采用清晰的三层分工：**脚本只抓客观事实与上下文，代码做确定性硬边界判定与分桶，全部语义理解与异常定性由 AI 完成**：
+1. **Stage 1（确定性采集 + 信号分桶）**：每台主机/目标仍通过 `scripts/inspect.sh` 精确采事实（指标、检查项、关联上下文、`artifact.json` 与 `diff`），保真、零幻觉；每个检查项可附带 `signal_class` 声明其信号语义桶：
+   - `incident`（对应 `status=critical`）：高确定性硬故障或直接入侵证据（如节点/服务宕机、5xx、证书过期、`/etc/ld.so.preload`、明确矿池进程等）；
+   - `warning`（对应 `status=warning`）：明确运行态退化（如高负载且非预分配共享内存的高内存压力、证书临期、Pod 持续 CrashLoop 等）；
+   - `candidate`（对应 `status=info`）：需要结合业务/架构/厂商上下文理解的候选线索（如附带进程/宿主信息的非 root `UID=0` 账号、附带容器镜像名的 `docker.sock` 挂载、高共享内存占比 DB/SGA 节点、活跃站点的根路径 HTTP 4xx 等）；不直接计入失败/告警计数，完整送入 Stage 2 交由 AI 理解；
+   - `baseline`（对应 `status=info`）：静态合规治理欠账（如待更新补丁数、`/opt/*` 目录权限、`PermitRootLogin=yes`、纯内网主机数据库 `0.0.0.0` 端口、缺少响应头/SPF/DMARC、已停用站点残留等）；长期保留在报告明细与合规治理视图，不提升首页/汇总告警等级；
+   - `coverage_gap`（对应 `status=info`）：采集盲区（如缺 `python3`、POSIX 降级、K8s 单节点或 RBAC 限制、未登记站点等）；显式上报 `coverage_gaps[]` 而不冒充业务故障。
+2. **Stage 2（批次级只读 AI 结构化研判）**：非纯提示词且非复检的 `run` 在 Stage 1 完成并聚合后，先在 Go 侧生成脱敏摘要（含真实主机名与 IP、跨主机重复 IP 聚类、候选线索与镜像/进程/共享内存上下文、盲区与跨次 `diff`、以及独立归组的基线欠账，上限 `16 KiB`），再经受审计的 `doops_agent_prompt` 调用 1 次模型生成**结构化研判 JSON + 自然中文总结**并持久化至 `run.ai_analysis`：
+   - `status`: `completed` | `degraded` | `skipped`；
+   - `verdict_level`: `healthy` | `attention` | `incident`；
+   - `headline`: 一句话客观结论；
+   - `actionable_items[]`: 经 AI 核实真正需要运维介入的条目（含 `severity`、`asset`、`title`、`detail`、`recommendation`、`category`）；
+   - `explained_normal[]`: 经 AI 结合上下文识别为正常架构/厂商组件/基线欠账的候选信号及理由（`classification`: `explained_normal` | `baseline`）；
+   - `coverage_notes[]`: 采集盲区提示。
+   - 首页待处理异常、安全中心态势、每日汇总插件（`system-health-digest` / `security-posture-digest`）与出站 Webhook 均优先消费 Stage-2 结构化 AI 研判结果：当 AI 明确判定 `verdict_level=healthy` 且 `actionable_items` 为空（且无离线/执行失败）时自动消音，不再将已解释的候选信号或基线欠账推上首页红线；模型不可用或超时时显式降级为 `degraded`，保留 Stage 1 原始证据并回退至基于 `signal_class` 的确定性规则，绝不伪造分析成功。
 
 Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清单，仅在 Gateway 解析并校验）；同步到目标 Agent（`doops_skill_sync`）时由 Gateway 显式排除 `plugin.yaml`，不会写入目标主机的 `/root/.agent/skills/<slug>/`。
 

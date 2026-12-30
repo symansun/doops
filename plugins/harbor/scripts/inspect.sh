@@ -13,7 +13,7 @@ MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未完成镜像与 Harbor 发现","metrics":[],"checks":[{"id":"image.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"未检测到 python3，Harbor 与容器镜像均未采集"}],"registries":[],"projects":[],"repositories":[]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未完成镜像与 Harbor 发现","metrics":[],"checks":[{"id":"image.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，Harbor 与容器镜像均未采集"}],"registries":[],"projects":[],"repositories":[],"coverage_gaps":[{"module":"image-discovery","reason":"缺少 python3","impact":"Harbor 与容器镜像未采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -668,6 +668,7 @@ def scan_harbor_source(src):
                 "name": f"Harbor 连通性 ({reg})",
                 "category": "registry",
                 "status": "critical",
+                "signal_class": "incident",
                 "value": "不可达",
                 "detail": f"无法访问 {ep}/api/v2.0/systeminfo，请核对网络或端点地址",
             }
@@ -701,6 +702,7 @@ def scan_harbor_source(src):
                     "name": f"Harbor 项目发现 ({reg})",
                     "category": "registry",
                     "status": "critical",
+                    "signal_class": "incident",
                     "value": err or f"HTTP {st}",
                     "detail": f"拉取 {reg} 项目列表失败：{err or st}",
                 }
@@ -1115,7 +1117,8 @@ if not registries_out and not repositories_out:
         "id": "image.discovery",
         "name": "镜像源自动发现",
         "category": "registry",
-        "status": "warning",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": "未发现",
         "detail": "未在当前目标探测到 Harbor 服务或运行容器镜像，可在镜像台账手动登记 Harbor 源后重试",
     })
@@ -1123,18 +1126,32 @@ if not registries_out and not repositories_out:
 
 running_repos_total = sum(1 for r in repositories_out if int(r.get("running_count") or 0) > 0)
 vuln_high_total = sum(int(r.get("vuln_critical") or 0) + int(r.get("vuln_high") or 0) for r in repositories_out)
+running_vuln_crit_repos = [r for r in repositories_out if int(r.get("running_count") or 0) > 0 and int(r.get("vuln_critical") or 0) > 0]
+running_vuln_crit_total = sum(int(r.get("vuln_critical") or 0) for r in running_vuln_crit_repos)
 tags_total = sum(int(r.get("tag_count") or 0) for r in repositories_out)
 
+if running_vuln_crit_repos:
+    top_cve_repos = sorted(running_vuln_crit_repos, key=lambda r: (-int(r.get("vuln_critical") or 0), r["image_name"]))[:6]
+    checks.append({
+        "id": "image.running.cve",
+        "name": "运行中容器镜像严重漏洞核查",
+        "category": "security",
+        "status": "warning",
+        "signal_class": "warning",
+        "value": f"{len(running_vuln_crit_repos)} 个运行镜像含 {running_vuln_crit_total} 个严重 CVE",
+        "detail": "；".join(f"{r['registry']}/{r['project']}/{r['image_name']}(严重:{r['vuln_critical']}, 高危:{r.get('vuln_high',0)}, 运行实例:{r['running_count']})" for r in top_cve_repos),
+    })
+
 overall_status = "pass"
-if any(c["status"] == "critical" for c in checks):
+if any(c["status"] == "critical" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks):
     overall_status = "critical"
-elif any(c["status"] == "warning" for c in checks) or vuln_high_total > 0:
+elif any(c["status"] == "warning" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) or running_vuln_crit_total > 0:
     overall_status = "warning"
 
 summary = (
     f"发现 {len(registries_out)} 个 Harbor 源、{len(projects_out)} 个项目、"
     f"{len(repositories_out)} 个镜像仓库（共 {tags_total} 个版本，{running_repos_total} 个运行中，"
-    f"高危/严重漏洞 {vuln_high_total} 项）"
+    f"高危/严重漏洞 {vuln_high_total} 项，其中运行中镜像严重漏洞 {running_vuln_crit_total} 项）"
 )
 
 metrics = [
@@ -1143,7 +1160,7 @@ metrics = [
     {"key": "image_repositories_total", "label": "镜像仓库数量", "value": len(repositories_out), "unit": "count", "status": "pass"},
     {"key": "image_tags_total", "label": "镜像版本数量", "value": tags_total, "unit": "count", "status": "pass"},
     {"key": "image_running_repos_total", "label": "运行中仓库数量", "value": running_repos_total, "unit": "count", "status": "pass"},
-    {"key": "image_vuln_high_total", "label": "高危漏洞数量", "value": vuln_high_total, "unit": "count", "status": "warning" if vuln_high_total > 0 else "pass"},
+    {"key": "image_vuln_high_total", "label": "高危漏洞数量", "value": vuln_high_total, "unit": "count", "status": "warning" if running_vuln_crit_total > 0 else ("info" if vuln_high_total > 0 else "pass")},
 ]
 
 top_projects = sorted(projects_out, key=lambda p: p["repository_count"], reverse=True)[:10]

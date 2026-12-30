@@ -19,14 +19,21 @@ exec_mode: auto
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `DOOPS_INPUT_REF_EPOCH_MS` | 整数（毫秒 UTC） | 空 | 可选参考时间；提供后用于计算时钟偏差 |
+| `DOOPS_INPUT_CPU_WARN` / `DOOPS_INPUT_CPU_CRIT` | 数值（%） | `80` / `90` | CPU 告警 / 严重阈值 |
+| `DOOPS_INPUT_MEM_WARN` / `DOOPS_INPUT_MEM_CRIT` | 数值（%） | `80` / `90` | 内存告警 / 严重阈值（共享内存 ≥50% 且 CPU 低于告警线时标 `candidate` 交 AI 识别 DB SGA） |
+| `DOOPS_INPUT_DISK_WARN` / `DOOPS_INPUT_DISK_CRIT` | 数值（%） | `85` / `95` | 磁盘去重最高占比告警 / 严重阈值 |
+| `DOOPS_INPUT_DISK_IO_WARN_MS` / `DOOPS_INPUT_DISK_IO_CRIT_MS` | 数值（ms） | `50` / `200` | 磁盘 I/O 平均延迟告警 / 严重阈值 |
+| `DOOPS_INPUT_ZOMBIE_WARN` | 整数 | `5` | 僵尸进程告警阈值 |
+| `DOOPS_INPUT_GPU_MEM_WARN` / `DOOPS_INPUT_GPU_MEM_CRIT` | 数值（%） | `92` / `98` | GPU 显存告警 / 严重阈值 |
+| `DOOPS_INPUT_GPU_TEMP_WARN` / `DOOPS_INPUT_GPU_TEMP_CRIT` | 数值（°C） | `85` / `92` | GPU 温度告警 / 严重阈值 |
 
 ## 检查项
 
 | id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
 |---|---|---|---|---|---|
-| `runtime.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | 仅输出基础系统信息，`metrics[]` 为空 |
+| `runtime.python3` | 采集依赖 | 不出现 | — | — | 缺 `python3` 时走 POSIX `sh` 降级采集基础 CPU/内存/磁盘/进程并记 `info`（`signal_class=coverage_gap`），写入 `coverage_gaps[]` |
 | `host.uptime` | 运行与重启 (M1) | uptime ≥ 300 秒 | uptime < 300 秒 | — | 同时标注视角：宿主机原生 / 容器（`hostPID=true`）/ 纯容器视角 |
-| `host.cpu_memory` | CPU 与内存水位 (M2) | CPU < 80% 且内存 < 80% | CPU ≥ 80% 或内存 ≥ 80% | CPU ≥ 90% 或内存 ≥ 90% | 不输出对应指标 |
+| `host.cpu_memory` | CPU 与内存水位 (M2) | CPU < `CPU_WARN` 且内存 < `MEM_WARN` | CPU ≥ `CPU_WARN` 或非预分配内存 ≥ `MEM_WARN` | CPU ≥ `CPU_CRIT` 或非预分配内存 ≥ `MEM_CRIT` | 共享内存（Shmem）≥ 50% 且 CPU 低于告警线时记 `info`（`signal_class=candidate`）交 AI 研判 Oracle/DB SGA；缺项记 `coverage_gap` |
 | `host.disk` | 磁盘容量（按卷去重） | 最高占比 < 85% | ≥ 85% | ≥ 95% | `warning`，值「未采集」，不按 0 通过 |
 | `host.disk_dedup` | 磁盘去重不确定性 | 不出现 | 存在容量近似但无法证明同盘的挂载点对 | — | — |
 | `host.disk_io` | 磁盘 I/O 与延迟 (M6) | 最高平均延迟 < 50 ms | ≥ 50 ms | ≥ 200 ms | `warning`，写明 `/proc/diskstats` 不可读 |
@@ -34,10 +41,10 @@ exec_mode: auto
 | `host.gpu` | NVIDIA GPU (M8) | 显存 < 92% 且温度 < 85°C 且无 ECC 错 | 显存 ≥ 92% 或温度 ≥ 85°C | 显存 ≥ 98%、温度 ≥ 92°C、ECC 不可纠正错或挖矿占卡 | 无 GPU：不出现该项，不输出 0 |
 | `host.containers` | 单机容器运行时 | 最高容器内存占比 < 80% | ≥ 80% | ≥ 92% | 仅非 K8s 主机检测到 Docker / nerdctl / Podman 时输出；K8s 或无运行时不出现 |
 | `host.processes` | 进程健康 (M3) | 僵尸进程 ≤ 5 | 僵尸进程 > 5，或 `ps` 不可用 | — | `warning`，值 `unknown`，不按 0 通过 |
-| `host.sysctl` | 内核参数合规 (M4) | 全部合规 | 任一不合规 | — | — |
+| `host.sysctl` | 内核参数合规 (M4) | 全部合规 | — | — | 偏离基线记 `info`（`signal_class=baseline`），不拉高运行态告警 |
 | `host.auth_baseline` | 账户文件基线 (M5) | 恒为通过 | — | — | 只输出 `/etc/passwd`、`/etc/group` 的 SHA-256 指纹，不输出内容 |
-| `host.clock_sync` | 时钟与 NTP 同步 (M9) | 偏移 < 500 ms（相对参考 UTC < 10 s） | 偏移 ≥ 500 ms（参考 ≥ 10 s） | 偏移 ≥ 5000 ms（参考 ≥ 30 s） | 读不到 `chronyc` / `timedatectl` / `ntpq` 时说明缺口 |
-| `host.k8s_single_node_scope` | K8s 单 Pod 宿主机范围 | 仅在 K8s Pod 内出现：同命名空间仅在单台节点运行时记 `pass` 并标注单 Pod 宿主视角 | 同命名空间 Pod 跨多台独立节点（> 1）运行，提示本机 `df`/内存仅覆盖 1 台宿主并列出未覆盖节点 | — | 非 K8s 宿主机、独立容器与 SSH 主机不出现 |
+| `host.clock_sync` | 时钟与 NTP 同步 (M9) | 偏移 < 500 ms（相对参考 UTC < 10 s） | 偏移 ≥ 500 ms（参考 ≥ 10 s） | 偏移 ≥ 5000 ms（参考 ≥ 30 s） | 读不到 `chronyc` / `timedatectl` / `ntpq` 时记 `info`（`signal_class=coverage_gap`）并说明缺口 |
+| `host.k8s_single_node_scope` | K8s 单 Pod 宿主机范围 | 仅在 K8s Pod 内出现：同命名空间单节点运行记 `pass` | — | — | 同命名空间跨多台节点（> 1）时记 `info`（`signal_class=coverage_gap`）并写入 `coverage_gaps[]` |
 
 `host.sysctl` 核验：`kernel.kptr_restrict`、`kernel.dmesg_restrict`、`kernel.randomize_va_space`、`fs.protected_hardlinks`、`fs.protected_symlinks`、`net.ipv4.tcp_syncookies`。
 
@@ -52,7 +59,7 @@ exec_mode: auto
 | `load_1m` | — | 1 分钟负载 | KPI、趋势 |
 | `uptime_seconds` | s | 运行时长 | 完整报告 |
 | `clock_offset_ms` | ms | 时钟偏差绝对值 | KPI |
-| `memory_total_bytes` / `memory_used_bytes` | B | 内存总量 / 已用 | 完整报告 |
+| `memory_total_bytes` / `memory_used_bytes` / `memory_shared_bytes` / `memory_available_bytes` / `swap_used_bytes` | B | 内存总量 / 已用 / 共享内存（Shmem） / 可用 / Swap 已用 | 完整报告 |
 | `disk_total_bytes` / `disk_used_bytes` | B | 去重后磁盘总量 / 已用 | 完整报告 |
 | `process_count` | 个 | 进程总数 | KPI |
 | `disk_io_reads` / `disk_io_writes` | 次 | 物理盘读 / 写次数 | 完整报告 |
@@ -68,8 +75,8 @@ exec_mode: auto
 先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target{cluster,instance}`、`status`（`pass|warning|critical`）、`summary`、`collected_at`、`transport`、`metrics[]`（`key/label/value/unit/status`）、`checks[]`（`id/name/category/status/value/detail`）、`series[]`、`charts[]`、`mounts[]`、`top_cpu_processes[]`、`top_mem_processes[]`（后三者为完整列表，不做 top-N，不截断）。
 
 ## 失败与降级
-- 缺 `python3`：输出 `runtime.python3`（`warning`），`metrics[]` 为空，不伪造数值。
-- 任一数据源读不到：该指标不输出，同时输出对应检查项 `warning` 并写明原因；不得用 0 代替。
+- 缺 `python3`：降级 POSIX `sh` 模式采集基础 CPU/内存/磁盘/进程并输出 `runtime.python3`（`info/coverage_gap`）与 `coverage_gaps[]`，整体不误报告警。
+- 任一数据源读不到：该指标不输出，同时在对应检查项写明原因并记录盲区；不得用 0 代替。
 - 无 GPU 或非单机容器宿主：不输出 `host.gpu` / `host.containers` 检查项与指标，零误报。
 
 ## 页面呈现

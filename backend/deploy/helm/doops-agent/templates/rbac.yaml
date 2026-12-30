@@ -11,6 +11,9 @@
 {{- fail "rbac.clusterRole must name an existing ClusterRole" }}
 {{- end }}
 {{- $namespaces := .Values.rbac.namespaces | default list }}
+{{- if and (not .Values.securityContext.privileged) (not $namespaces) }}
+{{- fail "rbac.namespaces must specify at least one namespace for a non-privileged Agent" }}
+{{- end }}
 {{- /* roleRef is immutable. The historical cluster-admin binding keeps its
        name; every other role gets a role-specific name so a chart upgrade never
        switches a role by mutating a roleRef in place. */}}

@@ -985,7 +985,7 @@ export function SecurityCenterHub({
                       onClick={() => handleLaunchAiAudit(brief.topUrgent[0])}
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
-                      处置首条火情
+                      复核首条风险
                     </Button>
                   ) : (
                     <Button

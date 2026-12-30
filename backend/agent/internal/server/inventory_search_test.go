@@ -389,3 +389,68 @@ func TestInventorySearchReverseTunnelPerUserIsolationOnSharedAgent(t *testing.T)
 }
 
 func errUnauthorizedSearch() error { return ErrUnauthorized }
+
+func TestAttachRelatedAssetsPrioritizesVerifiedEdgesOverKeywordMatches(t *testing.T) {
+	sys := inventoryBusinessSystem{
+		AssetID: "sys-billing",
+		Name:    "billing",
+		Deployments: []inventoryBusinessDeployment{
+			{Cluster: "prod", Instance: "app-01", Database: "billing-db"},
+		},
+	}
+	machines := []searchMachineRow{
+		{
+			AssetID:  "m-keyword-only",
+			Name:     "billing-dev-scratch",
+			Address:  "10.0.9.99",
+			Cluster:  "dev",
+			Instance: "scratch",
+			Tags:     []string{"billing"},
+		},
+		{
+			AssetID:  "m-verified-deploy",
+			Name:     "node-prod-01",
+			Address:  "10.0.1.10",
+			Cluster:  "prod",
+			Instance: "app-01",
+		},
+		{
+			AssetID: "m-verified-tag",
+			Name:    "node-tagged-02",
+			Address: "10.0.1.11",
+			Tags:    []string{"sys:sys-billing"},
+		},
+	}
+	dbs := []catalogRow{
+		{ID: "db-kw", Name: "billing-archive-test", Details: map[string]string{"database": "billing_old"}},
+		{ID: "db-verified", Name: "billing-db", Details: map[string]string{"database": "billing"}},
+	}
+
+	attrs := map[string]any{}
+	attachRelatedAssetsForSystem(attrs, sys, "", machines, nil, dbs, nil)
+
+	relMachines, _ := attrs["related_machines"].([]map[string]any)
+	if len(relMachines) != 3 {
+		t.Fatalf("expected 3 related machines, got %#v", relMachines)
+	}
+	if relMachines[0]["asset_id"] != "m-verified-tag" || relMachines[0]["link_kind"] != "verified_edge" || relMachines[0]["relation"] != "bound_to" {
+		t.Fatalf("expected explicit sys tag edge first, got %#v", relMachines[0])
+	}
+	if relMachines[1]["asset_id"] != "m-verified-deploy" || relMachines[1]["link_kind"] != "verified_edge" || relMachines[1]["relation"] != "deployed_to" {
+		t.Fatalf("expected deployment edge second, got %#v", relMachines[1])
+	}
+	if relMachines[2]["asset_id"] != "m-keyword-only" || relMachines[2]["link_kind"] != "heuristic_match" {
+		t.Fatalf("expected keyword-only machine ranked last as heuristic_match, got %#v", relMachines[2])
+	}
+
+	relDBs, _ := attrs["related_databases"].([]map[string]any)
+	if len(relDBs) != 2 {
+		t.Fatalf("expected 2 related databases, got %#v", relDBs)
+	}
+	if relDBs[0]["id"] != "db-verified" || relDBs[0]["link_kind"] != "verified_edge" {
+		t.Fatalf("expected verified db edge first, got %#v", relDBs[0])
+	}
+	if relDBs[1]["id"] != "db-kw" || relDBs[1]["link_kind"] != "heuristic_match" {
+		t.Fatalf("expected heuristic db second, got %#v", relDBs[1])
+	}
+}

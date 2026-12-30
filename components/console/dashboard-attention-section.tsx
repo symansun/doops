@@ -163,7 +163,7 @@ export function AttentionSection({
     void Promise.allSettled(
       missing.map(async (runId) => {
         const detail = await fetchMonitorRunDetail(session, runId, ctrl.signal)
-        return { runId, summary: summarizeRunAnomalies(detail.items ?? [], 3) }
+        return { runId, summary: summarizeRunAnomalies(detail.items ?? [], 3, detail.run?.ai_analysis) }
       }),
     ).then((results) => {
       if (ctrl.signal.aborted) return

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 type terminalCountingBackend struct {
@@ -735,6 +736,7 @@ func TestTerminalAISuggestionBlockedByCommandDenyRules(t *testing.T) {
 	}
 
 	// T2 #5: source=ai_suggestion 且命中内置 deny_rm_root_filesystem（含 bracketed paste 包装）必须拒绝且 0 字节写入 PTY。
+	t.Setenv(dispatcher.EnabledGuardsEnv, dispatcher.RuleDenyRmRootFilesystem)
 	dangerous := "\x15\x1b[200~rm -rf /\x1b[201~\r"
 	rawArgs, _ := json.Marshal(map[string]interface{}{
 		"session_id":    "sess-deny",

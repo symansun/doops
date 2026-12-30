@@ -63,6 +63,10 @@ func TestRedactionCapabilitiesAndJSONRPCBuilders(t *testing.T) {
 	if strings.Contains(out, "token-1234567890") || strings.Contains(out, "canary-model-secret-value-1234") {
 		t.Fatalf("secret leaked: %q", out)
 	}
+	enrollOut := RedactSecretText("standalone dga_aen_aen_0123456789abcdef01234567_syntheticcanary0123456789abcdef")
+	if strings.Contains(enrollOut, "syntheticcanary") {
+		t.Fatalf("agent enrollment token leaked: %q", enrollOut)
+	}
 	if !StructuredSSHCapabilityCompatible(StructuredSSHCapability()) {
 		t.Fatal("StructuredSSHCapability must match itself")
 	}

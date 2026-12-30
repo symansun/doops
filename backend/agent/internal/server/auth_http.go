@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -51,7 +52,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	userAgent := sanitizeAuditUserAgent(r.UserAgent())
 	attemptedUser := sanitizeAuditUsername(req.Username)
 	store := h.authPersistence()
-	if h.loginFailures.limited(clientIP, req.Username, now, h.opts.LoginFailureLimit, h.opts.LoginFailureWindow) {
+	if wait := h.loginFailures.retryAfter(clientIP, req.Username, now, h.opts.LoginFailureLimit, h.opts.LoginFailureWindow); wait > 0 {
 		h.recordBestEffortAuthAudit(AuditEvent{
 			Username:       attemptedUser,
 			ClientIP:       clientIP,
@@ -66,7 +67,8 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			EndedAt: time.Now().UTC(),
 		})
 		emitAuthWebhookEvent(h, r, ActionAuthLoginRateLimited, "", attemptedUser, clientIP, "blocked", "gateway_login_rate_limited", "/v1/auth/login")
-		w.Header().Set("Retry-After", "60")
+		retryAfter := 1 + int((wait-1)/time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeDoopsError(w, http.StatusTooManyRequests, "", doopsErrorResponse{
 			Error:      "rate_limited",
 			Code:       "gateway_login_rate_limited",

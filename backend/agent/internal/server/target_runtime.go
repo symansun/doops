@@ -149,6 +149,7 @@ func isWhoamiUnsupportedError(stderr []byte, err error) bool {
 	}
 	for _, unsupported := range []string{
 		"selfsubjectreview",
+		"forbidden",
 		"unknown command",
 		"the server could not find the requested resource",
 		"the server doesn't have a resource type",

@@ -139,6 +139,9 @@ func serve(args []string) {
 	if keyState == server.GatewaySecretKeyAbsent {
 		log.Printf("[gateway] warning: DOOPS_GATEWAY_SECRET_KEY is not set; credential features stay unavailable until it is configured")
 	}
+	if strings.TrimSpace(consoleForwardSecret) == "" {
+		log.Printf("[gateway] warning: DOOPS_CONSOLE_FORWARD_SECRET is not set; Web console requests will record client_ip=127.0.0.1 in audit logs and share one login rate-limit bucket")
+	}
 
 	hub := server.NewGatewayHubRuntime(store, server.GatewayHubOptions{
 		LoginTokenTTL:              *loginTokenTTL,

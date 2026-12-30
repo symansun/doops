@@ -23,20 +23,20 @@ required_mcp: doops
 
 | id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
 |---|---|---|---|---|---|
-| `k8s.client` | 采集依赖 | 不出现 | 缺少 `kubectl` / `python3` | — | 其余检查不执行 |
-| `k8s.apiserver` | Kubernetes API 连通性 | 可连通 | — | 不可达（值 `unreachable`，`detail` 为错误文本） | 不可达时只输出本项，`metrics[]` 为空（不输出节点数 0），整体 `status` 为 `critical` |
-| `k8s.scope` | 集群访问权限范围 | 仅在命名空间受限时出现：若具备只读 `nodes` 权限则收窄至本命名空间驻留节点并记 `pass`；无 `nodes` 权限且跨多台节点（>1）时记 `warning` 并列出盲区节点 | 命名空间跨多台宿主且无节点只读权限 | — | 集群级权限完整时不出现 |
+| `k8s.client` | 采集依赖 | 不出现 | — | — | 缺少 `kubectl` / `python3` 时记 `info`（`signal_class=coverage_gap`），写入 `coverage_gaps[]`，其余检查不执行 |
+| `k8s.apiserver` | Kubernetes API 连通性 | 可连通 | — | 不可达（值 `unreachable`，`signal_class=incident`） | 不可达时只输出本项，`metrics[]` 为空（不输出节点数 0），整体 `status` 为 `critical` |
+| `k8s.scope` | 集群访问权限范围 | 仅在命名空间受限时出现：具备 `nodes` 权限时记 `pass` | — | — | 无 `nodes` 权限且跨多台节点（>1）时记 `info`（`signal_class=coverage_gap`）并列出盲区节点 |
 | `k8s.asset_collection` | 资产采集完整性 | 各类资源全部读取成功 | 任一资源 API 读取失败（逐类写明原因） | — | 缺失数据不按 0 处理 |
-| `k8s.nodes` | 节点就绪 | 全部 Ready | — | 存在 NotReady 节点 | — |
+| `k8s.nodes` | 节点就绪 | 全部 Ready | — | 存在 NotReady 节点（`signal_class=incident`） | — |
 | `k8s.pressure` | 节点资源压力 | 无 Memory / Disk / PID 压力 | 存在压力节点 | — | — |
-| `k8s.node_disk` | 节点本地磁盘水位 | 全部 Ready 节点 `rootFs` / `imageFs` 与 Inode < 80% | ≥ 80%，或部分/全部节点无法读取 `stats/summary`，或跨多台节点但无 `nodes/proxy` 权限 | ≥ 90%（先于 kubelet `DiskPressure` 触发） | 无法采集时不补 0，显式说明缺失的 `nodes/proxy` 权限或节点盲区 |
-| `k8s.pods` | Pod 健康 | 全部 Running / Succeeded 且重启 < 5 | 存在异常 Pod | 存在 `CrashLoopBackOff` / `OOMKilled` 等严重原因 | 异常条件：phase 非 Running / Succeeded、重启 ≥ 5、`ImagePullBackOff` / `ErrImagePull` |
+| `k8s.node_disk` | 节点本地磁盘水位 | 全部 Ready 节点 `rootFs` / `imageFs` 与 Inode < 80% | ≥ 80% | ≥ 90%（`signal_class=incident`） | 无法读取 `stats/summary` 或无 `nodes/proxy` 权限时记 `info`（`signal_class=coverage_gap`）并写入 `coverage_gaps[]`，不补 0 |
+| `k8s.pods` | Pod 健康 | 全部 Running / Succeeded 且重启 < 5 | 存在异常 Pod | 存在 `CrashLoopBackOff` / `OOMKilled` 等严重原因（`signal_class=incident`） | `detail` 附带 Top 8 异常 `ns/pod(reason, restarts=N)` |
 | `k8s.workloads` | 控制器副本 | Deployment / StatefulSet / DaemonSet 副本全部就绪 | 存在未就绪控制器 | — | — |
 | `k8s.pvc` | PVC 绑定 | 全部 Bound | 存在未绑定 PVC | — | — |
 | `k8s.events` | Warning 事件 | Warning 事件数 ≤ 20 | > 20 | — | — |
-| `k8s.metrics` | 实时用量（`kubectl top`） | 采集成功 | metrics-server 不可用或无权限（写明原因，不改变集群健康结论） | — | 不输出用量指标，不补 0 |
-| `k8s.namespace_usage` | 命名空间资源聚合 | 聚合成功 | Pod 用量缺失时保留状态并告警 | — | 不写入伪造的 CPU / 内存 0 |
-| `k8s.clock_sync` | 节点时钟漂移 | 节点间 / 相对参考偏差 < 30 s | ≥ 30 s | ≥ 60 s | 读不到 `kube-node-lease` 时记「未采集」 |
+| `k8s.metrics` | 实时用量（`kubectl top`） | 采集成功 | — | — | metrics-server 不可用或无权限时记 `info`（`signal_class=coverage_gap`）并写入 `coverage_gaps[]`，不改变集群健康结论、不补 0 |
+| `k8s.namespace_usage` | 命名空间资源聚合 | 聚合成功 | — | — | Pod 用量缺失时记 `info`（`signal_class=coverage_gap`），不写入伪造 0 |
+| `k8s.clock_sync` | 节点时钟漂移 | 节点间 / 相对参考偏差 < 30 s | ≥ 30 s | ≥ 60 s（`signal_class=incident`） | 读不到 `kube-node-lease` 时记 `info`（`signal_class=coverage_gap`）并写入 `coverage_gaps[]` |
 
 ## 指标
 
@@ -66,7 +66,7 @@ KPI 色阶阈值（`pod_bad` ≥ 1 / 3、`pod_pending` ≥ 1 / 10、`pod_restart
 ## 失败与降级
 - API 不可达：`k8s.apiserver` 记 `critical`（值 `unreachable`），整体 `status` 为 `critical`，只输出这一项，`metrics[]` 为空，不输出资源检查与指标，也不输出节点数 0。
 - 单类资源读取失败：只影响该类，写入 `k8s.asset_collection` 的原因里；不把缺失当作 0。
-- metrics-server 缺失：仅 `k8s.metrics` 告警，节点 / Pod 用量指标不输出。
+- metrics-server 缺失：`k8s.metrics` 与 `k8s.namespace_usage` 记 `info/coverage_gap` 并写入 `coverage_gaps[]`，节点 / Pod 用量指标不输出，不拉高集群整体状态。
 
 ## 页面呈现
 - 「集群健康与资源态势」KPI；「节点资源与本地磁盘明细」`node_inventory[]`；「工作负载清单」`workload_inventory[]`；「全部 Pod 实时用量」；「Namespace 资源聚合」`namespace_usage[]`；「集群基线检查明细」`checks[]`；「集群异常与事件趋势」；「完整 K8s 巡检产物」。

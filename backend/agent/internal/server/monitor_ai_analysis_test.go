@@ -170,3 +170,138 @@ func TestExtractNetworkIPv4sAndClockSkewAndModelOverride(t *testing.T) {
 		t.Fatalf("expected configured model recorded on result, got %+v", res)
 	}
 }
+
+func TestParseMonitorBatchAIJudgmentAndSignalClassBucketing(t *testing.T) {
+	canary := "sk-" + strings.Repeat("z", 28)
+	raw := "```json\n" + `{
+  "verdict_level": "healthy",
+  "headline": "全网 110 台主机未发现活跃入侵，opsmgr 为平台自带运维账号",
+  "actionable_items": [],
+  "explained_normal": [
+    {"asset": "视频网关 (198.51.100.226)", "title": "非 root 特权账号 opsmgr", "classification": "explained_normal", "reason": "同机运行 /opt/vendor/web/opsMgrAgent 进程，属平台自带组件 token=` + canary + `"},
+    {"asset": "17 台业务机", "title": "yum/apt 待更新软件包", "classification": "baseline", "reason": "常规系统补丁排期更新"}
+  ],
+  "coverage_notes": ["65 台老旧主机缺少 python3，走 POSIX sh 模式采集"]
+}` + "\n```\n\n本轮未发现挖矿、反弹 Shell 或活跃入侵，opsmgr 已核实为厂商自带组件。"
+
+	parsed, prose := parseMonitorBatchAIJudgment(raw)
+	if parsed == nil {
+		t.Fatal("expected structured AI judgment JSON to parse")
+	}
+	if parsed.VerdictLevel != "healthy" {
+		t.Fatalf("verdict_level=%q want healthy", parsed.VerdictLevel)
+	}
+	if parsed.Headline != "全网 110 台主机未发现活跃入侵，opsmgr 为平台自带运维账号" {
+		t.Fatalf("unexpected headline: %q", parsed.Headline)
+	}
+	if len(parsed.ExplainedNormal) != 2 || parsed.ExplainedNormal[0].Classification != "explained_normal" || parsed.ExplainedNormal[1].Classification != "baseline" {
+		t.Fatalf("unexpected explained_normal: %+v", parsed.ExplainedNormal)
+	}
+	if strings.Contains(parsed.ExplainedNormal[0].Reason, canary) {
+		t.Fatal("expected secret canary redacted in explained_normal reason")
+	}
+	if strings.Contains(prose, "```json") || !strings.Contains(prose, "本轮未发现挖矿") {
+		t.Fatalf("expected clean prose without JSON block, got: %q", prose)
+	}
+
+	// Verify baseline & coverage_gap checks do not count as alerts or elevate aggregateCheckStatus.
+	checks := []api.MonitorInspectCheck{
+		{ID: "sec.mining", Name: "挖矿", Status: "pass"},
+		{ID: "sec.updates", Name: "补丁", Status: "info", SignalClass: "baseline"},
+		{ID: "sec.runtime", Name: "环境", Status: "info", SignalClass: "coverage_gap"},
+		{ID: "sec.persistence", Name: "特权账号", Status: "info", SignalClass: "candidate"},
+	}
+	for _, ck := range checks[1:] {
+		if !monitorCheckIsNonAlert(ck) {
+			t.Fatalf("expected non-alert for %+v", ck)
+		}
+	}
+	if st := aggregateCheckStatus(checks); st != "pass" {
+		t.Fatalf("expected aggregateCheckStatus=pass for baseline/gap/candidate-info checks, got %q", st)
+	}
+	// Fail-closed gate checks (critical + coverage_gap, e.g., docodesec) must remain alerting.
+	failClosedGap := api.MonitorInspectCheck{ID: "report", Name: "报告读取", Status: "critical", SignalClass: "coverage_gap"}
+	if monitorCheckIsNonAlert(failClosedGap) {
+		t.Fatal("expected critical+coverage_gap fail-closed gate to stay alerting")
+	}
+	if st := aggregateCheckStatus([]api.MonitorInspectCheck{failClosedGap}); st != "critical" {
+		t.Fatalf("expected aggregateCheckStatus=critical for fail-closed coverage_gap gate, got %q", st)
+	}
+
+	// Verify candidate findings & host memory context flow cleanly into the Stage-2 AI digest.
+	item := monitorRunItemRecord{
+		Cluster:   "prod-east",
+		Instance:  "admin",
+		AssetID:   "host-198-51-100-226",
+		AssetName: "视频网关 (198.51.100.226) · 主机网络安全与合规治理 Skill",
+		Status:    "pass",
+		Evidence:  map[string]any{"machine_name": "视频网关", "machine_address": "198.51.100.226"},
+		Checks: []api.MonitorInspectCheck{
+			{ID: "sec.persistence", Name: "特权账号", Status: "info", SignalClass: "candidate", Value: "1 项", Detail: "非root特权账号:opsmgr"},
+			{ID: "sec.updates", Name: "补丁", Status: "info", SignalClass: "baseline", Value: "283 个", Detail: "待更新软件包 283 个"},
+		},
+		ArtifactJSON: json.RawMessage(`{
+			"findings": [{"category":"persistence","root_cause":"persistence","severity":"medium","signal_class":"candidate","title":"发现非 root 特权账号 opsmgr","context":"关联进程: /opt/vendor/web/opsMgrAgent/bin/vendor.opsmgr.agent"}],
+			"host": {"hostname":"oracle-db","memory_total_bytes":16000000000,"memory_shared_bytes":12000000000,"memory_available_bytes":900000000,"swap_used_bytes":100000000,"memory_shared_percent":75.0},
+			"top_mem_processes": [{"comm":"ora_dbw0_orcl","mem_pct":57.1}]
+		}`),
+	}
+	digest := buildMonitorBatchAnalysisDigest(monitorRunRecord{ID: "run_ctx", Status: "success"}, []monitorRunItemRecord{item})
+	if !strings.Contains(digest, "[candidate_signals_for_ai_understanding]") || !strings.Contains(digest, "视频网关 (198.51.100.226)") || !strings.Contains(digest, "vendor.opsmgr.agent") {
+		t.Fatalf("expected candidate host+process context in digest, got:\n%s", digest)
+	}
+	if !strings.Contains(digest, "shared=75.0%") || !strings.Contains(digest, "ora_dbw0_orcl") {
+		t.Fatalf("expected memory shared context in digest, got:\n%s", digest)
+	}
+	if !strings.Contains(digest, "[static_baseline_debt_summary]") {
+		t.Fatalf("expected baseline debt grouped cleanly in digest, got:\n%s", digest)
+	}
+}
+
+func TestProjectMonitorRunDropsCrossTargetAIAnalysis(t *testing.T) {
+	fullRun := monitorRunRecord{
+		ID:           "run_multi_ai",
+		Status:       "warning",
+		TotalTargets: 2,
+		TotalAssets:  2,
+		AIAnalysis: &monitorRunAIAnalysis{
+			Status:         "completed",
+			SessionID:      "run-ai-run_multi_ai",
+			TargetCluster:  "qa-cluster",
+			TargetInstance: "admin",
+			Verdict:        "admin(192.0.2.240) and viewer(198.51.100.5) summary",
+			Summary:        "full cluster synthesis mentioning unauthorized target qa-cluster/admin",
+		},
+	}
+	viewerItem := monitorRunItemRecord{
+		RunID:    "run_multi_ai",
+		Cluster:  "qa-cluster",
+		Instance: "viewer",
+		AssetID:  "inspect-host",
+		Status:   "warning",
+	}
+
+	// Partial visibility (1 of 2 targets): shared AI analysis must be dropped completely.
+	projected := projectMonitorRunForVisibleItems(fullRun, []monitorRunItemRecord{viewerItem})
+	if projected.AIAnalysis != nil {
+		t.Fatalf("expected AIAnalysis to be nil for partial-target projection, got %+v", projected.AIAnalysis)
+	}
+
+	// Full item visibility on caller's sole target, but AI ran on a different target:
+	// keep the analysis text (which only covers caller's target) while stripping the
+	// unauthorized execution target metadata.
+	singleTargetRun := fullRun
+	singleTargetRun.TotalTargets = 1
+	singleTargetRun.TotalAssets = 1
+	projectedSingle := projectMonitorRunForVisibleItems(singleTargetRun, []monitorRunItemRecord{viewerItem})
+	if projectedSingle.AIAnalysis == nil {
+		t.Fatal("expected AIAnalysis to be retained when all run items belong to caller")
+	}
+	if projectedSingle.AIAnalysis.TargetCluster != "" || projectedSingle.AIAnalysis.TargetInstance != "" || projectedSingle.AIAnalysis.SessionID != "" {
+		t.Fatalf("expected unauthorized AI execution target metadata to be stripped, got %+v", projectedSingle.AIAnalysis)
+	}
+	// Original struct must not be mutated.
+	if fullRun.AIAnalysis.TargetInstance != "admin" {
+		t.Fatalf("expected original AIAnalysis not to be mutated, got %+v", fullRun.AIAnalysis)
+	}
+}

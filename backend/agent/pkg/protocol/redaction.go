@@ -28,6 +28,7 @@ var InlineCredentialMaterialPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,255}\b`),
 	regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,255}\b`),
 	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,255}\b`),
+	regexp.MustCompile(`\bdga_(?:aen|eag|tun)_[A-Za-z0-9._-]{16,255}\b`),
 	regexp.MustCompile(`(?i)\bauthorization\s*:\s*(?:bearer|basic)\s+\S+`),
 	regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/=_-]{8,}\b`),
 }
@@ -91,7 +92,7 @@ var (
 	rePgpassLine            = regexp.MustCompile(`(?m)^([ \t]*(?:\*|localhost|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+):(?:\*|[0-9]{2,5}):[^:\s]+:[^:\s]+:)([^\s]+)`)
 	reAWSAccessKey          = regexp.MustCompile(`\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b`)
 	reJWT                   = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
-	reVendorToken           = regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|dgw_(?:user|agent|pat)_[A-Za-z0-9._-]{16,}|doops_[A-Za-z0-9._-]{16,}|SEC[0-9a-fA-F]{40,}|LTAI[A-Za-z0-9]{12,}|AKID[A-Za-z0-9]{16,}|AKLT[A-Za-z0-9_-]{16,}|cap_[A-Za-z0-9_-]{16,})\b`)
+	reVendorToken           = regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|dgw_(?:user|agent|pat)_[A-Za-z0-9._-]{16,}|dga_(?:aen|eag|tun)_[A-Za-z0-9._-]{16,}|doops_[A-Za-z0-9._-]{16,}|SEC[0-9a-fA-F]{40,}|LTAI[A-Za-z0-9]{12,}|AKID[A-Za-z0-9]{16,}|AKLT[A-Za-z0-9_-]{16,}|cap_[A-Za-z0-9_-]{16,})\b`)
 )
 
 func redactQuotedKVSecrets(s string) string {
@@ -189,7 +190,7 @@ var redactionMarkersLower = []string{
 	"private key", "://", "bearer", "basic", "?", "&", "=", "--",
 	"eyj", "akia", "asia", "aida", "aroa", "ghp_", "github_pat_",
 	"glpat-", "xox", "aiza", "sk-", "pk_", "hf_", "nvapi-", "gsk_", "xai-",
-	"dgw_", "doops_", "ltai", "akid", "aklt", "cap_",
+	"dgw_", "dga_", "doops_", "ltai", "akid", "aklt", "cap_",
 	"token", "secret", "cookie", "password", "passwd", "pwd",
 	"api_key", "api-key", "apikey", "authorization",
 	"private_key", "private-key", "mysql", "mariadb", "mysqldump", "redis-cli",

@@ -19,13 +19,13 @@ entrypoint: scripts/inspect.sh
 
 | id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
 |---|---|---|---|---|---|
-| `app.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | `metrics[]` 为空 |
+| `app.python3` | 采集依赖 | 不出现 | — | — | 缺少 `python3` 时记 `info`（`signal_class=coverage_gap`）并写入 `coverage_gaps[]`，`metrics[]` 为空 |
 | `app.listeners` | 本机 TCP 监听服务 | 用 `ss` / `netstat` / `/proc/net/tcp` 成功枚举 | 三者都不可用 | — | `warning`，值「不可得」 |
-| `app.nginx_config` | Nginx 配置语法 | `nginx -t` 退出 0 | — | `nginx -t` 非 0 | 未安装 Nginx 时不出现 |
-| `app.scope` | HTTP 探活范围 | 仅在 `DOOPS_INSPECT_URLS` 为空时出现：状态 `pass`，值「0 个站点（未探活）」，`detail` 说明未执行任何 HTTP/TLS 探活 | — | — | 未登记站点不是故障，不拉高整体状态；已登记站点时不出现 |
-| `app.http.<站点>` | HTTP 探活 `<URL>` | 状态码 < 400 且证书剩余 ≥ 14 天 | 状态码 ≥ 400，或证书剩余 < 14 天 | 请求失败，或状态码 ≥ 500 | `<站点>` 由 URL 的 host（及非根 path）派生，例如 `app.http.portal.example.edu`；重名时追加 `-2`、`-3`；**不得使用序号** |
+| `app.nginx_config` | Nginx 配置语法 | `nginx -t` 退出 0 | — | `nginx -t` 非 0（`signal_class=incident`） | 未安装 Nginx 时不出现 |
+| `app.scope` | HTTP 探活范围 | 已登记站点时不出现 | — | — | `DOOPS_INSPECT_URLS` 为空时记 `info`（`signal_class=coverage_gap`），值「0 个站点（未探活）」，写入 `coverage_gaps[]` 且不拉高整体状态 |
+| `app.http.<站点>` | HTTP 探活 `<URL>` | 状态码 < 400 且证书剩余 ≥ 14 天 | 证书剩余 < 14 天（`signal_class=warning`） | 请求失败或状态码 ≥ 500 或证书过期（`signal_class=incident`） | 4xx 记 `info`（`signal_class=candidate`）交 AI 结合业务核验；`<站点>` 由 URL host（及非根 path）派生，不得使用序号 |
 | `app.clock_sync` | 应用 / HTTP 服务端时钟偏差 | 最大偏差 < 30 s | ≥ 30 s | ≥ 60 s | 没有任何端点返回 `Date` 头时不出现 |
-| `app.security_surface` | 站点安全头与敏感路径暴露 | 无缺头且无敏感路径暴露 | 安全头缺失 | 命中 `.env`/`.git` 等敏感路径暴露 | 仅在 `CHECK_SECURITY_SURFACE=true` 且存在已登记站点时出现 |
+| `app.security_surface` | 站点安全头与敏感路径暴露 | 无缺头且无敏感路径暴露 | — | 命中 `.env`/`.git` 等敏感路径暴露（`signal_class=incident`） | 仅缺安全响应头记 `info`（`signal_class=baseline`）；仅在 `CHECK_SECURITY_SURFACE=true` 且有站点时出现 |
 
 ## 指标
 
@@ -45,9 +45,9 @@ entrypoint: scripts/inspect.sh
 先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`series[]`、`checks[]`、`listeners[]`（`state`、`local_address`）、`endpoints[]`（`url`、`status_code`、`latency_ms`、`cert_days_left`、`clock_skew_sec`、`security_headers`、`status`、`error`）。URL 中的认证信息必须已脱敏。
 
 ## 失败与降级
-- 缺 `python3`：只输出 `app.python3`（`warning`）。
-- 单个站点失败不影响其他站点：该站点记 `critical`，错误文本已脱敏。
-- 没有站点：输出 `app.scope`（`pass`，值「0 个站点（未探活）」），不输出 `endpoints_*` 指标；整体状态不因此变黄。
+- 缺 `python3`：输出 `app.python3`（`status=info`、`signal_class=coverage_gap`）并写入 `coverage_gaps[]`，整体 `status=pass`。
+- 单个站点失败不影响其他站点：硬故障记 `critical`（`incident`），HTTP 4xx 记 `info`（`candidate`）交 AI 结合业务入口核验，错误文本已脱敏。
+- 没有站点：输出 `app.scope`（`info/coverage_gap`，值「0 个站点（未探活）」），不输出 `endpoints_*` 指标；整体状态不因此变黄。
 
 ## 页面呈现
 - 「Web 运行态势」KPI：`tcp_listen_ports`、`endpoints_total`、`endpoints_unhealthy`、`http_latency_max_ms`、`cert_min_days_left`、`app_clock_skew_max_sec`。

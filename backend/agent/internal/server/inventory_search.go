@@ -78,17 +78,19 @@ type inventorySearchItem struct {
 }
 
 type inventorySearchResponse struct {
-	Query          string                      `json:"query"`
-	MatchMode      string                      `json:"match_mode,omitempty"`
-	Scope          inventorySearchScopeSummary `json:"scope"`
-	Total          int                         `json:"total"`
-	Returned       int                         `json:"returned"`
-	Truncated      bool                        `json:"truncated"`
-	Partial        bool                        `json:"partial,omitempty"`
-	CountsByKind   map[string]int              `json:"counts_by_kind"`
-	SourceStatuses map[string]string           `json:"source_statuses,omitempty"`
-	SourceErrors   map[string]string           `json:"source_errors,omitempty"`
-	Items          []inventorySearchItem       `json:"items"`
+	Query            string                      `json:"query"`
+	MatchMode        string                      `json:"match_mode,omitempty"`
+	ResolutionStatus string                      `json:"resolution_status,omitempty"`
+	AmbiguityHint    string                      `json:"ambiguity_hint,omitempty"`
+	Scope            inventorySearchScopeSummary `json:"scope"`
+	Total            int                         `json:"total"`
+	Returned         int                         `json:"returned"`
+	Truncated        bool                        `json:"truncated"`
+	Partial          bool                        `json:"partial,omitempty"`
+	CountsByKind     map[string]int              `json:"counts_by_kind"`
+	SourceStatuses   map[string]string           `json:"source_statuses,omitempty"`
+	SourceErrors     map[string]string           `json:"source_errors,omitempty"`
+	Items            []inventorySearchItem       `json:"items"`
 }
 
 type inventorySearchSessionEntry struct {
@@ -1653,6 +1655,24 @@ func runUserScopedInventorySearch(
 		SourceStatuses: sourceStatuses,
 		Items:          items,
 	}
+	if resp.Query != "" {
+		if total == 0 {
+			resp.ResolutionStatus = "unresolved"
+		} else if len(countsByKind) == 1 {
+			resp.ResolutionStatus = "resolved"
+		} else {
+			matchedKinds := make([]string, 0, len(countsByKind))
+			for k := range countsByKind {
+				matchedKinds = append(matchedKinds, k)
+			}
+			sort.Strings(matchedKinds)
+			resp.ResolutionStatus = "ambiguous"
+			resp.AmbiguityHint = fmt.Sprintf(
+				"query matched multiple asset kinds (%s); verify exact kind, target, and link_kind=verified_edge before connecting or mutating",
+				strings.Join(matchedKinds, ", "),
+			)
+		}
+	}
 	if len(sourceErrors) > 0 {
 		resp.SourceErrors = sourceErrors
 	}
@@ -1720,6 +1740,12 @@ func attachRelatedAssetsForSystem(
 			addKW(dep.Database)
 		}
 	}
+	for _, site := range sys.Websites {
+		if site.Cluster != "" && site.Instance != "" {
+			deployTargets[strings.ToLower(site.Cluster+"/"+site.Instance)] = true
+		}
+	}
+	sysBindingTag := strings.ToLower("sys:" + strings.TrimSpace(sys.AssetID))
 
 	type scoredMachine struct {
 		score int
@@ -1731,17 +1757,40 @@ func attachRelatedAssetsForSystem(
 		if sshStatus == "inactive" {
 			continue
 		}
-		hay := strings.ToLower(strings.Join([]string{m.AssetID, m.Name, m.Address, strings.Join(m.Tags, " ")}, " "))
-		score := 0
-		for _, kw := range keywords {
-			if strings.Contains(hay, kw) {
-				score += 40
+		hasExplicitSysTag := false
+		if sysBindingTag != "sys:" {
+			for _, tag := range m.Tags {
+				if strings.ToLower(strings.TrimSpace(tag)) == sysBindingTag {
+					hasExplicitSysTag = true
+					break
+				}
 			}
 		}
-		if m.Cluster != "" && m.Instance != "" && deployTargets[strings.ToLower(m.Cluster+"/"+m.Instance)] {
-			score += 30
+		hasDeployTargetEdge := m.Cluster != "" && m.Instance != "" && deployTargets[strings.ToLower(m.Cluster+"/"+m.Instance)]
+		hay := strings.ToLower(strings.Join([]string{m.AssetID, m.Name, m.Address, strings.Join(m.Tags, " ")}, " "))
+		kwScore := 0
+		for _, kw := range keywords {
+			if strings.Contains(hay, kw) {
+				kwScore += 40
+			}
 		}
-		if score == 0 {
+		linkKind := ""
+		relation := ""
+		score := 0
+		switch {
+		case hasExplicitSysTag:
+			linkKind = "verified_edge"
+			relation = "bound_to"
+			score = 1000 + kwScore
+		case hasDeployTargetEdge:
+			linkKind = "verified_edge"
+			relation = "deployed_to"
+			score = 800 + kwScore
+		case kwScore > 0:
+			linkKind = "heuristic_match"
+			relation = "keyword_candidate"
+			score = kwScore
+		default:
 			continue
 		}
 		score += machineSSHStatusRankBonus(sshStatus)
@@ -1749,6 +1798,8 @@ func attachRelatedAssetsForSystem(
 			"asset_id":           m.AssetID,
 			"name":               m.Name,
 			"address":            m.Address,
+			"link_kind":          linkKind,
+			"relation":           relation,
 			"has_ssh_credential": hasCred,
 			"ssh_status":         sshStatus,
 			"credential_status":  map[bool]string{true: "bound", false: "missing_credential"}[hasCred],
@@ -1784,28 +1835,41 @@ func attachRelatedAssetsForSystem(
 		attrs["related_machines"] = out
 	}
 
-	var relDBs []map[string]any
+	type scoredDB struct {
+		verified bool
+		entry    map[string]any
+	}
+	var relDBs []scoredDB
 	seenDB := map[string]bool{}
 	for _, row := range catalogDBs {
 		hay := strings.ToLower(strings.Join([]string{
 			row.ID, row.Name, row.Details["engine"], row.Details["host"], row.Details["database"],
 		}, " "))
-		matched := deployDBs[strings.ToLower(row.ID)] || deployDBs[strings.ToLower(row.Name)] || deployDBs[strings.ToLower(row.Details["database"])]
-		if !matched {
+		verifiedEdge := deployDBs[strings.ToLower(row.ID)] || deployDBs[strings.ToLower(row.Name)] || deployDBs[strings.ToLower(row.Details["database"])]
+		keywordMatched := false
+		if !verifiedEdge {
 			for _, kw := range keywords {
 				if strings.Contains(hay, kw) {
-					matched = true
+					keywordMatched = true
 					break
 				}
 			}
 		}
-		if !matched || seenDB[row.ID] {
+		if (!verifiedEdge && !keywordMatched) || seenDB[row.ID] {
 			continue
 		}
 		seenDB[row.ID] = true
+		linkKind := "heuristic_match"
+		relation := "keyword_candidate"
+		if verifiedEdge {
+			linkKind = "verified_edge"
+			relation = "uses_database"
+		}
 		entry := map[string]any{
-			"id":   row.ID,
-			"name": row.Name,
+			"id":        row.ID,
+			"name":      row.Name,
+			"link_kind": linkKind,
+			"relation":  relation,
 		}
 		for _, k := range []string{"engine", "host", "port", "database"} {
 			if v := strings.TrimSpace(row.Details[k]); v != "" && safeManifestAttrValue(v) {
@@ -1826,12 +1890,20 @@ func attachRelatedAssetsForSystem(
 				entry["credential_ref"] = matched[0]["credential_name"]
 			}
 		}
-		relDBs = append(relDBs, entry)
-		if len(relDBs) >= 8 {
-			break
-		}
+		relDBs = append(relDBs, scoredDB{verified: verifiedEdge, entry: entry})
 	}
+	sort.SliceStable(relDBs, func(i, j int) bool {
+		if relDBs[i].verified != relDBs[j].verified {
+			return relDBs[i].verified
+		}
+		return false
+	})
 	if len(relDBs) > 0 {
-		attrs["related_databases"] = relDBs
+		limit := min(len(relDBs), 8)
+		out := make([]map[string]any, 0, limit)
+		for i := 0; i < limit; i++ {
+			out = append(out, relDBs[i].entry)
+		}
+		attrs["related_databases"] = out
 	}
 }

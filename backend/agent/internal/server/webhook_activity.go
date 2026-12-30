@@ -622,6 +622,10 @@ func webhookActionDisplayLabel(action string) string {
 		return "部署检查"
 	case "agent:upgrade":
 		return "Agent 版本升级"
+	case "agent:session_replaced":
+		return "Agent 异地会话接替告警"
+	case "agent:connect_rejected":
+		return "Agent 注册连接被拒"
 	case "credential:create":
 		return "新建凭据"
 	case "credential:grant":
@@ -1096,10 +1100,22 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 	}
 
 	riskLevel := "read"
+	aiLevel := ""
+	if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
+		aiLevel = strings.ToLower(strings.TrimSpace(run.AIAnalysis.VerdictLevel))
+	}
 	switch {
-	case run.FailedChecks > 0 || run.Status == "critical" || run.Status == "failed":
+	case run.Status == "failed" || run.OfflineTargets > 0:
 		riskLevel = "high_risk"
-	case run.WarningChecks > 0 || run.Status == "warning" || run.Status == "partial" || run.OfflineTargets > 0:
+	case aiLevel == "incident":
+		riskLevel = "high_risk"
+	case aiLevel == "attention":
+		riskLevel = "mutate"
+	case aiLevel == "healthy":
+		riskLevel = "read"
+	case run.FailedChecks > 0 || run.Status == "critical":
+		riskLevel = "high_risk"
+	case run.WarningChecks > 0 || run.Status == "warning" || run.Status == "partial":
 		riskLevel = "mutate"
 	}
 
@@ -1169,6 +1185,15 @@ func buildInspectionRunWebhookPayload(run monitorRunRecord, items []monitorRunIt
 		data["highlights"] = highlights
 	}
 	if run.AIAnalysis != nil && run.AIAnalysis.Status == "completed" {
+		if lv := strings.ToLower(strings.TrimSpace(run.AIAnalysis.VerdictLevel)); lv != "" {
+			data["ai_verdict_level"] = lv
+		}
+		if h := strings.TrimSpace(redactSecretText(run.AIAnalysis.Headline)); h != "" {
+			data["ai_headline"] = truncateUTF8Head(h, 200)
+		}
+		if len(run.AIAnalysis.ActionableItems) > 0 {
+			data["ai_actionable_count"] = len(run.AIAnalysis.ActionableItems)
+		}
 		if v := strings.TrimSpace(redactSecretText(run.AIAnalysis.Verdict)); v != "" {
 			data["ai_verdict"] = truncateUTF8Head(v, 240)
 		}

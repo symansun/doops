@@ -229,6 +229,23 @@ class CNBSyncTest(unittest.TestCase):
         raw = json.dumps(res, ensure_ascii=False)
         self.assertNotIn(MockCNBHandler.token_expected, raw)
 
+    def test_empty_orgs_config_is_coverage_gap_without_false_warning(self):
+        api_url = f"http://127.0.0.1:{self.port}"
+        res = cnb_sync.discover_cnb_orgs(
+            org_configs=[],
+            token=MockCNBHandler.token_expected,
+            global_include_archived=True,
+            page_size=50,
+            git_cred_ref="",
+            dry_run=False,
+            api_override=api_url,
+        )
+        art = res["artifact"]
+        self.assertEqual(art["status"], "pass")
+        self.assertEqual(art["checks"][0]["status"], "info")
+        self.assertEqual(art["checks"][0]["signal_class"], "coverage_gap")
+        self.assertGreaterEqual(len(art["coverage_gaps"]), 1)
+
     def test_cli_entrypoint_reads_cred_file_and_emits_trailer(self):
         with tempfile.TemporaryDirectory() as tmp:
             cred_path = os.path.join(tmp, "env.json")

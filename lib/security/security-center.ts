@@ -543,11 +543,43 @@ function extractCheckIssueCount(artifactJson: unknown): number {
   return issues
 }
 
+function cleanSkillSuffixFromAsset(raw: string): string {
+  const s = (raw || "").trim()
+  if (!s) return ""
+  const idx = s.indexOf(" · ")
+  if (idx > 0) {
+    const tail = s.slice(idx + " · ".length).trim()
+    if (tail.endsWith("Skill") || tail.includes("巡检") || tail.includes("治理")) {
+      return s.slice(0, idx).trim()
+    }
+  }
+  return s
+}
+
+function resolveRealItemHostLabel(
+  item: { asset_name?: string; asset_id?: string; evidence?: Record<string, unknown> },
+  targetKey: string,
+): string {
+  const cleanedName = cleanSkillSuffixFromAsset(item.asset_name || "")
+  const mName = typeof item.evidence?.machine_name === "string" ? item.evidence.machine_name.trim() : ""
+  const mAddr = typeof item.evidence?.machine_address === "string" ? item.evidence.machine_address.trim() : ""
+  if (cleanedName) {
+    if (mAddr && !cleanedName.includes(mAddr)) return `${cleanedName} (${mAddr})`
+    return cleanedName
+  }
+  if (mName && mAddr) return `${mName} (${mAddr})`
+  if (mName) return mName
+  if (mAddr) return mAddr
+  if (item.asset_id && item.asset_id.trim()) return item.asset_id.trim()
+  return targetKey
+}
+
 function synthesizeCheckFindingsIfNeeded(
   artifactJson: unknown,
   pillar: SecurityPillar,
   skillName: string,
   targetKey: string,
+  preferredAsset?: string,
 ): InspectionFinding[] {
   const existing = normalizeInspectionFindings(artifactJson)
   if (existing.length > 0) return existing
@@ -556,16 +588,22 @@ function synthesizeCheckFindingsIfNeeded(
   const rawChecks = obj?.checks
   if (!Array.isArray(rawChecks)) return []
   const promoted: InspectionFinding[] = []
+  const resolvedAsset = (preferredAsset || "").trim() || targetKey
   rawChecks.forEach((entry, idx) => {
     const rec = asObject(entry)
     if (!rec) return
     const st = String(rec.status ?? "").trim().toLowerCase()
-    if (st !== "warning" && st !== "critical" && st !== "error") return
+    const sigClass = String(rec.signal_class ?? "").trim().toLowerCase()
+    if (sigClass === "coverage_gap") return
+    if (st !== "warning" && st !== "critical" && st !== "error" && sigClass !== "candidate" && sigClass !== "baseline") {
+      return
+    }
     const checkId = String(rec.id ?? "").trim().toLowerCase()
     const name = String(rec.name ?? rec.id ?? `${skillName} 告警`).trim()
     const value = String(rec.value ?? "").trim()
     const detail = String(rec.detail ?? "").trim()
-    let sev: FindingSeverity = st === "critical" || st === "error" ? "high" : "medium"
+    if (checkId === "sec.runtime") return
+    let sev: FindingSeverity = st === "critical" || st === "error" ? "high" : st === "warning" ? "medium" : "low"
     let rootCause =
       pillar === "code"
         ? /secret|凭据/.test(`${name} ${detail}`.toLowerCase())
@@ -582,7 +620,7 @@ function synthesizeCheckFindingsIfNeeded(
         sev = st === "critical" || st === "error" ? "critical" : "medium"
       } else if (checkId === "sec.persistence") {
         rootCause = "persistence"
-        sev = st === "critical" || st === "error" ? "critical" : "medium"
+        sev = sigClass === "candidate" ? "medium" : (st === "critical" || st === "error" ? "critical" : "medium")
       } else if (checkId === "sec.process") {
         rootCause = "process"
         sev = st === "critical" || st === "error" ? "critical" : "medium"
@@ -596,16 +634,29 @@ function synthesizeCheckFindingsIfNeeded(
         sev = st === "critical" || st === "error" ? "medium" : "low"
       } else if (checkId === "sec.permissions") {
         rootCause = "permissions"
+        if (sigClass === "baseline") sev = "low"
       }
     }
+    if (sigClass === "baseline" && (sev === "critical" || sev === "high")) {
+      sev = "low"
+    }
+    const cleanDetail = detail.replace(/;\s*$/, "").trim()
+    const specificTitle =
+      pillar === "runtime" && cleanDetail && cleanDetail.length <= 72 && !/未发现|已跳过/.test(cleanDetail)
+        ? `${name}：${cleanDetail}`
+        : `${skillName}：${name}${value ? `（${value}）` : ""}`
     promoted.push({
       id: `${pillar.toUpperCase()}-CHK-${String(idx + 1).padStart(3, "0")}`,
       severity: sev,
-      confidence: "confirmed",
+      signal_class:
+        sigClass === "incident" || sigClass === "warning" || sigClass === "candidate" || sigClass === "baseline"
+          ? sigClass
+          : undefined,
+      confidence: sigClass === "baseline" ? "baseline" : "confirmed",
       root_cause: rootCause,
-      title: `${skillName}：${name}${value ? `（${value}）` : ""}`,
-      asset: targetKey,
-      evidence: detail || `${name}=${value || st}`,
+      title: specificTitle,
+      asset: resolvedAsset,
+      evidence: cleanDetail || `${name}=${value || st}`,
       recommendation:
         pillar === "code"
           ? "在代码安全报告工作台复核该阻断项或疑似凭据详情，修复后重新交付验证。"
@@ -741,6 +792,26 @@ function normalizeRuntimeFindingForPosture(f: InspectionFinding): InspectionFind
   // Exclude DoOps's own agent container from host security risk findings.
   if (SELF_AGENT_CONTAINER_RE.test(combined)) return null
 
+  // Respect explicit signal_class from upgraded skills: baseline and candidate signals
+  // must not masquerade as active critical/high incidents before AI confirmation.
+  if (f.signal_class === "coverage_gap") return null
+  if (f.signal_class === "baseline") {
+    const cappedSev: FindingSeverity = f.severity === "critical" || f.severity === "high" ? "low" : f.severity === "medium" ? "medium" : "low"
+    return {
+      ...f,
+      severity: cappedSev,
+      priority: cappedSev === "medium" ? "P2" : "P3",
+    }
+  }
+  if (f.signal_class === "candidate") {
+    const cappedSev: FindingSeverity = f.severity === "critical" || f.severity === "high" ? "medium" : f.severity
+    return {
+      ...f,
+      severity: cappedSev,
+      priority: "P2",
+    }
+  }
+
   if (/\/var\/run\/docker\.sock/i.test(combined)) {
     return {
       ...f,
@@ -757,11 +828,12 @@ function normalizeRuntimeFindingForPosture(f: InspectionFinding): InspectionFind
       priority: "P1",
     }
   }
-  if (f.root_cause === "permissions" || f.asset.trim().toLowerCase() === "fs-perm") {
+  if (f.root_cause === "permissions" || f.root_cause === "fs-perm" || f.asset.trim().toLowerCase() === "fs-perm") {
     const optFile = extractOptWorldWritableFile(combined)
     const nestedOptDir = isNestedOptWorldWritableDir(combined)
+    const isAnyOptDir = /目录存在全局可写权限/.test(combined) && /\/opt\b/.test(combined)
     const isAggregatedOptFiles = /目录\s+\/opt\S*\s+下存在\s+\d+\s+个全局可写文件/.test(combined)
-    const shouldDowngrade = Boolean(optFile || nestedOptDir || isAggregatedOptFiles)
+    const shouldDowngrade = Boolean(optFile || nestedOptDir || isAnyOptDir || isAggregatedOptFiles)
     return {
       ...f,
       root_cause: "fs-perm",
@@ -874,6 +946,13 @@ export function aggregateSecurityPosture(input: {
     const runTime = run.finished_at_ms || run.started_at_ms || 0
     if (runTime > lastCollectedAtMs) lastCollectedAtMs = runTime
 
+    const runAi = run.ai_analysis
+    const runAiHealthy =
+      runAi?.status === "completed" &&
+      String(runAi.verdict_level ?? "").trim().toLowerCase() === "healthy" &&
+      (runAi.actionable_items?.length ?? 0) === 0
+    const runAiExplained = runAi?.status === "completed" ? (runAi.explained_normal ?? []) : []
+
     for (const item of detail.items ?? []) {
       const targetKey = item.cluster && item.instance ? `${item.cluster}/${item.instance}` : item.asset_name || "—"
       if (targetFilter && targetKey !== targetFilter) continue
@@ -915,7 +994,14 @@ export function aggregateSecurityPosture(input: {
         }
       }
 
-      const itemFindings = synthesizeCheckFindingsIfNeeded(item.artifact_json, pillar, skillName, targetKey)
+      const preferredHostLabel = pillar === "runtime" ? resolveRealItemHostLabel(item, targetKey) : undefined
+      const itemFindings = synthesizeCheckFindingsIfNeeded(
+        item.artifact_json,
+        pillar,
+        skillName,
+        targetKey,
+        preferredHostLabel,
+      )
       const optFileGroups = new Map<
         string,
         {
@@ -927,8 +1013,28 @@ export function aggregateSecurityPosture(input: {
         }
       >()
       for (const rawFinding of itemFindings) {
-        const f = pillar === "runtime" ? normalizeRuntimeFindingForPosture(rawFinding) : rawFinding
+        let f = pillar === "runtime" ? normalizeRuntimeFindingForPosture(rawFinding) : rawFinding
         if (!f) continue
+
+        // Respect Stage-2 AI understanding: if AI judged the entire run healthy (all signals normal/baseline)
+        // or explicitly explained this specific item as expected/baseline, downgrade out of red-line critical/high.
+        const matchedExplained = runAiExplained.find((ex) => {
+          const hay = `${preferredHostLabel || ""} ${f!.asset} ${f!.title} ${f!.evidence}`.toLowerCase()
+          const exAsset = (ex.asset || "").trim().toLowerCase()
+          const exTitle = (ex.title || "").trim().toLowerCase()
+          return Boolean((exTitle && hay.includes(exTitle)) || (exAsset && hay.includes(exAsset) && ex.classification === "explained_normal"))
+        })
+        if (matchedExplained || (runAiHealthy && f.signal_class !== "incident")) {
+          const nextSev: FindingSeverity = matchedExplained?.classification === "explained_normal" ? "info" : "low"
+          f = {
+            ...f,
+            severity: nextSev,
+            priority: nextSev === "info" ? "P4" : "P3",
+            evidence: matchedExplained?.reason
+              ? `${f.evidence}（AI 研判：${matchedExplained.reason}）`
+              : f.evidence,
+          }
+        }
 
         const dedupKey = `${skillSlug}::${targetKey}::${item.asset_id || item.asset_name || ""}::${f.root_cause}::${f.asset}::${f.title}`
         if (seenFinding.has(dedupKey)) continue
@@ -948,10 +1054,13 @@ export function aggregateSecurityPosture(input: {
           : domRef?.tagExposure === "external"
         const businessSystem = domRef?.systemName || proxyRef?.name || hostRef?.sysTag || hostRef?.name || ""
         const owner = domRef?.owner || proxyRef?.group || hostRef?.owner || "未分配"
+        const cleanedItemHost = cleanSkillSuffixFromAsset(item.asset_name || "")
         const displayAsset =
           pillar === "runtime" && GENERIC_RUNTIME_ASSETS.has(f.asset.trim().toLowerCase())
-            ? hostRef?.ip || hostRef?.name || item.asset_name || targetKey
-            : f.asset
+            ? hostRef?.ip || hostRef?.name || cleanedItemHost || targetKey
+            : pillar === "runtime"
+              ? cleanSkillSuffixFromAsset(f.asset)
+              : f.asset
 
         const row: SecurityFindingRow = {
           ...f,
@@ -1697,8 +1806,9 @@ function summarizeTopSubjects(rows: readonly SecurityFindingRow[], limit = 2): {
   const names: string[] = []
   let overflow = false
   for (const r of rows) {
-    const dom = normalizeSecurityDomain(r.asset)
-    const label = (r.businessSystem || dom || r.asset || "").trim()
+    const cleanedAsset = cleanSkillSuffixFromAsset(r.asset)
+    const dom = cleanedAsset.includes("/") && !cleanedAsset.includes("://") ? "" : normalizeSecurityDomain(cleanedAsset)
+    const label = cleanSkillSuffixFromAsset(r.businessSystem || dom || cleanedAsset || "")
     if (!label || seen.has(label)) continue
     seen.add(label)
     if (names.length < limit) {
@@ -1753,7 +1863,10 @@ export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): Se
 
   if (criticalHighCount > 0) {
     level = "critical"
-    headline = `需立即处置：发现 ${criticalHighCount} 项严重/高危风险${subjectText}，请优先处理首条火情`
+    const aiIncidentHeadline = posture.recentRuns
+      .find((r) => r.ai_analysis?.status === "completed" && r.ai_analysis.verdict_level === "incident" && r.ai_analysis.headline)
+      ?.ai_analysis?.headline?.trim()
+    headline = aiIncidentHeadline || `发现 ${criticalHighCount} 项高危安全风险${subjectText}，建议尽快核查处置`
   } else if (posture.lastCollectedAtMs === 0) {
     level = "uncovered"
     headline = `尚未完成首轮安全巡检，可在「能力与规则」一键发起暴露面与主机安全扫描`

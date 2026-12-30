@@ -79,7 +79,7 @@ func isStructuredDoopsMutationTool(modelTool string) bool {
 // Core mutation MCPs or another plugin's MCP tools. Untrimmed or unknown skills
 // fail closed with zero structured mutation MCP tools.
 func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode string) []string {
-	tools := []string{"Read", "glob", "grep", "Skill", "Bash"}
+	tools := []string{"Read", "glob", "grep", "Skill", "Bash", "Agent"}
 	if !apply {
 		tools = append(tools, customSyncedMCPReadTools(targetMode)...)
 	}

@@ -346,8 +346,16 @@ def test_adoption_keeps_the_enrollment_token_secret(tmp_path):
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     rendered = [d for d in yaml.safe_load_all(result.stdout) if d][0]
-    env = {e["name"]: e for e in rendered["spec"]["template"]["spec"]["containers"][0]["env"]}
-    assert env["DOOPS_AGENT_ENROLL_TOKEN"]["valueFrom"]["secretKeyRef"] == {"name": "doops-agent-enroll", "key": "enroll"}
+    pod_spec = rendered["spec"]["template"]["spec"]
+    env = {e["name"]: e for e in pod_spec["containers"][0]["env"]}
+    assert "DOOPS_AGENT_ENROLL_TOKEN" not in env
+    assert "DOOPS_AGENT_ENROLL_TOKEN_FILE" not in env
+    vol = next(v for v in pod_spec["volumes"] if v["name"] == "enrollment-token")
+    assert vol["secret"] == {
+        "secretName": "doops-agent-enroll",
+        "defaultMode": 256,
+        "items": [{"key": "enroll", "path": "token"}],
+    }
 
 
 def test_adoption_without_enrollment_token_leaves_values_unchanged():

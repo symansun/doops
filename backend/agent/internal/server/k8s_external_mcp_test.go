@@ -13,16 +13,52 @@ func TestK8SExternalMCPConfigContainsReadOnlyAndDeniedCredentials(t *testing.T) 
 	if err != nil {
 		t.Fatalf("read %s: %v", cfgPath, err)
 	}
-	text := string(raw)
-	for _, want := range []string{
-		"read_only = true",
-		"disable_destructive = true",
-		`kind = "Secret"`,
-		`kind = "TokenRequest"`,
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("kubernetes-mcp-server.toml missing required security setting %q", want)
+	topLevel := map[string]string{}
+	var deniedResources []map[string]string
+	var curDenied map[string]string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
 		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if line == "[[denied_resources]]" {
+			curDenied = map[string]string{}
+			deniedResources = append(deniedResources, curDenied)
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			curDenied = nil
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			t.Fatalf("malformed TOML line in %s: %q", cfgPath, line)
+		}
+		key := strings.TrimSpace(k)
+		val := strings.Trim(strings.TrimSpace(v), `"'`)
+		if curDenied != nil {
+			curDenied[key] = val
+		} else {
+			topLevel[key] = val
+		}
+	}
+	if topLevel["read_only"] != "true" || topLevel["disable_destructive"] != "true" {
+		t.Fatalf("expected read_only=true and disable_destructive=true, got %#v", topLevel)
+	}
+	hasSecret, hasTokenRequest := false, false
+	for _, res := range deniedResources {
+		if strings.EqualFold(res["kind"], "Secret") {
+			hasSecret = true
+		}
+		if strings.EqualFold(res["kind"], "TokenRequest") {
+			hasTokenRequest = true
+		}
+	}
+	if !hasSecret || !hasTokenRequest {
+		t.Fatalf("expected Secret and TokenRequest in denied_resources, got %#v", deniedResources)
 	}
 }
 

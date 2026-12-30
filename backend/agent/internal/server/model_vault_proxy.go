@@ -66,8 +66,31 @@ func newModelVaultProxy() *modelVaultProxy {
 	}
 }
 
+// replayableModelVaultTransport marks outbound POSTs with a zero-value
+// `X-Idempotency-Key` map entry (checked internally by Go's net/http without
+// transmitting the header on the wire) so stale NAT/upstream-closed keepalive
+// pooled connections retry transparently on a fresh socket instead of returning
+// spurious 502s mid-investigation.
+type replayableModelVaultTransport struct {
+	base http.RoundTripper
+}
+
+func (r *replayableModelVaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil && req.Method == http.MethodPost {
+		if _, exists := req.Header["X-Idempotency-Key"]; !exists {
+			clone := req.Clone(req.Context())
+			if clone.Header == nil {
+				clone.Header = make(http.Header)
+			}
+			clone.Header["X-Idempotency-Key"] = nil
+			req = clone
+		}
+	}
+	return r.base.RoundTrip(req)
+}
+
 func defaultModelVaultTransport() http.RoundTripper {
-	return &http.Transport{
+	base := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
@@ -82,7 +105,11 @@ func defaultModelVaultTransport() http.RoundTripper {
 		// Reasoning / streaming LLM endpoints can legitimately pause before
 		// sending the first response header; let the caller context govern it.
 		ResponseHeaderTimeout: 0,
+		HTTP2: &http.HTTP2Config{
+			PingTimeout: 15 * time.Second,
+		},
 	}
+	return &replayableModelVaultTransport{base: base}
 }
 
 func (p *modelVaultProxy) ensureStartedLocked() error {

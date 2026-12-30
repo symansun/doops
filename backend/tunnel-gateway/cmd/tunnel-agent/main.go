@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 func main() {
 	var (
 		gatewayURL   = flag.String("gateway", strings.TrimSpace(os.Getenv("TUNNEL_GATEWAY_URL")), "tunnel-gateway base URL (http(s):// or ws(s)://)")
+		tokenStdin   = flag.Bool("token-stdin", false, "read the agent JWT from stdin instead of the environment")
 		tokenEnv     = flag.String("token-env", "TUNNEL_AGENT_TOKEN", "environment variable holding the agent JWT (keeps secrets out of argv)")
 		mode         = flag.String("mode", strings.TrimSpace(os.Getenv("TUNNEL_AGENT_MODE")), "policy mode: loopback (default) or allowlist/edge")
 		conns        = flag.Int("conns", 1, "number of parallel outbound tunnel WebSocket connections (1..8)")
@@ -30,9 +32,19 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	token := strings.TrimSpace(os.Getenv(*tokenEnv))
+	var token string
+	if *tokenStdin {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			logger.Error("read tunnel-agent token from stdin", "error", err)
+			os.Exit(2)
+		}
+		token = strings.TrimSpace(string(data))
+	} else {
+		token = strings.TrimSpace(os.Getenv(*tokenEnv))
+	}
 	if *gatewayURL == "" || token == "" {
-		logger.Error("tunnel-agent requires -gateway (or TUNNEL_GATEWAY_URL) and non-empty token env", "token_env", *tokenEnv)
+		logger.Error("tunnel-agent requires -gateway (or TUNNEL_GATEWAY_URL) and a non-empty token")
 		os.Exit(2)
 	}
 

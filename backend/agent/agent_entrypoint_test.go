@@ -90,3 +90,19 @@ func TestAgentEntrypointsGenerateSharedMutationAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentEntrypointsEnableBashMetadataHeader(t *testing.T) {
+	for _, path := range []string{"agent-entrypoint.sh", "sandbox-entrypoint.sh"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		script := string(data)
+		if !strings.Contains(script, "DO_AGENT_BASH_METADATA_HEADER") {
+			t.Fatalf("%s must pass DO_AGENT_BASH_METADATA_HEADER to do-agent acp-http", path)
+		}
+		if !strings.Contains(script, "-u DOOPS_AGENT_ENROLL_TOKEN") {
+			t.Fatalf("%s must unset DOOPS_AGENT_ENROLL_TOKEN before starting do-agent/buildkitd", path)
+		}
+	}
+}

@@ -120,6 +120,9 @@ func projectMonitorRunForVisibleItems(run monitorRunRecord, items []monitorRunIt
 		}
 		if len(item.Checks) > 0 {
 			for _, c := range item.Checks {
+				if monitorCheckIsNonAlert(c) {
+					continue
+				}
 				switch c.Status {
 				case "pass", "ok":
 					passed++
@@ -147,8 +150,21 @@ func projectMonitorRunForVisibleItems(run monitorRunRecord, items []monitorRunIt
 		}
 	}
 	if len(items) == run.TotalAssets && len(targetSet) == run.TotalTargets {
+		if run.AIAnalysis != nil && run.AIAnalysis.TargetCluster != "" && run.AIAnalysis.TargetInstance != "" {
+			if !targetSet[tunnelKey(run.AIAnalysis.TargetCluster, run.AIAnalysis.TargetInstance)] {
+				copied := *run.AIAnalysis
+				copied.TargetCluster = ""
+				copied.TargetInstance = ""
+				copied.SessionID = ""
+				run.AIAnalysis = &copied
+			}
+		}
 		return run
 	}
+	// Stage-2 AI analysis synthesizes findings across every target in the run.
+	// Drop it whenever the caller is only authorized for a subset of targets so
+	// unauthorized instance names, node IPs, and host baselines are never leaked.
+	run.AIAnalysis = nil
 	run.TotalTargets = len(targetSet)
 	run.TotalAssets = len(items)
 	run.PassedChecks = passed

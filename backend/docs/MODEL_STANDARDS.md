@@ -78,6 +78,22 @@ document or a deployment value. Configure or rotate the model through the
 doops -session <session> credential list --target <target>
 ```
 
+### Optional Role-Level Subagent Overrides
+
+When the interactive `Agent` tool spawns built-in read-only ops subagents
+(`ops-explorer` for multi-host/log evidence gathering, `ops-verifier` for
+zero-context RCA and post-change verification), each subagent inherits the
+active target session model by default.
+
+Operators who configure multiple model slots or tiers on an external model
+gateway may optionally override a specific subagent role via
+`DO_AGENT_ROLE_MODEL_<ROLE_UPPER>` (for example
+`DO_AGENT_ROLE_MODEL_OPS_EXPLORER` or `DO_AGENT_ROLE_MODEL_OPS_VERIFIER`;
+see [CONFIGURATION.md](CONFIGURATION.md)). This mechanism remains strictly
+model-agnostic: DoOps ships no default role-to-model mapping, and if an
+overridden model is absent or unavailable, `doagent` logs a warning and falls
+back to the parent session's active model.
+
 ## Token Metering & Quota Governance (External Model Gateways)
 
 DoOps Gateway records per-call model identifiers and token counts (`input_tokens`,

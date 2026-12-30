@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -237,6 +238,12 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	if err := f.store.CreateMonitorRun(ctx, fleetRun); err != nil {
 		t.Fatalf("create fleetRun: %v", err)
 	}
+	fleetRun.AIAnalysis = &monitorRunAIAnalysis{
+		Status: "completed", SessionID: "test-fleet-analysis",
+		TargetCluster: "dev", TargetInstance: "admin-node",
+		VerdictLevel: "incident", Summary: "admin-node disk critical, node-b sysctl warning",
+		ActionableItems: []monitorRunAIActionableItem{{Severity: "incident", Asset: "admin-node", Title: "Disk critical"}},
+	}
 	if _, err := f.store.PersistMonitorRunResults(ctx, fleetRun, []monitorRunItemRecord{
 		{
 			RunID: fleetRun.ID, Cluster: "dev", Instance: "admin-node",
@@ -343,9 +350,13 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	if ovNone.Summary.ActiveSchedules != 0 || ovNone.Summary.TotalRuns != 0 {
 		t.Fatalf("no-grant overview summary = schedules:%d runs:%d, want 0/0", ovNone.Summary.ActiveSchedules, ovNone.Summary.TotalRuns)
 	}
+	if len(ovNone.RecentRuns) != 0 {
+		t.Fatalf("no-grant recent runs = %d, want 0", len(ovNone.RecentRuns))
+	}
 
 	// 3. Run list & detail projection + IDOR + status filter oracle check.
 	f.http(t, tenantB, "GET", "/v1/monitor/runs/run_admin_only", "", 404)
+	f.http(t, noGrant, "GET", "/v1/monitor/runs/run_fleet_shared", "", 404)
 
 	var detailB struct {
 		Run   monitorRunRecord       `json:"run"`
@@ -364,8 +375,11 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	}
 
 	// Status filter must match projected tenant status (no oracle for hidden admin critical status).
-	var critRuns, warnRuns struct {
+	var critRuns, warnRuns, noGrantRuns, adminRuns struct {
 		Runs []monitorRunRecord `json:"runs"`
+	}
+	if err := json.Unmarshal(f.http(t, noGrant, "GET", "/v1/monitor/runs", "", 200), &noGrantRuns); err != nil || len(noGrantRuns.Runs) != 0 {
+		t.Fatalf("no-grant runs = %d, want 0, err=%v", len(noGrantRuns.Runs), err)
 	}
 	if err := json.Unmarshal(f.http(t, tenantB, "GET", "/v1/monitor/runs?status=critical", "", 200), &critRuns); err != nil {
 		t.Fatalf("decode tenant-b critical runs: %v", err)
@@ -379,8 +393,14 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	if len(warnRuns.Runs) != 1 || warnRuns.Runs[0].ID != fleetRun.ID || warnRuns.Runs[0].Summary != "发现 1 项告警，通过 7 项" {
 		t.Fatalf("tenant-b ?status=warning = %+v, want projected fleetRun", warnRuns.Runs)
 	}
+	if ovB.RecentRuns[0].AIAnalysis != nil || warnRuns.Runs[0].AIAnalysis != nil || detailB.Run.AIAnalysis != nil {
+		t.Fatal("partial target visibility must omit shared AI analysis from overview, list and detail")
+	}
 
 	// Admin still sees unmodified global summary & counts on fleetRun.
+	if err := json.Unmarshal(f.http(t, f.admin, "GET", "/v1/monitor/runs", "", 200), &adminRuns); err != nil {
+		t.Fatalf("decode admin runs: %v", err)
+	}
 	var detailAdmin struct {
 		Run   monitorRunRecord       `json:"run"`
 		Items []monitorRunItemRecord `json:"items"`
@@ -390,5 +410,13 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	}
 	if len(detailAdmin.Items) != 2 || detailAdmin.Run.TotalTargets != 2 || detailAdmin.Run.Status != "critical" || detailAdmin.Run.FailedChecks != 1 {
 		t.Fatalf("admin run detail = %+v (items=%d), want global 2-target critical", detailAdmin.Run, len(detailAdmin.Items))
+	}
+	if len(ovAdmin.RecentRuns) != 2 || len(adminRuns.Runs) != 2 {
+		t.Fatalf("admin recent/list counts = %d/%d, want 2/2", len(ovAdmin.RecentRuns), len(adminRuns.Runs))
+	}
+	for view, run := range map[string]monitorRunRecord{"overview": ovAdmin.RecentRuns[0], "list": adminRuns.Runs[0], "detail": detailAdmin.Run} {
+		if run.ID != fleetRun.ID || !reflect.DeepEqual(run.AIAnalysis, fleetRun.AIAnalysis) {
+			t.Fatalf("admin %s must preserve the full shared AI analysis for %s", view, fleetRun.ID)
+		}
 	}
 }

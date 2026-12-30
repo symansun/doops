@@ -10,7 +10,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未采集邮件指标","metrics":[],"checks":[{"id":"mail.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"mail-inspector","reason":"python3 不可用","impact":"未执行任何邮件巡检"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未采集邮件指标","metrics":[],"checks":[{"id":"mail.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"mail-inspector","reason":"python3 不可用","impact":"未执行任何邮件巡检"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -260,7 +260,7 @@ if CHECK_K8S:
                                 "priority": "P1",
                             })
                         resources.append({"name": f"{ns}/{name}", "kind": "K8s Pod", "detail": f"phase={phase}", "status": st})
-                        checks.append({"id": f"mail.k8s.pod.{ns}.{name}", "name": f"邮件 Pod {ns}/{name}", "category": "availability", "status": st, "value": phase, "detail": "Running & Ready" if ready else "未就绪"})
+                        checks.append({"id": f"mail.k8s.pod.{ns}.{name}", "name": f"邮件 Pod {ns}/{name}", "category": "availability", "status": st, **({"signal_class": "incident"} if st == "critical" else {}), "value": phase, "detail": "Running & Ready" if ready else "未就绪"})
                     for ns in sorted(mail_ns):
                         prc, pout = run_rc(["kubectl", "-n", ns, "get", "pvc", "-o", "json"])
                         if prc == 0:
@@ -319,11 +319,11 @@ if CHECK_DNS_AUTH:
             has_dkim = any("v=dkim1" in t.lower() for t in dkim)
             if has_mx:
                 mx_hosts.append(mx[0])
-            for ok, code, label, sev in (
-                (has_mx, "missing-mail-mx", f"邮件域 {dom} 缺少 MX 记录", "high"),
-                (has_spf, "missing-mail-spf", f"邮件域 {dom} 缺少 SPF 记录", "medium"),
-                (has_dmarc, "missing-mail-dmarc", f"邮件域 {dom} 缺少 DMARC 记录", "medium"),
-                (has_dkim, "missing-mail-dkim", f"邮件域 {dom} 未检出默认 selector DKIM 记录", "low"),
+            for ok, code, label, sev, sig_cls in (
+                (has_mx, "missing-mail-mx", f"邮件域 {dom} 缺少 MX 记录", "high", "incident"),
+                (has_spf, "missing-mail-spf", f"邮件域 {dom} 缺少 SPF 记录", "low", "baseline"),
+                (has_dmarc, "missing-mail-dmarc", f"邮件域 {dom} 缺少 DMARC 记录", "low", "baseline"),
+                (has_dkim, "missing-mail-dkim", f"邮件域 {dom} 未检出默认 selector DKIM 记录", "low", "baseline"),
             ):
                 dns_checks_total += 1
                 if ok:
@@ -332,18 +332,20 @@ if CHECK_DNS_AUTH:
                     findings.append({
                         "id": f"MAIL-DNS-{len(findings)+1:03d}",
                         "severity": sev,
+                        "signal_class": sig_cls,
                         "root_cause": code,
                         "title": label,
                         "asset": dom,
                         "evidence": f"resolver={res_host}:{res_port} check={code}",
                         "recommendation": "参照 DoEmail 域名接入清单补齐 MX/SPF/DKIM/DMARC 及 rDNS 记录。",
-                        "priority": "P1" if sev == "high" else ("P2" if sev == "medium" else "P3"),
+                        "priority": "P1" if sev == "high" else "P3",
                     })
             score_ok = sum(1 for x in (has_mx, has_spf, has_dmarc, has_dkim) if x)
-            st = "pass" if score_ok == 4 else ("critical" if not has_mx else "warning")
+            st = "pass" if score_ok == 4 else ("critical" if not has_mx else "info")
+            dns_sig = "" if score_ok == 4 else ("incident" if not has_mx else "baseline")
             detail = f"MX={'OK' if has_mx else '缺'} · SPF={'OK' if has_spf else '缺'} · DMARC={'OK' if has_dmarc else '缺'} · DKIM={'OK' if has_dkim else '缺'}"
             resources.append({"name": dom, "kind": "邮件域 DNS", "detail": detail, "status": st})
-            checks.append({"id": f"mail.dns.{dom}", "name": f"邮件域认证 {dom}", "category": "config", "status": st, "value": f"{score_ok}/4 通过", "detail": detail})
+            checks.append({"id": f"mail.dns.{dom}", "name": f"邮件域认证 {dom}", "category": "config", "status": st, **({"signal_class": dns_sig} if dns_sig else {}), "value": f"{score_ok}/4 通过", "detail": detail})
 
 # 3. SMTP / Submission / IMAPS port & TLS certificate probes
 test_mail_host = os.environ.get("DOOPS_MAIL_TEST_HOST", "").strip()
@@ -375,7 +377,7 @@ if CHECK_SMTP_IMAPS:
                     detail = f"{label} 不可达：{err}"
                     findings.append({"id": f"MAIL-PORT-{len(findings)+1:03d}", "severity": "medium", "root_cause": "mail-port-unreachable", "title": f"邮件端口不可达：{host}:{port} ({label})", "asset": f"{host}:{port}", "evidence": err, "recommendation": "检查节点安全组、出口 25 封禁策略与邮件容器端口映射。", "priority": "P2"})
                 resources.append({"name": f"{host}:{port}", "kind": label, "detail": detail, "status": st})
-                checks.append({"id": f"mail.port.{host}.{port}", "name": f"{label} 探活 {host}:{port}", "category": "availability", "status": st, "value": "可达" if ok else "不可达", "detail": detail})
+                checks.append({"id": f"mail.port.{host}.{port}", "name": f"{label} 探活 {host}:{port}", "category": "availability", "status": st, **({"signal_class": "incident"} if st == "critical" else ({"signal_class": "warning"} if st == "warning" else {})), "value": "可达" if ok else "不可达", "detail": detail})
 
 if not checks:
     gap_summary = "；".join(f"{g['module']}: {g['reason']}" for g in coverage_gaps) or "当前目标未发现 K8s 邮件运行时或已登记邮件域"
@@ -383,19 +385,21 @@ if not checks:
         "id": "mail.scope",
         "name": "邮件服务巡检覆盖范围",
         "category": "availability",
-        "status": "warning",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": f"{len(coverage_gaps)} 项缺口",
         "detail": gap_summary,
     })
 
 dns_pass_pct = round((dns_checks_pass / dns_checks_total) * 100.0, 1) if dns_checks_total > 0 else 0.0
 cert_min_days = round(min(cert_days_list), 1) if cert_days_list else 0.0
-risk_total = len([f for f in findings if f["severity"] in ("critical", "high", "medium", "low")])
+risk_total = len([f for f in findings if f.get("signal_class") != "baseline" and f["severity"] in ("critical", "high", "medium", "low")])
+has_crit_finding = any(f["severity"] == "critical" or f.get("signal_class") == "incident" for f in findings)
 
 metrics = [
-    {"key": "mail_risk_total", "label": "邮件风险合计", "value": risk_total, "unit": "项", "status": "critical" if k8s_unready or risk_total >= 3 else ("warning" if risk_total >= 1 else "pass")},
+    {"key": "mail_risk_total", "label": "邮件风险合计", "value": risk_total, "unit": "项", "status": "critical" if (k8s_unready or has_crit_finding) else ("warning" if risk_total >= 1 else "pass")},
     {"key": "mail_domains_checked", "label": "核验邮件域", "value": len(domains), "unit": "个", "status": "pass"},
-    {"key": "mail_dns_pass_pct", "label": "DNS 认证通过率", "value": dns_pass_pct, "unit": "%", "status": "pass" if dns_checks_total == 0 or dns_pass_pct >= 75 else "warning"},
+    {"key": "mail_dns_pass_pct", "label": "DNS 认证通过率", "value": dns_pass_pct, "unit": "%", "status": "pass"},
     {"key": "mail_endpoints_up", "label": "存活邮件端口", "value": endpoints_up, "unit": "个", "status": "pass"},
     {"key": "mail_k8s_unready", "label": "异常 Pod/PVC", "value": k8s_unready, "unit": "个", "status": "critical" if k8s_unready else "pass"},
 ]
@@ -410,13 +414,13 @@ charts = [
         "series": [
             {"label": "核验域名", "value": len(domains), "status": "pass"},
             {"label": "存活端口", "value": endpoints_up, "status": "pass"},
-            {"label": "风险发现", "value": risk_total, "status": "critical" if risk_total >= 3 else ("warning" if risk_total >= 1 else "pass")},
+            {"label": "风险发现", "value": risk_total, "status": "critical" if has_crit_finding else ("warning" if risk_total >= 1 else "pass")},
             {"label": "异常 Pod/PVC", "value": k8s_unready, "status": "critical" if k8s_unready else "pass"},
         ],
     }
 ]
 
-overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) or coverage_gaps else "pass")
+overall = "critical" if any(c["status"] == "critical" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else ("warning" if any(c["status"] == "warning" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else "pass")
 summary = f"核验 {len(domains)} 个邮件域（DNS 通过率 {dns_pass_pct}%）、{endpoints_up} 个存活端口，检出 {risk_total} 项风险" + (f"（含 {len(coverage_gaps)} 项覆盖缺口）" if coverage_gaps else "")
 
 payload = {

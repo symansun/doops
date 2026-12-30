@@ -61,6 +61,14 @@ gateway:
       cpu: "2"
       memory: 1Gi
 
+consoleForward:
+  # Offline GitOps renderers must reference a pre-provisioned Secret.
+  # Direct Helm installs create and reuse <release>-console-forward.
+  existingSecret: ""
+  # Set 0 for direct access or 1..16 for the trusted proxy chain.
+  # When omitted, trust one hop with the bundled Ingress and zero without it.
+  trustedProxyHops: null
+
 web:
   name: doops-web
   replicas: 1

@@ -68,6 +68,40 @@ export interface MonitorScheduleRecord {
   updated_at: string
 }
 
+export interface MonitorRunAIActionableItem {
+  severity: "incident" | "warning" | string
+  asset: string
+  title: string
+  detail?: string
+  recommendation?: string
+  category?: string
+}
+
+export interface MonitorRunAIExplainedItem {
+  asset: string
+  title: string
+  classification: "explained_normal" | "baseline" | string
+  reason: string
+}
+
+export interface MonitorRunAIAnalysis {
+  status: "completed" | "degraded" | "skipped" | string
+  model?: string
+  session_id?: string
+  target_cluster?: string
+  target_instance?: string
+  verdict_level?: "healthy" | "attention" | "incident" | string
+  headline?: string
+  verdict?: string
+  summary?: string
+  actionable_items?: MonitorRunAIActionableItem[]
+  explained_normal?: MonitorRunAIExplainedItem[]
+  coverage_notes?: string[]
+  error?: string
+  analyzed_at_ms?: number
+  duration_ms?: number
+}
+
 export interface MonitorRunRecord {
   id: string
   schedule_id?: string
@@ -90,18 +124,7 @@ export interface MonitorRunRecord {
   finished_at_ms: number
   duration_ms: number
   summary?: string
-  ai_analysis?: {
-    status: "completed" | "degraded" | "skipped" | string
-    model?: string
-    session_id?: string
-    target_cluster?: string
-    target_instance?: string
-    verdict?: string
-    summary?: string
-    error?: string
-    analyzed_at_ms?: number
-    duration_ms?: number
-  }
+  ai_analysis?: MonitorRunAIAnalysis
   /** run 级产物可用状态聚合（SKILL_FIRST_INSPECTION_SPEC.md §3.2）；列表响应不含该字段。 */
   artifact_state?: "present" | "missing"
 }
@@ -110,7 +133,8 @@ export interface MonitorInspectCheck {
   id: string
   name: string
   category: string
-  status: "pass" | "warning" | "critical" | "skipped" | string
+  status: "pass" | "warning" | "critical" | "skipped" | "info" | string
+  signal_class?: "incident" | "warning" | "candidate" | "baseline" | "coverage_gap" | string
   value?: string
   threshold?: string
   detail?: string

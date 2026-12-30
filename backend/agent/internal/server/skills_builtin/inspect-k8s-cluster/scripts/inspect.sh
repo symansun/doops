@@ -20,7 +20,7 @@ if [ -n "$MISSING" ]; then
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少依赖（%s），未直采 Kubernetes 集群","metrics":[],"checks":[{"id":"k8s.client","name":"采集依赖","category":"availability","status":"warning","value":"missing","detail":"未找到 %s，无法执行 kubectl 采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" "$MISSING" "$MISSING"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少依赖（%s），未直采 Kubernetes 集群","metrics":[],"checks":[{"id":"k8s.client","name":"采集依赖","category":"availability","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未找到 %s，无法执行 kubectl 采集"}],"coverage_gaps":[{"module":"k8s.client","reason":"缺少 %s","impact":"无法直采 Kubernetes 集群"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" "$MISSING" "$MISSING" "$MISSING"
   cat <<'MD'
 ```
 MD
@@ -272,7 +272,7 @@ def collect_node_clock_skew(ready_node_names, scoped_only):
 
     leases_doc, leases_err = kget(["get", "leases", "-n", "kube-node-lease", "-o", "json"])
     if leases_doc is None:
-        return [], None, "warning", False, leases_err, "kube-node-lease 读取受限，未检测节点时钟漂移（%s）" % (leases_err or "unavailable")
+        return [], None, "info", False, leases_err, "kube-node-lease 读取受限，未检测节点时钟漂移（%s）" % (leases_err or "unavailable")
 
     entries = []
     for item in (leases_doc.get("items") or []):
@@ -459,7 +459,7 @@ if nodes_doc is None and not namespace_scoped:
         "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         # API 不可达时拿不到任何真实数值：不输出指标，避免趋势曲线把「采不到」画成「节点数降为 0」。
         "metrics": [],
-        "checks": [{"id": "k8s.apiserver", "name": "Kubernetes API 连通性", "category": "availability", "status": "critical", "value": "unreachable", "detail": err}],
+        "checks": [{"id": "k8s.apiserver", "name": "Kubernetes API 连通性", "category": "availability", "status": "critical", "signal_class": "incident", "value": "unreachable", "detail": err}],
     }
     finish(payload)
     emit(["## Kubernetes 集群巡检", "", "- 无法连接集群 API：`%s`" % err], payload)
@@ -747,8 +747,6 @@ if node_disk_map:
 
 multi_node_blindspot = (not nodes_readable) and len(hosted_nodes) > 1
 overall = "critical" if "critical" in (node_st, pod_st, disk_threshold_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st, disk_threshold_st) else "pass")
-if multi_node_blindspot and overall == "pass":
-    overall = "warning"
 if clock_drift_detected:
     if clock_st == "critical":
         overall = "critical"
@@ -1060,8 +1058,10 @@ if usage_pods:
         usage_metrics.append({"key": "pod_cpu_pct", "label": "Pod CPU 占可分配量", "value": round(usage_pods["cpu_millicores"] / node_capacity_cpu * 100, 1), "unit": "%", "status": "pass"})
     if node_capacity_complete and node_capacity_memory > 0:
         usage_metrics.append({"key": "pod_mem_pct", "label": "Pod 内存占可分配量", "value": round(usage_pods["memory_bytes"] / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
+coverage_gaps = []
 if usage_err:
-    usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "warning", "value": "unavailable", "detail": usage_err}
+    coverage_gaps.append({"module": "k8s.metrics", "reason": usage_err[:120], "impact": "Pod/节点实时 CPU 与内存用量未采集"})
+    usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "info", "signal_class": "coverage_gap", "value": "unavailable", "detail": usage_err}
 elif usage_pod_ns:
     usage_top = "；".join("%s CPU %dm、内存 %s" % (p["pod"], p["cpu_millicores"], p["memory_bytes"]) for p in (usage_pods or {}).get("pods", [])[:3])
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d Pod（命名空间 %s，全部 Pod）" % ((usage_pods or {}).get("with_usage", 0), usage_pod_ns), "detail": usage_top or ("命名空间 %s 无有用量 Pod" % usage_pod_ns)}
@@ -1102,16 +1102,23 @@ def _build_node_disk_check():
             "id": "k8s.node_disk",
             "name": "节点本地磁盘水位",
             "category": "storage",
-            "status": "warning",
+            "status": "info",
+            "signal_class": "coverage_gap",
             "value": "未采集",
             "detail": "未能读取 kubelet /api/v1/nodes/<node>/proxy/stats/summary（需 nodes/proxy 只读权限或节点 kubelet 可达）：%s" % sample_err[:200],
         }
     if multi_node_blindspot:
+        coverage_gaps.append({
+            "module": "k8s.node_disk",
+            "reason": "ServiceAccount 仅授权命名空间 %s，无 nodes/proxy 只读权限（%d 台宿主节点未采集）" % (sa_ns, len(hosted_nodes)),
+            "impact": "宿主节点本地磁盘与压力未覆盖",
+        })
         return {
             "id": "k8s.node_disk",
             "name": "节点本地磁盘水位",
             "category": "storage",
-            "status": "warning",
+            "status": "info",
+            "signal_class": "coverage_gap",
             "value": "未采集（%d 节点盲区）" % len(hosted_nodes),
             "detail": "命名空间 %s 的 Pod 运行在 %d 台独立宿主节点（%s），当前 ServiceAccount 无 nodes 与 nodes/proxy 只读权限，无法采集各节点本地磁盘；建议授予最小只读 ClusterRole（nodes、nodes/proxy 的 get/list）或将宿主纳入主机 SSH 巡检" % (
                 sa_ns, len(hosted_nodes), ", ".join(hosted_nodes)
@@ -1131,7 +1138,7 @@ if namespace_scoped and nodes_readable:
             "value": f"命名空间级 ({sa_ns}) + {len(nodes)} 宿主节点",
             "detail": f"工作负载限定在命名空间 {sa_ns}，已通过只读节点权限覆盖该命名空间运行的 {len(nodes)} 台宿主节点（{', '.join(nm['name'] for nm in node_meta_rows)}）的就绪、压力与本地磁盘水位",
         },
-        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部关联节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
+        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, **({"signal_class": "incident"} if node_st == "critical" else {}), "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部关联节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
         {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes)},
     ])
 elif namespace_scoped:
@@ -1140,7 +1147,8 @@ elif namespace_scoped:
             "id": "k8s.scope",
             "name": "集群访问权限范围",
             "category": "availability",
-            "status": "warning",
+            "status": "info",
+            "signal_class": "coverage_gap",
             "value": f"命名空间级 ({sa_ns}) · {len(hosted_nodes)} 节点盲区",
             "detail": f"当前 ServiceAccount 仅授权命名空间 {sa_ns}，工作负载分布于 {len(hosted_nodes)} 台宿主节点（{', '.join(hosted_nodes)}），但无 nodes 与 nodes/proxy 只读权限，无法监测各节点磁盘/内存/压力（单 Pod 本地 df 仅能看到 1 台宿主）；建议授予只读 nodes + nodes/proxy 权限或纳入 SSH 主机巡检",
         })
@@ -1155,20 +1163,27 @@ elif namespace_scoped:
         })
 else:
     checks.extend([
-        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
+        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, **({"signal_class": "incident"} if node_st == "critical" else {}), "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
         {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes)},
     ])
 if node_disk_chk is not None:
     checks.append(node_disk_chk)
+bad_pod_detail = "未发现异常 Pod" if not bad_pods else ("发现 %d 个异常或高重启 Pod：" % len(bad_pods)) + "；".join(
+    "%s/%s(%s, restarts=%d)" % (x.get("namespace", "-"), x.get("pod", "-"), x.get("reason") or x.get("phase") or "abnormal", int(x.get("restarts") or 0))
+    for x in bad_pods[:8]
+)
 checks.extend([
-    {"id": "k8s.pods", "name": "异常与高重启 Pod", "category": "workload", "status": pod_st, "value": f"{len(bad_pods)}/{len(pods)} 异常", "detail": "未发现异常 Pod" if not bad_pods else f"发现 {len(bad_pods)} 个异常或高重启 Pod"},
+    {"id": "k8s.pods", "name": "异常与高重启 Pod", "category": "workload", "status": pod_st, **({"signal_class": "incident"} if pod_st == "critical" else ({"signal_class": "warning"} if pod_st == "warning" else {})), "value": f"{len(bad_pods)}/{len(pods)} 异常", "detail": bad_pod_detail},
     {"id": "k8s.workloads", "name": "控制器副本就绪", "category": "workload", "status": wl_st, "value": f"{len(unready_wl)} 个未就绪", "detail": "全部 Deployment/StatefulSet/DaemonSet 副本一致" if not unready_wl else f"{len(unready_wl)} 个控制器副本不足"},
     {"id": "k8s.pvc", "name": "PVC 绑定状态", "category": "storage", "status": pvc_st, "value": f"{len(unbound_pvcs)} 未绑定", "detail": "全部 PVC 已 Bound" if not unbound_pvcs else ", ".join(unbound_pvcs)},
     {"id": "k8s.events", "name": "Warning 事件数", "category": "events", "status": "warning" if warn_events > 20 else "pass", "value": str(warn_events), "detail": f"当前 Warning 事件 {warn_events} 条"},
     usage_chk,
 ])
+clock_is_gap = (not node_clock_rows and clock_st == "info" and max_clock_skew_sec is None)
+if clock_is_gap:
+    coverage_gaps.append({"module": "k8s.clock_sync", "reason": clock_detail[:120], "impact": "节点时钟漂移未采集"})
 clock_val = (
-    "未采集" if (not node_clock_rows and clock_st == "warning" and max_clock_skew_sec is None) else (
+    "未采集" if clock_is_gap else (
         ("%.1fs" % max_clock_skew_sec) if max_clock_skew_sec is not None else "正常"
     )
 )
@@ -1177,6 +1192,7 @@ checks.append({
     "name": "节点时钟与 NTP 漂移",
     "category": "availability",
     "status": clock_st,
+    **({"signal_class": "coverage_gap"} if clock_is_gap else {}),
     "value": clock_val,
     "detail": clock_detail,
 })
@@ -1287,6 +1303,7 @@ payload = {
     "namespace_inventory": namespace_inventory,
     "namespace_usage_status": "warning" if usage_err else "pass",
     "node_clock_skew": node_clock_rows,
+    "coverage_gaps": coverage_gaps,
     "asset_inventory": {
         "namespaces": namespace_count if namespaces_doc is not None else None,
         "services": len(services) if services_doc is not None else None,
@@ -1323,7 +1340,8 @@ else:
         "id": "k8s.namespace_usage",
         "name": "Namespace 资源用量",
         "category": "resource",
-        "status": "warning",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": "未采集",
         "detail": usage_err,
     })

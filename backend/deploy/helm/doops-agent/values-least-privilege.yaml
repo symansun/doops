@@ -1,0 +1,37 @@
+# Least-privilege values override for business / non-admin DoOps Agent targets.
+#
+# Use this overlay ONLY for business tenant Agents (e.g. app namespaces operated
+# by regular users). Platform admin Agents that manage the cluster or host nodes
+# should keep the default values.yaml (privileged=true, hostAccess.enabled=true,
+# cluster-admin) so deployment, host inspection, and buildkit tasks remain intact.
+#
+# Example:
+#   helm upgrade --install doops-agent-<app> backend/deploy/helm/doops-agent \
+#     -n <app-namespace> \
+#     -f backend/deploy/helm/doops-agent/values-least-privilege.yaml \
+#     --set workload.name=doops-agent-<app> \
+#     --set image.repository=<registry>/doops-agent \
+#     --set image.digest=sha256:<digest> \
+#     --set gateway.url=https://<gateway-host> \
+#     --set gateway.cluster=<cluster> \
+#     --set gateway.instance=<app> \
+#     --set gateway.enrollmentTokenSecret=doops-agent-<app>-enroll \
+#     --set serviceAccount.name=doops-agent-<app> \
+#     --set 'rbac.namespaces[0]=<app-namespace>'
+
+securityContext:
+  privileged: false
+
+hostAccess:
+  enabled: false
+
+kubeconfig:
+  source: serviceAccount
+
+rbac:
+  create: true
+  clusterRole: edit
+  # Override with the exact namespace(s) this business Agent is allowed to manage.
+  # Never leave empty for a non-admin Agent, and never include the control-plane
+  # namespace (e.g. doops) that holds doops-gateway-secret.
+  namespaces: []

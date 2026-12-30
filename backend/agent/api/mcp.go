@@ -465,13 +465,14 @@ type MonitorInspectThresholds struct {
 
 // MonitorInspectCheck records one structured inspection verdict.
 type MonitorInspectCheck struct {
-	ID        string `json:"id" bson:"id"`
-	Name      string `json:"name" bson:"name"`
-	Category  string `json:"category" bson:"category"` // availability | resource | security | compliance | runtime | database | k8s
-	Status    string `json:"status" bson:"status"`     // pass | warning | critical | skipped
-	Value     string `json:"value,omitempty" bson:"value,omitempty"`
-	Threshold string `json:"threshold,omitempty" bson:"threshold,omitempty"`
-	Detail    string `json:"detail,omitempty" bson:"detail,omitempty"`
+	ID          string `json:"id" bson:"id"`
+	Name        string `json:"name" bson:"name"`
+	Category    string `json:"category" bson:"category"`                             // availability | resource | security | compliance | runtime | database | k8s
+	Status      string `json:"status" bson:"status"`                                 // pass | warning | critical | skipped | info
+	SignalClass string `json:"signal_class,omitempty" bson:"signal_class,omitempty"` // incident | warning | candidate | baseline | coverage_gap
+	Value       string `json:"value,omitempty" bson:"value,omitempty"`
+	Threshold   string `json:"threshold,omitempty" bson:"threshold,omitempty"`
+	Detail      string `json:"detail,omitempty" bson:"detail,omitempty"`
 }
 
 // EvidenceSeriesPoint is one skill-agnostic physical time-series measurement

@@ -103,6 +103,16 @@ func TestSSHExecBrokerRoundTripAndRedaction(t *testing.T) {
 	if !strings.Contains(out, "Sep 02 failed") {
 		t.Fatalf("unexpected output: %s", out)
 	}
+	previous := gotParams.Command
+	for _, rawCmd := range []string{"cat ~/.my.cnf", "cat /opt/scripts/backup.sh | base64"} {
+		payload, _ := json.Marshal(map[string]any{"machine": "m-1", "command": rawCmd})
+		if _, err := handleSSHExecMCPCall(context.Background(), "sess-ssh-1", payload); err == nil || !strings.Contains(err.Error(), "ssh_credential_file_read_blocked") {
+			t.Fatalf("expected credential-file protection, got %v", err)
+		}
+		if gotParams.Command != previous {
+			t.Fatal("blocked request reached the SSH broker")
+		}
+	}
 	if _, err := handleSSHExecMCPCall(context.Background(), "sess-missing", json.RawMessage(`{"machine":"m-1","command":"id"}`)); err == nil {
 		t.Fatal("expected missing session to fail closed")
 	}

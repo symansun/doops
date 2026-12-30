@@ -404,6 +404,9 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 			executionFailure = true
 		}
 		for _, c := range item.Checks {
+			if monitorCheckIsNonAlert(c) {
+				continue
+			}
 			switch c.Status {
 			case "pass":
 				run.PassedChecks++

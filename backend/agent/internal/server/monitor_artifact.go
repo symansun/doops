@@ -112,12 +112,23 @@ func normalizeArtifactStatus(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "pass", "ok", "healthy", "success", "normal", "passed":
 		return "pass"
+	case "info", "baseline", "coverage_gap", "candidate":
+		return "info"
 	case "warning", "warn", "degraded", "partial":
 		return "warning"
 	case "critical", "error", "fail", "failed", "unhealthy", "alert":
 		return "critical"
 	case "skipped", "skip", "unknown", "na":
 		return "skipped"
+	default:
+		return ""
+	}
+}
+
+func normalizeCheckSignalClass(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "incident", "warning", "candidate", "baseline", "coverage_gap":
+		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return ""
 	}
@@ -228,6 +239,7 @@ func extractInspectionArtifact(raw, defaultName, defaultCategory string) parsedI
 							} else {
 								c.Status = "pass"
 							}
+							c.SignalClass = normalizeCheckSignalClass(c.SignalClass)
 							normalized = append(normalized, c)
 						}
 						if len(normalized) > 0 {

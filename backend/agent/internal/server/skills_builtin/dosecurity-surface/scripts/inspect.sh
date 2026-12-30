@@ -12,7 +12,7 @@ MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未执行关注漏洞与暴露面安全扫描","metrics":[],"checks":[{"id":"surface.python3","name":"安全扫描运行依赖","category":"security","status":"warning","value":"missing","detail":"未检测到 python3，规则包与自定义关注清单扫描均未执行"}],"findings":[],"coverage_gaps":[{"module":"dosecurity-surface","reason":"目标环境缺少 python3 运行时","impact":"本次未执行任何暴露面探测，结果不代表无风险"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未执行关注漏洞与暴露面安全扫描","metrics":[],"checks":[{"id":"surface.python3","name":"安全扫描运行依赖","category":"security","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，规则包与自定义关注清单扫描均未执行"}],"findings":[],"coverage_gaps":[{"module":"dosecurity-surface","reason":"目标环境缺少 python3 运行时","impact":"本次未执行任何暴露面探测，结果不代表无风险"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -1145,9 +1145,10 @@ else:
         "id": "surface.scope",
         "name": "关注漏洞与暴露面扫描范围",
         "category": "security",
-        "status": "warning" if budget_hit else "pass",
+        "status": "info" if budget_hit else "pass",
+        **({"signal_class": "coverage_gap"} if budget_hit else {}),
         "value": "%d 个站点 · %d 次低速请求 · %d 条关注规则" % (len(urls), requests_used, len(focus_rules)),
-        "detail": "低速只读探测完成（间隔 %dms，预算 %d 次，正文防泄露抑制已开启）" % (DELAY_MS, MAX_REQUESTS),
+        "detail": "低速只读探测完成（间隔 %dms，预算 %d 次，正文防泄露抑制已开启）" % (DELAY_MS, MAX_REQUESTS) + ("；已达请求预算上限，部分低优规则未测（采样盲区）" if budget_hit else ""),
     })
 
     if CHECK_ACTUATOR:
@@ -1200,12 +1201,13 @@ else:
 
     if CHECK_SECURITY_HEADERS:
         hdr_crit = sum(1 for f in findings if f["root_cause"] == "cors-misconfig")
-        hdr_st = "critical" if hdr_crit > 0 else ("warning" if missing_headers_total > 0 else "pass")
+        hdr_st = "critical" if hdr_crit > 0 else ("info" if missing_headers_total > 0 else "pass")
         checks.append({
             "id": "surface.headers",
             "name": "OWASP 安全响应头、CORS 与 Cookie 基线",
             "category": "security",
             "status": hdr_st,
+            **({"signal_class": "incident"} if hdr_crit > 0 else ({"signal_class": "baseline"} if missing_headers_total > 0 else {})),
             "value": "缺失 %d 项安全头" % missing_headers_total if missing_headers_total else "基线完整",
             "detail": "已检查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、Permissions-Policy、CORS 与会话 Cookie 属性",
         })
@@ -1251,18 +1253,19 @@ if CHECK_PORT_EXPOSURE or focus_ports:
     })
 
 combined_exposed_paths = sensitive_hits + middleware_hits
-crit_high_total = sum(1 for f in findings if f["severity"] in ("critical", "high"))
+non_baseline_findings = [f for f in findings if f.get("signal_class") != "baseline" and f.get("root_cause") != "missing-security-headers"]
+crit_high_total = sum(1 for f in non_baseline_findings if f["severity"] in ("critical", "high"))
 metrics = [
     {"key": "surface_urls_scanned", "label": "已扫描站点数", "value": len(urls), "unit": "个", "status": "pass"},
-    {"key": "surface_risk_total", "label": "安全风险合计", "value": len(findings), "unit": "项", "status": "critical" if crit_high_total > 0 else ("warning" if findings else "pass")},
+    {"key": "surface_risk_total", "label": "安全风险合计", "value": len(non_baseline_findings), "unit": "项", "status": "critical" if crit_high_total > 0 else ("warning" if non_baseline_findings else "pass")},
     {"key": "surface_critical_high", "label": "严重/高危风险", "value": crit_high_total, "unit": "项", "status": "critical" if crit_high_total > 0 else "pass"},
     {"key": "surface_actuator_exposed", "label": "Actuator/Java 暴露", "value": actuator_hits, "unit": "处", "status": "critical" if any(f["root_cause"] in ("spring-actuator-critical", "spring-actuator-high") for f in findings) else ("warning" if actuator_hits > 0 else "pass")},
     {"key": "surface_exposed_paths", "label": "中间件与敏感路径", "value": combined_exposed_paths, "unit": "处", "status": "critical" if combined_exposed_paths > 0 else "pass"},
     {"key": "surface_watchlist_hits", "label": "关注清单命中", "value": watchlist_hits, "unit": "处", "status": "critical" if watchlist_hits > 0 else "pass"},
-    {"key": "surface_missing_headers", "label": "缺失安全响应头", "value": missing_headers_total, "unit": "项", "status": "warning" if missing_headers_total > 0 else "pass"},
+    {"key": "surface_missing_headers", "label": "缺失安全响应头", "value": missing_headers_total, "unit": "项", "status": "info" if missing_headers_total > 0 else "pass"},
 ]
 
-overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
+overall = "critical" if any(c["status"] == "critical" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else ("warning" if any(c["status"] == "warning" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else "pass")
 if not urls:
     summary = "当前目标未登记 website 站点（0 个站点，未执行关注漏洞与暴露面扫描）"
 else:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"sync"
@@ -79,12 +80,13 @@ type AgentRegistry struct {
 
 	registering keyedMutex
 
-	mu               sync.RWMutex
-	sessions         map[string]*GatewayAgent
-	generations      map[string]uint64
-	changed          map[string]chan struct{}
-	retired          map[string][]string
-	lastSampleAtUnix atomic.Int64
+	mu                sync.RWMutex
+	sessions          map[string]*GatewayAgent
+	generations       map[string]uint64
+	changed           map[string]chan struct{}
+	retired           map[string][]string
+	lastSampleAtUnix  atomic.Int64
+	onSessionReplaced func(cluster, instance, oldRemote, newRemote string)
 }
 
 type targetPersistence interface {
@@ -202,6 +204,24 @@ func (r *AgentRegistry) RegisterWithEnrollment(agent *GatewayAgent, enrollmentID
 	r.mu.Unlock()
 	r.recordLoadSampleMinInterval(0)
 
+	if old != nil && old.Remote != "" && agent.Remote != "" && old.Remote != agent.Remote {
+		now := time.Now().UTC()
+		log.Printf("[gateway] agent session replaced from different remote: target=%s old_remote=%s new_remote=%s", key, old.Remote, agent.Remote)
+		if auditID, err := r.store.StartAudit(AuditEvent{
+			Cluster:        agent.Cluster,
+			Instance:       agent.Instance,
+			ClientIP:       agent.Remote,
+			Action:         "agent:session_replaced",
+			Session:        "agent-connect",
+			CommandSummary: fmt.Sprintf("agent:session_replaced old_remote=%s new_remote=%s", old.Remote, agent.Remote),
+			StartedAt:      now,
+		}); err == nil {
+			_ = r.store.FinishAudit(auditID, AuditFinish{Status: "success", EndedAt: now})
+		}
+		if r.onSessionReplaced != nil {
+			r.onSessionReplaced(agent.Cluster, agent.Instance, old.Remote, agent.Remote)
+		}
+	}
 	if old != nil && old.conn != nil {
 		_ = old.conn.Close()
 	}

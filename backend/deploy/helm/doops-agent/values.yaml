@@ -32,7 +32,8 @@ rbac:
   # The ClusterRole granted to the ServiceAccount; existing ClusterRole or
   # namespaced Role name, never a rule list here.
   clusterRole: cluster-admin
-  # Empty binds clusterRole cluster-wide through a ClusterRoleBinding named
+  # Non-privileged Agents require explicit namespaces when rbac.create=true.
+  # For privileged Agents, empty binds clusterRole cluster-wide through a ClusterRoleBinding named
   # <namespace>-<serviceAccount>-cluster-admin. A non-empty list binds the role
   # in each namespace through RoleBindings named
   # <namespace>-<serviceAccount>-<clusterRole>. roleRef is immutable, so the
@@ -52,7 +53,8 @@ gateway:
   url: ""
   cluster: ""
   instance: ""
-  # Optional Kubernetes Secret name injected as DOOPS_AGENT_ENROLL_TOKEN via secretKeyRef.
+  # Optional Kubernetes Secret name mounted read-only (0400) at /run/secrets/doops-enrollment/token
+  # instead of exposing DOOPS_AGENT_ENROLL_TOKEN in /proc/<pid>/environ.
   # Gateway defaults to open registration for targets without a confirmed token, so this
   # may stay empty unless the Gateway sets DOOPS_REQUIRE_AGENT_ENROLLMENT=1 or this target
   # has already connected with an enrollment token (after which the token stays mandatory).

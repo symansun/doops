@@ -231,7 +231,7 @@ Content-Type: application/json
 常见错误：
 
 - `401 Unauthorized`：用户名或密码错误（含账号已停用；HTTP 响应统一返回 `gateway_login_invalid_credentials` 避免枚举账号）。
-- `429 Too Many Requests` / `gateway_login_rate_limited`：触发登录失败限流，响应携带 `Retry-After`。
+- `429 Too Many Requests` / `gateway_login_rate_limited` 表示触发登录失败限流。默认每个 Gateway 进程在 5 分钟内允许同一来源 IP 与账号组合失败 5 次，同一来源 IP 合计失败 25 次。任一条件达到上限后，下一次请求会收到 `429`。Gateway 和 Web 登录接口通过 `Retry-After` 返回两个条件都解除所需的剩余秒数，向上取整。
 - `503 Service Unavailable` / `gateway_auth_unavailable` 或 `audit_unavailable`：无法读取账号认证数据或无法落盘登录成功审计（登录成功遵循 fail-closed，审计写入失败会自动吊销刚签发的 token）。
 - `400 Bad Request`：请求体不是合法 JSON。
 
