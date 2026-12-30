@@ -1068,7 +1068,9 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 							item.Evidence["redacted_secret_hits"] = execResp.RedactedSecretHits
 						}
 						rawOut = execResp.Stdout
-						if !execResp.OK {
+						if execResp.Truncated {
+							err = fmt.Errorf("inspection_skill_output_truncated")
+						} else if !execResp.OK {
 							detail := strings.TrimSpace(execResp.Stderr)
 							if detail == "" {
 								detail = strings.TrimSpace(execResp.Stdout)

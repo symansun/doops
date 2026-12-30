@@ -7,7 +7,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## 应用服务与 Web 巡检
 
-- **综合结论**：warning — 缺少 python3，未能采集
+- **采集盲区**：缺少 python3，未能采集
 
 MD
   cat <<'MD'

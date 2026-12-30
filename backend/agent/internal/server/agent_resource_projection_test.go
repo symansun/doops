@@ -169,6 +169,7 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 		}
 	}
 	snapshot := agentResourceSnapshot{Mode: "linux", KubernetesAvailable: true, Complete: []string{"machine", "cluster", "database"}, Resources: []agentResourceObservation{
+		{Kind: "machine", Key: "host", Name: "host", Identity: strings.Repeat("a", 64)},
 		{Kind: "cluster", Key: "current", Name: "current", Identity: "uid-a"},
 		{Kind: "database", Key: "team/pg/postgres", Name: "pg", Identity: databaseObservationIdentity("postgres", "pg.team.svc", "5432", "orders")},
 		{Kind: "database", Key: "team/candidate/mysql", Name: "candidate"},
@@ -333,18 +334,23 @@ func checkResourceProjection(t *testing.T, store *testMongoStore) {
 	}
 	checkState(byRef(publish(snapshot)), "database/db-id", "verified")
 	// A stored observation must satisfy the same metadata boundary as a fresh report.
-	if _, err := store.Collection("observations").UpdateOne(ctx, bson.D{
+	updated, err := store.Collection("observations").UpdateOne(ctx, bson.D{
 		{Key: "kind", Value: "agent_observation"},
 		{Key: "target.cluster", Value: "ops"},
 		{Key: "target.instance", Value: "left"},
 		{Key: "obs.kind", Value: "machine"},
+		{Key: "obs.key", Value: "host"},
 	}, bson.D{{Key: "$set", Value: bson.D{
 		{Key: "obs.details_json", Value: `{"kind":"machine","key":"host","name":"token:RES01-CANARY-PRIVATE"}`},
-	}}}); err != nil {
+	}}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ReadTargetManifest(ctx, "ops", "left"); err == nil || strings.Contains(err.Error(), canary) {
-		t.Errorf("unsafe persisted observation: expected a metadata error, got %v", err)
+	if updated.ModifiedCount != 1 {
+		t.Fatalf("expected to modify one stored machine observation, matched %d, modified %d", updated.MatchedCount, updated.ModifiedCount)
+	}
+	if _, err := store.ReadTargetManifest(ctx, "ops", "left"); err == nil || !strings.Contains(err.Error(), "invalid_agent_observations") || strings.Contains(err.Error(), canary) {
+		t.Error("expected a sanitized metadata error for the unsafe persisted observation")
 	}
 }
 

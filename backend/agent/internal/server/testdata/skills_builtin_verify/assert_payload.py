@@ -4,7 +4,7 @@
 解析巡检脚本 markdown 输出中的 json 代码块，断言符合
 backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md 第 4.1 节输出协议与红线：
   - status/summary/metrics/checks 齐备，status 仅允许 pass|warning|critical（禁 skipped）
-  - metrics/checks 每项字段与枚举合法
+  - metrics/checks 允许 info，info 检查必须说明信号类别和原因
   - 产物字节数不设上限（完整保存；超分片大小由存储层分片）
   - 输出中不得出现 userinfo 形式的凭据（scheme://user:pass@host）
 用法：assert_payload.py <输出文件> <slug> [--expect-status S] [--require-metric K]... [--forbid-substring T]... [--require-target]
@@ -17,6 +17,7 @@ import re
 import sys
 
 STATUS = {"pass", "warning", "critical"}
+ITEM_STATUS = STATUS | {"info"}
 FENCE = re.compile(r"```json[ \t\r\n]*(.*?)[ \t\r\n]*```", re.DOTALL)
 # Bound scheme/userinfo lengths so a multi-hundred-KB single-token line cannot
 # trigger quadratic regex backtracking.
@@ -28,6 +29,15 @@ def fail(slug, reason):
     sys.exit(1)
 
 
+def assert_gap(payload, spec, slug):
+    check_id, module, reason = spec.split(":", 2)
+    matches = [c for c in payload["checks"] if c["id"] == check_id]
+    if len(matches) != 1 or matches[0]["status"] != "info" or matches[0].get("signal_class") != "coverage_gap" or reason not in matches[0]["detail"]:
+        fail(slug, "%s 应明确记录 info/coverage_gap 和 %s" % (check_id, reason))
+    if not any(g["module"] == module and reason in g["reason"] and g["impact"].strip() for g in payload.get("coverage_gaps", [])):
+        fail(slug, "%s 未记录采集盲区原因与影响" % module)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
@@ -37,6 +47,7 @@ def main():
     ap.add_argument("--forbid-substring", action="append", default=[])
     ap.add_argument("--min-checks", type=int, default=1)
     ap.add_argument("--require-target", action="store_true")
+    ap.add_argument("--expect-gap", default="")
     args = ap.parse_args()
 
     size = os.path.getsize(args.path)
@@ -67,7 +78,7 @@ def main():
         for f in ("key", "label", "value", "unit", "status"):
             if f not in m:
                 fail(args.slug, "metrics[%d] 缺少 %s" % (i, f))
-        if m["status"] not in STATUS:
+        if m["status"] not in ITEM_STATUS:
             fail(args.slug, "metrics[%d].status=%r 非法" % (i, m["status"]))
         if not re.match(r"^[a-z][a-z0-9_]*$", str(m["key"])):
             fail(args.slug, "metrics[%d].key=%r 命名非法" % (i, m["key"]))
@@ -78,9 +89,13 @@ def main():
         for f in ("id", "name", "category", "status", "value", "detail"):
             if f not in c:
                 fail(args.slug, "checks[%d] 缺少 %s" % (i, f))
-        if c["status"] not in STATUS:
+        if c["status"] == "info" and (c.get("signal_class") not in {"candidate", "baseline", "coverage_gap"} or not str(c.get("detail") or "").strip()):
+            fail(args.slug, "checks[%d] 缺少有效的信息类别或原因" % i)
+        if c["status"] not in ITEM_STATUS:
             fail(args.slug, "checks[%d].status=%r 非法" % (i, c["status"]))
 
+    if args.expect_gap:
+        assert_gap(payload, args.expect_gap, args.slug)
     if args.require_target:
         tgt = payload.get("target")
         if not isinstance(tgt, dict) or "cluster" not in tgt or "instance" not in tgt:

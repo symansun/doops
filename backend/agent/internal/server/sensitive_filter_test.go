@@ -58,7 +58,7 @@ func TestSensitiveFilterRulesPersistAndMatch(t *testing.T) {
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "please Run   rm -rf /tmp/x", sensitiveScopeCommand); blocked {
 		t.Fatal("disabled filter must not match even when a rule exists")
 	}
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable filter: %v", err)
 	}
 
@@ -120,7 +120,7 @@ func TestSensitiveFilterWhitelists(t *testing.T) {
 	if _, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "drop database", Scope: "all"}}); err != nil {
 		t.Fatalf("add rule: %v", err)
 	}
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable filter: %v", err)
 	}
 
@@ -193,7 +193,7 @@ func TestSensitiveFilterCorruptFileFailsOpen(t *testing.T) {
 	if _, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "secret", Scope: "all"}}); err != nil {
 		t.Fatalf("add rule: %v", err)
 	}
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable filter: %v", err)
 	}
 	if _, err := store.Collection(gatewayMongoSchemaCollection).UpdateOne(
@@ -223,13 +223,13 @@ func TestSensitiveFilterToggle(t *testing.T) {
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "drop table users", sensitiveScopeCommand); blocked {
 		t.Fatal("filter must stay open until enabled")
 	}
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "drop table users", sensitiveScopeCommand); !blocked {
 		t.Fatal("enabled filter must block")
 	}
-	if err := store.SetSensitiveFilterEnabled(false); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(false), nil); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "drop table users", sensitiveScopeCommand); blocked {
@@ -282,7 +282,7 @@ func TestSensitiveFilterBlocksGatewayToolCalls(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add rules: %v", err)
 	}
-	if err := fixture.store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := fixture.store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable filter: %v", err)
 	}
 

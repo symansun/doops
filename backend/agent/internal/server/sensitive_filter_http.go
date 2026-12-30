@@ -41,20 +41,16 @@ func (h *GatewayHub) HandleAdminSensitiveFilter(w http.ResponseWriter, r *http.R
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
+		updated, err := h.runtimeStore.UpdateSensitiveFilter(body.Enabled, body.GuardToggles)
+		if err != nil {
+			writeSensitiveFilterError(w, err)
+			return
+		}
 		resp := map[string]interface{}{}
 		if body.Enabled != nil {
-			if err := h.runtimeStore.SetSensitiveFilterEnabled(*body.Enabled); err != nil {
-				writeSensitiveFilterError(w, err)
-				return
-			}
 			resp["enabled"] = *body.Enabled
 		}
 		if len(body.GuardToggles) > 0 {
-			updated, err := h.runtimeStore.SetGuardToggles(body.GuardToggles)
-			if err != nil {
-				writeSensitiveFilterError(w, err)
-				return
-			}
 			resp["guard_toggles"] = updated
 		}
 		writeJSONHTTP(w, resp)

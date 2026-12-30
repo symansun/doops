@@ -27,6 +27,7 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
    - Skill 正文与附属脚本落盘在 Gateway `<dbDir>/skills/<slug>/`，SQLite 仅保存元数据索引。
    - 巡检产物（`artifact.md`、`artifact.json`、`raw.txt`）落盘在 Gateway `<dbDir>/artifacts/<YYYY-MM-DD>/<run_id>/<item_id>/`，SQLite 仅存轻量索引（状态、摘要、路径、大小、SHA-256），支持按日期滚动清理，避免长期运行拖垮 SQLite。
    - 产物不做 top-N、不做文本截断、不设条数上限：采集到多少事实就完整保存多少。单个载荷超过存储分片大小（512 KiB）时，磁盘按序写成 `*.partNNNN` 分片、MongoDB 写入独立分片文档，读取时按序拼回；分片只是存储形状，不丢弃任何字节。
+   - 经 `doops_skill_exec` 执行的巡检脚本须在单条隧道消息内返回完整产物。Agent 按 `DOOPS_MAX_WS_MESSAGE_BYTES` 与消息队列单条有效上限的较小值检查标准输出和编码后的 JSON-RPC 响应。队列按两份消息加 1 KiB 计算占用，64 MiB 队列最多容纳 32 MiB 减 512 字节的单条消息。标准错误仍限 256 KiB。超限时返回 `inspection_skill_output_too_large`，Gateway 收到标为截断的结果时报告 `inspection_skill_output_truncated`，两者均判定巡检执行失败。普通 Skill 调用仍保留 256 KiB 的输出限制。
 4. **异构零锁死 + 轻量可选协议（面向源源不断的巡检流）**
    - 任意 Skill、提示词或临时 Shell 命令可输出任何结构的 `JSON`、`Markdown + JSON`、`Markdown` 或纯文本，前端动态可视化器不得写死业务字段。
    - 同时定义轻量可选输出约定（`status` / `summary` / `metrics[]` / `checks[]` / `charts[]`）：遵守该约定时自动解锁 **通用时序趋势曲线、跨次对比 Diff、通用图表原语** 与「业务态势」指标桥接。
@@ -155,7 +156,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 |---|---|---|
 | `vm_host` | `inspect-host` | 已覆盖：uptime、CPU/内存、磁盘容量（按底层设备去重）、`host.disk_io`（读 `/proc/diskstats` 物理块设备的读写次数/字节/平均延迟，排除分区与 `loop`/`dm-`/`md` 等虚拟设备；延迟阈值默认 50 ms，对齐 `DiskLatencyWarnMs`）、进程/僵尸、sysctl 基线、登录安全基线 |
 | `ssh_host` | `inspect-host` | 部分覆盖：包内契约已含 CPU/内存/磁盘/uptime/内核安全基线，但平台当前没有 AI 可见的受管 SSH 通道，只能如实上报 `managed_ssh_channel=unavailable`。能力缺口不在包内容，在 AI 工具白名单（另立任务，不在 SF-09/SF-13 范围） |
-| `k8s_cluster` | `inspect-k8s-cluster` | 已覆盖：apiserver 连通、节点/工作负载/Pod/PVC/事件、`k8s.metrics`（`kubectl top` 取节点与 Pod 实时 CPU/内存；metrics-server 未安装或无权限时该检查记 `warning` 并写明原因，不改变集群健康结论） |
+| `k8s_cluster` | `inspect-k8s-cluster` | 已覆盖：apiserver 连通、节点/工作负载/Pod/PVC/事件、`k8s.metrics`（`kubectl top` 取节点与 Pod 实时 CPU/内存；metrics-server 未安装或无权限时该检查记 `info/coverage_gap` 并写明原因，不改变集群健康结论） |
 | `container_runtime` | `inspect-container-runtime` | 已覆盖：runtime 可用性、容器内存上限与用量 |
 | `app_service` | `inspect-app-web` | 已覆盖：本机监听、Nginx 配置、HTTP 探活（状态码/延迟/证书剩余天数/安全响应头） |
 | `database_service` | `inspect-database` | 已覆盖：受管数据库只读连通性、活跃连接、锁等待与慢查询概况（AI 驱动，无确定性脚本） |
@@ -351,7 +352,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 
 1. **一句话一个事实**，用祈使句与「必须 / 禁止」，不写形容词和愿景。
 2. **数字必须带运算符与单位**：写「内存使用率 ≥ 85% 告警、≥ 95% 严重」，不写「内存过高时告警」。
-3. **枚举写全**：`status` 只能是 `pass | warning | critical`；输入参数写明类型、默认值与取值范围。
+3. **枚举写全**：顶层 `status` 只能是 `pass | warning | critical`，指标和检查项还允许 `info`。信息类检查必须标出 `signal_class` 与具体原因，采集盲区须记录 `coverage_gaps` 的模块、原因与影响；输入参数写明类型、默认值与取值范围。
 4. **只写脚本真实做的事**。脚本没采的不写；脚本采了但页面没展示的，在「页面呈现」写明去哪里看。
 5. **禁止编造**：采不到的值不输出该指标（不补 0、不猜测），同时必须输出一条 `warning` 检查项说明原因。
 6. **稳定标识**：`check.id` 与 `metric.key` 一旦发布不得随意改名；`id` 不能含序号、时间或随机片段（否则跨次 Diff 会把无关项判为「新增 / 已恢复」）。需要按对象展开时用对象自身标识，如 `app.http.<站点 host[/path]>`。

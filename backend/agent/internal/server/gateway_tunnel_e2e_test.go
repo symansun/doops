@@ -10,7 +10,7 @@ package server
 //     that cmd/agent drives, connected over a real gorilla/websocket socket to
 //     /v1/agent/connect with a target-bound enrollment token,
 //   - a real Skill package (skills_builtin/inspect-host) synced through
-//     doops_skill_sync and executed through doops_agent_prompt,
+//     doops_skill_sync and executed through doops_skill_exec,
 //   - real persisted artifacts and metric rows read back through
 //     GET /v1/monitor/runs/<id> and GET /v1/monitor/metrics.
 //
@@ -23,6 +23,7 @@ package server
 // /proc), no cluster, no canary credential and no external service.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -124,7 +125,7 @@ func tunnelE2ERunDetail(t *testing.T, f *executionLifecycleFixture, operator Cre
 }
 
 // tunnelE2EVerifyStoredArtifact confirms the run item's markdown and JSON
-// artifacts were persisted natively in MongoDB runs.
+// artifacts were persisted natively in MongoDB, including any separate chunks.
 func tunnelE2EVerifyStoredArtifact(t *testing.T, f *executionLifecycleFixture, runID, slug string) {
 	t.Helper()
 	var doc mongoRunsAggregateDoc
@@ -138,9 +139,13 @@ func tunnelE2EVerifyStoredArtifact(t *testing.T, f *executionLifecycleFixture, r
 	).Decode(&doc); err != nil {
 		t.Fatalf("read persisted run item %s/%s: %v", runID, slug, err)
 	}
-	if strings.TrimSpace(doc.Item.ArtifactMarkdown) == "" || !json.Valid([]byte(doc.Item.ArtifactJSON)) {
+	items := []monitorRunItemRecord{monitorRunItemFromMongo(doc.Item)}
+	if err := attachMongoArtifactChunks(context.Background(), f.store.MongoGatewayStore, map[string][]monitorRunItemRecord{runID: items}); err != nil {
+		t.Fatalf("read persisted run item chunks %s/%s: %v", runID, slug, err)
+	}
+	if strings.TrimSpace(items[0].ArtifactMarkdown) == "" || !json.Valid(items[0].ArtifactJSON) {
 		t.Fatalf("persisted MongoDB artifact incomplete for %s/%s: markdown=%d jsonValid=%v",
-			runID, slug, len(doc.Item.ArtifactMarkdown), json.Valid([]byte(doc.Item.ArtifactJSON)))
+			runID, slug, len(items[0].ArtifactMarkdown), json.Valid(items[0].ArtifactJSON))
 	}
 }
 
@@ -174,6 +179,9 @@ func TestGatewayTunnelE2ESkillRunRoundTrip(t *testing.T) {
 	if item.Evidence["synced"] != true {
 		t.Fatalf("the Skill package was not materialized on the Agent: %+v", item.Evidence)
 	}
+	if item.Evidence["executor"] != skillExecInternalTool {
+		t.Fatalf("inspection executor = %v, want %s", item.Evidence["executor"], skillExecInternalTool)
+	}
 	if entrypoint, _ := item.Evidence["entrypoint"].(string); strings.TrimSpace(entrypoint) == "" {
 		t.Fatalf("the dispatched Skill carries no entrypoint evidence: %+v", item.Evidence)
 	}
@@ -187,8 +195,15 @@ func TestGatewayTunnelE2ESkillRunRoundTrip(t *testing.T) {
 		}
 		switch check.Status {
 		case "pass", "warning", "critical":
+		case "info":
+			switch check.ID + "/" + check.SignalClass {
+			case "host.clock_sync/coverage_gap", "host.k8s_single_node_scope/coverage_gap",
+				"host.cpu_memory/coverage_gap", "host.cpu_memory/candidate", "host.sysctl/baseline":
+			default:
+				t.Errorf("unexpected info check %q with signal class %q", check.ID, check.SignalClass)
+			}
 		default:
-			t.Errorf("check %d (%s) status = %q, want pass/warning/critical", i, check.ID, check.Status)
+			t.Errorf("check %d (%s) has unexpected status %q", i, check.ID, check.Status)
 		}
 	}
 
@@ -213,6 +228,9 @@ func TestGatewayTunnelE2ESkillRunRoundTrip(t *testing.T) {
 	}
 	if len(detailItems[0].Checks) != len(item.Checks) {
 		t.Fatalf("run detail kept %d checks, the run response had %d", len(detailItems[0].Checks), len(item.Checks))
+	}
+	if !bytes.Equal(detailItems[0].ArtifactJSON, item.ArtifactJSON) || detailItems[0].ArtifactMarkdown != item.ArtifactMarkdown {
+		t.Fatal("the stored inspection artifact differs from the run response")
 	}
 	// The per-item metrics_json column is vestigial for Skill runs (SF-09 retired
 	// the native collectors that filled it); the normalized metrics live in the

@@ -258,10 +258,9 @@ func nodeNameForVolume(volume json.RawMessage, nodeName string) (string, error) 
 }
 
 func (p upgradeProcess) checkDiskPressureBeforeUpgrade(ctx context.Context, pod selfUpgradePod) error {
-	out, err := p.run(ctx, "kubectl", "get", "nodes", "-o", "json")
+	out, err := p.command(ctx, "", "kubectl", "get", "nodes", "-o", "json")
 	if err != nil {
-		// Clusters with namespace-only RBAC or legacy test stubs may not allow listing nodes.
-		return nil
+		return commandError("check node disk pressure", out, err)
 	}
 	pinnedNode := ""
 	if pod.volume != nil {
@@ -287,8 +286,8 @@ func checkNodesDiskPressure(raw []byte, pinnedNode string) error {
 			} `json:"status"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &list); err != nil || len(list.Items) == 0 {
-		return nil
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("parse nodes for disk pressure check: %w", err)
 	}
 	readySchedulable := 0
 	diskPressured := 0
@@ -305,10 +304,13 @@ func checkNodesDiskPressure(raw []byte, pinnedNode string) error {
 			}
 		}
 		if pinnedNode != "" {
-			if name == pinnedNode && hasDiskPressure {
+			if name != pinnedNode {
+				continue
+			}
+			if hasDiskPressure {
 				return fmt.Errorf("node_disk_pressure: pinned node %s has DiskPressure=True; free disk space before upgrading", name)
 			}
-			continue
+			return nil
 		}
 		if node.Spec.Unschedulable || !isReady {
 			continue
@@ -318,7 +320,13 @@ func checkNodesDiskPressure(raw []byte, pinnedNode string) error {
 			diskPressured++
 		}
 	}
-	if pinnedNode == "" && readySchedulable > 0 && diskPressured == readySchedulable {
+	if pinnedNode != "" {
+		return fmt.Errorf("disk pressure check: pinned node %s not found", pinnedNode)
+	}
+	if readySchedulable == 0 {
+		return fmt.Errorf("disk pressure check: no schedulable Ready nodes")
+	}
+	if diskPressured == readySchedulable {
 		return fmt.Errorf("node_disk_pressure: all %d schedulable Ready nodes have DiskPressure=True; free disk space before upgrading", readySchedulable)
 	}
 	return nil

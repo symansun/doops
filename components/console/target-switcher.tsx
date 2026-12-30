@@ -127,9 +127,9 @@ export function TargetSwitcher({
     const empty = targetSwitcherEmptyCopy(isAdmin)
     return (
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div title={empty.hint} className="flex items-center gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5">
-          <ServerIcon width={14} height={14} className="text-muted-foreground" />
-          <span className="whitespace-nowrap text-xs text-muted-foreground">{empty.label}</span>
+        <div title={empty.hint} className="flex min-w-0 items-center gap-1 rounded-lg border bg-muted/40 pl-1.5 sm:gap-2 sm:px-2.5 sm:py-1.5">
+          <ServerIcon width={14} height={14} className="hidden shrink-0 text-muted-foreground sm:block" />
+          <span className="truncate text-xs text-muted-foreground">{empty.label}</span>
           <Button
             onClick={onRefresh}
             disabled={loading}
@@ -263,7 +263,7 @@ export function TargetSwitcher({
         onClick={() => setOpen((v) => !v)}
         size="sm"
         variant={scopeHint === "workspace" ? "ghost" : "default"}
-        className={scopeHint === "workspace" ? "max-w-full bg-muted/40 text-muted-foreground hover:text-foreground" : "max-w-full"}
+        className={`max-w-full max-sm:gap-1 max-sm:px-1 ${scopeHint === "workspace" ? "bg-muted/40 text-muted-foreground hover:text-foreground" : ""}`}
         title={
           current
             ? scopeHint === "workspace"
@@ -287,9 +287,9 @@ export function TargetSwitcher({
         <span className="hidden truncate font-mono text-xs text-muted-foreground sm:inline">
           {current?.cluster}
         </span>
-        {current && <Badge>{targetModeLabel(current.mode)}</Badge>}
+        {current && <Badge className="hidden sm:inline-flex">{targetModeLabel(current.mode)}</Badge>}
         {targets.length > 1 && (
-          <span className="rounded-full bg-background px-1.5 text-xs tabular-nums text-muted-foreground">
+          <span className="hidden rounded-full bg-background px-1.5 text-xs tabular-nums text-muted-foreground sm:inline">
             {targets.length}
           </span>
         )}

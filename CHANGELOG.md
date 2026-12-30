@@ -6,7 +6,7 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.317-rc.1] — 2026-12-30
 
 ### Security
 
@@ -38,6 +38,9 @@
 
 ### Fixed
 
+- **保留完整巡检结果**。巡检报告超过普通脚本输出上限时仍完整传输，超出通道容量时明确报错。缺少采集依赖或指标时记录原因和影响。
+- **补齐升级前磁盘检查**。创建升级任务前校验 Kubernetes 节点状态，查询失败或磁盘压力阻止调度时停止升级。
+- **修正控制台显示与设置保存**。移动端顶栏和安全中心文案按屏宽换行，管理员修改过滤开关及命令策略时一并保存。
 - **保留凭据访问保护**。SSH 执行代理继续拦截凭据文件读取，Kubernetes 只读工具继续限制凭据类资源访问。保留管理员配置的命令策略。
 - **修复托管清单模式下 `Kubernetes 可用集群：false` 与 `k8s` MCP 工具缺失的平台注入 Bug**：
   - 统一 `targetManifest.effectiveKubernetesAvailable` 作为 `promptFacts()` 与 `resolveDoagentTargetContext()` 的单一判定口径，修复命名空间级 RBAC / 未登记 CMDB 集群目标在 `kubernetes=true` 时仍向系统提示词写入 `Kubernetes 可用集群：false` 的口径分裂。

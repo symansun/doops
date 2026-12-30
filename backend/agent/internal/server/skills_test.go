@@ -10,6 +10,7 @@ import (
 )
 
 func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
+	manifestTestACP(t)
 	f := monitorEngineFixture(t)
 	operator := f.user(t, "skill-op", ScopeGrant{Cluster: "dev", Instance: "local"})
 
@@ -141,6 +142,8 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 
 	// 5. Skill-driven inspection dispatches purely by the package contract: both
 	// the builtin script Skill and the custom script Skill run their entrypoint.
+	// The synchronous POST includes real host sampling, analysis and persistence.
+	f.httpTimeout = monitorRunPersistTimeout
 	runRaw := f.http(t, operator, "POST", "/v1/monitor/runs", `{
 		"targets": [{"cluster": "dev", "instance": "local"}],
 		"skills": ["inspect-host", "custom-nginx-audit"]
@@ -160,6 +163,10 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 		switch it.Strategy {
 		case "skill:inspect-host":
 			sawVM = true
+			_, metrics := builtinSkillE2EMetrics(t, it.ArtifactJSON)
+			if len(it.Checks) == 0 || len(metrics) == 0 {
+				t.Fatalf("host inspection returned no samples: checks=%d metrics=%d", len(it.Checks), len(metrics))
+			}
 			if it.CollectorMethod != "agent_skill" || it.Evidence["entrypoint"] != "scripts/inspect.sh" || it.Evidence["synced"] != true {
 				t.Fatalf("expected vm-host Agent dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
 			}

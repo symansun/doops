@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/user/doops/agent/api"
 )
 
 func TestSkillExecValidationBoundaries(t *testing.T) {
@@ -365,6 +369,64 @@ func TestSkillExecInternalSystemEnvAllowlist(t *testing.T) {
 	}
 	if _, leaked := env["DOOPS_CRED_FILE_X"]; leaked {
 		t.Fatalf("DOOPS_CRED_FILE_* must never pass through buildMonitorSkillSystemEnv: %+v", env)
+	}
+}
+
+func TestSkillExecInspectionQueueBudget(t *testing.T) {
+	t.Setenv("DOOPS_MAX_WS_MESSAGE_BYTES", "")
+	limit := monitorSkillOutputLimit()
+	queue := newGatewayMessageQueue(newGatewayMessageBudget(gatewayMessageBudgetMaxBytes), gatewayMessageQueueMaxBytes, 1, "")
+	payload := make([]byte, limit+1)
+	if err := queue.enqueue(gatewayWSMessage{Raw: payload[:limit]}); err != nil {
+		t.Fatalf("inspection response at the limit must fit the queue: %v", err)
+	}
+	if _, ok, err := queue.dequeue(); !ok || err != nil {
+		t.Fatalf("dequeue inspection response: ok=%v err=%v", ok, err)
+	}
+	if err := queue.enqueue(gatewayWSMessage{Raw: payload}); !errors.Is(err, errGatewayMessageQueueFull) {
+		t.Fatalf("one byte beyond the inspection limit must exceed the queue budget: %v", err)
+	}
+}
+
+func TestSkillExecInspectionOutputLimits(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "demo")
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := skillExecRequest{Skill: "demo", Script: "scripts/inspect.sh"}
+	if err := os.WriteFile(filepath.Join(dir, req.Script), []byte("cat sample.json\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	sample := `{"sample":"` + strings.Repeat("x", skillExecMaxOutputBytes+1024) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), []byte(sample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOOPS_MAX_WS_MESSAGE_BYTES", "1048576")
+	ordinary, err := executeSkillScriptWithOpaqueFiles(context.Background(), root, req, nil, nil)
+	if err != nil || !ordinary.OK || !ordinary.Truncated || ordinary.Stdout != sample[:skillExecMaxOutputBytes] {
+		t.Fatalf("ordinary output: err=%v truncated=%v bytes=%d", err, ordinary.Truncated, len(ordinary.Stdout))
+	}
+	env := map[string]string{"DOOPS_RUN_ID": "run_fixture"}
+	inspection, err := executeSkillScriptWithOpaqueFilesAndSystemEnv(context.Background(), root, req, nil, nil, env)
+	if err != nil || !inspection.OK || inspection.Truncated || inspection.Stdout != sample {
+		t.Fatalf("inspection output: err=%v truncated=%v bytes=%d", err, inspection.Truncated, len(inspection.Stdout))
+	}
+
+	args, err := json.Marshal(internalSkillExecToolParams{skillExecRequest: req, SystemEnv: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{len(sample) - 1, len(sample) + 1} { // raw output or only the encoded reply exceeds the limit
+		t.Setenv("DOOPS_MAX_WS_MESSAGE_BYTES", strconv.Itoa(limit))
+		var reply api.JSONRPCResponse
+		handleToolSkillExec(&Gateway{skillsRoot: root}, toolInvocation{
+			ctx: context.Background(), reqID: 1, args: args,
+			writeJSON: func(v any) { reply = v.(api.JSONRPCResponse) },
+		})
+		if reply.Result != nil || reply.Error == nil || reply.Error.Message != "inspection_skill_output_too_large" {
+			t.Fatalf("inspection exceeding %d bytes should return only an explicit error, got %v", limit, reply.Error)
+		}
 	}
 }
 

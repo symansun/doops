@@ -168,6 +168,8 @@ func TestSelfUpgradeJobPreservesEachPhaseAndRefusesReplay(t *testing.T) {
 				return []byte(`{"gateway":{"cluster":"cluster","instance":"instance"},"workload":{"name":"agent"}}`), nil
 			case strings.Contains(joined, "get pod "):
 				return []byte(selfUpgradePodFixture), nil
+			case command == "kubectl" && joined == "get nodes -o json":
+				return []byte(selfUpgradeReadyNodeFixture), nil
 			case strings.Contains(joined, "get jobs"):
 				return []byte(`{"items":[]}`), nil
 			case strings.Contains(joined, "create -f -"):
@@ -249,6 +251,8 @@ func TestSelfUpgradeCreationFailureKeepsRecoveryIdentity(t *testing.T) {
 						return []byte(`{"gateway":{"cluster":"cluster","instance":"instance"},"workload":{"name":"agent"}}`), nil
 					case strings.Contains(joined, "get pod "):
 						return []byte(selfUpgradePodFixture), nil
+					case command == "kubectl" && joined == "get nodes -o json":
+						return []byte(selfUpgradeReadyNodeFixture), nil
 					case strings.Contains(joined, "get jobs"):
 						if tc.name == "pending" {
 							return []byte(`{"items":[{"metadata":{"name":"pending-job"},"status":{}}]}`), nil

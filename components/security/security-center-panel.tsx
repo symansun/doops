@@ -953,7 +953,7 @@ export function SecurityCenterHub({
               className={`space-y-3 rounded-xl border p-4 ${verdictToneClasses}`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 basis-full space-y-1 sm:flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={gradeBadgeVariant}>
                       {gradeBadgeLabel}

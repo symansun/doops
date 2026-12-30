@@ -20,6 +20,8 @@ import os
 import re
 import sys
 
+from assert_payload import assert_gap
+
 STATUS = {"pass", "warning", "critical"}
 FENCE = re.compile(r"```json[ \t\r\n]*(.*?)[ \t\r\n]*```", re.DOTALL)
 # Bound the scheme/userinfo lengths so a multi-hundred-KB single-token line cannot
@@ -100,6 +102,9 @@ def main():
             fail(args.slug, "target 字段缺失或结构非法（需 cluster/instance 两键）")
     if "status" in spec and payload["status"] != spec["status"]:
         fail(args.slug, "status=%r 期望 %r" % (payload["status"], spec["status"]))
+    if "gap" in spec:
+        for gap in spec["gap"].split("|"):
+            assert_gap(payload, gap, args.slug)
     if "check" in spec:
         ids = [str(c.get("id", "")) for c in checks if isinstance(c, dict)]
         if spec["check"] not in ids:

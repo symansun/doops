@@ -6,7 +6,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## DoSecurity 关注漏洞与暴露面安全扫描
 
-- **综合结论**：warning — 缺少 python3，未执行暴露面与关注漏洞扫描
+- **采集盲区**：缺少 python3，未执行暴露面与关注漏洞扫描
 
 MD
   cat <<'MD'

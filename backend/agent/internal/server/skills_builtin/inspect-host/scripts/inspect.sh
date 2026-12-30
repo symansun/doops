@@ -4,7 +4,7 @@ set -eu
 tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%s"' "$1";; esac; }
 
 # 无 python3 时的 POSIX sh 降级路径：在宿主机可读范围内采集真实 CPU/内存/磁盘/负载/主要进程（绝不伪造 0 值），
-# 同时保留 status=warning 与 runtime.python3 降级提示以满足契约与运维透明度。
+# 用 runtime.python3 标明依赖缺口，避免把缺少采集工具误报为业务故障。
 if ! command -v python3 >/dev/null 2>&1; then
   HOST=$(hostname 2>/dev/null || echo unknown)
   KERN=$(uname -sr 2>/dev/null || echo unknown)
@@ -1230,6 +1230,8 @@ if cpu_pct is None:
     missing_bits.append("CPU 使用率不可得")
 if mem_pct is None:
     missing_bits.append("内存使用率不可得")
+if load1 is None:
+    missing_bits.append("1 分钟负载不可得")
 cpu_st = "critical" if (cpu_pct or 0) >= CPU_CRIT else ("warning" if (cpu_pct or 0) >= CPU_WARN else "pass")
 high_shared_prealloc = (
     mem_pct is not None
@@ -1243,10 +1245,11 @@ else:
     mem_st = "critical" if (mem_pct or 0) >= MEM_CRIT else ("warning" if (mem_pct or 0) >= MEM_WARN else "pass")
 res_st = "critical" if "critical" in (cpu_st, mem_st) else ("warning" if "warning" in (cpu_st, mem_st) else ("info" if high_shared_prealloc else "pass"))
 res_sig = "incident" if res_st == "critical" else ("warning" if res_st == "warning" else ("candidate" if high_shared_prealloc else ""))
-if missing_bits and res_st == "pass":
-    res_st = "info"
-    res_sig = "coverage_gap"
-    coverage_gaps.append({"module": "cpu_memory", "reason": "、".join(missing_bits), "impact": "基础 CPU/内存水位未完整采集"})
+if missing_bits:
+    coverage_gaps.append({"module": "cpu_memory", "reason": "、".join(missing_bits), "impact": "CPU、内存或负载指标未完整采集"})
+    if res_st == "pass":
+        res_st = "info"
+        res_sig = "coverage_gap"
 mem_ctx_detail = ""
 if mem_extra["shared_bytes"] > 0 or mem_extra["swap_used_bytes"] > 0:
     mem_ctx_detail = "（共享内存 Shmem %s GiB/%.1f%% · 可用 %s GiB · Swap 已用 %s GiB）" % (

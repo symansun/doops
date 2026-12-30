@@ -61,6 +61,7 @@ var gatewayErrorCodePrefixes = map[int][]string{
 		"doagent_sse_unavailable",
 		"doagent_unavailable",
 		"gateway_auth_unavailable",
+		"inspection_skill_output_too_large",
 		"operation_timeout",
 		"sftp_result_encode_failed",
 		"ssh_auth_encode_failed",

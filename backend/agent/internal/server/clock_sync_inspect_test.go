@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/user/doops/agent/api"
 )
 
 func TestInspectHostClockSyncSkill(t *testing.T) {
@@ -157,7 +159,7 @@ EOF`, "")
 
 func TestInspectK8sClusterNodeClockSkewSkill(t *testing.T) {
 	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
-	runK8s := func(t *testing.T, kubectlScript string) map[string]any {
+	runK8s := func(t *testing.T, kubectlScript string) (map[string]any, api.MonitorInspectCheck) {
 		t.Helper()
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\n"+kubectlScript+"\n"), 0o755); err != nil {
@@ -178,7 +180,16 @@ func TestInspectK8sClusterNodeClockSkewSkill(t *testing.T) {
 		if err := json.Unmarshal(parsed.JSON, &doc); err != nil {
 			t.Fatalf("unmarshal k8s artifact: %v", err)
 		}
-		return doc
+		if status := aggregateCheckStatus(parsed.Checks); status != doc["status"] {
+			t.Fatalf("gateway aggregate status %q differs from skill status %v", status, doc["status"])
+		}
+		for _, check := range parsed.Checks {
+			if check.ID == "k8s.clock_sync" {
+				return doc, check
+			}
+		}
+		t.Fatal("missing k8s.clock_sync check")
+		return nil, api.MonitorInspectCheck{}
 	}
 
 	now := time.Now().UTC()
@@ -215,22 +226,14 @@ func TestInspectK8sClusterNodeClockSkewSkill(t *testing.T) {
   *) printf '{"items":[]}\n' ;;
 esac`, nodesJSON, leasesJSON)
 
-		doc := runK8s(t, shim)
+		doc, clockChk := runK8s(t, shim)
 		if doc["status"] != "critical" {
 			t.Fatalf("expected critical overall status on 175s cluster clock split, got %v (summary=%v)", doc["status"], doc["summary"])
 		}
-		var clockChk map[string]any
-		for _, item := range doc["checks"].([]any) {
-			m, _ := item.(map[string]any)
-			if m["id"] == "k8s.clock_sync" {
-				clockChk = m
-				break
-			}
-		}
-		if clockChk == nil || clockChk["status"] != "critical" {
+		if clockChk.Status != "critical" || monitorCheckIsNonAlert(clockChk) {
 			t.Fatalf("expected critical k8s.clock_sync check, got %#v", clockChk)
 		}
-		detail, _ := clockChk["detail"].(string)
+		detail := clockChk.Detail
 		for _, wantNode := range []string{"cluster-node0011", "cluster-node0012", "master0002", "node0013"} {
 			if !strings.Contains(detail, wantNode) {
 				t.Fatalf("expected detail %q to surface node %q", detail, wantNode)
@@ -255,23 +258,32 @@ esac`, nodesJSON, leasesJSON)
 		}
 	})
 
-	t.Run("healthy leases pass", func(t *testing.T) {
-		leasesJSON := fmt.Sprintf(`{"items":[
+	for _, tc := range []struct {
+		name string
+		skew time.Duration
+		want string
+	}{
+		{"healthy leases pass", time.Second, "pass"},
+		{"45s clock split warns", 45 * time.Second, "warning"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leasesJSON := fmt.Sprintf(`{"items":[
 {"metadata":{"name":"cluster-node0011"},"spec":{"renewTime":%q}},
 {"metadata":{"name":"node0013"},"spec":{"renewTime":%q}}
-]}`, fmtTS(1*time.Second), fmtTS(0))
-		healthyNodes := `{"items":[{"metadata":{"name":"cluster-node0011"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"node0013"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
-		shim := fmt.Sprintf(`case "$*" in
+]}`, fmtTS(tc.skew), fmtTS(0))
+			healthyNodes := `{"items":[{"metadata":{"name":"cluster-node0011"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"node0013"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
+			shim := fmt.Sprintf(`case "$*" in
   *"get nodes"*) printf '%%s\n' '%s' ;;
   *"get leases"*) printf '%%s\n' '%s' ;;
   *"top "*) exit 1 ;;
   *) printf '{"items":[]}\n' ;;
 esac`, healthyNodes, leasesJSON)
-		doc := runK8s(t, shim)
-		if doc["status"] != "pass" {
-			t.Fatalf("expected pass for synchronized leases, got %v (%v)", doc["status"], doc["summary"])
-		}
-	})
+			doc, clockChk := runK8s(t, shim)
+			if doc["status"] != tc.want || clockChk.Status != tc.want || (tc.want == "warning" && monitorCheckIsNonAlert(clockChk)) {
+				t.Fatalf("expected measured clock status %q, got %v (%+v)", tc.want, doc["status"], clockChk)
+			}
+		})
+	}
 
 	t.Run("leases forbidden degrades check without failing healthy cluster", func(t *testing.T) {
 		healthyNodes := `{"items":[{"metadata":{"name":"node-a"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
@@ -281,20 +293,33 @@ esac`, healthyNodes, leasesJSON)
   *"top "*) exit 1 ;;
   *) printf '{"items":[]}\n' ;;
 esac`, healthyNodes)
-		doc := runK8s(t, shim)
+		doc, clockChk := runK8s(t, shim)
 		if doc["status"] != "pass" {
 			t.Fatalf("expected overall status=pass when only lease RBAC is missing, got %v", doc["status"])
 		}
-		var clockChk map[string]any
-		for _, item := range doc["checks"].([]any) {
-			m, _ := item.(map[string]any)
-			if m["id"] == "k8s.clock_sync" {
-				clockChk = m
-				break
+		if clockChk.Status != "info" || clockChk.SignalClass != "coverage_gap" || clockChk.Value != "未采集" || !monitorCheckIsNonAlert(clockChk) {
+			t.Fatalf("expected an unmeasured k8s.clock_sync coverage gap, got %#v", clockChk)
+		}
+		if rows, ok := doc["node_clock_skew"].([]any); !ok || len(rows) != 0 {
+			t.Fatalf("forbidden leases must produce an empty clock series, got %#v", doc["node_clock_skew"])
+		}
+		gaps, _ := doc["coverage_gaps"].([]any)
+		found := false
+		for _, item := range gaps {
+			gap, _ := item.(map[string]any)
+			if gap["module"] == "k8s.clock_sync" {
+				reason, _ := gap["reason"].(string)
+				found = strings.Contains(reason, "leases.coordination.k8s.io is forbidden")
 			}
 		}
-		if clockChk == nil || clockChk["status"] != "warning" {
-			t.Fatalf("expected warning k8s.clock_sync on forbidden leases, got %#v", clockChk)
+		if !found {
+			t.Fatalf("missing clock coverage gap with the lease permission error: %#v", gaps)
+		}
+		for _, item := range doc["metrics"].([]any) {
+			metric, _ := item.(map[string]any)
+			if metric["key"] == "k8s_clock_skew_max_sec" {
+				t.Fatalf("forbidden leases must not emit a clock measurement: %#v", metric)
+			}
 		}
 	})
 }

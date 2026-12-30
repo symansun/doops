@@ -623,7 +623,7 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add sensitive rules: %v", err)
 	}
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable sensitive filter: %v", err)
 	}
 

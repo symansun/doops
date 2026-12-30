@@ -16,7 +16,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 if [ -n "$MISSING" ]; then
-  printf '## Kubernetes 集群巡检\n\n- **综合结论**：warning — 缺少依赖（%s），未直采集群\n\n' "$MISSING"
+  printf '## Kubernetes 集群巡检\n\n- **采集盲区**：缺少依赖（%s），未直采集群\n\n' "$MISSING"
   cat <<'MD'
 ```json
 MD

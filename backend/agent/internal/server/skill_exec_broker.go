@@ -456,6 +456,12 @@ func isAllowedInternalSkillSystemEnvKey(key string) bool {
 	return strings.HasPrefix(upper, "DOOPS_INPUT_") || strings.HasPrefix(upper, "DOOPS_")
 }
 
+// Inspection stdout is a complete artifact. It must fit in a single tunnel
+// message, including the JSON-RPC envelope checked before sending.
+func monitorSkillOutputLimit() int64 {
+	return min(maxWebSocketMessageBytes(), gatewayMessageMaxPayload)
+}
+
 func executeSkillScriptWithOpaqueFiles(
 	ctx context.Context,
 	skillsRoot string,
@@ -543,7 +549,12 @@ func executeSkillScriptWithOpaqueFilesAndSystemEnv(
 	}
 	cmd.Env = baseEnv
 
-	stdoutBuf := &boundedOutputBuffer{limit: skillExecMaxOutputBytes}
+	stdoutLimit := skillExecMaxOutputBytes
+	inspection := systemEnv["DOOPS_RUN_ID"] != ""
+	if inspection {
+		stdoutLimit = int(monitorSkillOutputLimit())
+	}
+	stdoutBuf := &boundedOutputBuffer{limit: stdoutLimit}
 	stderrBuf := &boundedOutputBuffer{limit: skillExecMaxOutputBytes}
 	cmd.Stdout = stdoutBuf
 	cmd.Stderr = stderrBuf
@@ -579,6 +590,9 @@ func executeSkillScriptWithOpaqueFilesAndSystemEnv(
 		}
 	}
 
+	if inspection && (stdoutBuf.Truncated() || stderrBuf.Truncated()) {
+		return skillExecResponse{}, errors.New("inspection_skill_output_too_large")
+	}
 	redactedStdout, outHits := redactSkillExecOutput(stdoutBuf.String(), secretValues)
 	redactedStderr, errHits := redactSkillExecOutput(stderrBuf.String(), secretValues)
 	if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
@@ -1093,5 +1107,13 @@ func handleToolSkillExec(gw *Gateway, call toolInvocation) {
 		call.writeJSON(buildErrorResponse(call.reqID, -32603, "failed to encode skill_exec response"))
 		return
 	}
-	call.writeJSON(buildSuccessResponse(call.reqID, string(encoded)))
+	reply := buildSuccessResponse(call.reqID, string(encoded))
+	if params.SystemEnv["DOOPS_RUN_ID"] != "" {
+		frame, err := json.Marshal(reply)
+		if err != nil || int64(len(frame)) > monitorSkillOutputLimit() {
+			call.writeJSON(buildErrorResponse(call.reqID, -32603, "inspection_skill_output_too_large"))
+			return
+		}
+	}
+	call.writeJSON(reply)
 }

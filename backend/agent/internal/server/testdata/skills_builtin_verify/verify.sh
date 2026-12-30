@@ -88,7 +88,22 @@ if [ -z "$ALL_SLUGS" ]; then
   exit 2
 fi
 ROBUST_ALL_PKGS=$(printf '%s\n' "$ALL_SLUGS" | tr ' ' ';')
-ROBUST_ALL_FALLBACK=$(printf '%s\n' "$ROBUST_ALL_PKGS" | tr ';' '\n' | sed 's/$/:status=warning,degraded=1/' | tr '\n' ';')
+python_gap() {
+  case "$1" in
+    inspect-host) echo 'runtime.python3:runtime:python3' ;;
+    inspect-k8s-cluster) echo 'k8s.client:k8s.client:python3' ;;
+    host-security) echo 'sec.runtime:runtime:python3' ;;
+    inspect-app-web) echo 'app.python3:runtime:python3' ;;
+    machine-workload-discovery) echo 'discovery.python3:runtime:python3' ;;
+    dosecurity-surface) echo 'surface.python3:dosecurity-surface:python3' ;;
+    *) echo "缺少 $1 无 Python 时的盲区断言" >&2; return 1 ;;
+  esac
+}
+ROBUST_ALL_FALLBACK=""
+for slug in $ALL_SLUGS; do
+  gap=$(python_gap "$slug") || exit 2
+  ROBUST_ALL_FALLBACK="${ROBUST_ALL_FALLBACK}${slug}:status=pass,gap=${gap};"
+done
 NO_PRIV=${SB01_NO_PRIVILEGED:-0}
 if [ "$#" -gt 0 ]; then
   SLUGS="$*"
@@ -303,7 +318,7 @@ check_pkg() {
         record FAIL "$slug" "$(($(now) - t0))" "无 python3 降级路径退出码非 0: $(tail -1 "$out2.err" 2>/dev/null)"
         return
       fi
-      if ! reason=$(run_assert "$out2" "$slug" --expect-status warning --require-target); then
+      if ! reason=$(run_assert "$out2" "$slug" --expect-status pass --expect-gap "$(python_gap "$slug")" --require-target); then
         record FAIL "$slug" "$(($(now) - t0))" "降级路径协议断言: $reason"
         return
       fi
@@ -496,7 +511,7 @@ else
     check_capability_or_warn disk_io_latency cap_disk_io_latency.sh 'inspect-host:status=warning,check=host.disk_io,checkstatus=host.disk_io:warning,metricval=disk_io_latency_ms:60'
     check_capability_or_warn disk_io_missing cap_disk_io_missing.sh 'inspect-host:check=host.disk_io,checkstatus=host.disk_io:warning,nometric=disk_io_reads|disk_io_write_bytes,detail=/proc/diskstats'
     check_capability k8s_metrics cap_k8s_metrics.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:pass,metricval=k8s_node_cpu_millicores:2000|k8s_node_memory_bytes:4294967296|k8s_pod_cpu_millicores:300|k8s_pod_memory_bytes:671088640|pod_usage:2'
-    check_capability k8s_metrics_gap cap_k8s_metrics_gap.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:warning,nometric=k8s_node_cpu_millicores|k8s_pod_cpu_millicores,detail=Metrics API'
+    check_capability k8s_metrics_gap cap_k8s_metrics_gap.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,gap=k8s.metrics:k8s.metrics:Metrics API|k8s.namespace_usage:k8s.metrics:Metrics API,nometric=k8s_node_cpu_millicores|k8s_node_memory_bytes|k8s_pod_cpu_millicores|k8s_pod_memory_bytes|pod_usage|ns_usage|ns_cpu|ns_mem,detail=Metrics API'
   fi
 
   echo ""
@@ -506,12 +521,12 @@ else
   check_robust locale_c case_locale_c.sh "$ROBUST_ALL_PKGS"
   check_robust locale_ja case_locale_ja.sh "$ROBUST_ALL_PKGS"
   check_robust tz case_tz.sh 'inspect-host;inspect-k8s-cluster'
-  check_robust no_df case_no_df.sh 'inspect-host:status=warning,degraded=1,check=host.disk'
+  check_robust no_df case_no_df.sh 'inspect-host:status=warning,degraded=1,check=host.disk,checkstatus=host.disk:warning,detail=df 不可用,nometric=disk_percent|disk_total_bytes|disk_used_bytes'
   check_robust no_free case_no_free.sh "$ROBUST_ALL_PKGS"
   check_robust no_awk case_no_awk.sh "$ROBUST_ALL_PKGS"
   check_robust no_python3 case_no_python3.sh "$ROBUST_ALL_FALLBACK"
-  check_robust_or_warn proc_meminfo case_proc_meminfo.sh 'inspect-host:status=warning,degraded=1'
-  check_robust_or_warn proc_loadavg case_proc_loadavg.sh 'inspect-host:degraded=1'
+  check_robust_or_warn proc_meminfo case_proc_meminfo.sh 'inspect-host:gap=host.cpu_memory:cpu_memory:内存使用率不可得,nometric=memory_percent|memory_total_bytes|memory_used_bytes|memory_shared_bytes|memory_available_bytes|swap_used_bytes'
+  check_robust_or_warn proc_loadavg case_proc_loadavg.sh 'inspect-host:gap=host.cpu_memory:cpu_memory:1 分钟负载不可得,nometric=load_1m'
   check_robust mounts_symlink case_mounts_symlink.sh 'inspect-host:mount=/tmp/lp/a'
   check_robust mounts_space case_mounts_space.sh 'inspect-host:mount=/mnt/我的 数据'
   check_robust mounts_many case_mounts_many.sh 'inspect-host:minmounts=5000,nocheck=output.size'

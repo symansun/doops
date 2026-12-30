@@ -1116,6 +1116,8 @@ func TestStartSelfUpgradeCreatesJobWithoutHelmMutation(t *testing.T) {
 				t.Fatalf("agent process ran helm upgrade: %s", joined)
 			}
 			switch {
+			case name == "kubectl" && joined == "get nodes -o json":
+				return []byte(selfUpgradeReadyNodeFixture), nil
 			case strings.Contains(joined, "get jobs"):
 				return []byte(`{"items":[]}`), nil
 			case strings.Contains(joined, "get job "):
@@ -1206,6 +1208,10 @@ func TestObserveSelfUpgradeReportsTerminalPhase(t *testing.T) {
 		t.Fatalf("observe = %s", out)
 	}
 }
+
+const selfUpgradeReadyNodeFixture = `{"items":[{"metadata":{"name":"node-a"},"status":{"conditions":[
+  {"type":"Ready","status":"True"},{"type":"DiskPressure","status":"False"}
+]}}]}`
 
 const selfUpgradePodFixture = `{
   "spec": {

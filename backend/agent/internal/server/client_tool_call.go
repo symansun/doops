@@ -969,10 +969,13 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		auditTail = upgradeEvidence
 	}
 	terminalDetermined = true
+	// Publish the detached result after the terminal audit write has completed.
+	// A failed audit must still leave the task in its true terminal state.
+	auditErr = finishAudit(finalStatus, finalErr, auditTail, bytesOut)
 	if detached {
 		finishDetached()
 	}
-	if err := finishAudit(finalStatus, finalErr, auditTail, bytesOut); err != nil {
+	if auditErr != nil {
 		runAuthCleanups()
 		h.finishActiveOperation(opID)
 		operationFinished = true

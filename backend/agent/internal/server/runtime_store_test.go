@@ -36,8 +36,8 @@ func TestGatewayMongoRuntimeStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, err := nilStore.ListSensitiveFilter(); err == nil {
 		t.Fatal("nil MongoGatewayStore ListSensitiveFilter must fail closed")
 	}
-	if err := nilStore.SetSensitiveFilterEnabled(true); err == nil {
-		t.Fatal("nil MongoGatewayStore SetSensitiveFilterEnabled must fail closed")
+	if _, err := nilStore.UpdateSensitiveFilter(new(true), nil); err == nil {
+		t.Fatal("nil MongoGatewayStore UpdateSensitiveFilter must fail closed")
 	}
 	if _, _, err := nilStore.AddSensitiveRules([]SensitiveRuleInput{{Text: "CANARY", Scope: "global"}}); err == nil {
 		t.Fatal("nil MongoGatewayStore AddSensitiveRules must fail closed")
@@ -207,8 +207,13 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	}
 
 	// Sensitive filter rules & whitelist lifecycle.
-	if err := store.SetSensitiveFilterEnabled(true); err != nil {
-		t.Fatalf("SetSensitiveFilterEnabled: %v", err)
+	const rule = "deny_k8s_secret_read"
+	updated, err := store.UpdateSensitiveFilter(new(true), map[string]bool{rule: true})
+	if err != nil || !updated[rule] {
+		t.Fatalf("UpdateSensitiveFilter = (%+v, %v)", updated, err)
+	}
+	if _, err := store.UpdateSensitiveFilter(new(false), map[string]bool{"unknown_rule": true}); !errors.Is(err, errSensitiveInvalid) {
+		t.Fatalf("expected invalid guard rejection, got %v", err)
 	}
 	created, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "SYNTHETIC_BLOCK_TERM", Scope: "prompt"}})
 	if err != nil || len(created) != 1 {
@@ -218,7 +223,7 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 		t.Fatalf("AddSensitiveWhitelist: %v", err)
 	}
 	view, err := store.ListSensitiveFilter()
-	if err != nil || !view.Enabled || len(view.Rules) != 1 || len(view.Whitelist) != 1 {
+	if err != nil || !view.Enabled || !view.GuardToggles[rule] || len(view.Rules) != 1 || len(view.Whitelist) != 1 {
 		t.Fatalf("ListSensitiveFilter = (%+v, %v)", view, err)
 	}
 	if err := store.DeleteSensitiveRule(created[0].ID); err != nil {

@@ -22,6 +22,8 @@ func adoptTestProcess(t *testing.T, releases string, applied *string) upgradePro
 				return []byte(releases), nil
 			case strings.Contains(joined, "get pod doops-agent-abc"):
 				return []byte(pod), nil
+			case joined == "kubectl get nodes -o json":
+				return []byte(selfUpgradeReadyNodeFixture), nil
 			case strings.Contains(joined, "get jobs"):
 				return []byte(`{"items":[]}`), nil
 			case strings.Contains(joined, "get job "):

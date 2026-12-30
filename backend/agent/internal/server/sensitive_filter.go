@@ -89,7 +89,7 @@ type sensitiveFilterFile struct {
 
 // ListSensitiveFilter returns a snapshot for the admin console.
 
-// SetSensitiveFilterEnabled is the global switch. New installations default to
+// Enabled is the global switch. New installations default to
 // off, so upgrading never starts blocking prompts or commands until an
 // administrator explicitly turns the filter on.
 

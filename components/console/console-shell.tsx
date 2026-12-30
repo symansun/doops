@@ -786,7 +786,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background">
-      <header className="relative z-30 flex shrink-0 items-center gap-2 border-b border-border/50 bg-card/85 px-4 py-2 backdrop-blur sm:px-6">
+      <header className="relative z-30 flex shrink-0 items-center gap-1 border-b border-border/50 bg-card/85 px-2 py-2 backdrop-blur sm:gap-2 sm:px-6">
         <Button
           type="button"
           variant="secondary"
@@ -811,7 +811,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         >
           <BrandLockup height={30} />
         </Link>
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
           {showHeaderSession && (
             <label className="hidden items-center gap-1.5 text-2xs text-muted-foreground sm:flex">
               <span>工作区会话</span>

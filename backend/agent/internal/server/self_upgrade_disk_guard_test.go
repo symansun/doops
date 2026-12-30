@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -74,6 +76,32 @@ func TestSelfUpgradeJobManifestNodePinningAndTTL(t *testing.T) {
 			t.Fatalf("expected pinned nodeName=node-a in mounted mode, got %q", job.Spec.Template.Spec.NodeName)
 		}
 	})
+}
+
+func TestCheckDiskPressureBeforeUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, result, want string
+		err                error
+	}{
+		{"healthy", selfUpgradeReadyNodeFixture, "", nil},
+		{"pressure", strings.Replace(selfUpgradeReadyNodeFixture, "False", "True", 1), "node_disk_pressure", nil},
+		{"query failed", "", "check node disk pressure", errors.New("forbidden")},
+		{"invalid", "{", "parse nodes", nil},
+		{"empty", `{"items":[]}`, "no schedulable Ready nodes", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := upgradeProcess{run: func(_ context.Context, stdin, command string, args ...string) ([]byte, error) {
+				if stdin != "" || command != "kubectl" || strings.Join(args, " ") != "get nodes -o json" {
+					t.Fatalf("unexpected node query %q %q %v", stdin, command, args)
+				}
+				return []byte(tc.result), tc.err
+			}}
+			err := p.checkDiskPressureBeforeUpgrade(context.Background(), selfUpgradePod{})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestCheckNodesDiskPressure(t *testing.T) {

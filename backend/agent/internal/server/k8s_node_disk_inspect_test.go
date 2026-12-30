@@ -182,7 +182,7 @@ esac`, nodesJSON, tenantPods, sumA1, sumA2)
 		}
 	})
 
-	t.Run("multi-node namespace without nodes RBAC warns explicitly on blindspot", func(t *testing.T) {
+	t.Run("multi-node namespace without nodes RBAC reports a coverage gap", func(t *testing.T) {
 		tenantPods := `{"items":[
 {"metadata":{"namespace":"tenant-b","name":"svc-1"},"spec":{"nodeName":"node-a"},"status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":0}]}},
 {"metadata":{"namespace":"tenant-b","name":"svc-2"},"spec":{"nodeName":"node-b"},"status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":0}]}},
@@ -196,25 +196,42 @@ esac`, nodesJSON, tenantPods, sumA1, sumA2)
 esac`, tenantPods)
 
 		doc := runK8s(t, shim, "POD_NAMESPACE=tenant-b")
-		if doc["status"] != "warning" {
-			t.Fatalf("expected warning overall for 3-node blindspot, got %v (summary=%v)", doc["status"], doc["summary"])
+		if doc["status"] != "pass" || doc["node_disk_sampled_nodes"] != float64(0) || doc["node_disk_total_nodes"] != float64(3) {
+			t.Fatalf("expected pass with 0/3 disks measured, got %v, %v/%v", doc["status"], doc["node_disk_sampled_nodes"], doc["node_disk_total_nodes"])
 		}
 		var scopeChk, diskChk map[string]any
 		for _, item := range doc["checks"].([]any) {
 			m, _ := item.(map[string]any)
-			if m["id"] == "k8s.scope" {
+			switch m["id"] {
+			case "k8s.scope":
 				scopeChk = m
-			}
-			if m["id"] == "k8s.node_disk" {
+			case "k8s.node_disk":
 				diskChk = m
 			}
 		}
-		if scopeChk == nil || scopeChk["status"] != "warning" || !strings.Contains(fmt.Sprint(scopeChk["detail"]), "node-c") {
-			t.Fatalf("expected warning k8s.scope naming all blindspot nodes, got %#v", scopeChk)
+		for _, check := range []map[string]any{scopeChk, diskChk} {
+			detail, _ := check["detail"].(string)
+			if check["status"] != "info" || check["signal_class"] != "coverage_gap" || !strings.Contains(detail, "node-a, node-b, node-c") || !strings.Contains(detail, "nodes/proxy") {
+				t.Fatalf("expected explicit coverage gap naming all nodes and missing permission, got %#v", check)
+			}
 		}
-		if diskChk == nil || diskChk["status"] != "warning" || !strings.Contains(fmt.Sprint(diskChk["value"]), "3 节点盲区") {
-			t.Fatalf("expected warning k8s.node_disk blindspot check, got %#v", diskChk)
+		if diskChk["value"] != "未采集（3 节点盲区）" {
+			t.Fatalf("missing node disk blindspot count: %#v", diskChk)
 		}
+		for _, item := range doc["metrics"].([]any) {
+			m, _ := item.(map[string]any)
+			if m["key"] == "node_disk_max_pct" || m["key"] == "node_disk_max_inode_pct" {
+				t.Fatalf("unexpected disk measurement for unobserved nodes: %#v", m)
+			}
+		}
+		for _, item := range doc["coverage_gaps"].([]any) {
+			gap, _ := item.(map[string]any)
+			reason, _ := gap["reason"].(string)
+			if gap["module"] == "k8s.node_disk" && strings.Contains(reason, "nodes/proxy") && strings.Contains(reason, "tenant-b") {
+				return
+			}
+		}
+		t.Fatal("missing disk coverage gap with the namespace and denied permission")
 	})
 }
 
@@ -224,7 +241,7 @@ func TestInspectHostK8sSingleNodeScope(t *testing.T) {
 	}
 	scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
 
-	t.Run("inside multi-node K8s namespace emits warning check and k8s_pod_scope metadata", func(t *testing.T) {
+	t.Run("inside multi-node K8s namespace reports coverage gap and k8s_pod_scope metadata", func(t *testing.T) {
 		dir := t.TempDir()
 		podsJSON := `{"items":[
 {"metadata":{"namespace":"team-x","name":"app-1"},"spec":{"nodeName":"node-01"}},
@@ -257,17 +274,28 @@ func TestInspectHostK8sSingleNodeScope(t *testing.T) {
 		if hostObj["k8s_pod_scope"] != true || hostObj["k8s_node_name"] != "node-01" {
 			t.Fatalf("expected k8s_pod_scope=true and k8s_node_name=node-01, got %#v", hostObj)
 		}
-		var scopeChk map[string]any
-		for _, item := range doc["checks"].([]any) {
-			m, _ := item.(map[string]any)
-			if m["id"] == "host.k8s_single_node_scope" {
-				scopeChk = m
-				break
+		scopeFound := false
+		for _, check := range parsed.Checks {
+			if check.ID != "host.k8s_single_node_scope" {
+				continue
+			}
+			scopeFound = true
+			if check.Status != "info" || check.SignalClass != "coverage_gap" || !monitorCheckIsNonAlert(check) ||
+				!strings.Contains(check.Value, "1/3") || !strings.Contains(check.Detail, "node-02, node-03") {
+				t.Fatalf("expected non-alerting host scope gap naming both uncovered nodes, got %+v", check)
 			}
 		}
-		if scopeChk == nil || scopeChk["status"] != "warning" || !strings.Contains(fmt.Sprint(scopeChk["detail"]), "node-02, node-03") {
-			t.Fatalf("expected warning host.k8s_single_node_scope listing uncovered nodes, got %#v", scopeChk)
+		if !scopeFound {
+			t.Fatal("missing host.k8s_single_node_scope check")
 		}
+		for _, item := range doc["coverage_gaps"].([]any) {
+			gap, _ := item.(map[string]any)
+			reason, _ := gap["reason"].(string)
+			if gap["module"] == "k8s_single_node_scope" && strings.Contains(reason, "node-02, node-03") {
+				return
+			}
+		}
+		t.Fatal("missing host coverage gap naming both uncovered nodes")
 	})
 
 	t.Run("outside K8s does not emit k8s_single_node_scope", func(t *testing.T) {

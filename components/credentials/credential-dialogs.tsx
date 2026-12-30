@@ -1025,7 +1025,7 @@ export function PayloadDialog({
                 spellCheck={false}
                 autoComplete="off"
                 className="w-full resize-y font-mono text-xs"
-                placeholder="-----BEGIN PRIVATE KEY-----"
+                placeholder="粘贴 PEM 格式的私钥"
               />
             </label>
           </div>
@@ -1094,7 +1094,7 @@ export function PayloadDialog({
                           current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
                         )
                       }
-                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                      placeholder="粘贴 OpenSSH 格式的私钥"
                     />
                   ) : (
                     <Input

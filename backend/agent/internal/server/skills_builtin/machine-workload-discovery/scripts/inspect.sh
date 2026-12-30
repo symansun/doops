@@ -7,7 +7,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## 机器部署分析与自动打标报告
 
-- **综合结论**：warning — 缺少 python3，未能执行部署挖掘
+- **采集盲区**：缺少 python3，未能执行部署挖掘
 
 MD
   cat <<'MD'

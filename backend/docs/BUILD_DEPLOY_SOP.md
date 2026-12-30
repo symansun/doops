@@ -210,6 +210,7 @@ release，提供 `--release` 时按名称选择并校验该 release。Job 复用
 `/root/.kube` 或 `/root/.kube/config`；无该挂载时，使用 Agent 已配置的专用
 ServiceAccount，不能用空值或 namespace 的 `default` 账号替代。
 两种部署方式均须具备实际所需的集群权限，不读取操作机 kubeconfig。
+预检和升级创建 Job 前，Agent 会执行 `kubectl get nodes -o json` 检查磁盘压力。查询被拒、结果无效、固定节点不存在或有磁盘压力、无可调度的就绪节点或这些节点全部有磁盘压力时，停止创建 Job 并报告原因。不会自动扩大 RBAC 权限。
 Agent 只创建 Job，在 Agent 进程外执行 Helm upgrade，并在
 新 Pod 未持续就绪时回滚。镜像可以是 `repository:tag` 或 `repository@sha256:<64 hex>`；
 tag 使用 `Always` 拉取，回滚只接受历史已验证的 digest。
@@ -569,7 +570,7 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
    只用于指向镜像且只接受 https（回环地址用于测试），不会放宽 sha256、身份或 contract 校验。
 8. **契约测试**：`backend/test/test_github_release_contract.py` 锁定触发条件、CI 门禁、
    不可变发布、资产集合、builder 身份、复验步骤和可选下游 CD 触发契约。
-9. **CNB 镜像流水线**：`.cnb.yml` 仅负责构建并推送不可变预览/发布 Web 与 Agent 容器镜像，不再重复执行 GitHub CI 已覆盖的 Go / Python / Web 测试套。
+9. **CNB 镜像流水线**：`.cnb.yml` 仅负责构建并推送不可变预览/发布 Web 与 Agent 容器镜像，不再重复执行 GitHub CI 已覆盖的 Go / Python / Web 测试套。 测试发布使用同一提交的 `vX.Y.Z-rc.N` 标签。GitHub 将其标为预发布并跳过下游 CD，CNB 的 `api_trigger_release` 只发布该标签的镜像，不更新 `latest`。正式标签继续更新 `latest`。
 
 手工 dry-run（只构建与复验，不创建 Release）：
 

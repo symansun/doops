@@ -694,27 +694,8 @@ func (s *MongoGatewayStore) ListSensitiveFilter() (SensitiveFilterView, error) {
 	return s.loadSensitiveFilterInCtx(ctx)
 }
 
-// SetSensitiveFilterEnabled toggles the global sensitive-filter switch.
-func (s *MongoGatewayStore) SetSensitiveFilterEnabled(enabled bool) error {
-	if s == nil || s.database == nil {
-		return errors.New("gateway_mongodb_store_uninitialized")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	return s.WithTransaction(ctx, func(txCtx context.Context) error {
-		view, err := s.loadSensitiveFilterInCtx(txCtx)
-		if err != nil {
-			return err
-		}
-		view.Enabled = enabled
-		return s.saveSensitiveFilterInCtx(txCtx, view)
-	})
-}
-
-// SetGuardToggles updates administrator-managed built-in guard rule switches
-// inside system_state.sensitive_filter. Unknown guard IDs are rejected.
-func (s *MongoGatewayStore) SetGuardToggles(patch map[string]bool) (map[string]bool, error) {
+// UpdateSensitiveFilter applies both settings from one administrative PATCH atomically.
+func (s *MongoGatewayStore) UpdateSensitiveFilter(enabled *bool, patch map[string]bool) (map[string]bool, error) {
 	if s == nil || s.database == nil {
 		return nil, errors.New("gateway_mongodb_store_uninitialized")
 	}
@@ -731,6 +712,9 @@ func (s *MongoGatewayStore) SetGuardToggles(patch map[string]bool) (map[string]b
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
 			return err
+		}
+		if enabled != nil {
+			view.Enabled = *enabled
 		}
 		next := dispatcher.NormalizedGuardPolicy(view.GuardToggles)
 		for id, on := range patch {

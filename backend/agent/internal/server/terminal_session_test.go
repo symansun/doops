@@ -901,7 +901,7 @@ func TestTerminalAISuggestionBlockedByGatewaySensitiveFilter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add sensitive rule: %v", err)
 	}
-	if err := fixture.store.SetSensitiveFilterEnabled(true); err != nil {
+	if _, err := fixture.store.UpdateSensitiveFilter(new(true), nil); err != nil {
 		t.Fatalf("enable sensitive filter: %v", err)
 	}
 

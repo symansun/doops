@@ -15,6 +15,11 @@ var (
 const (
 	gatewayMessageBudgetMaxBytes = 128 << 20
 	gatewayMessageQueueMaxBytes  = 64 << 20
+
+	// Account for both raw and parsed data plus per-message overhead.
+	gatewayMessageCopies        = 2
+	gatewayMessageOverheadBytes = 1024
+	gatewayMessageMaxPayload    = (gatewayMessageQueueMaxBytes - gatewayMessageOverheadBytes) / gatewayMessageCopies
 )
 
 type gatewayWSMessage struct {
@@ -94,13 +99,13 @@ func newGatewayMessageQueue(budget *gatewayMessageBudget, maxBytes int64, reques
 }
 
 func (q *gatewayMessageQueue) enqueue(message gatewayWSMessage) error {
-	size := int64(len(message.Raw))*2 + 1024
+	size := int64(len(message.Raw))*gatewayMessageCopies + gatewayMessageOverheadBytes
 	if len(message.Raw) == 0 {
 		data, err := json.Marshal(message.Parsed)
 		if err != nil {
 			return fmt.Errorf("encode queued message: %w", err)
 		}
-		size = int64(len(data))*2 + 1024
+		size = int64(len(data))*gatewayMessageCopies + gatewayMessageOverheadBytes
 	}
 
 	q.mu.Lock()
