@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **按最新外部全栈插件模型重新引入 DoSql 数据库治理插件（`plugins/dosql/`）**：
+  - 提供独立自包含插件包 `plugins/dosql/`（`plugin.yaml`、`SKILL.md`、确定性执行器 `scripts/dosql_exec.py` / `scripts/inspect.sh` 与零依赖 stdio MCP Server `mcp/server.py`），支持 MySQL / PostgreSQL / MongoDB 的只读探查（`explore`）、只读查询（`query`）、健康体检（`inspect`）、结构比对（`schema_diff`）、受控变更（`execute`）与带 SHA-256 账本的版本迁移（`migrate`），严格分离 `read_tools` 与 `apply_tools` 并内置 SQL 安全策略护栏。
+  - `skill_exec_broker` 与 `runtime_opaque_context` 扩展支持将 `database` 用途托管凭据以一次性 `0600` 文件（`DOOPS_CRED_FILE_<KEY>`）注入插件脚本，退出即覆零销毁并脱敏输出；CLI 新增极薄兼容命令 `doops sql` 转发至已安装的 `dosql` 插件。
+
 ## [0.3.317-rc.2] — 2026-12-30
 
 ### Security

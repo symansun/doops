@@ -219,7 +219,10 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 		if credName == "" {
 			continue
 		}
-		if spec.CredentialUse != "" && spec.CredentialUse != string(CredentialUseOpaqueSecret) {
+		wantUse := CredentialUseOpaqueSecret
+		if spec.CredentialUse == string(CredentialUseDatabase) {
+			wantUse = CredentialUseDatabase
+		} else if spec.CredentialUse != "" && spec.CredentialUse != string(CredentialUseOpaqueSecret) {
 			continue
 		}
 		if h.credentialStore == nil {
@@ -237,7 +240,7 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 			Scope: CredentialGrantScope{
 				Cluster:  target.Cluster,
 				Instance: target.Instance,
-				Use:      CredentialUseOpaqueSecret,
+				Use:      wantUse,
 			},
 		})
 		if err != nil {
@@ -245,21 +248,21 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 			return nil, func() {}, err
 		}
 		if resolved.Resource.Type != CredentialTypeOpaque {
-			if spec.CredentialUse == string(CredentialUseOpaqueSecret) {
+			if spec.CredentialUse == string(CredentialUseOpaqueSecret) || spec.CredentialUse == string(CredentialUseDatabase) {
 				cleanupAll()
 				return nil, func() {}, errors.New("credential_type_unsupported")
 			}
 			continue
 		}
-		if resolved.Grant.Scope.Use != CredentialUseOpaqueSecret {
-			if spec.CredentialUse == string(CredentialUseOpaqueSecret) {
+		if resolved.Grant.Scope.Use != wantUse {
+			if spec.CredentialUse == string(CredentialUseOpaqueSecret) || spec.CredentialUse == string(CredentialUseDatabase) {
 				cleanupAll()
 				return nil, func() {}, ErrCredentialGrantDenied
 			}
 			continue
 		}
 		scope := normalizeCredentialGrantScope(resolved.Grant.Scope)
-		scope.Use = CredentialUseOpaqueSecret
+		scope.Use = wantUse
 		ref := CredentialPlanReference{Name: resolved.Resource.Name, Scope: scope}
 		mat, req, err := h.materializeCredentialVersion(
 			ctx, target.Cluster, target.Instance, sessionID,

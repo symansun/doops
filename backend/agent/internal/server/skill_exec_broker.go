@@ -865,20 +865,36 @@ func acquireOpaqueCredentialLeases(
 			},
 		})
 		if err != nil {
+			// Also allow opaque credentials granted with use=database so plugins
+			// such as dosql can consume managed database credentials via 0600
+			// DOOPS_CRED_FILE_<KEY> files without exposing plaintext payloads.
+			if dbResolved, dbErr := h.credentialStore.AuthorizeCredentialUse(CredentialUseRequest{
+				ActorID:    actorID,
+				Credential: credName,
+				Scope: CredentialGrantScope{
+					Cluster:  cluster,
+					Instance: instance,
+					Use:      CredentialUseDatabase,
+				},
+			}); dbErr == nil {
+				resolved, err = dbResolved, nil
+			}
+		}
+		if err != nil {
 			rollback(credentialOperationErrorCategory(err))
 			return nil, nil, err
 		}
 		if resolved.Resource.Type != CredentialTypeOpaque {
 			rollback("credential_type_unsupported")
-			return nil, nil, errors.New("credential_type_unsupported: skill_exec only accepts opaqueSecret credentials")
+			return nil, nil, errors.New("credential_type_unsupported: skill_exec only accepts opaque credentials (opaqueSecret or database)")
 		}
-		if resolved.Grant.Scope.Use != CredentialUseOpaqueSecret {
+		if resolved.Grant.Scope.Use != CredentialUseOpaqueSecret && resolved.Grant.Scope.Use != CredentialUseDatabase {
 			rollback("credential_grant_denied")
 			return nil, nil, ErrCredentialGrantDenied
 		}
 
 		scope := normalizeCredentialGrantScope(resolved.Grant.Scope)
-		scope.Use = CredentialUseOpaqueSecret
+		scope.Use = resolved.Grant.Scope.Use
 		targetAudit := credentialTargetAudit(scope, resolved.Grant.ID)
 		auditID, auditErr := h.credentialStore.StartAudit(AuditEvent{
 			Cluster:        targetAudit.Cluster,

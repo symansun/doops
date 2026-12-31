@@ -1,0 +1,210 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.dosql
+  name: DoSql 数据库治理
+  description: 独立全栈数据库插件：零明文凭据执行 MySQL / PostgreSQL / MongoDB 只读探查、健康体检、结构比对、受控 DML/DDL 变更与带校验和账本的版本迁移
+  category: ops
+  icon: database
+  opt_in: true
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - dosql
+  requires_mcp:
+    - dosql
+  catalog_inputs:
+    - database_refs
+mcp_server:
+  slug: dosql
+  name: DoSql 独立插件 MCP
+  description: 随 dosql 插件包同步至目标 Agent 的零依赖 Python stdio MCP Server（严格分离只读与变更工具、强制零明文凭据与 SQL 安全策略护栏）
+  transport: stdio
+  command: python3
+  args:
+    - "${SKILL_DIR}/mcp/server.py"
+  read_tools:
+    - explore
+    - query
+    - inspect_health
+    - schema_diff
+    - migrate_plan
+  apply_tools:
+    - execute
+    - migrate_apply
+  tool_timeout_secs: 180
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: 数据库治理
+      group: extensions
+      order: 25
+    target_tab:
+      enabled: true
+      label: 数据库治理
+      order: 25
+    home_widget:
+      enabled: true
+      title: DoSql 数据库治理
+      span: 1
+      metrics:
+        - key: db_risk_total
+          label: 数据库风险项
+          unit: "项"
+          aggregate: max
+        - key: db_checked_total
+          label: 已核验库实例
+          unit: "个"
+          aggregate: max
+        - key: db_latency_max_ms
+          label: 最高响应延迟
+          unit: "ms"
+          aggregate: max
+    ask_presets:
+      - title: 只读探查库表结构与索引
+        description: 使用 DoSql 只读 MCP 核查数据库表结构、索引分布与连接健康
+        prompt: 请使用 dosql 插件自带的只读 MCP 工具（explore / query / inspect_health）核查目标数据库的连接状态、库表清单、关键索引与连接水位，严禁执行写操作或输出任何凭据明文。
+      - title: 生成受控 DDL 迁移计划
+        description: 解析迁移 SQL 目录与校验和，先做只读计划与风险审查
+        prompt: 请使用 dosql 插件的 migrate_plan / schema_diff 工具只读分析待执行迁移脚本与目标库当前结构差异，输出逐语句风险评估与回滚预案，严禁直接落库。
+  inputs:
+    - key: DB_CREDENTIAL
+      label: 数据库托管凭据
+      description: 仅传已授权绑定到当前目标的 database 或 opaqueSecret 凭据名，由 Gateway 经私有通道物化至一次性 0600 文件，不传明文
+      type: credential_ref
+      credential_use: database
+      required: false
+    - key: ENGINE
+      label: 数据库引擎
+      description: 自动从凭据载荷识别或显式指定数据库引擎
+      type: select
+      default: auto
+      options:
+        - value: auto
+          label: 自动识别
+        - value: mysql
+          label: MySQL / MariaDB
+        - value: postgres
+          label: PostgreSQL
+        - value: mongodb
+          label: MongoDB
+    - key: LATENCY_WARN_MS
+      label: 连通延迟告警阈值
+      description: 数据库探活耗时超过该毫秒数时标记为 warning
+      type: number
+      default: 500
+      min: 50
+      max: 10000
+      step: 50
+      unit: "ms"
+    - key: MAX_ROWS
+      label: 只读查询最大返回行数
+      description: 防止大表全量扫描打爆输出缓冲
+      type: number
+      default: 200
+      min: 10
+      max: 2000
+      step: 10
+  presets:
+    - id: db-health-audit
+      title: 标准数据库健康体检
+      description: 检查数据库连接连通性、响应延迟、版本、活跃连接与慢查询/锁等待基线
+      mode: script
+      inputs:
+        ENGINE: auto
+        LATENCY_WARN_MS: 500
+        MAX_ROWS: 200
+    - id: db-ai-explore
+      title: AI 只读结构探查与诊断
+      description: 在 AI 助手中结合 DoSql 只读 MCP 排查表结构、索引与慢查询
+      mode: agent
+      prompt: 请使用 dosql 插件自带的只读 MCP 工具（explore / query / inspect_health）排查当前目标的数据库健康状态与结构异常，严禁执行写入操作。
+  actions:
+    - id: db-check
+      label: 只读探查与体检
+      description: 调用 DoSql 只读 MCP 执行连通性体检、结构探查与只读查询
+      mode: check
+      skill: dosql
+      requires_mcp: dosql
+      credential_use: database
+      prompt_template: 请使用 dosql 插件自带的只读 MCP 工具（mcp_dosql_inspect_health / mcp_dosql_explore / mcp_dosql_query）核查目标数据库状态与表结构，严禁修改任何数据或结构，严禁输出明文凭据。
+    - id: db-plan
+      label: 规划迁移与变更
+      description: 只读解析 SQL 迁移目录、比对库结构并生成风险评估与回滚步骤
+      mode: plan
+      skill: dosql
+      requires_mcp: dosql
+      credential_use: database
+      prompt_template: 请使用 dosql 插件的只读 MCP 工具（mcp_dosql_migrate_plan / mcp_dosql_schema_diff / mcp_dosql_explore）生成结构化数据库迁移/变更计划，明确逐条 SQL 影响面、锁表风险与回滚预案，严禁直接执行写入。
+    - id: db-apply
+      label: 受控执行 SQL / 迁移
+      description: 经 DoSql 变更 MCP 执行受审计的 DML/DDL 或版本化 SQL 迁移（含安全策略拦截与校验和账本）
+      mode: apply
+      skill: dosql
+      requires_mcp: dosql
+      credential_use: database
+      prompt_template: 请使用 dosql 插件的变更 MCP 工具（mcp_dosql_migrate_apply / mcp_dosql_execute）执行已确认的数据库迁移或受控变更，完成后用 mcp_dosql_explore 或 mcp_dosql_query 回读验证最终状态，严禁输出任何凭据明文。
+  views:
+    - type: kpi_grid
+      title: 数据库运行态势
+      items:
+        - key: db_risk_total
+          label: 风险项合计
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 3
+        - key: db_checked_total
+          label: 核验库实例
+          unit: "个"
+        - key: db_latency_max_ms
+          label: 最高响应延迟
+          unit: "ms"
+          warn_threshold: 500
+          crit_threshold: 2000
+        - key: db_connect_failed
+          label: 连通失败数
+          unit: "个"
+          warn_threshold: 1
+          crit_threshold: 1
+    - type: findings_list
+      title: 数据库风险发现与覆盖缺口
+    - type: resource_table
+      title: 数据库实例明细
+      source_key: resources
+      row_action_id: db-check
+      columns:
+        - key: name
+          label: 实例 / 凭据
+          kind: code
+        - key: engine
+          label: 引擎
+          kind: badge
+        - key: host
+          label: 地址
+          kind: code
+        - key: version
+          label: 版本
+          kind: text
+        - key: latency_ms
+          label: 延迟(ms)
+          kind: number
+        - key: status
+          label: 状态
+          kind: badge
+    - type: checks_table
+      title: 数据库巡检检查项
+    - type: artifact_viewer
+      title: 完整 DoSql 巡检产物
+schedule_template:
+  name: DoSql 数据库健康定时巡检
+  description: 每 30 分钟核查已绑定数据库实例的连通性、延迟与基础健康状态
+  interval_seconds: 1800
+  scope_mode: targets
+  inputs:
+    ENGINE: auto
+    LATENCY_WARN_MS: 500
+    MAX_ROWS: 200

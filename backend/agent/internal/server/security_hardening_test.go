@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -157,5 +159,23 @@ func TestAgentSessionReplacedFromDifferentRemoteAuditsAndNotifies(t *testing.T) 
 	}
 	if got := webhookActionDisplayLabel("agent:connect_rejected"); !strings.Contains(got, "被拒") {
 		t.Fatalf("unexpected display label for agent:connect_rejected: %q", got)
+	}
+}
+
+func TestDoSqlPluginManifestValidatesStrictly(t *testing.T) {
+	manifestPath := filepath.Join("..", "..", "..", "..", "plugins", "dosql", "plugin.yaml")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", manifestPath, err)
+	}
+	manifest, _, err := parseSkillUIManifestYAML("dosql", string(raw))
+	if err != nil {
+		t.Fatalf("plugins/dosql/plugin.yaml failed strict Gateway validation: %v", err)
+	}
+	if manifest == nil || manifest.MCPServer == nil || manifest.MCPServer.Slug != "dosql" {
+		t.Fatalf("unexpected parsed dosql manifest: %+v", manifest)
+	}
+	if len(manifest.MCPServer.ReadTools) != 5 || len(manifest.MCPServer.ApplyTools) != 2 {
+		t.Fatalf("unexpected dosql MCP tool split: read=%v apply=%v", manifest.MCPServer.ReadTools, manifest.MCPServer.ApplyTools)
 	}
 }
