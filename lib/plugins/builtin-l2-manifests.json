@@ -257,6 +257,26 @@
           "min": 20,
           "max": 5000,
           "unit": "次"
+        },
+        {
+          "key": "MAX_URLS",
+          "label": "单轮最大扫描站点数",
+          "description": "控制单轮扫描的最大站点数量，超额站点写入覆盖缺口延后排查",
+          "type": "number",
+          "default": 40,
+          "min": 5,
+          "max": 500,
+          "unit": "个"
+        },
+        {
+          "key": "DEADLINE_SEC",
+          "label": "单轮扫描软截止时长 (s)",
+          "description": "达到软截止时间后优雅收尾并保留已完成结果，防止超时丢失产物",
+          "type": "number",
+          "default": 55,
+          "min": 15,
+          "max": 300,
+          "unit": "s"
         }
       ],
       "presets": [
@@ -539,6 +559,40 @@
         "host-security"
       ]
     },
+    "catalog_schemas": [
+      {
+        "key": "allowlist_processes",
+        "label": "允许业务进程白名单",
+        "description": "管理员自助维护的合法业务进程短名白名单，用于对已知高算力或临时目录进程降噪",
+        "env_var": "DOOPS_PLUGIN_HOSTSEC_ALLOW_PROCS",
+        "primary_field": "comm",
+        "max_items": 64,
+        "fields": [
+          {
+            "key": "comm",
+            "label": "进程短名",
+            "placeholder": "backup-worker",
+            "type": "label"
+          }
+        ]
+      },
+      {
+        "key": "allowlist_ports",
+        "label": "允许监听/外联端口白名单",
+        "description": "管理员自助维护的合法业务端口白名单，排除已知正常使用的代理或业务端口",
+        "env_var": "DOOPS_PLUGIN_HOSTSEC_ALLOW_PORTS",
+        "primary_field": "port",
+        "max_items": 64,
+        "fields": [
+          {
+            "key": "port",
+            "label": "端口号",
+            "placeholder": "8118",
+            "type": "port"
+          }
+        ]
+      }
+    ],
     "ui": {
       "slots": {
         "sidebar": {
@@ -869,7 +923,8 @@
         "linux"
       ],
       "requires_skills": [
-        "inspect-app-web"
+        "inspect-app-web",
+        "nginx-ops"
       ],
       "catalog_inputs": [
         "website_urls"
@@ -1200,6 +1255,84 @@
           "description": "达到该磁盘占比触发 critical（默认 95%）",
           "type": "number",
           "default": 95
+        },
+        {
+          "key": "DISK_IO_WARN_MS",
+          "label": "磁盘 I/O 告警延迟 (ms)",
+          "description": "物理块设备最高平均延迟达到该值触发 warning（默认 50 ms）",
+          "type": "number",
+          "default": 50,
+          "min": 5,
+          "max": 5000,
+          "unit": "ms"
+        },
+        {
+          "key": "DISK_IO_CRIT_MS",
+          "label": "磁盘 I/O 严重延迟 (ms)",
+          "description": "物理块设备最高平均延迟达到该值触发 critical（默认 200 ms）",
+          "type": "number",
+          "default": 200,
+          "min": 5,
+          "max": 10000,
+          "unit": "ms"
+        },
+        {
+          "key": "ZOMBIE_WARN",
+          "label": "僵尸进程告警阈值",
+          "description": "僵尸进程数量超过该阈值触发 warning（默认 5 个）",
+          "type": "number",
+          "default": 5,
+          "min": 1,
+          "max": 500,
+          "unit": "个"
+        },
+        {
+          "key": "GPU_MEM_WARN",
+          "label": "GPU 显存告警阈值 (%)",
+          "description": "GPU 显存利用率达到该值触发 warning（默认 92%）",
+          "type": "number",
+          "default": 92,
+          "min": 50,
+          "max": 99,
+          "unit": "%"
+        },
+        {
+          "key": "GPU_MEM_CRIT",
+          "label": "GPU 显存严重阈值 (%)",
+          "description": "GPU 显存利用率达到该值触发 critical（默认 98%）",
+          "type": "number",
+          "default": 98,
+          "min": 50,
+          "max": 100,
+          "unit": "%"
+        },
+        {
+          "key": "GPU_TEMP_WARN",
+          "label": "GPU 温度告警阈值 (°C)",
+          "description": "GPU 最高温度达到该值触发 warning（默认 85°C）",
+          "type": "number",
+          "default": 85,
+          "min": 50,
+          "max": 105,
+          "unit": "°C"
+        },
+        {
+          "key": "GPU_TEMP_CRIT",
+          "label": "GPU 温度严重阈值 (°C)",
+          "description": "GPU 最高温度达到该值触发 critical（默认 92°C）",
+          "type": "number",
+          "default": 92,
+          "min": 50,
+          "max": 110,
+          "unit": "°C"
+        },
+        {
+          "key": "REF_EPOCH_MS",
+          "label": "参考 UTC 时间戳 (ms)",
+          "description": "可选参考时间（毫秒 UTC），提供后用于校验宿主机时钟偏差",
+          "type": "number",
+          "min": 0,
+          "unit": "ms"
         }
       ],
       "presets": [
@@ -1499,6 +1632,14 @@
           "label": "用量命名空间",
           "description": "留空时按全集群或受限 RBAC 的自身命名空间采集；填写后完整输出该命名空间全部 Pod",
           "type": "namespace"
+        },
+        {
+          "key": "REF_EPOCH_MS",
+          "label": "参考 UTC 时间戳 (ms)",
+          "description": "可选参考时间（毫秒 UTC），提供后用于校验集群节点或受限 Pod 时钟偏差",
+          "type": "number",
+          "min": 0,
+          "unit": "ms"
         }
       ],
       "presets": [

@@ -335,7 +335,7 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 	const canarySecret = "DOOPS_CANARY_HARBOR_SECRET_99421"
 	expectedAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(canaryUser+":"+canarySecret))
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		authed := r.Header.Get("Authorization") == expectedAuth
 		switch r.URL.Path {
@@ -403,8 +403,8 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Write synthetic managed registry authfile pointing at mock server host.
-	host := strings.TrimPrefix(srv.URL, "http://")
+	// Write synthetic managed registry authfile pointing at mock HTTPS server host.
+	host := strings.TrimPrefix(srv.URL, "https://")
 	tmpDir := t.TempDir()
 	authFile := filepath.Join(tmpDir, "config.json")
 	authDoc, _ := json.Marshal(map[string]any{

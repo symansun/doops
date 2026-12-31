@@ -407,6 +407,7 @@ EOF`, canaryDB, canaryAPI, canaryHF))
 
 		dir := t.TempDir()
 		writeFakeBin(t, dir, "ss", `echo 'LISTEN 0 128 0.0.0.0:443 0.0.0.0:*'`)
+		writeFakeBin(t, dir, "nginx", `echo 'nginx: configuration file /etc/nginx/nginx.conf test is successful' >&2`)
 
 		// 1. HTTPS 401/403/404 -> info/candidate + cert_days_left populated + overall pass!
 		urls4xx := strings.Join([]string{tlsSrv.URL + "/auth", tlsSrv.URL + "/forbidden", tlsSrv.URL + "/missing"}, ",")
