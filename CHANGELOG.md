@@ -6,6 +6,25 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.318] — 2026-12-31
+
+### Added
+
+- **插件动态网站资产双向同步（`capabilities.catalog_outputs: [website]`）**：
+  - 扩展插件能力声明与通用回流引擎，新增 `website_catalog_sync` 处理巡检脚本输出的 `DOOPS_CATALOG_SYNC_GZ` `websites[]` 载荷，按平台管理员权限与乐观锁幂等同步至唯一网站真源 `BusinessSystem.websites[]`（支持新增归属、策略/内网地址元数据更新、停用解绑与消失站点 `catalog.website.stale` 告警，绝不静默删除资产），写库后实时触发 `notifyResourceCatalogChange()` 刷新在线 Agent `target.json`。
+  - 同步补充 `PLUGIN_ARCHITECTURE_SPEC.md` 与 `ASSET_MAINTENANCE_GUIDE.md` 契约文档及零 Docker 单元测试。
+
+### Security
+
+- **全量 30 个 Skill、内置巡检包与外部插件安全与契约加固**：
+  - **零明文凭据与防注入加固**：`runtime_opaque_context` 扩展允许 `database` 用途托管凭据注入；`dosql` 消除 MongoDB `argv` 密码传递、补齐 SQL/NoSQL 5 类绕过拦截并强化 MCP 工作区 `realpath` 隔离；`host-security` 剥离 `UID=0` 进程 `args=` 防命令行密钥泄露；`machine-workload-discovery` 剥离 Nginx `proxy_pass` URL 凭据；`agent-activity-audit` 调整为提取资源前先递归脱敏且 `ILLEGAL_RULES` 免疫白名单；`harbor` 禁止向 HTTP 目标广播 Basic Auth 并默认开启 TLS 校验；`cnb` 强化 HTTPS 主机白名单防 SSRF 与 `org_slug` 路径校验；`dosecurity` 拦截元数据 IP/裸 TLD、报告渲染转义前查秘并校验 `accent` 色值阻断无头浏览器 SSRF。
+  - **Agent 运行时脚本与 CLI 契约修复**：`k8s` 诊断脚本改用 `go-template` 仅输出 ConfigMap 键名、修复 `pod-logs` 参数注入与非零退出语义并强制走 `/app/doops-shell`；`docodesec` 显式声明 `access: target_member`；`doops skill run` 与 `doops sql` 支持省略 `-session` 自动生成会话 ID；清理孤儿目录 `skills/system/run-workflow/` 并修正 `skills/doops/SKILL.md` 与 `skills/agent/system_prompt.md` 过期命令与契约测试。
+
+### Fixed
+
+- **内置巡检与治理插件诚实状态与信号分层修复**：
+  - 修复 `inspect-host` POSIX 降级路径恒定报 `pass` 的假绿问题并对齐 `memory_percent`/`mem_pct` 与阈值环境变量；修复 `inspect-app-web` 4xx 归类与 TLS 证书有效期检测；修复 `inspect-k8s-cluster` 全量检查项汇总与 `coverage_gaps`；修复 `dosecurity-surface` 合规项 `baseline` 归类；修复 `dodns`/`doemail` 多区/多域 `DOOPS_PLUGIN_*_JSON` 解析、超时下限与只读 MCP 工具归类；修复 `security-posture-digest`/`system-health-digest` 全部 11 项阈值输入透传与缺失快照 `info/coverage_gap` 诚实上报。
+
 ## [0.3.317] — 2026-12-31
 
 ### Added
