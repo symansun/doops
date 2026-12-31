@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.319] — 2026-12-31
+
+### Fixed
+
+- **同步内置 L2 插件前端清单并修复 CI 测试环境隔离**：
+  - 重新生成 `lib/plugins/builtin-l2-manifests.json` 与已加固的 `skills_builtin/*/plugin.yaml` 保持一致；
+  - 将 `TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction` 切换至 HTTPS TLS Mock 服务器以对齐 `harbor` 禁止向明文 HTTP 发送 Basic Auth 的安全基线；
+  - 在 `TestSkillsBuiltinAuditFixes` 中隔离 `nginx` 桩，避免 CI 宿主机非 root `nginx -t` 权限错误污染 HTTP/TLS 探活断言（`v0.3.318` 已在发布前由 CI 拦截取消，本次由 `v0.3.319` 正式交付）。
+
 ## [0.3.318] — 2026-12-31
 
 ### Added
