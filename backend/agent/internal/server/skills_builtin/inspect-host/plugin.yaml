@@ -84,6 +84,68 @@ ui:
       type: number
       default: 95
       description: 达到该磁盘占比触发 critical（默认 95%）
+    - key: DISK_IO_WARN_MS
+      label: 磁盘 I/O 告警延迟 (ms)
+      type: number
+      default: 50
+      min: 5
+      max: 5000
+      unit: ms
+      description: 物理块设备最高平均延迟达到该值触发 warning（默认 50 ms）
+    - key: DISK_IO_CRIT_MS
+      label: 磁盘 I/O 严重延迟 (ms)
+      type: number
+      default: 200
+      min: 5
+      max: 10000
+      unit: ms
+      description: 物理块设备最高平均延迟达到该值触发 critical（默认 200 ms）
+    - key: ZOMBIE_WARN
+      label: 僵尸进程告警阈值
+      type: number
+      default: 5
+      min: 1
+      max: 500
+      unit: 个
+      description: 僵尸进程数量超过该阈值触发 warning（默认 5 个）
+    - key: GPU_MEM_WARN
+      label: GPU 显存告警阈值 (%)
+      type: number
+      default: 92
+      min: 50
+      max: 99
+      unit: "%"
+      description: GPU 显存利用率达到该值触发 warning（默认 92%）
+    - key: GPU_MEM_CRIT
+      label: GPU 显存严重阈值 (%)
+      type: number
+      default: 98
+      min: 50
+      max: 100
+      unit: "%"
+      description: GPU 显存利用率达到该值触发 critical（默认 98%）
+    - key: GPU_TEMP_WARN
+      label: GPU 温度告警阈值 (°C)
+      type: number
+      default: 85
+      min: 50
+      max: 105
+      unit: "°C"
+      description: GPU 最高温度达到该值触发 warning（默认 85°C）
+    - key: GPU_TEMP_CRIT
+      label: GPU 温度严重阈值 (°C)
+      type: number
+      default: 92
+      min: 50
+      max: 110
+      unit: "°C"
+      description: GPU 最高温度达到该值触发 critical（默认 92°C）
+    - key: REF_EPOCH_MS
+      label: 参考 UTC 时间戳 (ms)
+      type: number
+      min: 0
+      unit: ms
+      description: 可选参考时间（毫秒 UTC），提供后用于校验宿主机时钟偏差
   presets:
     - id: vm-quick-health
       title: 零 Token 全面主机体检

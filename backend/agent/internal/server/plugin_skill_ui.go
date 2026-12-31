@@ -632,8 +632,8 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 	seenCatalogOutputs := make(map[string]bool, len(m.Capabilities.CatalogOutputs))
 	for i, co := range m.Capabilities.CatalogOutputs {
 		co = strings.ToLower(strings.TrimSpace(co))
-		if co != "repository" {
-			return m, &pluginManifestError{Field: fmt.Sprintf("capabilities.catalog_outputs[%d]", i), Reason: fmt.Sprintf("不支持的资产目录同步输出项 %q（可选：repository）", co)}
+		if co != "repository" && co != "website" {
+			return m, &pluginManifestError{Field: fmt.Sprintf("capabilities.catalog_outputs[%d]", i), Reason: fmt.Sprintf("不支持的资产目录同步输出项 %q（可选：repository / website）", co)}
 		}
 		if !seenCatalogOutputs[co] {
 			seenCatalogOutputs[co] = true

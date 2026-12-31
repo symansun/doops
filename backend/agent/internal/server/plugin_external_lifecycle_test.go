@@ -174,7 +174,7 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 		t.Fatalf("auto-registered dodns MCP mismatch: rec=%+v err=%v", dodnsMCP, err)
 	}
 	doemailMCP, err := store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, "doemail")
-	if err != nil || !doemailMCP.Enabled || doemailMCP.Command != "node" || len(doemailMCP.Args) != 1 || doemailMCP.Args[0] != "${SKILL_DIR}/mcp/server.mjs" || !slices.Equal(doemailMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Contains(doemailMCP.ReadTools, "dns_plan") || !slices.Contains(doemailMCP.ApplyTools, "account_create_plan") {
+	if err != nil || !doemailMCP.Enabled || doemailMCP.Command != "node" || len(doemailMCP.Args) != 1 || doemailMCP.Args[0] != "${SKILL_DIR}/mcp/server.mjs" || !slices.Equal(doemailMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Contains(doemailMCP.ReadTools, "dns_plan") || !slices.Contains(doemailMCP.ReadTools, "account_create_plan") || !slices.Contains(doemailMCP.ReadTools, "listener_plan") || !slices.Contains(doemailMCP.ReadTools, "validate_manifest") || len(doemailMCP.ApplyTools) != 0 {
 		t.Fatalf("auto-registered doemail MCP mismatch: rec=%+v err=%v", doemailMCP, err)
 	}
 
@@ -552,5 +552,59 @@ schedule_template:
 	var cappedRows []map[string]string
 	if err := json.Unmarshal([]byte(capped), &cappedRows); err != nil || len(cappedRows) == 0 {
 		t.Fatalf("capped JSON invalid: %v (%q)", err, capped)
+	}
+}
+
+func TestPluginOpsExternalManifestsStrictValidation(t *testing.T) {
+	specs := []struct {
+		dir  string
+		slug string
+	}{
+		{dir: "dosql", slug: "dosql"},
+		{dir: "cnb", slug: "cnb"},
+		{dir: "harbor", slug: "image-registry-discovery"},
+		{dir: "dodns", slug: "dodns"},
+		{dir: "doemail", slug: "doemail"},
+	}
+	for _, spec := range specs {
+		skillMD, files := loadExternalPluginFixtureFromRepo(t, spec.dir)
+		var manifestYAML string
+		for _, f := range files {
+			if f.Path == "plugin.yaml" {
+				manifestYAML = f.Content
+				break
+			}
+		}
+		if manifestYAML == "" {
+			t.Fatalf("plugins/%s missing plugin.yaml", spec.dir)
+		}
+		manifest, _, err := parseSkillUIManifestYAML(spec.slug, manifestYAML)
+		if err != nil {
+			t.Fatalf("plugins/%s/plugin.yaml failed strict Gateway validation: %v", spec.dir, err)
+		}
+		switch spec.dir {
+		case "harbor":
+			if !strings.Contains(skillMD, "name: image-registry-discovery") {
+				t.Fatalf("plugins/harbor/SKILL.md name must match slug image-registry-discovery")
+			}
+		case "dodns":
+			if manifest.MCPServer == nil || manifest.MCPServer.ToolTimeoutSecs < 180 {
+				t.Fatalf("plugins/dodns mcp_server.tool_timeout_secs=%d, want >=180", manifest.MCPServer.ToolTimeoutSecs)
+			}
+		case "doemail":
+			if manifest.MCPServer == nil || len(manifest.MCPServer.ApplyTools) != 0 {
+				t.Fatalf("plugins/doemail read-only planning tools must not be in apply_tools: %+v", manifest.MCPServer)
+			}
+			for _, want := range []string{"dns_plan", "account_create_plan", "listener_plan", "validate_manifest"} {
+				if !slices.Contains(manifest.MCPServer.ReadTools, want) {
+					t.Fatalf("plugins/doemail missing %q in read_tools: %v", want, manifest.MCPServer.ReadTools)
+				}
+			}
+			for _, act := range manifest.UI.Actions {
+				if act.CredentialUse == string(CredentialUseOpaqueSecret) {
+					t.Fatalf("plugins/doemail action %q has unused credential_use=opaqueSecret", act.ID)
+				}
+			}
+		}
 	}
 }

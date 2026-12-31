@@ -65,7 +65,7 @@ mcp_server:
     - unblock_domain
     - block_ip
     - unblock_ip
-  tool_timeout_secs: 120
+  tool_timeout_secs: 360
 ui:
   slots:
     sidebar:

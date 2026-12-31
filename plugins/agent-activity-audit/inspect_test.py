@@ -10,11 +10,16 @@ import unittest
 SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "inspect.sh")
 
 
-def run_inspect(env_extra):
+def run_inspect(env_extra, path_override=None):
     env = os.environ.copy()
+    for key in list(env.keys()):
+        if key.startswith("DOOPS_INPUT_") or key.startswith("DOOPS_PLUGIN_ACTIVITY_") or key == "DOOPS_CATALOG_TARGET_AUDIT_SESSIONS":
+            env.pop(key, None)
     env.update(env_extra)
+    if path_override is not None:
+        env["PATH"] = path_override
     proc = subprocess.run(
-        ["sh", SCRIPT_PATH],
+        ["/bin/sh", SCRIPT_PATH],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -25,6 +30,19 @@ def run_inspect(env_extra):
     if not m:
         raise AssertionError(f"missing JSON block in stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
     return proc.stdout, json.loads(m.group(1))
+
+
+def make_no_python_bin_dir(tmp_dir):
+    bin_dir = os.path.join(tmp_dir, "no_py_bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    for tool in ("sh", "cat", "date", "sed", "tr", "printf"):
+        for candidate in (f"/bin/{tool}", f"/usr/bin/{tool}"):
+            if os.path.exists(candidate):
+                dst = os.path.join(bin_dir, tool)
+                if not os.path.exists(dst):
+                    os.symlink(candidate, dst)
+                break
+    return bin_dir
 
 
 class AgentActivityAuditPluginTests(unittest.TestCase):
@@ -239,6 +257,155 @@ class AgentActivityAuditPluginTests(unittest.TestCase):
         self.assertIn("activity.audit_context", check_map)
         self.assertEqual(check_map["activity.audit_context"]["status"], "info")
         self.assertEqual(check_map["activity.audit_context"]["signal_class"], "coverage_gap")
+        self.assertTrue(data["coverage_gaps"])
+        for gap in data["coverage_gaps"]:
+            self.assertIsInstance(gap, dict)
+            self.assertTrue(gap.get("module"))
+            self.assertTrue(gap.get("reason"))
+            self.assertTrue(gap.get("impact"))
+
+    def test_extract_resource_and_outputs_redact_sk_unschemed_and_cli_auth_secrets(self):
+        sk_canary = "sk-CANARY1234567890abcdef"
+        sftp_pass = "CanarySftpPass999"
+        curl_pass = "CanaryCurlPass888"
+        sshpass_pw = "CanarySshPass777"
+        redis_pw = "CanaryRedisPass666"
+        basic_tok = "Q2FuYXJ5QmFzaWNUb2tlbjU1NQ=="
+        gw_events = [
+            {
+                "id": 40, "session": "sec-sess", "username": "bob", "user_id": "usr_bob",
+                "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(5),
+            },
+        ]
+        log_path = os.path.join(self.audit_dir, "sec-sess.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write(f"# [{self.local_ts_str(6)}] exit=0\nrm -rf /tmp/{sk_canary}\n")
+            fh.write(f"# [{self.local_ts_str(5)}] exit=0\nsftp op=put host=root:{sftp_pass}@10.0.0.5 path=/var/tmp/{sk_canary}\n")
+            fh.write(f"# [{self.local_ts_str(4)}] exit=0\ncurl -X POST -u svcuser:{curl_pass} https://api.example.invalid/hook\n")
+            fh.write(f"# [{self.local_ts_str(3)}] exit=0\nsshpass -p {sshpass_pw} ssh ops@10.0.0.6\n")
+            fh.write(f"# [{self.local_ts_str(2)}] exit=0\nredis-cli -h 10.0.0.7 -a {redis_pw} SET key val\n")
+            fh.write(f"# [{self.local_ts_str(1)}] exit=0\ncurl -X POST -H 'Authorization: Basic {basic_tok}' https://api.example.invalid/auth\n")
+        os.utime(log_path, (self.now_epoch - 60, self.now_epoch - 60))
+
+        stdout, data = run_inspect(self.base_env(gw_events))
+        self.assertGreaterEqual(len(data["activities"]), 5)
+        for secret in (sk_canary, sftp_pass, curl_pass, sshpass_pw, redis_pw, basic_tok):
+            self.assertNotIn(secret, stdout)
+        resources = [a["resource"] for a in data["activities"]]
+        self.assertTrue(any("[REDACTED_TOKEN]" in r for r in resources), resources)
+        self.assertTrue(any("root:[REDACTED]@10.0.0.5" in r for r in resources), resources)
+
+    def test_allowlist_never_bypasses_illegal_rules(self):
+        gw_events = [
+            {
+                "id": 50, "session": "al-sess", "username": "eve", "user_id": "usr_eve",
+                "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(4),
+            },
+        ]
+        log_path = os.path.join(self.audit_dir, "al-sess.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write(f"# [{self.local_ts_str(4)}] exit=0\ncat /etc/shadow # ops-backup\n")
+            fh.write(f"# [{self.local_ts_str(3)}] exit=0\nrsync -a /srv/app /backup/ops-backup\n")
+        os.utime(log_path, (self.now_epoch - 180, self.now_epoch - 180))
+
+        env = self.base_env(gw_events)
+        env["DOOPS_PLUGIN_ACTIVITY_ALLOWLIST_JSON"] = json.dumps([
+            {"pattern": "ops-backup", "scope": "command", "note": "scheduled-maintenance"},
+        ])
+        _, data = run_inspect(env)
+        self.assertEqual(data["status"], "critical")
+        metrics = {m["key"]: m["value"] for m in data["metrics"]}
+        self.assertEqual(metrics["illegal_suspects_total"], 1)
+        self.assertEqual(len(data["activities"]), 1)
+        self.assertIn("/etc/shadow", data["activities"][0]["operation"])
+        self.assertTrue(all(f.get("asset") for f in data["findings"]))
+
+    def test_benign_filter_catches_pipes_redirects_substitutions_and_mutating_find_xargs(self):
+        gw_events = [
+            {
+                "id": 60, "session": "benign-bypass", "username": "carol", "user_id": "usr_carol",
+                "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(8),
+            },
+        ]
+        log_path = os.path.join(self.audit_dir, "benign-bypass.log")
+        commands = [
+            "find /tmp -delete",
+            "find /var/www -exec rm {} +",
+            "echo 'import os; os.system(\"id\")' | python3",
+            "echo hacked > /app/index.html",
+            "echo appended >> /app/index.html",
+            "echo $(id)",
+            "echo `whoami`",
+            "find /tmp -name '*.tmp' | xargs echo",
+        ]
+        with open(log_path, "w", encoding="utf-8") as fh:
+            for idx, cmd in enumerate(commands):
+                fh.write(f"# [{self.local_ts_str(8 - idx * 0.5)}] exit=0\n{cmd}\n")
+        os.utime(log_path, (self.now_epoch - 60, self.now_epoch - 60))
+
+        _, data = run_inspect(self.base_env(gw_events))
+        self.assertTrue(data["has_meaningful_activity"])
+        self.assertEqual(len(data["activities"]), len(commands), data["activities"])
+
+    def test_destructive_rm_root_catches_flag_variants_without_false_positive(self):
+        gw_events = [
+            {
+                "id": 70, "session": "rm-sess", "username": "dave", "user_id": "usr_dave",
+                "is_admin": "false", "action": "exec", "command_summary": "doops_shell",
+                "status": "success", "started_at": self.iso_ts_str(6),
+            },
+        ]
+        log_path = os.path.join(self.audit_dir, "rm-sess.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write(f"# [{self.local_ts_str(6)}] exit=0\nrm -fr /\n")
+            fh.write(f"# [{self.local_ts_str(5)}] exit=0\nrm -r -f /usr\n")
+            fh.write(f"# [{self.local_ts_str(4)}] exit=0\nrm --recursive --force /etc\n")
+            fh.write(f"# [{self.local_ts_str(3)}] exit=0\nrm -f --recursive /var/*\n")
+            fh.write(f"# [{self.local_ts_str(2)}] exit=0\nrm -rf /tmp/safe_staging_dir\n")
+        os.utime(log_path, (self.now_epoch - 60, self.now_epoch - 60))
+
+        _, data = run_inspect(self.base_env(gw_events))
+        self.assertEqual(data["status"], "critical")
+        metrics = {m["key"]: m["value"] for m in data["metrics"]}
+        self.assertEqual(metrics["illegal_suspects_total"], 4)
+        illegal_findings = [f for f in data["findings"] if f["id"] == "illegal.destructive_rm_root"]
+        self.assertEqual(len(illegal_findings), 4)
+        normal_acts = [a for a in data["activities"] if "/tmp/safe_staging_dir" in a["resource"]]
+        self.assertEqual(len(normal_acts), 1)
+        self.assertEqual(normal_acts[0]["risk"], "normal")
+
+    def test_coverage_gaps_objects_for_missing_dirs_raw_uid_and_posix_fallback(self):
+        gw_events = [
+            {
+                "id": 80, "session": "nouser-sess", "username": "", "user_id": "usr_deadbeef1234567890",
+                "is_admin": "false", "action": "write", "command_summary": "doops_file_write path=/etc/hosts",
+                "status": "success", "started_at": self.iso_ts_str(3),
+            },
+        ]
+        env = self.base_env(gw_events)
+        env["DOOPS_AUDIT_DIR"] = os.path.join(self.tmp.name, "nonexistent_audit_dir")
+        stdout, data = run_inspect(env)
+        self.assertNotIn("usr_deadbeef1234567890", stdout)
+        modules = {g["module"] for g in data["coverage_gaps"]}
+        self.assertIn("agent_audit_log", modules)
+        self.assertIn("identity_mapping", modules)
+        for gap in data["coverage_gaps"]:
+            self.assertIsInstance(gap, dict)
+            self.assertEqual(set(gap.keys()), {"module", "reason", "impact"})
+
+        no_py_path = make_no_python_bin_dir(self.tmp.name)
+        fb_env = self.base_env([])
+        fb_env["DOOPS_TARGET_CLUSTER"] = 'prod-"quoted"'
+        _, fb_data = run_inspect(fb_env, path_override=no_py_path)
+        self.assertEqual(fb_data["status"], "info")
+        self.assertTrue(fb_data["has_meaningful_activity"])
+        self.assertEqual(fb_data["target"], 'prod-"quoted"/worker-01')
+        self.assertEqual(len(fb_data["coverage_gaps"]), 1)
+        self.assertIsInstance(fb_data["coverage_gaps"][0], dict)
+        self.assertEqual(fb_data["coverage_gaps"][0]["module"], "runtime")
 
 
 if __name__ == "__main__":

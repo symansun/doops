@@ -1,7 +1,8 @@
 ---
-name: 镜像与 Harbor 资产自动发现 Skill
+name: image-registry-discovery
 description: 零 Token 只读自动发现集群与机群中的 Harbor 镜像仓库及容器运行镜像，按项目/镜像/版本采集 Tag、Digest、容量与 Trivy 漏洞摘要，并自动同步至镜像台账
 entrypoint: scripts/inspect.sh
+exec_mode: script
 ---
 
 # 镜像与 Harbor 资产自动发现 Skill
@@ -19,7 +20,7 @@ entrypoint: scripts/inspect.sh
 | `DOOPS_INPUT_SCAN_HARBOR` | 布尔 | `true` | 扫描 Harbor 仓库 |
 | `DOOPS_INPUT_SCAN_RUNTIME` | 布尔 | `true` | 扫描运行态容器镜像 |
 | `DOOPS_INPUT_MAX_TAGS_PER_REPO` | 整数 | `10` | 单个镜像仓库采集的版本数上限，范围 1–50 |
-| `DOOPS_INPUT_ONLY_REGISTRY` | 字符串 | 空 | 只扫描指定的仓库源 |
+| `DOOPS_INPUT_HARBOR_CREDENTIAL` | 受管凭据 | 空 | 可选 `opaqueSecret` 凭据（须包含 `username`、`password` 及绑定的 `registry`/`host`，仅对匹配主机走 HTTPS 发送 Basic Auth） |
 
 ## 检查项
 

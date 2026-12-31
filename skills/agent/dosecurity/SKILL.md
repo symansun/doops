@@ -1,6 +1,6 @@
 ---
 name: dosecurity
-description: DoSecurity 子模块总控与授权只读安全评估技能。统一编排主机安全（host-security）、Web/Actuator 暴露面巡检（dosecurity-surface）、K8s/CrowdSec、跨主机 SSH 日志取证、边界设备联动与双轨 A4 PDF/HTML 合规报告交付。
+description: DoSecurity 授权只读安全评估总控：编排主机安全、Web/Actuator 暴露面、跨主机 SSH 日志取证、误报复核与双轨 A4 PDF/HTML 报告交付。
 triggers:
   keywords: [安全扫描, 漏洞扫描, 安全评估, 安全分析, 安全排查, 安全响应头, 敏感路径, 暴露面, actuator, springboot, dosecurity, nuclei, 安全报告, 双轨报告, SSH 爆破, 暴力破解, 登录失败, 巡检告警, 巡检线索, 误报复核, 日志取证, 异常外联]
   regex: "dosecurity|安全扫描|漏洞扫描|安全评估|安全分析|安全排查|暴露面|actuator|nuclei|安全报告|双轨报告|SSH\\s*爆破|暴力破解|登录失败|巡检告警|巡检线索|误报复核|日志取证|异常外联"
@@ -48,22 +48,25 @@ DoSecurity 是 DoOps 平台内置的**第一方安全子模块（`doops.security
 ## 内置脚本
 
 ```bash
-# 1) 生成低速只读授权 Web 扫描计划（自动校验范围边界、请求预算与禁用能力）
-node /root/.agent/skills/dosecurity/scripts/dosecurity_plan.mjs plan \
+SKILLS_ROOT="${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}"
+
+# 1) 生成低速只读授权 Web 扫描计划（自动校验范围边界、禁回环/元数据 IP 与裸 TLD、请求预算与禁用能力）
+node "$SKILLS_ROOT/dosecurity/scripts/dosecurity_plan.mjs" plan \
   --root-url https://app.example.com \
   --root-domain example.com \
   --authorized-by "ops-lead"
 
-# 2) 将结构化 JSON 渲染为双轨 A4 PDF/HTML（内置 pre-render 脱敏拦截、pdffonts 中文字体检查与 QA 门禁）
-python3 /root/.agent/skills/dosecurity/scripts/render-html-report-pdf.py \
+# 2) 将结构化 JSON 渲染为双轨 A4 PDF/HTML（内置 pre-render 原始脱敏拦截、#RRGGBB 主题色校验、pdffonts 中文字体检查与 QA 门禁）
+# 若当前容器未安装 Chromium，脚本会优雅降级输出脱敏 HTML 与 coverage_gaps；也可显式传入 --html-only 仅产出 HTML
+python3 "$SKILLS_ROOT/dosecurity/scripts/render-html-report-pdf.py" \
   --input output/report-tech.json --mode technical \
   --html-out output/report-tech.html \
   --output output/report-tech.pdf
 
-python3 /root/.agent/skills/dosecurity/scripts/render-html-report-pdf.py \
+python3 "$SKILLS_ROOT/dosecurity/scripts/render-html-report-pdf.py" \
   --input output/report-notice.json --mode notice \
   --html-out output/report-notice.html \
   --output output/report-notice.pdf
 ```
 
-> 落盘校验纪律：向用户汇报生成了哪些报告文件前，必须执行 `ls -lh output/` 确认文件真实存在且非空，并如实报告 `render-html-report-pdf.py` 返回的 `pages`、`cjk_font_embedded` 与 `errors`。
+> 落盘校验纪律：向用户汇报生成了哪些报告文件前，必须执行 `ls -lh output/` 确认文件真实存在且非空，并如实报告 `render-html-report-pdf.py` 返回的 `pdf_generated`、`qa_status`、`pages`、`cjk_font_embedded`、`coverage_gaps` 与 `errors`（缺 Chromium 或 Poppler 导致 `qa_status` 非 `passed` 时，严禁宣称已产出合格 PDF）。

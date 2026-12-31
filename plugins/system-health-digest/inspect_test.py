@@ -4,6 +4,7 @@
 import json
 import os
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -11,11 +12,10 @@ import unittest
 SCRIPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "inspect.sh")
 
 
-def run_plugin(digest_obj, extra_env=None):
+def run_plugin(digest_obj=None, extra_env=None, digest_raw=None, path_override=None):
     env = os.environ.copy()
     env["DOOPS_TARGET_CLUSTER"] = "prod-east"
     env["DOOPS_TARGET_INSTANCE"] = "admin"
-    env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"] = json.dumps(digest_obj, ensure_ascii=False)
     for key in (
         "CPU_WARN_PCT",
         "MEM_WARN_PCT",
@@ -24,15 +24,30 @@ def run_plugin(digest_obj, extra_env=None):
         "LOOKBACK_HOURS",
         "INCLUDE_SECURITY_RUNS",
         "INCLUDE_OFFLINE_HOSTS",
+        "DOOPS_INPUT_CPU_WARN_PCT",
+        "DOOPS_INPUT_MEM_WARN_PCT",
+        "DOOPS_INPUT_DISK_WARN_PCT",
+        "DOOPS_INPUT_GPU_WARN_PCT",
+        "DOOPS_INPUT_LOOKBACK_HOURS",
+        "DOOPS_INPUT_INCLUDE_SECURITY_RUNS",
+        "DOOPS_INPUT_INCLUDE_OFFLINE_HOSTS",
+        "DOOPS_NOW_EPOCH",
+        "DOOPS_CATALOG_FLEET_HEALTH_DIGEST",
         "DOOPS_PLUGIN_HEALTH_IGNORE_ASSETS",
         "DOOPS_PLUGIN_HEALTH_IGNORE_ASSETS_JSON",
     ):
         env.pop(key, None)
+    if digest_raw is not None:
+        env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"] = digest_raw
+    elif digest_obj is not None:
+        env["DOOPS_CATALOG_FLEET_HEALTH_DIGEST"] = json.dumps(digest_obj, ensure_ascii=False)
     if extra_env:
         env.update(extra_env)
+    if path_override is not None:
+        env["PATH"] = path_override
 
     proc = subprocess.run(
-        ["sh", SCRIPT_PATH],
+        ["/bin/sh", SCRIPT_PATH],
         env=env,
         capture_output=True,
         text=True,
@@ -45,6 +60,19 @@ def run_plugin(digest_obj, extra_env=None):
     end = out.find("\n```", idx + len(marker))
     assert end > idx, f"unterminated json block:\n{out}"
     return json.loads(out[idx + len(marker) : end]), out
+
+
+def make_no_python_bin_dir(tmp_dir):
+    bin_dir = os.path.join(tmp_dir, "no_py_bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    for tool in ("sh", "cat", "date", "sed", "tr", "printf"):
+        for candidate in (f"/bin/{tool}", f"/usr/bin/{tool}"):
+            if os.path.exists(candidate):
+                dst = os.path.join(bin_dir, tool)
+                if not os.path.exists(dst):
+                    os.symlink(candidate, dst)
+                break
+    return bin_dir
 
 
 class SystemHealthDigestTests(unittest.TestCase):
@@ -183,7 +211,7 @@ class SystemHealthDigestTests(unittest.TestCase):
                     }
                 ],
             },
-            extra_env={"INCLUDE_SECURITY_RUNS": "true"},
+            extra_env={"DOOPS_INPUT_INCLUDE_SECURITY_RUNS": "true"},
         )
         self.assertEqual(payload["status"], "critical")
         self.assertTrue(payload["has_meaningful_activity"])
@@ -221,7 +249,7 @@ class SystemHealthDigestTests(unittest.TestCase):
                 "DOOPS_PLUGIN_HEALTH_IGNORE_ASSETS_JSON": json.dumps(
                     [{"pattern": "dev-sandbox", "scope": "asset", "note": "test-box"}]
                 ),
-                "INCLUDE_SECURITY_RUNS": "false",
+                "DOOPS_INPUT_INCLUDE_SECURITY_RUNS": "false",
             },
         )
         self.assertEqual(payload["status"], "pass")
@@ -263,6 +291,138 @@ class SystemHealthDigestTests(unittest.TestCase):
         self.assertEqual(payload["abnormal_issues"], [])
         self.assertEqual(len(payload["hot_resources"]), 1)
         self.assertEqual(payload["hot_resources"][0]["asset_name"], "食堂进销存系统 (10.0.0.18)")
+
+    def test_doops_input_env_vars_all_seven_inputs_and_bare_fallback(self):
+        now_ms = int(time.time() * 1000)
+        digest = {
+            "cluster": "prod-east",
+            "agents": {"online": 4, "offline": 0},
+            "overview": {"total_assets": 20, "max_cpu_pct": 72.0, "max_mem_pct": 78.0, "max_disk_pct": 77.0},
+            "hot_resources": [
+                {"asset_name": "cpu-node", "asset_id": "10.0.1.1", "instance": "w1", "cpu_pct": 72.0, "mem_pct": 40.0, "disk_pct": 40.0},
+                {"asset_name": "mem-node", "asset_id": "10.0.1.2", "instance": "w1", "cpu_pct": 20.0, "mem_pct": 78.0, "disk_pct": 40.0},
+                {"asset_name": "disk-node", "asset_id": "10.0.1.3", "instance": "w1", "cpu_pct": 20.0, "mem_pct": 40.0, "disk_pct": 77.0},
+                {"asset_name": "gpu-node", "asset_id": "10.0.1.4", "instance": "w1", "cpu_pct": 20.0, "mem_pct": 40.0, "disk_pct": 40.0, "gpu_pct": 82.0},
+            ],
+            "abnormal_runs": [
+                {
+                    "run_id": "run_sec_12h",
+                    "schedule_name": "主机安全巡检",
+                    "skills": ["host-security"],
+                    "category": "security",
+                    "status": "warning",
+                    "finished_at_ms": now_ms - 12 * 3600 * 1000,
+                    "top_issues": ["待更新安全补丁"],
+                }
+            ],
+            "recent_offline_hosts": [
+                {"asset_name": "edge-09", "asset_id": "10.0.1.9", "collected_at_ms": now_ms - 1800 * 1000}
+            ],
+        }
+        payload, _ = run_plugin(
+            digest,
+            extra_env={
+                "DOOPS_INPUT_CPU_WARN_PCT": "70",
+                "DOOPS_INPUT_MEM_WARN_PCT": "75",
+                "DOOPS_INPUT_DISK_WARN_PCT": "75",
+                "DOOPS_INPUT_GPU_WARN_PCT": "80",
+                "DOOPS_INPUT_LOOKBACK_HOURS": "24",
+                "DOOPS_INPUT_INCLUDE_SECURITY_RUNS": "true",
+                "DOOPS_INPUT_INCLUDE_OFFLINE_HOSTS": "true",
+                # Conflicting bare values must be ignored when DOOPS_INPUT_* is present
+                "CPU_WARN_PCT": "95",
+                "MEM_WARN_PCT": "95",
+                "DISK_WARN_PCT": "95",
+                "GPU_WARN_PCT": "95",
+                "LOOKBACK_HOURS": "2",
+                "INCLUDE_SECURITY_RUNS": "false",
+                "INCLUDE_OFFLINE_HOSTS": "false",
+            },
+        )
+        self.assertEqual(
+            payload["applied_inputs"],
+            {
+                "cpu_warn_pct": 70.0,
+                "mem_warn_pct": 75.0,
+                "disk_warn_pct": 75.0,
+                "gpu_warn_pct": 80.0,
+                "lookback_hours": 24,
+                "include_security_runs": True,
+                "include_offline_hosts": True,
+            },
+        )
+        self.assertEqual(payload["status"], "warning")
+        self.assertTrue(payload["has_meaningful_activity"])
+        self.assertEqual(len(payload["hot_resources"]), 4)
+        self.assertEqual(len(payload["abnormal_issues"]), 2)
+        check_ids = {c["id"] for c in payload["checks"]}
+        self.assertIn("health.offline_hosts", check_ids)
+        self.assertTrue(all(f.get("asset") for f in payload["findings"]))
+
+        # Bare env fallback still works when DOOPS_INPUT_* is absent
+        payload_bare, _ = run_plugin(digest, extra_env={"MEM_WARN_PCT": "75", "INCLUDE_OFFLINE_HOSTS": "true"})
+        self.assertEqual(payload_bare["applied_inputs"]["mem_warn_pct"], 75.0)
+        self.assertTrue(payload_bare["applied_inputs"]["include_offline_hosts"])
+        self.assertEqual(len(payload_bare["hot_resources"]), 1)
+
+    def test_missing_or_corrupt_snapshot_degrades_honestly_without_masked_pass(self):
+        for label, raw_val, expected_code in (
+            ("unset", None, "snapshot_missing"),
+            ("empty", "", "snapshot_missing"),
+            ("corrupt_json", "{corrupt", "snapshot_invalid"),
+            ("non_object_json", "[]", "snapshot_invalid"),
+        ):
+            with self.subTest(case=label):
+                payload, raw_out = run_plugin(digest_obj=None, digest_raw=raw_val)
+                self.assertEqual(payload["status"], "info")
+                self.assertNotEqual(payload["status"], "pass")
+                self.assertTrue(payload["has_meaningful_activity"])
+                self.assertEqual(payload["metrics"], [])
+                self.assertEqual(len(payload["checks"]), 1)
+                snap_chk = payload["checks"][0]
+                self.assertEqual(snap_chk["id"], "fleet.snapshot")
+                self.assertEqual(snap_chk["status"], "info")
+                self.assertEqual(snap_chk["signal_class"], "coverage_gap")
+                self.assertEqual(snap_chk["value"], expected_code)
+                self.assertEqual(len(payload["coverage_gaps"]), 1)
+                gap = payload["coverage_gaps"][0]
+                self.assertIsInstance(gap, dict)
+                self.assertEqual(gap["module"], "fleet_health_digest")
+                self.assertTrue(gap["reason"])
+                self.assertTrue(gap["impact"])
+                self.assertNotIn("全部 0 个在线", raw_out)
+                self.assertNotIn("0.0%", raw_out)
+                self.assertNotIn("系统整体运行平稳", payload["summary"])
+
+    def test_offline_agent_count_respects_truncated_total_and_posix_fallback(self):
+        payload, _ = run_plugin(
+            {
+                "cluster": "prod-east",
+                "agents": {
+                    "online": 3,
+                    "offline": 20,
+                    "offline_list": [{"cluster": "prod-east", "instance": f"node-{i}"} for i in range(15)],
+                },
+                "overview": {"total_assets": 50},
+            }
+        )
+        metrics = {m["key"]: m["value"] for m in payload["metrics"]}
+        self.assertEqual(metrics["offline_agents_total"], 20)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            no_py = make_no_python_bin_dir(tmp)
+            fb_payload, _ = run_plugin(
+                digest_obj=None,
+                extra_env={"DOOPS_TARGET_CLUSTER": 'prod-"quoted"'},
+                path_override=no_py,
+            )
+            self.assertEqual(fb_payload["status"], "info")
+            self.assertTrue(fb_payload["has_meaningful_activity"])
+            self.assertEqual(fb_payload["metrics"], [])
+            self.assertEqual(fb_payload["cluster"], 'prod-"quoted"')
+            self.assertEqual(len(fb_payload["coverage_gaps"]), 1)
+            self.assertIsInstance(fb_payload["coverage_gaps"][0], dict)
+            self.assertEqual(fb_payload["coverage_gaps"][0]["module"], "runtime")
 
 
 if __name__ == "__main__":

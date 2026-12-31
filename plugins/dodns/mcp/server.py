@@ -598,6 +598,16 @@ def run_blocklist_list(args: dict) -> dict:
     return {"count": len(rules), "counts": counts, "rules": rules}
 
 
+def _alidns_timeout_seconds(args: dict) -> int:
+    """Compute subprocess timeout aligned with ensure-alidns-record.mjs (default 180s, max 300s + buffer)."""
+    raw_wait = args.get("wait_public_seconds")
+    if raw_wait is None:
+        wait_secs = 180
+    else:
+        wait_secs = max(0, min(300, int(raw_wait)))
+    return max(210, wait_secs + 30)
+
+
 def dispatch_tool(name: str, args: dict) -> str:
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
@@ -666,9 +676,9 @@ def dispatch_tool(name: str, args: dict) -> str:
             cmd += ["--ttl", str(int(args["ttl"]))]
         if args.get("dry_run"):
             cmd.append("--dry-run")
-        if "wait_public_seconds" in args:
-            cmd += ["--wait-public-seconds", str(int(args["wait_public_seconds"]))]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if "wait_public_seconds" in args and args["wait_public_seconds"] is not None:
+            cmd += ["--wait-public-seconds", str(max(0, min(300, int(args["wait_public_seconds"]))))]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_alidns_timeout_seconds(args))
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or proc.stdout or "alidns_ensure failed").strip())
         return proc.stdout.strip()

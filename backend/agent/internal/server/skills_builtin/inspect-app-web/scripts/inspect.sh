@@ -40,6 +40,8 @@ from urllib.parse import urljoin, urlparse
 APP_CLOCK_WARN_SEC = 30.0
 APP_CLOCK_CRIT_SEC = 60.0
 MAX_SURFACE_BUDGET = 120
+SURFACE_DEADLINE_SEC = 55
+SCRIPT_START_MONOTONIC = time.monotonic()
 
 def _env_bool(name, default):
     raw = os.environ.get(name, "").strip().lower()
@@ -212,31 +214,52 @@ def probe_endpoint(u):
     sec_headers = []
     resolved_ip = ""
     parsed_init = urlparse(u)
+    probe_u = u
+    if parsed_init.username is not None or parsed_init.password is not None:
+        safe_netloc = (parsed_init.hostname or "") + (":%d" % parsed_init.port if parsed_init.port else "")
+        probe_u = parsed_init._replace(netloc=safe_netloc).geturl()
     if parsed_init.hostname:
         try:
-            infos = socket.getaddrinfo(parsed_init.hostname, parsed_init.port or (443 if parsed_init.scheme == "https" else 80), socket.AF_INET, socket.SOCK_STREAM)
+            infos = socket.getaddrinfo(parsed_init.hostname, parsed_init.port or (443 if parsed_init.scheme == "https" else 80), 0, socket.SOCK_STREAM)
             if infos:
                 resolved_ip = infos[0][4][0]
         except Exception:
             resolved_ip = ""
+
+    def _extract_headers(hdrs):
+        nonlocal clock_skew_sec
+        if not hdrs:
+            return
+        for h in ("Strict-Transport-Security", "X-Content-Type-Options"):
+            if hdrs.get(h):
+                sec_headers.append(h)
+        date_hdr = hdrs.get("Date")
+        if date_hdr:
+            try:
+                srv_dt = parsedate_to_datetime(date_hdr)
+                if srv_dt.tzinfo is None:
+                    srv_dt = srv_dt.replace(tzinfo=timezone.utc)
+                clock_skew_sec = round((srv_dt.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds(), 1)
+            except Exception:
+                clock_skew_sec = None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        req = urllib.request.Request(u, headers={"User-Agent": "DoOps-Inspect/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            code = resp.status
+        req = urllib.request.Request(probe_u, headers={"User-Agent": "DoOps-Inspect/1.0"})
+        try:
+            with opener.open(req, timeout=8) as resp:
+                code = resp.status
+                lat = round((time.time() - t0) * 1000.0, 1)
+                _extract_headers(resp.headers)
+        except urllib.error.HTTPError as he:
+            code = he.code
             lat = round((time.time() - t0) * 1000.0, 1)
-            for h in ("Strict-Transport-Security", "X-Content-Type-Options"):
-                if resp.headers.get(h):
-                    sec_headers.append(h)
-            date_hdr = resp.headers.get("Date")
-            if date_hdr:
-                try:
-                    srv_dt = parsedate_to_datetime(date_hdr)
-                    if srv_dt.tzinfo is None:
-                        srv_dt = srv_dt.replace(tzinfo=timezone.utc)
-                    clock_skew_sec = round((srv_dt.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds(), 1)
-                except Exception:
-                    clock_skew_sec = None
-        parsed = urlparse(u)
+            _extract_headers(he.headers)
+            try:
+                he.close()
+            except Exception:
+                pass
+        parsed = urlparse(probe_u)
         if parsed.scheme == "https" and parsed.hostname:
             ctx = ssl.create_default_context()
             with socket.create_connection((parsed.hostname, parsed.port or 443), timeout=5) as sock:
@@ -325,6 +348,13 @@ if CHECK_SECURITY_SURFACE and urls:
     exposed_paths_total = 0
     missing_headers_total = 0
     for idx, u in enumerate(urls, 1):
+        if (time.monotonic() - SCRIPT_START_MONOTONIC) >= SURFACE_DEADLINE_SEC:
+            coverage_gaps.append({
+                "module": "surface-deadline",
+                "reason": "达到安全扫描软截止时间（%d 秒）" % SURFACE_DEADLINE_SEC,
+                "impact": "剩余 %d 个站点延后扫描" % (len(urls) - idx + 1),
+            })
+            break
         if surface_requests >= MAX_SURFACE_BUDGET:
             coverage_gaps.append({
                 "module": "surface-budget",
@@ -386,7 +416,7 @@ if CHECK_SECURITY_SURFACE and urls:
             })
         origin = "%s://%s/" % (parsed_u.scheme, parsed_u.netloc)
         for spath, rule_name, pattern, is_secret_path, expects_html in SURFACE_SENSITIVE_PATHS:
-            if surface_requests >= MAX_SURFACE_BUDGET:
+            if surface_requests >= MAX_SURFACE_BUDGET or (time.monotonic() - SCRIPT_START_MONOTONIC) >= SURFACE_DEADLINE_SEC:
                 break
             time.sleep(SURFACE_DELAY_MS / 1000.0)
             p_url = urljoin(origin, spath)
@@ -436,7 +466,7 @@ for ep in endpoints:
     seen_apps.add(aid)
     err_txt = (ep.get("error") or "").strip()
     code = int(ep.get("status_code") or 0)
-    err_rate = 100.0 if (err_txt or code >= 400 or code == 0) else 0.0
+    err_rate = 100.0 if (err_txt or code >= 500 or code == 0) else 0.0
     series.append({"asset_type": "app", "asset_id": aid, "origin": "app_probe", "metric": "error_rate", "device_id": "", "value": err_rate})
     lat = ep.get("latency_ms")
     if lat is not None and lat >= 0 and not err_txt and code > 0:

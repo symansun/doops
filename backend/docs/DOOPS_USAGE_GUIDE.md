@@ -34,22 +34,17 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Restart or scale a workload | `doops -session <s> k8s --target <t> rollout restart deployment/<name> -n <ns>`; `doops -session <s> k8s --target <t> scale deployment/<name> --replicas <n> -n <ns>` | Mutations on the selected target; read the result back with `k8s get` or `rollout status`. |
 | Ask the edge agent to reason | `doops -session <s> ask --target <t> --msg '<task>'` | Best for diagnostics and multi-step investigation. |
 | Run a release | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` | Natural-language release with mutation authorization. |
-| DoSql read-only query or scan | `doops -session <s> sql --target <t> --mode query [--database <name>] --request '<request>'` | Automatically binds every active database credential on the selected Gateway target; `--database` picks among several. No local connection file is read. |
-| DoSql live schema inspection | `doops -session <s> sql --target <t> --mode query [--database <name>] --request '读取指定 database_asset_id 的表、列或索引结构'` | Uses one read-only engine catalog/information-schema query. `discover` only finds Kubernetes database assets; it does not inspect live tables. |
-| DoSql change plan | `doops -session <s> sql --target <t> --mode plan --request '<request>'` | Returns business summary, risk and verification evidence without mutation. |
-| DoSql direct SQL | `doops -session <s> sql --target <t> --mode apply [--database <name>] [--credential <name>] --sql '<sql>' [--verify '<read sql>'] [--dry-run]` | `--credential` picks one database credential bound to the target by name or ID, e.g. a migration account for DDL beside a DML-only application account. Supports batches up to 4 MiB, Policy-as-Code (`--policy` or auto-discovered `.dosql/policy.yaml`), per-request `--lock-timeout` (sets both row lock and MySQL MDL `lock_wait_timeout`) and `--statement-timeout`, MySQL `DELIMITER`/`BEGIN..END`/standalone mysqldump `/*!40101 SET ... */`, Oracle PL/SQL `/`, and SQL Server `GO`. Rollback-capable batches execute in one transaction. Postgres rolls back DDL and DML together and runs non-transactional DDL (`CONCURRENTLY`/`VACUUM`) outside a transaction block. MySQL/Oracle commit DDL implicitly: `--dry-run` rejects DDL (`dosql_dry_run_ddl_unsupported`), while real apply automatically splits mixed DDL+DML+session `SET` into ordered segments and reports `segments`, `applied`/`total`, and `implicit_commits` truthfully. Each real apply records automatic statement history, takes a per-database `version` in the hash-chained journal (`$DOOPS_DOSQL_STATE_DIR/versions/v2`, or legacy `$(dirname workspace root)/.doops-dosql-versions`), and persists a `SchemaIR` snapshot for `--mode diff`. MongoDB takes JSON operation documents (`{"collection":"c","op":"updateMany","filter":{},"update":{"$set":{}}}`): writes plus `--verify` share one transaction (`--dry-run` rolls back; replica set required), non-transactional admin ops follow implicit-commit rules, and `$where/$function/$accumulator`/`$out/$merge`/`system.*` are refused. |
-| DoSql direct read | `doops -session <s> sql --target <t> --mode query (--sql '<sql>'\|--file <f>) [--credential <name>]` | Runs the statement or file as written, read-only; `--credential` picks one bound database credential. |
-| DoSql change from a file | `doops -session <s> sql --target <t> --mode apply --file <f> [--credential <name>] [--verify '<read sql>'] [--dry-run]` | Same rules as DoSql direct SQL, reading the batch from a local file. |
-| DoSql governance and migration state | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]` | Reads live schema, drift against the recorded `SchemaIR`, migration status, the version journal and statement history. |
-| DoSql table copy | `doops -session <s> sql --target <t> --mode apply --copy-from <src-db> --database <dst-db> --tables a,b [--dry-run]` | The Agent copies whole tables between two databases bound to the same target, so rows never pass through the 200-row result limit or the caller. Both databases must use the same engine (mysql or postgres) and the destination tables must already exist. Source is read in a read-only transaction; all batches (500 rows) insert in one destination transaction, so any failure or `--dry-run` leaves the destination untouched. Counts as one versioned apply on the destination (`dosql_copy_*` errors name the cause). |
-| DoSql cross-target diff | `doops -session <s> sql --mode diff --from-target <t> --to-target <t> [--from-db <name>] [--to-db <name>] [--ignore-comments] [--ignore-collation] [--exclude-tables a,b] [--out-sql <file>] [--fail-on-drift]` | Compares migration history, canonical schema, and optional `--data-manifest <sync-manifest.yaml>` reference tables across two DoOps targets via Gateway `POST /v1/sql/compare` even when the two databases have no network path to each other. Credentials stay strictly isolated per target. `--fail-on-drift` exits with code `2` when drift is detected; destructive DDL is commented out by default (`--comment-destructive=true`). |
-| DoSql offline snapshot & diff | `doops -session <s> sql --target <t> --mode inspect [--database <name>] --out <file>` / `doops -session <s> sql --mode diff --from-file <f1> --to-file <f2> [--out-sql <file>] [--fail-on-drift]` | Exports a credential-free `dosql.bundle/v1` `SchemaBundle` JSON snapshot (`0600`) for air-gapped environments, then compares two local files offline (zero Gateway required) or mixes `--from-file` with an online `--to-target`. |
-| DoSql cross-target data diff | `doops -session <s> sql --mode datadiff --from-target <t> --source <src-db> --target <t> --database <dst-db> --table <tbl> [--key-column k1,k2] [--ignore-columns updated_at] [--generate-fix] [--include-deletes]` | Distributed read-only row diff across two isolated targets (adaptive 2-RTT key digest or k-ary Merkle chunk bisection). Supports composite natural keys and redacts password/secret columns automatically; omits `DELETE` unless `--include-deletes` is explicitly set. |
-| DoSql target discovery | `doops -session <s> sql --target <t> --mode discover` | Uses `mcp_dosql_read` to scan non-Secret target metadata; it never stores connection secrets. |
-| DoSql repository/resource discovery | `doops -session <s> sql --target <t> --mode discover --root <repo> --resources-file <assets.json> --project <id> --environment <id> --dosql-script <path>/dosql-agent.mjs` | Scans the repository's code/config metadata and persists a metadata-only database inventory. |
-| DoWeb read-only inspection | `doops -session <s> web --target <t> --mode check --request '<site/Nginx/TLS/health request>'` | Uses the selected Gateway target and DoWeb evidence path. |
-| DoWeb site plan | `doops -session <s> web --target <t> --mode plan --request '<site publish request>'` | Produces SiteSpec, Nginx plan, checks and rollback without mutation. |
-| DoWeb controlled publish | `doops -session <s> web --target <t> --mode apply --credential <web-resource> --request '<site, dist, domain, proxy, acceptance>'` | Requires the target grant and `nginx -t`/reload/health evidence. |
+| Global authorized metadata search | `doops search --target <t> [--kinds <comma-list>] [--q <query>] [--cluster <c>] [--instance <i>] [--limit <1..50>] [--include-revoked]` | Searches machines, clusters, business systems, websites, databases, images, repositories, and credential metadata via `GET /v1/search` across the caller's authorized scope; never returns secret payloads. |
+| Run a synced Skill script | `doops -session <s> skill run --target <t> --skill <slug> --script <scripts/...> [--credential KEY=<name>] [--env KEY=VAL] [--timeout <sec>] [--json] [-- <args...>]` | Runs a synced Skill script deterministically on the target Agent with one-shot `0600` `DOOPS_CRED_FILE_<KEY>` credential injection (shredded on exit, no shell interpolation). |
+| DoSql health inspection | `doops -session <s> sql --target <t> [--credential <name>] --mode inspect [--engine auto\|mysql\|postgres\|mongodb] [--timeout <sec>] [--json]` | Thin wrapper over `doops skill run --skill dosql --script scripts/dosql_exec.py` with `0600` `DOOPS_CRED_FILE_DB` injection. `--credential` is optional for `inspect`. |
+| DoSql schema exploration | `doops -session <s> sql --target <t> --credential <name> --mode explore [--engine auto\|mysql\|postgres\|mongodb] [--max-rows <n>] [--timeout <sec>]` | Lists tables or collections read-only using the named managed `database` or `opaqueSecret` credential bound to the target. |
+| DoSql read-only query | `doops -session <s> sql --target <t> --credential <name> --mode query (--sql '<sql>'\|--file <remote-path>) [--engine auto\|mysql\|postgres\|mongodb] [--max-rows <n>] [--timeout <sec>]` | Runs read-only statements directly via the DoSql plugin; write and DDL statements are refused. |
+| DoSql controlled execution | `doops -session <s> sql --target <t> --credential <name> --mode execute (--sql '<sql>'\|--file <remote-path>) [--engine auto\|mysql\|postgres\|mongodb] [--dry-run] [--allow-destructive] [--timeout <sec>]` | Executes DML/DDL via the DoSql plugin. Blocks `UPDATE`/`DELETE` without `WHERE` and `DROP`/`TRUNCATE` unless `--allow-destructive` is explicitly passed; `--dry-run` plans without mutating. |
+| DoSql versioned migration | `doops -session <s> sql --target <t> --credential <name> --mode migrate --dir <remote-dir> [--engine auto\|mysql\|postgres\|mongodb] [--dry-run] [--allow-destructive] [--timeout <sec>]` | Applies version-ordered SQL files under `<remote-dir>` on the target Agent, verifies SHA-256 checksums, and records `_dosql_schema_migrations`. |
+| DoSql schema diff | `doops -session <s> sql --target <t> --credential <name> --mode schema_diff --file <remote-path> [--engine auto\|mysql\|postgres\|mongodb] [--timeout <sec>]` | Compares target live schema against `<remote-path>` without mutating the database. |
+| Web / Nginx read-only inspection | `doops -session <s> web --target <t> --mode check --request '<site/Nginx/TLS/health request>'` | Uses the selected Gateway target and the `nginx-ops` Skill read-only path. |
+| Web / Nginx site plan | `doops -session <s> web --target <t> --mode plan --request '<site publish request>'` | Produces Nginx/site plan, checks, and rollback steps without mutation. |
+| Web / Nginx controlled publish | `doops -session <s> web --target <t> --mode apply [--credential <web-resource>] --request '<site, dist, domain, proxy, acceptance>'` | Requires the target grant and timestamp backup + `nginx -t`/reload/health evidence. |
 | Push a local directory | `doops -session <s> push --target <t> --src <dir>` | Syncs into `/root/ws/<session>`. |
 | Download the current remote workspace | `doops -session <s> pull --storage gateway --target <t> --dest <dir>` | Includes files generated by the Agent in that session. |
 | Read small text | `doops -session <s> read --target <t> --path <file>` | Small text only. Default COS mode prints a presigned GET; use `--storage gateway` to print content. Paths are relative to the session workspace. |
@@ -76,176 +71,42 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Issue token as admin | `doops admin token create ...` | Requires a gateway token with `admin` permission. |
 | Remove cached token | `doops logout --target <t>` | Removes local token cache. |
 
-DoSql 必须使用 `doops sql`、控制台「数据库」工作台或 Agent 内置 `dosql` MCP 域入口。普通 `doops ask --msg '使用 DoSql'` 不保证注入
-`mcp_dosql_read` / `mcp_dosql_exec`，也不能替代 DoSql 的 target discovery、credential scope 或 journal/evidence 链。
-各入口的读写边界与回执契约明确区分如下：
+### DoSql 数据库插件入口（`doops sql`）
 
-- **CLI（`doops sql`）**：自然语言 `--request` 支持 `discover`、`query`、`plan`（传递 `--database` 时会携带结构化 `sql_database` 触发服务端确定性选库，解析失败或多匹配时直接停止报错而不猜测）；CLI 的 `--mode apply` 仅原样执行 `--sql`/`--file`（不翻译 `--request`），`--mode migrate` 和 `--mode backfill` 支持 `--dry-run` 预演回滚（且预演不写正式 `_dosql_schema_history`）；带 `--release-tag` 或 `--require-checksum` 的迁移发布强制校验 `dosql.sum` 存在且一致（缺失时以 `dosql_migrate_sum_missing` 停止，除非显式传 `--allow-missing-checksum`）；`--mode datadiff` 默认不生成 `DELETE` 语句，仅在显式传 `--include-deletes` 时生成。
-- **Web 控制台（「数据库 → 数据库操作」）**：提供 `只读查询`（`query`）、`扫描发现`（`discover`）、`变更计划`（`plan`）、`预演回滚`（`operation=apply` + `sql_dry_run=true`，服务端强制回滚）与 `执行变更`（`operation=apply`，需人工确认且拦截含“仅预演/不提交”的冲突请求）；切换逻辑库或凭据会自动同步并作废旧计划与写入模式，同时携带所选 `sql_credential`、`sql_database` 与 `sql_database_asset_id`。
-- **MCP 工具域（`dosql`）**：`operation=ask` 仅注入只读 `mcp_dosql_read`；`operation=apply` 同时注入受审计的 `mcp_dosql_exec`（支持 `apply`/`migrate`/`backfill`/`lint`），由运行时签发 `doops.tool-attestation/v2` 与 `structuredContent` 执行证据。证据不足时必须按原 `operation_id` 回查 `history`，禁止盲目重试。
-- **业务核验与提交状态**：`--verify` 查询仅返回原始值与 `verification_status: "query_executed_unasserted"` / `business_verified: false`，不将查询执行成功等同于业务断言达标；事务回滚的语句会显式记录 `committed: false` 且不计入续跑进度或 `pack` 打包。
+`doops sql` 是已安装 DoSql 插件（`skills/dosql/scripts/dosql_exec.py`）的薄封装，底层通过 Gateway
+`skill_exec`（等价于 `doops skill run --skill dosql --script scripts/dosql_exec.py`）执行，并将
+`--credential <name>` 指定的受管凭据物化为单次 `0600` 临时文件 `DOOPS_CRED_FILE_DB`，进程退出后自动
+覆零销毁，密码绝不进入命令行参数、prompt、日志或审计。
 
-用户已明确授权的 target、数据库和变更范围持续有效，不要求每次调用重复批准；只有范围
-不清或超出已有授权时才补充确认。Gateway target grant 和执行器保护仍按实际请求检查。
-
-DoSql 使用凭据只要求该 target 的 grant，不需要逐操作员绑定。
-Gateway 直接解析保存的 target/database 绑定和 active version，不让模型生成凭据 scope。
-不存在 active version 时先用 `credential configure` 安全导入；该错误明确为 `credential_version_not_found`。
-不带 `--credential` 时，Gateway 按 ID 绑定当前 target 上全部 active 的
-`use=database` 凭据。只有一个绑定时直接使用；有多个时按 `--database` 匹配凭据指向的数据库，
-未指定时返回 `dosql_database_required` 并列出各绑定指向的 `engine/database`。
-`--database` 的值优先取列表里的 **database 部分**（例如 `lab_management`）；
-也接受当前 target 上唯一的 credentialRef、Secret 名，或 credentialRef 中的完整名称片段
-（例如 `dataservice` 匹配 `prod-dataservice-mysql`），并解析到受管凭据声明的真实 database。
-多个 active 绑定同时匹配时返回 `dosql_credential_ambiguous` 并列出候选，不静默选择。
-同一数据库绑了多个账号时用 `--credential <name>` 选择账号。
-
-真实 apply 返回 `version`、`journal_path` 和 `evidence_path`；query/dry-run 返回
-`evidence_path` 但不占 version。`journal_path` 是目标上的 per-database hash 链
-journal（begin/end + statement 指纹 + committed/verified），用于审计和恢复；
-`evidence_path` 是本次 operation 的完整 statement/columns/rows 证据。
-同一个库绑了多个账号（例如只做 DML 的应用账号和做 DDL 的迁移账号）时，用
-`--credential <name|cred_id>` 指定本次使用哪一个；它只用于 `--sql/--file`，只能选中当前 target
-上已绑定的 database 凭据，不新增任何授权。名字不在当前 target 的 database 绑定里时返回
-`dosql_credential_not_bound`；两个 owner 的凭据同名时返回 `credential_reference_ambiguous`，改用凭据 ID。
-当前 target 没有 `use=database` 绑定时返回 `dosql_database_binding_missing`；绑定 scope
-失效时返回 `credential_binding_scope_invalid`。`--database` 没有凭据指向该库时返回
-`dosql_database_not_bound`；多个凭据指向同一库时返回 `dosql_credential_ambiguous`，
-直接 SQL 可用 `--credential` 收窄选择。完整对照见 `CREDENTIAL_RESOURCES.md`。
-
-没有数据库绑定不是终点：用户的数据库需求就是任务，AI 应自己找到库并完成绑定，不向用户索要密码。
-上述绑定类错误，CLI 的 `next:` 行和 `doops guide database` 会按顺序给出命令：
-
-1. `doops sql --target <t> --mode discover` 列出可识别的数据库候选。可用 `--request` 描述关注的资源。主机、端口和库名取自可识别的工作负载及 Service 元数据。
-2. `doops k8s --target <t> get deployment <workload> -n <ns> -o yaml` 读取环境变量的
-   `valueFrom.secretKeyRef.name`，得到工作负载使用的 Secret 名（Secret 值不可读，也不会输出）。
-3. `doops credential configure --target <t> --name <n> --type opaque --scope personal --namespace <ns> --use database --from-secret <secret> --keys <engine-specific-keys>`
-   由 Agent 就地导入，走完整的 create、put、grant、verify、promote 生命周期。MySQL 的
-   `jdbc:mysql` 来源选 `SPRING_DATASOURCE_URL,SPRING_DATASOURCE_USERNAME,SPRING_DATASOURCE_PASSWORD`；
-   PostgreSQL、MongoDB、Oracle、SQL Server 或 MySQL URI 来源选 `connection_uri`。
-   Secret 键映射及仅有密码时的 `--connection-uri/--password-key` 组合见
-   [凭据导入说明](CREDENTIAL_RESOURCES.md)。
-4. 保留原 target 和 `--database` 重跑原命令；绑定失败不代表可以改用另一数据库。
-
-### DoSql 直接执行 SQL
-
-DoSql 的 CLI 直连、Web 控制台与 MCP（`mcp_dosql_read` / `mcp_dosql_exec`）统一走 Agent 进程内的 Go `internal/dosql` 引擎（仅在显式设置 `DOSQL_NODE` 时回退旧版 Node/Job 兼容路径）。详细引擎与规范门禁设计见 DOSQL_ENGINE_SPEC.md。
-
-已知确切 SQL 时用 `--sql` 或 `--file`，SQL 原样提交给 Agent，不经过模型，与 `--request`
-二选一。支持 `--mode init|query|apply|inspect|diff|datadiff|status|migrate|backfill|pack|versions|history|lint`，引擎为 postgres、mysql、oracle、sqlserver、mongodb；MariaDB 和 TiDB 根据凭据 `connection_uri` 的 scheme 使用 mysql 路径。MySQL URI/JDBC 查询参数（`tls`、`useSSL`、`sslMode`、`charset`、`loc`、`parseTime`）会透传至 Go 驱动 DSN，未知参数直接报错而不静默丢弃。
-
-业务项目侧可通过 `doops sql --mode init [--project-dir <dir>]` 在本地初始化纳入 Git 的 `.dosql/` 治理目录（`policy.yaml`、`README.md`、`schema/`、`migrations/`，重复执行幂等且不覆盖已有 `policy.yaml`；严禁写入任何数据库凭据）。在包含 `.dosql/` 的项目目录下执行 `doops sql` 时：省略 `--policy` 会自动读取 `.dosql/policy.yaml`；`--mode status|migrate` 省略 `--dir`、`--mode pack` 省略 `--out` 会自动使用 `.dosql/migrations`。多库项目可按 `.dosql/migrations/<db>/` 分目录并显式指定 `--dir` / `--out`。
-
-其它数据库可由运维在 Agent 主机放置外置驱动：可执行文件 `dosql-driver-<scheme>`（设置了 `DOOPS_DOSQL_STATE_DIR` 时位于 `$DOOPS_DOSQL_STATE_DIR/drivers`，未设置时沿用 `<工作区根的上级>/.doops-dosql-drivers`；可用 `DOOPS_DOSQL_DRIVER_DIR` 单独覆盖，不得 world-writable）。Agent 每批调用一次，DSN（含密码）只经 stdin 传入，helper 在进程内完成事务、回滚和 dry-run，并把 `doSQLDirectResult` JSON 写到 stdout；版本日志和 evidence 仍由 Agent 写。没有对应文件时返回 `dosql_engine_unsupported`。模板见 `backend/agent/cmd/dosql-driver`，Agent 不自动下载驱动。
+- **模式（`--mode`）**：`inspect`（健康与连通性检查）、`explore`（表/集合结构只读探查）、`query`（只读查询，默认）、`execute`（受控 DML/DDL 变更）、`migrate`（按版本目录幂等迁移）、`schema_diff`（实时结构与目标侧 SQL 文件比对）。
+- **引擎（`--engine`）**：`auto`（默认，按凭据自动推断）、`mysql`、`postgres`、`mongodb`。
+- **凭据选择（`--credential`）**：除 `--mode inspect` 外均必传，指定绑定到当前 target 的受管 `database` 或 `opaqueSecret` 凭据名。使用凭据只要求该 target 的 grant，不要求逐操作员授权；若目标尚未绑定数据库凭据，请先查看工作负载环境变量中的 `secretKeyRef`，再通过 `doops credential configure --from-secret` 安全导入（见 [凭据资源指南](CREDENTIAL_RESOURCES.md)），不要向用户索要明文密码。
+- **输入与安全护栏**：`--sql` 传内联语句，`--file` / `--dir` 传目标 Agent 上的路径（可用 `doops push` 先同步至 `/root/ws/<session>/`）；`--mode query` 拒绝所有写/DDL 语句；`--mode execute` 默认拦截无 `WHERE` 的 `UPDATE`/`DELETE` 与 `DROP`/`TRUNCATE`（仅在显式传入 `--allow-destructive` 时放行）；`--dry-run` 仅预演计划而不修改数据库；`--max-rows`（默认 200）、`--timeout`（5..180s，默认 60）与 `--json` 可按需指定。
+- **会话**：省略 `-session` 时自动生成 `ses_<16 hex>` 并打印至 stderr，也支持在子命令后传 `--session <s>`。
 
 ```bash
-# 只读：每条语句都必须是 SELECT/WITH/SHOW/DESCRIBE/EXPLAIN/VALUES/TABLE
-doops -session db-check sql --target <t> --mode query --database orders \
+# 1. 健康体检与结构只读探查
+doops -session db-check sql --target <t> --credential <cred> --mode inspect --json
+doops -session db-check sql --target <t> --credential <cred> --mode explore --max-rows 200
+
+# 2. 只读查询（拒绝写语句）
+doops -session db-check sql --target <t> --credential <cred> --mode query \
   --sql 'SELECT count(*) FROM orders'
 
-# 可回滚的 DML 批次：执行和验证后回滚，migrate.sql 只包含本次授权的 DML
-doops -session db-change sql --target <t> --mode apply --database orders \
-  --file migrate.sql --verify 'SELECT count(*) FROM orders WHERE status IS NULL' --dry-run
+# 3. 受控变更：先 --dry-run 预演，确认后再正式执行
+doops -session db-change sql --target <t> --credential <cred> --mode execute \
+  --file /root/ws/db-change/migrate.sql --dry-run
+doops -session db-change sql --target <t> --credential <cred> --mode execute \
+  --file /root/ws/db-change/migrate.sql
 
-# 已授权的真实变更：核对 dry-run 返回值后执行
-doops -session db-change sql --target <t> --mode apply --database orders \
-  --file migrate.sql --verify 'SELECT count(*) FROM orders WHERE status IS NULL'
-
-# MySQL/Oracle 隐式提交 DDL：不加 --dry-run；真实 apply 含混批时按事务语义自动分段执行
-doops -session db-schema sql --target <t> --mode apply --database orders \
-  --credential orders-migrate --sql 'ALTER TABLE orders ADD external_id VARCHAR(64)' \
-  --verify 'SELECT external_id FROM orders WHERE 1 = 0'
-
-# 提交后回读结构；DML 则回读数据并对照任务验收值
-doops -session db-schema sql --target <t> --mode query --database orders \
-  --credential orders-migrate --sql 'SELECT external_id FROM orders WHERE 1 = 0'
+# 4. 版本化迁移与结构比对（--dir / --file 为目标机或 session 工作区路径）
+doops -session db-prod sql --target <t> --credential <cred> --mode migrate \
+  --dir /root/ws/db-prod/migrations --dry-run
+doops -session db-prod sql --target <t> --credential <cred> --mode migrate \
+  --dir /root/ws/db-prod/migrations
+doops -session db-prod sql --target <t> --credential <cred> --mode schema_diff \
+  --file /root/ws/db-prod/schema.sql
 ```
-
-完整变更、治理与多环境幂等迁移流程（项目内运行 `doops sql --mode init` 后，省略 `--policy` / `--dir` / `--out` 会自动发现 `.dosql/policy.yaml` 与 `.dosql/migrations`）：
-
-```bash
-# 0. 项目初始化（本地离线幂等，建立 .dosql/{policy.yaml,README.md,schema/,migrations/}）
-doops sql --mode init
-
-# 1. 探测实时库结构、版本链与自动记录历史（跨会话加 --all-sessions）
-doops -session db-gov sql --target <t> --mode inspect --database orders
-doops -session db-gov sql --target <t> --mode versions --database orders
-doops -session db-gov sql --target <t> --mode history --database orders --all-sessions
-
-# 2. Policy-as-Code 规范审核与分段预览（显式覆盖规则须附 --override-reason）
-doops -session db-gov sql --target <t> --mode lint --database orders --file change.sql --policy policy.yaml
-doops -session db-gov sql --target <t> --mode apply --database orders --file change.sql \
-  --policy policy.yaml --lock-timeout <dur> --statement-timeout <dur> --release-tag v1.0.0
-
-# 3. 大表整型主键分批回填（先 --dry-run 核对批次与影响行数，再去掉 --dry-run 提交）
-doops -session db-gov sql --target <t> --mode backfill --database orders \
-  --table orders --key-column id --set 'status_v2 = status' --where 'status_v2 IS NULL' \
-  --batch-size <n> --throttle <dur> --dry-run
-
-# 4. 将开发环境已提交的 apply 语句打包成迁移脚本 V00N__<slug>.sql + dosql.sum（自动排除 dry-run 与 backfill）
-doops -session db-gov sql --target <t> --mode pack --database orders --out <dir> --desc add_order_status --all-sessions
-
-# 5. 测试/生产环境查看待执行脚本并幂等迁移（存量库首次加 --baseline <n>，半途失败修复后加 --resume）
-doops -session db-prod sql --target <t> --mode status --database orders --dir <dir>
-doops -session db-prod sql --target <t> --mode migrate --database orders --dir <dir> --release-tag v1.0.0
-doops -session db-prod sql --target <t> --mode migrate --database orders --dir <dir> --baseline <n>
-doops -session db-prod sql --target <t> --mode migrate --database orders --dir <dir> --resume
-
-# 6. 变更后结构漂移对比（默认 latest vs live）与跨库表内容分块比对
-doops -session db-prod sql --target <t> --mode diff --database orders --from latest --to live
-doops -session db-prod sql --target <t> --mode datadiff --source staging --database orders \
-  --table sys_dict --key-column id --chunk-size <n> --generate-fix
-```
-
-- 不要在 SQL 里写 `BEGIN/COMMIT/ROLLBACK/SAVEPOINT`，事务边界由 DoSql 持有；写了返回
-  `dosql_statement_transaction_control_forbidden`。
-- `--verify`/`--verify-file` 只能是一条只读语句。直连路径在开始执行前拒绝有变更或文件输出的验证形式，拒绝时返回 `dosql_verification_invalid`。
-  查询执行失败返回 `dosql_verification_failed`；返回的行和值须与任务验收条件比较，不会自动
-  将非零计数判为失败。`--verify` 与 `--dry-run` 只用于 apply。
-- query 中出现写语句返回 `dosql_query_requires_read_only`，改用 `--mode apply`。
-- Postgres 和 SQL Server 的 DDL 与 DML 一起回滚（PG `CREATE/DROP INDEX CONCURRENTLY`、`VACUUM` 等非事务语句自动拆出事务块独立执行）。MySQL 和 Oracle 的 DDL 会隐式提交：`--dry-run` 含 DDL
-  返回 `dosql_dry_run_ddl_unsupported`；真实 apply 遇到 DDL、DML 与会话级 `SET` 混批时按事务语义**自动分段执行**，并在返回结果中逐段标明 `segments`、`applied`/`total` 与 `implicit_commits`；
-  全部执行及验证成功时返回 `status=verified`、`committed=true` 和 `implicit_commits`；
-  若已有 DDL 提交、后续语句或验证/提交失败，整批调用仍然失败；错误中的 `dosql_ddl_already_committed` 表示已确认的隐式提交数。不要据此整批重试，须先回读实际结构。
-  执行证据的状态为 `partially_committed`。版本摘要仅在结束记录同时有 `committed=true` 和正数 `implicit_commits` 时将旧的 `failed` 解释为 `partially_committed`；不重写历史日志或哈希链。
-  此类 DDL 按已有明确授权独立执行，事先准备恢复方案，执行后回读结构并核对结果；
-  验证查询失败也不能撤销已提交 DDL。不要为满足向导而更换数据库或绕过执行器保护。
-- 真实 apply 在 Agent 上按库写带哈希链的版本日志（配置 `DOOPS_DOSQL_STATE_DIR` / Helm `dosql.stateDir` 时统一落盘至 `$DOOPS_DOSQL_STATE_DIR/{versions/v2,history,snapshots,drivers}`，未配置时沿用 `<工作区根的上级>/.doops-dosql-versions/`），
-  执行前先分配版本号；日志不可写返回 `dosql_version_journal_unavailable`，被篡改返回
-  `dosql_version_journal_corrupt`，`DOOPS_DOSQL_STATE_DIR` 非绝对路径返回 `dosql_state_dir_invalid`，均拒绝执行。query 和 dry-run 不产生版本。生产环境建议为 `dosql.stateDir`（如 `/var/lib/doops-dosql`）挂载独立 PVC，使版本链、SQL 历史和 SchemaIR 快照在 Pod 重建后持久保留。
-- 结果是带 `operation_id`、`statement_fingerprint` 的 JSON，证据写入目标 session 工作区
-  `.dosql/operations/<operation_id>.evidence.json`，用 `pull --storage gateway` 取回当前远端工作区；
-  默认 COS pull 只下载此前上传的快照，不包含远端执行后新生成的证据。
-- query 和 apply 都只要求该 target 的 grant；数据库选择规则同上一节。
-
-MongoDB 也走 `--sql/--file`，但语句是 JSON 操作，不是 SQL，且不提供用户管理操作（无 `createUser` /
-`dropUser` / 授权变更）。一批可以是 JSON 数组，也可以是连续多个文档：
-
-```bash
-doops -session db-change sql --target <t> --mode apply --database <name> \
-  --sql '{"collection":"orders","op":"updateMany","filter":{"status":null},"update":{"$set":{"status":"new"}}}' \
-  --verify '{"collection":"orders","op":"count","filter":{"status":null}}'
-```
-
-- 读（`--mode query` 可用）：`find`、`count`、`aggregate`、`distinct`、`explain`（`verbosity`）、`listDatabases`、
-  `listCollections`、`listIndexes`、`dbStats`、`collStats`、`currentOp`（只返回 opid/op/ns/耗时/client，不含命令文本）、
-  `serverStatus`、`replSetStatus`、`buildInfo`。库级和服务级操作不需要 `collection`。
-- 写：`insertOne/insertMany/updateOne/updateMany/replaceOne/deleteOne/deleteMany`，以及原子的
-  `findOneAndUpdate/findOneAndReplace/findOneAndDelete`（`return` 取 `before` 或 `after`）。
-- 运维（非事务，等同 DDL 规则）：`createCollection`、`createIndex`（`unique/sparse/expireAfterSeconds/partialFilter`）、
-  `dropIndex`、`drop`、`renameCollection`（`to`）、`collMod`（`options`）、`compact`、`killOp`（`opid`）、
-  `dropDatabase`（`confirmDatabase` 必须等于当前目标库名，否则返回 `dosql_mongo_confirm_mismatch`）。
-- 刻意不支持：用户和角色管理（`createUser` 等需要密码，会进入语句、版本日志和证据）、`$where/$function`、
-  `$out/$merge`。这些要用独立的受控流程。
-- 管理类读取不在事务内，看不到同一批里尚未提交的写入。
-- 一批写操作与 `--verify` 在同一事务内，失败整批回滚，`--dry-run` 回滚。事务需要副本集，单机返回
-  `dosql_transaction_unsupported`。
-- `createCollection/createIndex/dropIndex/drop` 不能进事务：`--dry-run` 含它们返回
-  `dosql_dry_run_ddl_unsupported`，MongoDB 批次中与写操作混批仍返回 `dosql_mixed_ddl_dml_unsupported`，执行后计入 `implicit_commits`。
-- `$where/$function/$accumulator` 返回 `dosql_mongo_javascript_forbidden`；聚合 `$out/$merge` 返回
-  `dosql_mongo_stage_unsupported`；`system.*` 集合、未知操作或结构错误返回 `dosql_mongo_operation_invalid` /
-  `dosql_mongo_document_invalid`。`deleteOne/deleteMany` 必须显式给 `filter`（`{}` 表示全部）。
-- 认证库默认取 URI 中的库，认证失败时用 `authSource=admin` 重试一次；实际使用的库见结果的 `auth_source`。
 
 `registry sync` is a thin generic wrapper over the target Agent's audited exec path. The
 standard DoOps Agent image provides `buildctl` for image builds and `skopeo` for OCI
@@ -870,8 +731,9 @@ doops credential list --target <t> --view managed  # 本人管理的凭据
 ```
 
 已有资源传 `--id`，避免重复创建；源 Secret key 与运行时契约不同时加 `--key-map source=runtime`。
-`doops sql` 默认自动使用 target 上的 database 绑定；`--sql/--file` 可用 `--credential`
-选择其中一个，详见本指南的 DoSql 参数说明。
+`doops sql` 通过 `--credential <name>` 选用绑定到当前 target 的受管 `database` 或 `opaqueSecret`
+凭据（`--mode inspect` 可省略），由 Gateway 以一次性 `0600` `DOOPS_CRED_FILE_DB` 文件注入，详见本指南的
+DoSql 说明。
 
 ## Upgrade
 

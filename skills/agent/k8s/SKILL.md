@@ -27,7 +27,7 @@ conflicts: []
 ```
 
 - **集群/GPU/工作负载全景首选 `cluster-overview`**：1 次调用即可返回节点（含 `nvidia.com/gpu` 容量与可分配数）、所有占卡 GPU Pod（含 Owner 与镜像）、异常 Pod 与 Helm release 索引，避免 30+ 轮盲查。
-- **日常排查与运维优先使用原生 `kubectl` / `helm`**：`kubectl get/describe/logs/top/events/rollout/scale/delete` 与 `helm list/history/status/get values` 均可经 `Bash` + 管道高效执行；仅禁止导出 Secret 原始数据（`kubectl get secret -o yaml/json`）、`config view --raw` 与 `create token`，绝不输出明文密钥。
+- **日常排查与运维优先使用原生 `kubectl` / `helm`**：`kubectl get/describe/logs/top/events/rollout/scale/delete` 与只读 `helm list/history` 均可经 `Bash` + 管道高效执行；严禁导出 Secret 原始数据（`kubectl get secret -o yaml/json`）、`config view --raw`、`create token`，以及直接运行会回显明文凭据或敏感 `NOTES:` 的裸 `helm get values`、`helm get manifest`、`helm status` 或 `kubectl describe cm`。
 - `workload-status` **必须**传入 `-n <ns>` 且位置参数只接受 `deployment/<name>`、`statefulset/<name>`、`daemonset/<name>`（不支持单个 `pod/<name>`，也不要省略 `-n`）。返回期望、就绪和已更新副本数、模板镜像、所属 Pod 已报告的镜像及 imageID（去重后最多 20 项）。Deployment 按控制器 UID 经 ReplicaSet 找 Pod，其余两类按直接控制器 UID 归属。`pods` 单列终止中和已完成的 Pod，列出异常总数及最多 20 个样本。
 - `warningEvents` 是同 namespace 当前工作负载、所属 ReplicaSet 和 Pod 的最近 10 条 Warning，按最近发生时间倒序，仅含对象名及类型、reason、次数和时间。需要读取工作负载并列出该 namespace 的 Pod、Event，Deployment 还需要列出 ReplicaSet。多次读取之间集群可能变化。
 - `release-status` 调用 `helm history --max 5`，返回最新修订 `current` 与最多四条 `previous`，字段为 revision、status、chart、updated。输出省略 values、manifest、notes 和可能回显模板内容的 description。
@@ -40,9 +40,9 @@ conflicts: []
 - 节点、事件与任意资源/CRD：`mcp_k8s_nodes_top`、`mcp_k8s_nodes_stats_summary`、`mcp_k8s_events_list`、`mcp_k8s_namespaces_list`、`mcp_k8s_resources_list`、`mcp_k8s_resources_get`
 - Helm 列表：`mcp_k8s_helm_list`
 
-当需要查看 Helm 修订历史/状态、Chart values 键结构或 ConfigMap 键名（不含值）时，使用受审计 `Bash` 只读命令：
-- Helm 历史与状态：`/app/skills/k8s/scripts/release-status -n <ns> <release>`，或 `helm history <release> -n <ns> --max 10`、`helm status <release> -n <ns>`
-- ConfigMap 仅查看键名（禁止输出敏感值）：`kubectl get cm <name> -n <ns> -o jsonpath='{range .data}{@key}{"\n"}{end}'` 或 `kubectl describe cm <name> -n <ns>`（不含机密字段时）
+当需要查看 Helm 修订历史或 ConfigMap 键名（严禁输出值）时，使用受审计 `Bash` 只读命令：
+- Helm 历史与修订状态：首选 `/app/skills/k8s/scripts/release-status -n <ns> <release>`，或 `helm history <release> -n <ns> --max 10`（禁止裸跑 `helm get values` / `helm status` 暴露明文配置或敏感 `NOTES:`）
+- ConfigMap 仅查看键名（禁止输出值与 `kubectl describe cm`）：`kubectl get cm <name> -n <ns> -o go-template='{{range $k, $_ := .data}}{{$k}}{{"\n"}}{{end}}'`（二进制键同理查 `.binaryData`）
 - 跨集群/跨目标检索已知集群、业务系统部署或受管凭据名：先调用 `mcp_doops_inventory_search`（严禁导出 Secret 明文值）
 
 namespaced 资源显式带 `namespace`；`nodes` 这类集群级资源不带虚假 namespace。Secret 明文、TokenRequest 与原始 kubeconfig 严禁读取或输出。
@@ -51,11 +51,11 @@ namespaced 资源显式带 `namespace`；`nodes` 这类集群级资源不带虚�
 
 | 现象 | 标准排查顺序（只读） | 常见根因 |
 |---|---|---|
-| `CrashLoopBackOff` / 频繁重启 | 1. `logs` 加 `previous=true tail=200` 看崩溃前日志 → 2. `describe` 核对 `Last State`、`Exit Code` 与探针配置 | 进程异常退出、启动依赖不通、Liveness 探针过短或失败 |
-| `OOMKilled` (`Exit 137`) | 1. `describe` 核对 `limits.memory` → 2. `top kind=pods` 查当前内存 → 3. Java 应用转 `java-ops` 核对 JVM 堆占比 | 容器内存 limit 偏小、应用内存泄漏或堆上限未留出堆外余量 |
-| `Pending` | 1. `describe` 看 `Events`（`FailedScheduling`）→ 2. 查 `nodes`、`pvc` 状态 | CPU/内存/GPU 不足、污点/亲和性不匹配、PVC 未绑定 |
-| `ImagePullBackOff` | 1. `describe` 看 `Events` 具体拉取报错 → 2. 核对镜像名/tag 与 `imagePullSecrets` 引用名（不读 Secret 值） | 镜像 tag 不存在、私有仓库凭据未绑定或过期、节点网络不通 |
-| Service / Ingress 502/503/超时 | 1. `get kind=endpoints` / `endpointslices` 核对后端是否为空 → 2. 核对 Service `selector`/`targetPort` 与 Pod 标签/监听端口 → 3. 查 Ingress Controller 日志 | Pod 未 Ready 被摘流、selector/端口不匹配、上游超时 |
+| `CrashLoopBackOff` / 频繁重启 | 1. `/app/skills/k8s/scripts/pod-logs -n <ns> <pod> --previous --tail 200`（或 `mcp_k8s_pods_log` / `kubectl logs -n <ns> <pod> --previous --tail=200`）看崩溃前日志 → 2. `kubectl describe pod <pod> -n <ns>` 核对 `Last State`、`Exit Code` 与探针配置 | 进程异常退出、启动依赖不通、Liveness 探针过短或失败 |
+| `OOMKilled` (`Exit 137`) | 1. `kubectl describe pod <pod> -n <ns>` 核对 `limits.memory` → 2. `mcp_k8s_pods_top`（或 `kubectl top pods -n <ns>`）查当前内存 → 3. Java 应用转 `java-ops` 核对 JVM 堆占比 | 容器内存 limit 偏小、应用内存泄漏或堆上限未留出堆外余量 |
+| `Pending` | 1. `kubectl describe pod <pod> -n <ns>` 看 `Events`（`FailedScheduling`）→ 2. 查 `nodes`、`pvc` 状态 | CPU/内存/GPU 不足、污点/亲和性不匹配、PVC 未绑定 |
+| `ImagePullBackOff` | 1. `kubectl describe pod <pod> -n <ns>` 看 `Events` 具体拉取报错 → 2. 核对镜像名/tag 与 `imagePullSecrets` 引用名（不读 Secret 值） | 镜像 tag 不存在、私有仓库凭据未绑定或过期、节点网络不通 |
+| Service / Ingress 502/503/超时 | 1. `mcp_k8s_resources_list`（或 `kubectl get endpoints,endpointslices -n <ns>`）核对后端是否为空 → 2. 核对 Service `selector`/`targetPort` 与 Pod 标签/监听端口 → 3. 查 Ingress Controller 日志 | Pod 未 Ready 被摘流、selector/端口不匹配、上游超时 |
 
 ## 发布：`mcp_doops_helm`
 

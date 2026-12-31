@@ -2,6 +2,7 @@
 name: 机器部署分析与自动打标 Skill
 description: 零 Token 只读挖掘机器上实际部署的数据库与版本、语言运行时（Java/Python/PHP/Node/Go 等）、Web/中间件与业务系统及版本，自动生成符合机器台账规范的 key=value 标签建议
 entrypoint: scripts/inspect.sh
+exec_mode: auto
 ---
 
 # 机器部署分析与自动打标 Skill
@@ -45,7 +46,7 @@ entrypoint: scripts/inspect.sh
 | `suggested_tags_count` | 个 | 推荐标签数 | KPI |
 
 ## 输出契约
-先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、`charts[]`（部署组件分类分布）、`workloads[]`（`name`、`version`、`category`）、`suggested_tags[]`、`sites[]`、`coverage_gaps[]`。
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、`charts[]`（部署组件分类分布）、`workloads[]`（`category`、`name`、`version`、`runtime_stack`、`run_mode`、`ports`、`evidence`、`status`）、`suggested_tags[]`、`sites[]`、`coverage_gaps[]`（对象数组：`module`、`reason`、`impact`）。
 
 ## 失败与降级
 缺 `python3` 只输出 `discovery.python3`（`info/coverage_gap`）；任一来源读不到时写入 `coverage_gaps[]` 并让 `discovery.coverage_gaps` 为 `info/coverage_gap`（整体 `status=pass`），不把缺失当作「没有部署」也不产生误告警。

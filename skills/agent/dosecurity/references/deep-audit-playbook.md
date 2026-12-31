@@ -80,6 +80,6 @@ JSON 顶层支持字段：`organization`、`doc_id`、`date`、`risk_label`、`t
 `blocks[].type` 支持：`body`、`callout`（`tone`: `"" | "ok" | "dark"`）、`list`、`checklist`（渲染为勾选框 `☐`）、`table`（`{headers, rows, accent}`）、`chart`（`{caption, series: [{label, value, status}]}`，矢量 SVG 柱图）、`h3`、`code_note`、`excluded_grid`（`{items: [{title, detail}]}`）、`pagebreak`。
 
 交付前必须执行 3 项校验：
-1. `render-html-report-pdf.py` 返回 `"ok": true` 且 `errors` 为空（若 `cjk_font_embedded` 为 `false`，必须如实告知 PDF 缺少中文字体、仅可将 HTML 交由用户浏览器打开打印，严禁冒充合格中文 PDF）；
+1. `render-html-report-pdf.py` 返回 `"ok": true`、`"qa_status": "passed"` 且 `errors` 为空（若未安装 Chromium 降级为 `degraded_html_only`、缺少 Poppler 导致 `qa_status: "qa_skipped"`、或 `cjk_font_embedded` 为 `false`，必须如实说明并写入 `coverage_gaps`，仅可将通过预检的 HTML 交由用户浏览器打开打印，严禁冒充合格中文 PDF；无 Chromium 环境可直接加 `--html-only`）；
 2. `ls -lh output/` 实查确认目标文件存在且字节数大于 0；
 3. 若环境具备 `pdftoppm`，可加 `--preview-dir output/preview` 抽检分页无空白页、无截断。

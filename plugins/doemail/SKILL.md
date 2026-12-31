@@ -17,8 +17,7 @@ exec_mode: auto
 
 ## 自带 MCP 工具（`mcp/server.mjs`）
 
-- 只读工具：`dns_plan`、`dns_evaluate`、`integration_guide`、`k8s_inspect_plan`
-- 受控变更工具：`account_create_plan`、`listener_plan`、`validate_manifest`
+- 只读规划与校验工具：`dns_plan`、`dns_evaluate`、`integration_guide`、`k8s_inspect_plan`、`account_create_plan`、`listener_plan`、`validate_manifest`
 
 ## 目的与边界
 - 查什么：邮件域 `A` / `MX` / `SPF` / `DKIM` / `DMARC` / `rDNS` 解析合规性、SMTP / IMAPS 端点探活、TLS 证书剩余天数，以及 K8s 邮件运行时 Pod / PVC 健康状态。

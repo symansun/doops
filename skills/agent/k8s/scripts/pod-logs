@@ -2,30 +2,69 @@
 """Smart bounded Kubernetes Pod log reader inspired by CNCF HolmesGPT.
 
 Supports tail/since/previous/container/grep filtering, automatic collapsing of
-consecutive identical lines, and automatic fallback to --previous when current
-container logs are empty (e.g. CrashLoopBackOff).
+consecutive identical lines, and targeted fallback to --previous when current
+container logs are empty or a container is restarting (e.g. CrashLoopBackOff).
 """
 import argparse
-import os
 import re
-import subprocess
 import sys
 
-from _diagnostic import namespace, report
+from _diagnostic import (
+    container_name,
+    exec_argv,
+    is_policy_denied,
+    log_target,
+    namespace,
+    public_stderr,
+    report,
+    since_duration,
+)
+
+RESTART_REASON_RE = re.compile(
+    r"waiting to start|CrashLoopBackOff|ContainerCreating|PodInitializing|"
+    r"CreateContainerConfigError|CreateContainerError|RunContainerError|"
+    r"ImagePullBackOff|ErrImagePull",
+    re.IGNORECASE,
+)
+NON_RETRYABLE_REASON_RE = re.compile(
+    r"\b(?:Forbidden|Unauthorized|NotFound|MethodNotAllowed)\b",
+    re.IGNORECASE,
+)
+
+
+def _regex_pattern(value):
+    if not value:
+        return ""
+    try:
+        re.compile(value, re.IGNORECASE)
+    except re.error as error:
+        raise argparse.ArgumentTypeError(f"invalid --grep regex: {error}")
+    return value
+
+
+def _should_retry_previous(rc, stdout, reason, timed_out):
+    if timed_out or is_policy_denied(reason):
+        return False
+    if rc == 0:
+        return not stdout.strip()
+    if NON_RETRYABLE_REASON_RE.search(reason):
+        return False
+    return bool(RESTART_REASON_RE.search(reason))
 
 
 def _run_kubectl_logs(ns, target, container, tail, since, previous):
-    args = ["kubectl", "logs", target, "--namespace", ns, "--tail", str(tail)]
+    args = ["logs", "--namespace", ns, "--tail", str(tail)]
     if container:
         args.extend(["--container", container])
     if since:
         args.extend(["--since", since])
     if previous:
         args.append("--previous")
-    shell = "/app/doops-shell" if os.path.exists("/app/doops-shell") else None
-    cmd = [shell, "--argv", *args] if shell else args
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-    return proc.returncode, proc.stdout, proc.stderr
+    args.extend(["--", target])
+    rc, stdout_bytes, stderr_bytes, timed_out = exec_argv("kubectl", *args, timeout=25)
+    stdout = stdout_bytes.decode("utf-8", errors="replace") if isinstance(stdout_bytes, (bytes, bytearray)) else str(stdout_bytes or "")
+    reason = public_stderr(stderr_bytes)
+    return rc, stdout, reason, timed_out
 
 
 def _collapse_duplicates(lines):
@@ -68,35 +107,49 @@ def collect():
         description="Read bounded, deduplicated Kubernetes Pod/Deployment logs with optional grep and previous fallback."
     )
     parser.add_argument("-n", "--namespace", required=True, type=namespace)
-    parser.add_argument("target", help="Pod name or kind/name (e.g. pod/api-1 or deployment/api)")
-    parser.add_argument("-c", "--container", default="")
+    parser.add_argument("target", type=log_target, help="Pod name or kind/name (e.g. pod/api-1 or deployment/api)")
+    parser.add_argument("-c", "--container", type=container_name, default=None)
     parser.add_argument("--tail", type=int, default=200)
-    parser.add_argument("--since", default="")
+    parser.add_argument("--since", type=since_duration, default=None)
     parser.add_argument("--previous", action="store_true")
-    parser.add_argument("--grep", default="", help="Optional case-insensitive regex filter")
+    parser.add_argument("--grep", type=_regex_pattern, default="", help="Optional case-insensitive regex filter")
     parser.add_argument("--context", type=int, default=2, help="Context lines around grep matches")
     args = parser.parse_args()
 
     tail = max(1, min(args.tail, 2000))
     used_previous = args.previous
-    rc, stdout, stderr = _run_kubectl_logs(args.namespace, args.target, args.container, tail, args.since, used_previous)
+    rc, stdout, reason, timed_out = _run_kubectl_logs(
+        args.namespace, args.target, args.container, tail, args.since, used_previous
+    )
 
-    # HolmesGPT-style fallback: if current logs are empty or failed on a restarting pod, try --previous once.
-    if not used_previous and (rc != 0 or not stdout.strip()):
-        prev_rc, prev_out, _ = _run_kubectl_logs(args.namespace, args.target, args.container, tail, args.since, True)
-        if prev_rc == 0 and prev_out.strip():
-            rc, stdout, stderr = prev_rc, prev_out, ""
+    if timed_out:
+        detail = f": {reason}" if reason else ""
+        print(f"kubectl logs failed: timed out after 25s{detail}", file=sys.stderr)
+        sys.exit(124)
+
+    if rc != 0 and is_policy_denied(reason):
+        print(f"kubectl logs failed: {reason}", file=sys.stderr)
+        sys.exit(rc if rc > 0 else 128 - rc)
+
+    # HolmesGPT-style fallback: retry --previous once only when current logs are empty
+    # or the container is waiting/crashing (never on RBAC or policy denials).
+    if not used_previous and _should_retry_previous(rc, stdout, reason, timed_out):
+        prev_rc, prev_out, prev_reason, prev_timed_out = _run_kubectl_logs(
+            args.namespace, args.target, args.container, tail, args.since, True
+        )
+        if prev_rc != 0 and is_policy_denied(prev_reason):
+            print(f"kubectl logs failed: {prev_reason}", file=sys.stderr)
+            sys.exit(prev_rc if prev_rc > 0 else 128 - prev_rc)
+        if not prev_timed_out and prev_rc == 0 and prev_out.strip():
+            rc, stdout, reason = prev_rc, prev_out, prev_reason
             used_previous = True
 
     if rc != 0:
-        return {
-            "namespace": args.namespace,
-            "target": args.target,
-            "previous": used_previous,
-            "available": False,
-            "reason": (stderr or f"kubectl logs exited {rc}").strip()[:400],
-            "lines": [],
-        }
+        print(f"kubectl logs failed: {reason or f'exited {rc}'}", file=sys.stderr)
+        sys.exit(rc if rc > 0 else 128 - rc)
+
+    if reason:
+        print(reason, file=sys.stderr)
 
     raw_lines = stdout.splitlines()
     filtered = _filter_lines(raw_lines, args.grep, max(0, min(args.context, 10)))

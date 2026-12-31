@@ -14,12 +14,13 @@ import (
 
 const skillUsage = `Usage:
   doops -session <s> skill run --target <t> --skill <slug> --script <scripts/...> \
-    [--credential KEY=credName]... [--env KEY=VAL]... [--timeout <sec>] [--json] [-- <args...>]
+    [--session <s>] [--credential KEY=credName]... [--env KEY=VAL]... [--timeout <sec>] [--json] [-- <args...>]
 
 Subcommands:
   run   Execute a synced Skill script on the target Agent with optional managed
-        opaqueSecret credentials injected as 0600 DOOPS_CRED_FILE_<KEY> files
+        opaqueSecret/database credentials injected as 0600 DOOPS_CRED_FILE_<KEY> files
         for that single invocation only (no shell interpolation, shredded on exit).
+        -session is optional; one is generated and printed to stderr when omitted.
 `
 
 type kvFlagList struct {
@@ -67,6 +68,7 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 	f := flag.NewFlagSet("skill run", flag.ContinueOnError)
 	f.SetOutput(out)
 	target := f.String("target", "", "Configured target route (required)")
+	subSession := f.String("session", "", "Session ID (can also be set before subcommand; generated when omitted)")
 	skill := f.String("skill", "", "Synced Skill slug (required)")
 	script := f.String("script", "", "Relative script path under scripts/ (required)")
 	timeoutSec := f.Int("timeout", 60, "Execution timeout in seconds (5..180)")
@@ -82,8 +84,8 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 		}
 		return err
 	}
-	if strings.TrimSpace(sessionID) == "" {
-		return errors.New("global -session <id> is required for skill run")
+	if strings.TrimSpace(*subSession) != "" && strings.TrimSpace(sessionID) == "" {
+		sessionID = strings.TrimSpace(*subSession)
 	}
 	if strings.TrimSpace(*target) == "" {
 		return errors.New("--target is required")
@@ -128,9 +130,10 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 	if err != nil {
 		return err
 	}
+	sessionID = resolveSession(sessionID)
 
 	payload := map[string]any{
-		"session_id":      strings.TrimSpace(sessionID),
+		"session_id":      sessionID,
 		"script":          strings.TrimSpace(*script),
 		"args":            f.Args(),
 		"credentials":     credMap,

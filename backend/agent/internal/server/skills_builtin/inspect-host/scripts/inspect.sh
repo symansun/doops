@@ -4,8 +4,9 @@ set -eu
 tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%s"' "$1";; esac; }
 
 # 无 python3 时的 POSIX sh 降级路径：在宿主机可读范围内采集真实 CPU/内存/磁盘/负载/主要进程（绝不伪造 0 值），
-# 用 runtime.python3 标明依赖缺口，避免把缺少采集工具误报为业务故障。
+# 严格按阈值判定状态，用 runtime.python3 标明依赖缺口，避免把满盘或高负载掩盖为 pass。
 if ! command -v python3 >/dev/null 2>&1; then
+  PROC_ROOT="${DOOPS_HOST_PROC_ROOT:-/proc}"
   HOST=$(hostname 2>/dev/null || echo unknown)
   KERN=$(uname -sr 2>/dev/null || echo unknown)
   OS_INFO=""
@@ -19,6 +20,42 @@ if ! command -v python3 >/dev/null 2>&1; then
   HOST_J=$(esc "$HOST")
   KERN_J=$(esc "$KERN")
   OS_J=$(esc "$OS_INFO")
+  TRANSPORT="local_agent"
+  SSH_STATUS="not_applicable"
+  if [ -n "${DOOPS_MACHINE_ID:-}" ]; then
+    TRANSPORT="managed_ssh"
+    SSH_STATUS="connected"
+  fi
+
+  CPU_WARN="${DOOPS_INPUT_CPU_WARN:-80}"
+  CPU_CRIT="${DOOPS_INPUT_CPU_CRIT:-90}"
+  MEM_WARN="${DOOPS_INPUT_MEM_WARN:-80}"
+  MEM_CRIT="${DOOPS_INPUT_MEM_CRIT:-90}"
+  DISK_WARN="${DOOPS_INPUT_DISK_WARN:-85}"
+  DISK_CRIT="${DOOPS_INPUT_DISK_CRIT:-95}"
+  eval_thresh() {
+    if command -v awk >/dev/null 2>&1; then
+      awk -v v="$1" -v w="$2" -v c="$3" 'BEGIN { if (v+0 >= c+0) print "critical"; else if (v+0 >= w+0) print "warning"; else print "pass" }'
+    else
+      printf 'pass'
+    fi
+  }
+  worse_st() {
+    if [ "$1" = "critical" ] || [ "$2" = "critical" ]; then
+      printf 'critical'
+    elif [ "$1" = "warning" ] || [ "$2" = "warning" ]; then
+      printf 'warning'
+    else
+      printf 'pass'
+    fi
+  }
+  sig_for() {
+    case "$1" in
+      critical) printf 'incident' ;;
+      warning) printf 'warning' ;;
+      *) printf '' ;;
+    esac
+  }
 
   METRICS=""
   add_m() {
@@ -28,12 +65,20 @@ if ! command -v python3 >/dev/null 2>&1; then
       METRICS="$1"
     fi
   }
+  CHECKS='{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"posix_fallback","detail":"未检测到 python3，已降级为 POSIX sh 模式采集基础 CPU/内存/磁盘/进程指标（建议安装 python3 以启用完整基线）"}'
+  add_c() {
+    CHECKS="${CHECKS},$1"
+  }
+  GAPS='{"module":"runtime","reason":"目标主机未安装 python3","impact":"仅采集基础资源指标，完整基线未覆盖"}'
+  add_g() {
+    GAPS="${GAPS},$1"
+  }
 
   CORES=""
   if command -v nproc >/dev/null 2>&1; then
     CORES=$(nproc 2>/dev/null || true)
-  elif [ -r /proc/cpuinfo ]; then
-    CORES=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || true)
+  elif [ -r "$PROC_ROOT/cpuinfo" ]; then
+    CORES=$(grep -c '^processor' "$PROC_ROOT/cpuinfo" 2>/dev/null || true)
   fi
   case "$CORES" in
     ''|*[!0-9]*) CORES="" ;;
@@ -42,35 +87,46 @@ if ! command -v python3 >/dev/null 2>&1; then
   esac
 
   CPU_PCT=""
-  if [ -r /proc/stat ] && command -v awk >/dev/null 2>&1; then
-    S1=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' /proc/stat 2>/dev/null || true)
+  CPU_ST="pass"
+  if [ -r "$PROC_ROOT/stat" ] && command -v awk >/dev/null 2>&1; then
+    S1=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' "$PROC_ROOT/stat" 2>/dev/null || true)
     sleep 0.3 2>/dev/null || sleep 1 2>/dev/null || true
-    S2=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' /proc/stat 2>/dev/null || true)
+    S2=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' "$PROC_ROOT/stat" 2>/dev/null || true)
     if [ -n "$S1" ] && [ -n "$S2" ]; then
       CPU_PCT=$(printf '%s %s\n' "$S1" "$S2" | awk '{dt=$3-$1; di=$4-$2; if (dt>0) printf "%.1f", (dt-di)*100.0/dt}' 2>/dev/null || true)
     fi
   fi
   if [ -n "$CPU_PCT" ]; then
-    add_m "{\"key\":\"cpu_percent\",\"label\":\"CPU 使用率\",\"value\":${CPU_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+    CPU_ST=$(eval_thresh "$CPU_PCT" "$CPU_WARN" "$CPU_CRIT")
+    add_m "{\"key\":\"cpu_percent\",\"label\":\"CPU 使用率\",\"value\":${CPU_PCT},\"unit\":\"%\",\"status\":\"${CPU_ST}\"}"
   fi
 
   LOAD1=""
-  if [ -r /proc/loadavg ] && command -v awk >/dev/null 2>&1; then
-    LOAD1=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true)
+  LOAD_ST="pass"
+  if [ -r "$PROC_ROOT/loadavg" ] && command -v awk >/dev/null 2>&1; then
+    LOAD1=$(awk '{print $1}' "$PROC_ROOT/loadavg" 2>/dev/null || true)
   fi
   case "$LOAD1" in
-    [0-9]*) add_m "{\"key\":\"load_1m\",\"label\":\"1分钟负载\",\"value\":${LOAD1},\"unit\":\"\",\"status\":\"pass\"}" ;;
+    [0-9]*)
+      if [ -n "$CORES" ] && command -v awk >/dev/null 2>&1; then
+        LOAD_ST=$(awk -v l="$LOAD1" -v c="$CORES" 'BEGIN { if (l+0 >= c*4) print "critical"; else if (l+0 >= c*2) print "warning"; else print "pass" }')
+      fi
+      add_m "{\"key\":\"load_1m\",\"label\":\"1分钟负载\",\"value\":${LOAD1},\"unit\":\"\",\"status\":\"${LOAD_ST}\"}"
+      ;;
+    *) LOAD1="" ;;
   esac
 
   UPTIME_S=""
-  if [ -r /proc/uptime ] && command -v awk >/dev/null 2>&1; then
-    UPTIME_S=$(awk '{printf "%.0f", $1}' /proc/uptime 2>/dev/null || true)
+  if [ -r "$PROC_ROOT/uptime" ] && command -v awk >/dev/null 2>&1; then
+    UPTIME_S=$(awk '{printf "%.0f", $1}' "$PROC_ROOT/uptime" 2>/dev/null || true)
   fi
   case "$UPTIME_S" in
     [0-9]*) add_m "{\"key\":\"uptime_seconds\",\"label\":\"运行时长\",\"value\":${UPTIME_S},\"unit\":\"s\",\"status\":\"pass\"}" ;;
   esac
 
-  if [ -r /proc/meminfo ] && command -v awk >/dev/null 2>&1; then
+  M_PCT=""
+  MEM_ST="pass"
+  if [ -r "$PROC_ROOT/meminfo" ] && command -v awk >/dev/null 2>&1; then
     MEM_LINE=$(awk '
       /^MemTotal:/ {t=$2}
       /^MemAvailable:/ {a=$2; ha=1}
@@ -84,51 +140,96 @@ if ! command -v python3 >/dev/null 2>&1; then
           if (used < 0) used = 0
           printf "%.0f %.0f %.1f", used*1024, t*1024, used*100.0/t
         }
-      }' /proc/meminfo 2>/dev/null || true)
+      }' "$PROC_ROOT/meminfo" 2>/dev/null || true)
     if [ -n "$MEM_LINE" ]; then
       M_USED=$(printf '%s' "$MEM_LINE" | awk '{print $1}')
       M_TOT=$(printf '%s' "$MEM_LINE" | awk '{print $2}')
       M_PCT=$(printf '%s' "$MEM_LINE" | awk '{print $3}')
-      add_m "{\"key\":\"memory_used_bytes\",\"label\":\"已用内存\",\"value\":${M_USED},\"unit\":\"B\",\"status\":\"pass\"}"
+      MEM_ST=$(eval_thresh "$M_PCT" "$MEM_WARN" "$MEM_CRIT")
+      add_m "{\"key\":\"memory_used_bytes\",\"label\":\"已用内存\",\"value\":${M_USED},\"unit\":\"B\",\"status\":\"${MEM_ST}\"}"
       add_m "{\"key\":\"memory_total_bytes\",\"label\":\"内存总量\",\"value\":${M_TOT},\"unit\":\"B\",\"status\":\"pass\"}"
-      add_m "{\"key\":\"memory_percent\",\"label\":\"内存使用率\",\"value\":${M_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"memory_percent\",\"label\":\"内存使用率\",\"value\":${M_PCT},\"unit\":\"%\",\"status\":\"${MEM_ST}\"}"
     fi
   fi
 
+  RES_ST=$(worse_st "$CPU_ST" "$MEM_ST")
+  RES_ST=$(worse_st "$RES_ST" "$LOAD_ST")
+  if [ -n "$CPU_PCT" ] || [ -n "$M_PCT" ] || [ -n "$LOAD1" ]; then
+    RES_SIG=$(sig_for "$RES_ST")
+    RES_SIG_JSON=""
+    [ -n "$RES_SIG" ] && RES_SIG_JSON=",\"signal_class\":\"${RES_SIG}\""
+    add_c "{\"id\":\"host.cpu_memory\",\"name\":\"CPU 与内存水位 (M2)\",\"category\":\"resource\",\"status\":\"${RES_ST}\"${RES_SIG_JSON},\"value\":\"CPU ${CPU_PCT:--}% / 内存 ${M_PCT:--}%\",\"detail\":\"POSIX sh 降级采集：${CORES:--} 核 · Load1m ${LOAD1:--} · CPU ${CPU_PCT:--}% · 内存 ${M_PCT:--}%\"}"
+  fi
+
+  D_PCT=""
+  DISK_ST="pass"
   if command -v df >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
     DISK_LINE=$(df -Pk / 2>/dev/null | awk 'NR==2 && $2+0>0 {printf "%.0f %.0f %.1f", $3*1024, $2*1024, $3*100.0/$2}' || true)
     if [ -n "$DISK_LINE" ]; then
       D_USED=$(printf '%s' "$DISK_LINE" | awk '{print $1}')
       D_TOT=$(printf '%s' "$DISK_LINE" | awk '{print $2}')
       D_PCT=$(printf '%s' "$DISK_LINE" | awk '{print $3}')
-      add_m "{\"key\":\"disk_used_bytes\",\"label\":\"根分区已用\",\"value\":${D_USED},\"unit\":\"B\",\"status\":\"pass\"}"
+      DISK_ST=$(eval_thresh "$D_PCT" "$DISK_WARN" "$DISK_CRIT")
+      add_m "{\"key\":\"disk_used_bytes\",\"label\":\"根分区已用\",\"value\":${D_USED},\"unit\":\"B\",\"status\":\"${DISK_ST}\"}"
       add_m "{\"key\":\"disk_total_bytes\",\"label\":\"根分区总量\",\"value\":${D_TOT},\"unit\":\"B\",\"status\":\"pass\"}"
-      add_m "{\"key\":\"disk_percent\",\"label\":\"磁盘使用率\",\"value\":${D_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"disk_percent\",\"label\":\"磁盘使用率\",\"value\":${D_PCT},\"unit\":\"%\",\"status\":\"${DISK_ST}\"}"
+      DISK_SIG=$(sig_for "$DISK_ST")
+      DISK_SIG_JSON=""
+      [ -n "$DISK_SIG" ] && DISK_SIG_JSON=",\"signal_class\":\"${DISK_SIG}\""
+      add_c "{\"id\":\"host.disk\",\"name\":\"磁盘容量（按卷去重）\",\"category\":\"resource\",\"status\":\"${DISK_ST}\"${DISK_SIG_JSON},\"value\":\"/ ${D_PCT}%\",\"detail\":\"POSIX sh 降级采集根分区 / 使用率 ${D_PCT}%（阈值 ${DISK_WARN}%/${DISK_CRIT}%）\"}"
     fi
+  fi
+  if [ -z "$D_PCT" ]; then
+    add_c '{"id":"host.disk","name":"磁盘容量（按卷去重）","category":"resource","status":"info","signal_class":"coverage_gap","value":"未采集","detail":"df 不可用或输出为空，磁盘容量未采集（不按 0 静默通过）"}'
+    add_g '{"module":"disk","reason":"df 不可用或输出为空","impact":"根分区磁盘使用率未采集"}'
   fi
 
   PROCS_JSON=""
-  if command -v ps >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
-    PROCS_JSON=$(ps -eo comm=,%cpu= --sort=-%cpu 2>/dev/null | awk '
-      $1 != "ps" && $1 != "sh" && $1 != "awk" && $1 != "" {
-        gsub(/\\/, "\\\\", $1); gsub(/"/, "\\\"", $1);
-        cpu = $2 + 0;
-        if (n > 0) printf ",";
-        printf "{\"name\":\"%s\",\"cpu_percent\":%.1f}", $1, cpu;
-        n++;
-        if (n >= 3) exit;
-      }' || true)
+  PROCS_MEM_JSON=""
+  if command -v ps >/dev/null 2>&1 && command -v awk >/dev/null 2>&1 && command -v sort >/dev/null 2>&1; then
+    PS_RAW=$(ps -eo pid=,pcpu=,pmem=,comm= 2>/dev/null || true)
+    if [ -n "$PS_RAW" ]; then
+      PROCS_JSON=$(printf '%s\n' "$PS_RAW" | sort -k2,2nr 2>/dev/null | awk '
+        $1 ~ /^[0-9]+$/ {
+          pid = $1 + 0; cpu = $2 + 0; mem = $3 + 0;
+          $1 = ""; $2 = ""; $3 = "";
+          sub(/^[[:space:]]+/, "");
+          if ($0 == "" || $0 == "ps" || $0 == "sh" || $0 == "awk" || $0 == "sort") next;
+          gsub(/\\/, "\\\\"); gsub(/"/, "\\\"");
+          if (n > 0) printf ",";
+          printf "{\"pid\":%d,\"comm\":\"%s\",\"cpu_percent\":%.1f,\"memory_percent\":%.1f,\"mem_pct\":%.1f}", pid, $0, cpu, mem, mem;
+          n++;
+          if (n >= 10) exit;
+        }' || true)
+      PROCS_MEM_JSON=$(printf '%s\n' "$PS_RAW" | sort -k3,3nr 2>/dev/null | awk '
+        $1 ~ /^[0-9]+$/ {
+          pid = $1 + 0; cpu = $2 + 0; mem = $3 + 0;
+          $1 = ""; $2 = ""; $3 = "";
+          sub(/^[[:space:]]+/, "");
+          if ($0 == "" || $0 == "ps" || $0 == "sh" || $0 == "awk" || $0 == "sort") next;
+          gsub(/\\/, "\\\\"); gsub(/"/, "\\\"");
+          if (n > 0) printf ",";
+          printf "{\"pid\":%d,\"comm\":\"%s\",\"cpu_percent\":%.1f,\"memory_percent\":%.1f,\"mem_pct\":%.1f}", pid, $0, cpu, mem, mem;
+          n++;
+          if (n >= 10) exit;
+        }' || true)
+    fi
   fi
 
-  printf '## 主机资源与安全基线巡检（%s）\n\n' "$HOST"
-  cat <<'MD'
-- **综合结论**：`pass` — 缺少 python3，已降级为 POSIX sh 模式采集基础 CPU / 内存 / 磁盘 / 进程指标
+  OVERALL=$(worse_st "$RES_ST" "$DISK_ST")
+  SUMMARY="已降级为 POSIX sh 模式采集基础资源指标（缺少 python3，CPU ${CPU_PCT:--}% / 内存 ${M_PCT:--}% / 根分区 ${D_PCT:--}%）"
+  SUMMARY_J=$(esc "$SUMMARY")
 
+  printf '## 主机资源与安全基线巡检（%s）\n\n' "$HOST"
+  printf -- '- **综合结论**：\140%s\140 — %s\n\n' "$OVERALL" "$SUMMARY"
+  cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"已降级为 POSIX sh 模式采集基础资源指标（缺少 python3）","host":{"hostname":"%s","os":"%s","kernel":"%s"},"metrics":[%s],"top_cpu_processes":[%s],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"posix_fallback","detail":"未检测到 python3，已降级为 POSIX sh 模式采集基础 CPU/内存/磁盘/进程指标（建议安装 python3 以启用完整基线）"}],"coverage_gaps":[{"module":"runtime","reason":"目标主机未安装 python3","impact":"仅采集基础资源指标，完整基线未覆盖"}]}\n' \
+  printf '{"transport":"%s","ssh":{"channel_status":"%s"},"target":{"cluster":%s,"instance":%s},"status":"%s","summary":"%s","host":{"hostname":"%s","os":"%s","kernel":"%s"},"metrics":[%s],"top_cpu_processes":[%s],"top_mem_processes":[%s],"checks":[%s],"coverage_gaps":[%s]}\n' \
+    "$TRANSPORT" "$SSH_STATUS" \
     "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" \
-    "$HOST_J" "$OS_J" "$KERN_J" "$METRICS" "$PROCS_JSON"
+    "$OVERALL" "$SUMMARY_J" \
+    "$HOST_J" "$OS_J" "$KERN_J" "$METRICS" "$PROCS_JSON" "$PROCS_MEM_JSON" "$CHECKS" "$GAPS"
   cat <<'MD'
 ```
 MD
@@ -173,7 +274,7 @@ MEM_WARN = _env_float("DOOPS_INPUT_MEM_WARN", 80.0, 40.0, 99.0)
 MEM_CRIT = _env_float("DOOPS_INPUT_MEM_CRIT", 90.0, MEM_WARN, 100.0)
 DISK_WARN = _env_float("DOOPS_INPUT_DISK_WARN", 85.0, 40.0, 99.0)
 DISK_CRIT = _env_float("DOOPS_INPUT_DISK_CRIT", 95.0, DISK_WARN, 100.0)
-ZOMBIE_WARN = _env_int("DOOPS_INPUT_ZOMBIE_WARN", 10, 1, 500)
+ZOMBIE_WARN = _env_int("DOOPS_INPUT_ZOMBIE_WARN", 5, 1, 500)
 DISK_IO_WARN_MS = _env_float("DOOPS_INPUT_DISK_IO_WARN_MS", 50.0, 5.0, 5000.0)
 DISK_IO_CRIT_MS = _env_float("DOOPS_INPUT_DISK_IO_CRIT_MS", 200.0, DISK_IO_WARN_MS, 10000.0)
 NTP_OFFSET_WARN_MS, NTP_OFFSET_CRIT_MS = 500.0, 5000.0
@@ -673,7 +774,7 @@ def collect_top_processes():
         comm = parts[3].strip()
         if not comm or comm == "ps":
             continue
-        rows.append({"pid": pid, "cpu_percent": pcpu, "memory_percent": pmem, "comm": comm})
+        rows.append({"pid": pid, "cpu_percent": pcpu, "memory_percent": pmem, "mem_pct": pmem, "comm": comm})
     top_cpu = sorted(rows, key=lambda r: (-r["cpu_percent"], -r["memory_percent"]))
     top_mem = sorted(rows, key=lambda r: (-r["memory_percent"], -r["cpu_percent"]))
     return top_cpu, top_mem
@@ -1223,7 +1324,7 @@ def add_check(cid, name, cat, st, val, detail, signal_class=""):
 if uptime_sec is not None:
     up_st = "pass" if uptime_sec >= 300 else "warning"
     scope_note = "（%s，共享宿主内核 uptime）" % view_scope if in_container else ""
-    add_check("host.uptime", "运行与重启 (M1)", "availability", up_st, "%ds" % int(uptime_sec), "运行时长 %d 秒%s" % (int(uptime_sec), scope_note))
+    add_check("host.uptime", "运行与重启 (M1)", "availability", up_st, "%ds" % int(uptime_sec), "运行时长 %d 秒%s" % (int(uptime_sec), scope_note), signal_class=("warning" if up_st == "warning" else ""))
 
 missing_bits = []
 if cpu_pct is None:
@@ -1290,19 +1391,22 @@ if mounts:
         disk_st,
         "%s %s%%" % (worst_mount, disk_pct),
         "共 %d 个挂载点（去重后 %d 块独立卷），去重总容量 %s GiB，已用 %s GiB%s" % (len(mounts), unique_vols, round(disk_total / (1024 ** 3), 2), round(disk_used / (1024 ** 3), 2), dedup_note),
+        signal_class=("incident" if disk_st == "critical" else ("warning" if disk_st == "warning" else "")),
     )
     if dedup_uncertain:
-        add_check("host.disk_dedup", "磁盘去重不确定性", "resource", "warning", "%d 对" % len(dedup_uncertain), "以下挂载点容量/用量近似但无法证明为同一底层设备，已按较大者计一次：" + "，".join(dedup_uncertain))
+        add_check("host.disk_dedup", "磁盘去重不确定性", "resource", "warning", "%d 对" % len(dedup_uncertain), "以下挂载点容量/用量近似但无法证明为同一底层设备，已按较大者计一次：" + "，".join(dedup_uncertain), signal_class="warning")
 else:
     disk_st = "warning"
-    add_check("host.disk", "磁盘容量（按卷去重）", "resource", "warning", "未采集", "df 不可用或未采集到可去重的挂载点，磁盘容量未知（不按 0 静默通过）")
+    coverage_gaps.append({"module": "disk", "reason": "df 不可用或未采集到可去重的挂载点", "impact": "磁盘容量水位未知"})
+    add_check("host.disk", "磁盘容量（按卷去重）", "resource", "warning", "未采集", "df 不可用或未采集到可去重的挂载点，磁盘容量未知（不按 0 静默通过）", signal_class="warning")
 
 disk_io_rows, disk_io_missing = collect_disk_io()
 io_reads = io_writes = io_read_bytes = io_write_bytes = None
 io_lat = None
 if disk_io_missing:
     disk_io_st = "warning"
-    add_check("host.disk_io", "磁盘 I/O 与延迟 (M6)", "resource", "warning", "未采集", disk_io_missing)
+    coverage_gaps.append({"module": "disk_io", "reason": disk_io_missing[:120], "impact": "物理块设备 I/O 延迟未采集"})
+    add_check("host.disk_io", "磁盘 I/O 与延迟 (M6)", "resource", "warning", "未采集", disk_io_missing, signal_class="warning")
 else:
     io_reads = sum(r["reads"] for r in disk_io_rows)
     io_writes = sum(r["writes"] for r in disk_io_rows)
@@ -1325,6 +1429,7 @@ else:
         disk_io_st,
         "%d 个块设备 / 最高延迟 %s ms" % (len(disk_io_rows), io_lat if io_lat is not None else "-"),
         "物理块设备 %d 个（已排除虚拟设备与分区计数器）：%s" % (len(disk_io_rows), "；".join(top_io)),
+        signal_class=("incident" if disk_io_st == "critical" else ("warning" if disk_io_st == "warning" else "")),
     )
 
 if net_total_bps is not None:
@@ -1343,9 +1448,13 @@ if net_total_bps is not None:
         net_st,
         "%s/s" % fmt_bytes(net_total_bps),
         "活跃网卡 %d 张（收 %s/s，发 %s/s）：%s" % (len(net_rows), fmt_bytes(net_rx_bps), fmt_bytes(net_tx_bps), "；".join(top_if)),
+        signal_class=("warning" if net_st == "warning" else ""),
     )
 elif net_note and platform.system() == "Linux":
-    add_check("host.network", "物理网卡吞吐 (M7)", "resource", "pass" if "loopback" in net_note else "warning", "无物理网卡" if "loopback" in net_note else "未采集", net_note)
+    net_fallback_st = "pass" if "loopback" in net_note else "warning"
+    if net_fallback_st != "pass":
+        coverage_gaps.append({"module": "network", "reason": net_note, "impact": "物理网卡吞吐与错包未采集"})
+    add_check("host.network", "物理网卡吞吐 (M7)", "resource", net_fallback_st, "无物理网卡" if "loopback" in net_note else "未采集", net_note, signal_class=("warning" if net_fallback_st == "warning" else ""))
 
 gpu_avg_util = None
 gpu_mem_pct = None
@@ -1409,12 +1518,14 @@ if gpus:
         gpu_st,
         "%d 卡 · 均算力 %s%% · 显存 %s%%" % (len(gpus), gpu_avg_util if gpu_avg_util is not None else "-", gpu_mem_pct if gpu_mem_pct is not None else "-"),
         "最高温度 %s°C；%s%s" % (gpu_temp_max if gpu_temp_max is not None else "-", "；".join(gpu_briefs), anomaly_note),
+        signal_class=("incident" if gpu_st == "critical" else ("warning" if gpu_st == "warning" else "")),
     )
 
 container_runtime, containers, container_series, container_stats_err = collect_local_containers()
 container_max_mem = None
 if container_runtime:
     if container_stats_err:
+        coverage_gaps.append({"module": "containers", "reason": "%s stats 采集失败：%s" % (container_runtime, container_stats_err[:120]), "impact": "单机运行容器内存与 CPU 水位未采集"})
         add_check(
             "host.containers",
             "单机容器运行时 (%s)" % container_runtime,
@@ -1422,6 +1533,7 @@ if container_runtime:
             "warning",
             "failed",
             "检测到容器运行时 %s，但容器 stats 采集失败（不按 0 伪造容器数）：%s" % (container_runtime, container_stats_err[:200]),
+            signal_class="warning",
         )
     else:
         parsed_c = [c for c in containers if c.get("mem_percent") is not None]
@@ -1436,17 +1548,20 @@ if container_runtime:
             c_st,
             "%d 个运行容器%s" % (len(containers), (" · 最高内存 %.1f%%" % container_max_mem) if container_max_mem is not None else ""),
             "检测到本机容器运行时 %s（共 %d 个运行中容器，告警 %d 个，严重 %d 个）" % (container_runtime, len(containers), len(warn_c), len(crit_c)),
+            signal_class=("incident" if c_st == "critical" else ("warning" if c_st == "warning" else "")),
         )
 
 if proc_total is None:
     proc_st = "warning"
-    add_check("host.processes", "进程健康 (M3)", "security", "warning", "unknown", "ps 不可用或输出为空，进程数与僵尸数未能采集（不按 0 静默通过）")
+    coverage_gaps.append({"module": "processes", "reason": "ps 不可用或输出为空", "impact": "进程总数与僵尸进程数未采集"})
+    add_check("host.processes", "进程健康 (M3)", "security", "warning", "unknown", "ps 不可用或输出为空，进程数与僵尸数未能采集（不按 0 静默通过）", signal_class="warning")
 elif zombies is None:
     proc_st = "warning"
-    add_check("host.processes", "进程健康 (M3)", "security", "warning", "%d 进程 / 僵尸未知" % proc_total, "%d 个进程（%s）；ps 不支持 stat 字段，僵尸进程数未知" % (proc_total, view_scope))
+    coverage_gaps.append({"module": "processes", "reason": "ps 不支持 stat 字段", "impact": "僵尸进程数未采集"})
+    add_check("host.processes", "进程健康 (M3)", "security", "warning", "%d 进程 / 僵尸未知" % proc_total, "%d 个进程（%s）；ps 不支持 stat 字段，僵尸进程数未知" % (proc_total, view_scope), signal_class="warning")
 else:
     proc_st = "warning" if zombies > ZOMBIE_WARN else "pass"
-    add_check("host.processes", "进程健康 (M3)", "security", proc_st, "%d 进程 / %d 僵尸" % (proc_total, zombies), "总进程 %d，僵尸进程 %d（%s）" % (proc_total, zombies, view_scope))
+    add_check("host.processes", "进程健康 (M3)", "security", proc_st, "%d 进程 / %d 僵尸" % (proc_total, zombies), "总进程 %d，僵尸进程 %d（%s）" % (proc_total, zombies, view_scope), signal_class=("warning" if proc_st == "warning" else ""))
 
 if sysctl_rows:
     failed_sys = [r for r in sysctl_rows if r["status"] != "pass"]
@@ -1580,11 +1695,13 @@ if container_runtime and not container_stats_err:
     if container_max_mem is not None:
         metrics.append({"key": "container_max_mem_percent", "label": "容器最高内存占比", "value": container_max_mem, "unit": "%", "status": "critical" if container_max_mem >= 92.0 else ("warning" if container_max_mem >= 80.0 else "pass")})
 
-chart_series = [
-    {"label": "CPU", "value": cpu_pct if cpu_pct is not None else 0, "status": cpu_st},
-    {"label": "内存", "value": mem_pct if mem_pct is not None else 0, "status": mem_st},
-    {"label": "磁盘 (%s)" % worst_mount, "value": disk_pct, "status": disk_st},
-]
+chart_series = []
+if cpu_pct is not None:
+    chart_series.append({"label": "CPU", "value": cpu_pct, "status": cpu_st})
+if mem_pct is not None:
+    chart_series.append({"label": "内存", "value": mem_pct, "status": mem_st})
+if mounts:
+    chart_series.append({"label": "磁盘 (%s)" % worst_mount, "value": disk_pct, "status": disk_st})
 if gpus:
     if gpu_avg_util is not None:
         chart_series.append({"label": "GPU 算力 (%d卡)" % len(gpus), "value": gpu_avg_util, "status": gpu_util_st})
@@ -1629,12 +1746,13 @@ for g in gpus:
     guuid = (g.get("uuid") or "").strip()
     if g.get("util_pct") is not None and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
         series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": g["util_pct"]})
-# 主机 series 优先保留，磁盘 IO 速率、容器与内核 series 追加在同一 200 点上限内。
+# 主机 series 优先保留，磁盘 IO 速率、容器与内核 series 一并输出。
 series = series + rate_series + container_series
 
+is_managed_ssh = bool((os.environ.get("DOOPS_MACHINE_ID") or "").strip())
 payload = {
-    "transport": "local_agent",
-    "ssh": {"channel_status": "not_applicable"},
+    "transport": "managed_ssh" if is_managed_ssh else "local_agent",
+    "ssh": {"channel_status": "connected" if is_managed_ssh else "not_applicable"},
     "target": _target_identity(),
     "status": overall,
     "summary": summary,
@@ -1726,7 +1844,7 @@ if gpus:
 md_lines.append("- **时钟与 NTP**：`%s`（%s）" % (clk_val, "；".join(clk_parts)))
 if in_k8s_pod:
     if len(k8s_peer_nodes) > 1:
-        md_lines.append("- **K8s 宿主范围**：`warning` — 当前为 K8s 单 Pod 视角（仅覆盖所在节点 `%s`，命名空间 `%s` 共分布于 %d 台节点，其余节点未由本机 df 覆盖）" % (k8s_own_node or hostname, k8s_ns or "-", len(k8s_peer_nodes)))
+        md_lines.append("- **K8s 宿主范围**：`info` (`coverage_gap`) — 当前为 K8s 单 Pod 视角（仅覆盖所在节点 `%s`，命名空间 `%s` 共分布于 %d 台节点，其余节点未由本机 df 覆盖）" % (k8s_own_node or hostname, k8s_ns or "-", len(k8s_peer_nodes)))
     else:
         md_lines.append("- **K8s 宿主范围**：K8s 单 Pod 宿主视角（所在节点 `%s`，命名空间 `%s`）" % (k8s_own_node or hostname, k8s_ns or "-"))
 emit(md_lines, payload)

@@ -91,12 +91,27 @@ ENABLE_NUCLEI_ALLOWLIST = _env_bool("DOOPS_INPUT_ENABLE_NUCLEI_ALLOWLIST", False
 SCAN_DEPTH = os.environ.get("DOOPS_INPUT_SCAN_DEPTH", "standard").strip().lower()
 if SCAN_DEPTH not in ("standard", "deep"):
     SCAN_DEPTH = "standard"
-DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 50, 10, 3000)
-MAX_REQUESTS = _env_int("DOOPS_INPUT_MAX_REQUESTS", 360 if SCAN_DEPTH == "standard" else 1200, 20, 5000)
+DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 150, 20, 3000)
+MAX_REQUESTS = _env_int("DOOPS_INPUT_MAX_REQUESTS", 400 if SCAN_DEPTH == "standard" else 1200, 20, 5000)
 MAX_URLS = _env_int("DOOPS_INPUT_MAX_URLS", 40 if SCAN_DEPTH == "standard" else 200, 5, 500)
 DEADLINE_SEC = _env_int("DOOPS_INPUT_DEADLINE_SEC", 55, 15, 300)
 START_MONOTONIC = time.monotonic()
 deadline_hit = False
+
+
+def _remaining_sec():
+    return DEADLINE_SEC - (time.monotonic() - START_MONOTONIC)
+
+
+BASELINE_ROOT_CAUSES = {
+    "missing-csp-header",
+    "missing-hsts-header",
+    "missing-security-header",
+    "server-version-banner",
+    "cookie-insecure",
+    "tls-cert-untrusted",
+    "dns-hygiene",
+}
 
 SECURITY_HEADERS = (
     ("content-security-policy", "medium", "missing-csp-header", "缺少 Content-Security-Policy 响应头"),
@@ -313,7 +328,7 @@ def _http_probe(url, method="GET", timeout=5.0, follow_redirects=False):
     }
     req = urllib.request.Request(url, headers=headers, method=method)
     ctx = ssl._create_unverified_context()
-    handlers = [urllib.request.HTTPSHandler(context=ctx)]
+    handlers = [urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)]
     if not follow_redirects:
         handlers.append(_NoRedirect())
     opener = urllib.request.build_opener(*handlers)
@@ -421,9 +436,11 @@ def _run_cmd(cmd, timeout=6):
 def _decode_proc_listen_ports(port_table):
     exposed = []
     seen = set()
+    readable = False
     for path, ipv6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
+                readable = True
                 lines = f.read().splitlines()[1:]
         except OSError:
             continue
@@ -442,7 +459,7 @@ def _decode_proc_listen_ports(port_table):
             if is_wildcard and port not in seen:
                 seen.add(port)
                 exposed.append((port, "0.0.0.0" if not ipv6 else "::"))
-    return exposed
+    return readable, exposed
 
 
 raw_urls = [u.strip() for u in os.environ.get("DOOPS_INSPECT_URLS", "").split(",") if u.strip()]
@@ -497,15 +514,26 @@ nuclei_hits = 0
 seen_finding_keys = set()
 
 
-def add_finding(fid_prefix, severity, root_cause, title, asset, evidence, recommendation):
+def add_finding(fid_prefix, severity, root_cause, title, asset, evidence, recommendation, signal_class=""):
     dedup = (root_cause, asset, title)
     if dedup in seen_finding_keys:
         return False
     seen_finding_keys.add(dedup)
+    eff_sig = signal_class
+    if not eff_sig:
+        if root_cause in BASELINE_ROOT_CAUSES:
+            eff_sig = "baseline"
+        elif severity == "critical":
+            eff_sig = "incident"
+        elif severity in ("high", "medium"):
+            eff_sig = "warning"
+        else:
+            eff_sig = "candidate"
     findings.append({
         "id": "%s-%03d" % (fid_prefix, len(findings) + 1),
         "severity": severity,
-        "confidence": "confirmed",
+        "signal_class": eff_sig,
+        "confidence": "baseline" if eff_sig == "baseline" else "confirmed",
         "root_cause": root_cause,
         "title": title,
         "asset": redact_url(asset),
@@ -564,11 +592,17 @@ active_sensitive_rules = SENSITIVE_PATH_RULES if SCAN_DEPTH == "deep" else tuple
 )
 
 if not urls:
+    coverage_gaps.append({
+        "module": "surface-scope",
+        "reason": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空）",
+        "impact": "未执行 Web 暴露面扫描，结果不代表无暴露风险",
+    })
     checks.append({
         "id": "surface.scope",
         "name": "关注漏洞与暴露面扫描范围",
         "category": "security",
-        "status": "pass",
+        "status": "info",
+        "signal_class": "coverage_gap",
         "value": "0 个站点（未扫描）",
         "detail": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空），未执行 Web 暴露面扫描；请在业务系统/网站台账登记站点后复跑",
     })
@@ -684,7 +718,7 @@ else:
                         ):
                             host_risk_counts[host_key] += 1
 
-        if CHECK_DNS_TLS and parsed.scheme == "https" and parsed.hostname:
+        if CHECK_DNS_TLS and parsed.scheme == "https" and parsed.hostname and _remaining_sec() > 3:
             hp = (parsed.hostname, parsed.port or 443)
             if hp not in probed_tls_hosts:
                 probed_tls_hosts.add(hp)
@@ -746,9 +780,13 @@ else:
         for ctx_idx, bctx in enumerate(base_contexts, 1):
             if not _consume_budget():
                 coverage_gaps.append({
-                    "module": "surface-request-budget",
-                    "reason": "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS,
-                    "impact": "剩余 %d 个站点入口未完成规则包探针，可调高 MAX_REQUESTS 后复跑" % (len(base_contexts) - ctx_idx + 1),
+                    "module": "surface-time-budget" if deadline_hit else "surface-request-budget",
+                    "reason": (
+                        "达到单轮安全扫描软截止时间（%d 秒），已优雅结束并保留已完成结果" % DEADLINE_SEC
+                        if deadline_hit
+                        else "达到单次低速安全扫描请求预算上限（%d 次）" % MAX_REQUESTS
+                    ),
+                    "impact": "剩余 %d 个站点入口未完成规则包探针，可调高预算后复跑" % (len(base_contexts) - ctx_idx + 1),
                 })
                 break
             c_code, _, _, c_hash, c_len = _http_probe(bctx["base"] + "/__doops_404_canary_9e87__", method="GET", timeout=4.0)
@@ -1024,10 +1062,14 @@ else:
                     ):
                         host_risk_counts[host_key] += 1
 
-        if budget_hit and not any(g["module"] == "surface-request-budget" for g in coverage_gaps):
+        if budget_hit and not any(g["module"] in ("surface-request-budget", "surface-time-budget") for g in coverage_gaps):
             coverage_gaps.append({
-                "module": "surface-request-budget",
-                "reason": "在规则包探针阶段达到请求预算上限（%d 次）" % MAX_REQUESTS,
+                "module": "surface-time-budget" if deadline_hit else "surface-request-budget",
+                "reason": (
+                    "在规则包探针阶段达到软截止时间（%d 秒）" % DEADLINE_SEC
+                    if deadline_hit
+                    else "在规则包探针阶段达到请求预算上限（%d 次）" % MAX_REQUESTS
+                ),
                 "impact": "已完成全站基础探活与 /actuator 索引检查，部分扩展路径探针延后",
             })
 
@@ -1047,7 +1089,11 @@ else:
             })
         elif domains and dig_bin:
             for dom in sorted(domains)[:12]:
-                rc, out = _run_cmd([dig_bin, "+short", "+time=3", "+tries=1", "TXT", "_dmarc." + dom], timeout=5)
+                rem = _remaining_sec()
+                if rem <= 2:
+                    deadline_hit = True
+                    break
+                rc, out = _run_cmd([dig_bin, "+short", "+time=3", "+tries=1", "TXT", "_dmarc." + dom], timeout=min(5, max(2, int(rem))))
                 if rc == 0 and not out.strip() and dom.count(".") == 1:
                     dns_tls_issues += 1
                     add_finding(
@@ -1071,6 +1117,15 @@ else:
             })
         else:
             for target_u in urls[:10]:
+                rem = _remaining_sec()
+                if rem <= 5:
+                    deadline_hit = True
+                    coverage_gaps.append({
+                        "module": "nuclei-time-budget",
+                        "reason": "达到软截止时间（%d 秒），提前结束剩余 Nuclei 增强探测" % DEADLINE_SEC,
+                        "impact": "已完成内置规则包扫描，部分站点的 Nuclei 模板扩展未覆盖",
+                    })
+                    break
                 rc, out = _run_cmd(
                     [
                         nuclei_bin,
@@ -1082,7 +1137,7 @@ else:
                         "-silent",
                         "-jsonl",
                     ],
-                    timeout=35,
+                    timeout=min(35, max(5, int(rem))),
                 )
                 if rc != 0 and not out:
                     continue
@@ -1116,30 +1171,6 @@ else:
                         "template=%s; severity=%s (仅保留模板标识与路径，正文已抑制)" % (tid, tsev),
                         "核对对应组件的暴露配置与官方安全通告，及时收口访问面或升级补丁。",
                     )
-    elif not nuclei_bin:
-        coverage_gaps.append({
-            "module": "nuclei-templates",
-            "reason": "当前执行环境未安装 nuclei 扫描器（当前以内置零依赖规则包运行）",
-            "impact": "已完成内置规则包与自定义关注清单检查，未执行外部 CVE 模板库扫描",
-        })
-
-    for hk, cnt in sorted(host_risk_counts.items()):
-        series.append({
-            "asset_type": "app",
-            "asset_id": hk,
-            "origin": "dosecurity_surface",
-            "metric": "surface_risk_total",
-            "device_id": "",
-            "value": cnt,
-        })
-        series.append({
-            "asset_type": "app",
-            "asset_id": hk,
-            "origin": "dosecurity_surface",
-            "metric": "surface_actuator_exposed",
-            "device_id": "",
-            "value": host_actuator_counts.get(hk, 0),
-        })
 
     checks.append({
         "id": "surface.scope",
@@ -1148,7 +1179,7 @@ else:
         "status": "info" if budget_hit else "pass",
         **({"signal_class": "coverage_gap"} if budget_hit else {}),
         "value": "%d 个站点 · %d 次低速请求 · %d 条关注规则" % (len(urls), requests_used, len(focus_rules)),
-        "detail": "低速只读探测完成（间隔 %dms，预算 %d 次，正文防泄露抑制已开启）" % (DELAY_MS, MAX_REQUESTS) + ("；已达请求预算上限，部分低优规则未测（采样盲区）" if budget_hit else ""),
+        "detail": "低速只读探测完成（间隔 %dms，预算 %d 次，正文防泄露抑制已开启）" % (DELAY_MS, MAX_REQUESTS) + ("；已达扫描预算或软截止上限，部分低优规则未测（采样盲区）" if budget_hit else ""),
     })
 
     if CHECK_ACTUATOR:
@@ -1159,6 +1190,7 @@ else:
             "name": "Spring/Java 规则包（Actuator / Gateway / Eureka）",
             "category": "security",
             "status": act_st,
+            **({"signal_class": "incident"} if act_st == "critical" else ({"signal_class": "warning"} if act_st == "warning" else {})),
             "value": "命中 %d 处（高危及以上 %d 处）" % (actuator_hits, act_crit_high) if actuator_hits else "未检出暴露",
             "detail": "已探测根路径与子路径前缀的 /actuator 索引、1.x/2.x/3.x 分级端点与 Spring Cloud 组件（heapdump 仅 HEAD）",
         })
@@ -1171,6 +1203,7 @@ else:
             "name": "中间件与运维管理台规则包",
             "category": "security",
             "status": mw_st,
+            **({"signal_class": "incident"} if mw_st == "critical" else ({"signal_class": "warning"} if mw_st == "warning" else {})),
             "value": "命中 %d 处" % middleware_hits if middleware_hits else "未检出暴露",
             "detail": "已核查 Druid、Nacos、Grafana、Prometheus、Elasticsearch、Harbor、Jenkins、MinIO、XXL-JOB、Portainer 与 phpMyAdmin",
         })
@@ -1183,6 +1216,7 @@ else:
             "name": "源码、配置与备份泄露规则包",
             "category": "security",
             "status": sens_st,
+            **({"signal_class": "incident"} if sens_st == "critical" else ({"signal_class": "warning"} if sens_st == "warning" else {})),
             "value": "命中 %d 处" % sensitive_hits if sensitive_hits else "未检出暴露",
             "detail": "已核查 .git/.env/.svn、Swagger/Knife4j、OpenAPI、server-status、phpinfo 与备份归档（仅 HEAD 验证，零正文回显）",
         })
@@ -1195,6 +1229,7 @@ else:
             "name": "管理员自定义关注漏洞清单",
             "category": "security",
             "status": wl_st,
+            **({"signal_class": "incident"} if wl_st == "critical" else ({"signal_class": "warning"} if wl_st == "warning" else {})),
             "value": ("命中 %d 处（规则 %d 条）" % (watchlist_hits, len(focus_rules))) if focus_rules else "尚未登记自定义关注规则（0 条）",
             "detail": "可在安全中心「能力与规则 → 关注 Web 漏洞规则」随时增删只读探测规则，无需改代码",
         })
@@ -1214,12 +1249,15 @@ else:
 
     if CHECK_DNS_TLS:
         dt_crit = sum(1 for f in findings if f["root_cause"] in ("tls-expiry", "tls-protocol-weak") and f["severity"] in ("critical", "high"))
-        dt_st = "critical" if dt_crit > 0 else ("warning" if dns_tls_issues > 0 else "pass")
+        dt_warn = sum(1 for f in findings if f["root_cause"] in ("tls-expiry", "tls-protocol-weak") and f["severity"] == "medium")
+        dt_st = "critical" if dt_crit > 0 else ("warning" if dt_warn > 0 else ("info" if dns_tls_issues > 0 else "pass"))
+        dt_sig = "incident" if dt_st == "critical" else ("warning" if dt_st == "warning" else ("baseline" if dt_st == "info" else ""))
         checks.append({
             "id": "surface.dns_tls",
             "name": "TLS 协议与 DNS 卫生基线",
             "category": "security",
             "status": dt_st,
+            **({"signal_class": dt_sig} if dt_sig else {}),
             "value": "%d 项异常" % dns_tls_issues if dns_tls_issues else "基线正常",
             "detail": "已核查 HTTPS 弱加密协议、证书有效期及可用 DNS 记录",
         })
@@ -1228,32 +1266,50 @@ else:
 if CHECK_PORT_EXPOSURE or focus_ports:
     port_table = dict(HIGH_RISK_PORTS) if CHECK_PORT_EXPOSURE else {}
     port_table.update(focus_ports)
-    exposed_ports = _decode_proc_listen_ports(port_table)
-    for port, bind_addr in exposed_ports:
-        svc, psev = port_table[port]
-        rc = "custom-focus-rule" if (port in focus_ports and not CHECK_PORT_EXPOSURE) else "port-exposure"
-        if rc == "custom-focus-rule":
-            watchlist_hits += 1
-        add_finding(
-            "SEC-PRT",
-            psev,
-            rc,
-            "高危服务端口 %d（%s）监听于全网地址 %s" % (port, svc, bind_addr),
-            "%s:%d" % (bind_addr, port),
-            "/proc/net/tcp LISTEN on %s:%d (%s)" % (bind_addr, port, svc),
-            "将 %s 监听收敛至 127.0.0.1 或内网专线地址，并在防火墙配置白名单。" % svc,
-        )
-    checks.append({
-        "id": "surface.ports",
-        "name": "本机高危服务与关注端口暴露检查",
-        "category": "security",
-        "status": "critical" if any(port_table[p][1] == "critical" for p, _ in exposed_ports) else ("warning" if exposed_ports else "pass"),
-        "value": "暴露 %d 个高危端口" % len(exposed_ports) if exposed_ports else "未检出全网监听高危端口",
-        "detail": "检查监听在 0.0.0.0/:: 的常见数据库/中间件/Docker/Kubelet 及自定义关注端口（共 %d 项规则）" % len(port_table),
-    })
+    proc_ports_readable, exposed_ports = _decode_proc_listen_ports(port_table)
+    if not proc_ports_readable:
+        coverage_gaps.append({
+            "module": "surface-ports",
+            "reason": "无法读取 /proc/net/tcp 或 /proc/net/tcp6",
+            "impact": "本机全网监听高危端口未覆盖，结果不代表无端口暴露",
+        })
+        checks.append({
+            "id": "surface.ports",
+            "name": "本机高危服务与关注端口暴露检查",
+            "category": "security",
+            "status": "info",
+            "signal_class": "coverage_gap",
+            "value": "未采集",
+            "detail": "无法读取 /proc/net/tcp 或 /proc/net/tcp6（非 Linux 或 procfs 受限），未执行全网监听端口检查",
+        })
+    else:
+        for port, bind_addr in exposed_ports:
+            svc, psev = port_table[port]
+            rc = "custom-focus-rule" if (port in focus_ports and not CHECK_PORT_EXPOSURE) else "port-exposure"
+            if rc == "custom-focus-rule":
+                watchlist_hits += 1
+            add_finding(
+                "SEC-PRT",
+                psev,
+                rc,
+                "高危服务端口 %d（%s）监听于全网地址 %s" % (port, svc, bind_addr),
+                "%s:%d" % (bind_addr, port),
+                "/proc/net/tcp LISTEN on %s:%d (%s)" % (bind_addr, port, svc),
+                "将 %s 监听收敛至 127.0.0.1 或内网专线地址，并在防火墙配置白名单。" % svc,
+            )
+        port_st = "critical" if any(port_table[p][1] == "critical" for p, _ in exposed_ports) else ("warning" if exposed_ports else "pass")
+        checks.append({
+            "id": "surface.ports",
+            "name": "本机高危服务与关注端口暴露检查",
+            "category": "security",
+            "status": port_st,
+            **({"signal_class": "incident"} if port_st == "critical" else ({"signal_class": "warning"} if port_st == "warning" else {})),
+            "value": "暴露 %d 个高危端口" % len(exposed_ports) if exposed_ports else "未检出全网监听高危端口",
+            "detail": "检查监听在 0.0.0.0/:: 的常见数据库/中间件/Docker/Kubelet 及自定义关注端口（共 %d 项规则）" % len(port_table),
+        })
 
 combined_exposed_paths = sensitive_hits + middleware_hits
-non_baseline_findings = [f for f in findings if f.get("signal_class") != "baseline" and f.get("root_cause") != "missing-security-headers"]
+non_baseline_findings = [f for f in findings if f.get("signal_class") != "baseline"]
 crit_high_total = sum(1 for f in non_baseline_findings if f["severity"] in ("critical", "high"))
 metrics = [
     {"key": "surface_urls_scanned", "label": "已扫描站点数", "value": len(urls), "unit": "个", "status": "pass"},
@@ -1270,7 +1326,7 @@ if not urls:
     summary = "当前目标未登记 website 站点（0 个站点，未执行关注漏洞与暴露面扫描）"
 else:
     summary = "扫描 %d 个站点（%d 次低速请求，关注规则 %d 条）：检出 %d 项安全风险（严重/高危 %d 项，Actuator/Java %d 处，中间件/敏感路径 %d 处，关注清单 %d 处）" % (
-        len(urls), requests_used, len(focus_rules), len(findings), crit_high_total, actuator_hits, combined_exposed_paths, watchlist_hits
+        len(urls), requests_used, len(focus_rules), len(non_baseline_findings), crit_high_total, actuator_hits, combined_exposed_paths, watchlist_hits
     )
 
 payload = {

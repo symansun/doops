@@ -10,6 +10,7 @@ import base64
 import gzip
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -20,6 +21,9 @@ from typing import Any
 CATALOG_SYNC_GZ_PREFIX = "<!--DOOPS_CATALOG_SYNC_GZ:"
 CATALOG_SYNC_GZ_SUFFIX = "-->"
 MAX_RESOURCES_IN_ARTIFACT = 200
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+ORG_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$")
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -111,16 +115,83 @@ def parse_org_configs() -> list[dict[str, str]]:
     return orgs
 
 
-def resolve_urls(base_host_or_url: str, api_override: str = "") -> tuple[str, str, str]:
-    """Return (host, web_base, api_base) for a CNB instance."""
+def validate_org_slug(raw: str) -> str:
+    """Strictly validate a CNB org_slug to prevent path traversal, query, or fragment injection."""
+    slug = (raw or "").strip().strip("/")
+    if not slug:
+        raise ValueError("invalid_org_slug: org_slug is required")
+    if any(ch in slug for ch in ("?", "#", "\\", "\r", "\n", "\t", " ")):
+        raise ValueError(f"invalid_org_slug: disallowed characters in {slug!r}")
+    if not ORG_SLUG_RE.match(slug):
+        raise ValueError(f"invalid_org_slug: {slug!r} does not match ^[a-zA-Z0-9][a-zA-Z0-9._/-]{{0,127}}$")
+    segments = slug.split("/")
+    for seg in segments:
+        if not seg or seg in (".", "..") or ".." in seg:
+            raise ValueError(f"invalid_org_slug: disallowed path segment {seg!r}")
+    return slug
+
+
+def encode_org_slug_path(raw: str) -> str:
+    """Validate and URL-encode each path segment of org_slug."""
+    slug = validate_org_slug(raw)
+    return "/".join(urllib.parse.quote(seg, safe="") for seg in slug.split("/"))
+
+
+def normalize_cnb_host(base_host_or_url: str) -> str:
+    """Validate an HTTPS-only CNB host or URL (rejecting http://, userinfo, ports, paths, queries)."""
     raw = (base_host_or_url or "cnb.cool").strip()
-    if raw.startswith("http://") or raw.startswith("https://"):
+    if not raw:
+        raw = "cnb.cool"
+    if any(ch in raw for ch in ("@", "?", "#", "\\", " ", "\t", "\r", "\n")):
+        raise ValueError(f"invalid_base_url: disallowed URL component in {raw!r}")
+    if "://" in raw:
         parsed = urllib.parse.urlparse(raw)
-        host = parsed.netloc.lower()
-        web_base = f"{parsed.scheme}://{parsed.netloc}"
+        if parsed.scheme.lower() != "https":
+            raise ValueError(f"invalid_base_url: only https:// is allowed, got {parsed.scheme!r}")
+        if parsed.username or parsed.password or parsed.port is not None:
+            raise ValueError("invalid_base_url: userinfo and custom ports are forbidden")
+        if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+            raise ValueError("invalid_base_url: path, query, and fragment are forbidden")
+        host = (parsed.hostname or "").lower()
     else:
+        if ":" in raw or "/" in raw.strip("/"):
+            raise ValueError(f"invalid_base_url: host must not contain port or path ({raw!r})")
         host = raw.strip("/").lower()
-        web_base = f"https://{host}"
+    if not host or len(host) > 253 or not HOST_RE.match(host):
+        raise ValueError(f"invalid_base_url: invalid hostname {host!r}")
+    return host
+
+
+def allowed_cnb_hosts(org_configs: list[dict[str, str]] | None = None) -> set[str]:
+    """Return the strict allowlist of CNB hosts: cnb.cool plus hosts declared in DOOPS_PLUGIN_CNB_ORGS_JSON."""
+    allowed = {"cnb.cool"}
+    configs = org_configs if org_configs is not None else parse_org_configs()
+    for item in configs:
+        raw_base = str(item.get("base_url") or "").strip()
+        if not raw_base:
+            continue
+        try:
+            host = normalize_cnb_host(raw_base)
+        except ValueError:
+            continue
+        allowed.add(host)
+        if host.startswith("api.") and len(host) > 4:
+            allowed.add(host[4:])
+    return allowed
+
+
+def resolve_urls(
+    base_host_or_url: str,
+    api_override: str = "",
+    allowed_hosts: set[str] | None = None,
+) -> tuple[str, str, str]:
+    """Return (host, web_base, api_base) for an allowlisted HTTPS CNB instance."""
+    host = normalize_cnb_host(base_host_or_url)
+    allow = allowed_hosts if allowed_hosts is not None else allowed_cnb_hosts()
+    canonical = host[4:] if host.startswith("api.") and len(host) > 4 else host
+    if host not in allow and canonical not in allow:
+        raise ValueError(f"disallowed_base_url: host {host!r} is not in allowed CNB hosts")
+    web_base = f"https://{host}"
     override = (api_override or os.environ.get("DOOPS_CNB_API_BASE_URL", "")).strip().rstrip("/")
     if override:
         api_base = override
@@ -147,16 +218,21 @@ def cnb_get_json(api_base: str, path: str, query: dict[str, Any] | None, token: 
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             data = json.loads(raw) if raw.strip() else None
             return resp.status, data, resp_headers, ""
     except urllib.error.HTTPError as exc:
         body = ""
         try:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
+            body = exc.read(MAX_RESPONSE_BYTES).decode("utf-8", errors="replace")[:300]
         except Exception:
             pass
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
         return exc.code, None, {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}, redact_secret(body or str(exc), token)
     except Exception as exc:
         return 0, None, {}, redact_secret(str(exc), token)
@@ -202,10 +278,12 @@ def discover_cnb_orgs(
     git_cred_ref: str,
     dry_run: bool,
     api_override: str = "",
+    token_state: str = "ok",
 ) -> dict[str, Any]:
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     enabled_orgs = [o for o in org_configs if o.get("enabled", "true") != "false"]
     disabled_orgs = [o for o in org_configs if o.get("enabled", "true") == "false"]
+    allow_hosts = allowed_cnb_hosts(org_configs)
 
     dedup_repos: dict[str, dict[str, Any]] = {}
     checks: list[dict[str, Any]] = []
@@ -214,6 +292,39 @@ def discover_cnb_orgs(
     failed_orgs: list[str] = []
     restricted_orgs: list[str] = []
     subgroups_seen: set[str] = set()
+    cred_error = False
+
+    if token_state.startswith("cred_file_"):
+        if token_state == "cred_file_empty":
+            coverage_gaps.append(
+                {
+                    "module": "cnb-credential",
+                    "reason": "CNB 凭据文件为空",
+                    "impact": "仅能访问公开组织与仓库，私有仓库可能不可见",
+                }
+            )
+        else:
+            cred_error = True
+            findings.append(
+                {
+                    "id": "cnb-cred-file-error",
+                    "title": "CNB 凭据文件读取异常",
+                    "severity": "high",
+                    "category": "credential",
+                    "detail": token_state,
+                }
+            )
+            checks.append(
+                {
+                    "id": "cnb.credential",
+                    "name": "CNB 托管凭据读取",
+                    "category": "credential",
+                    "status": "critical",
+                    "signal_class": "incident",
+                    "value": "读取失败",
+                    "detail": token_state,
+                }
+            )
 
     if not enabled_orgs:
         checks.append(
@@ -236,12 +347,43 @@ def discover_cnb_orgs(
         )
 
     for org in enabled_orgs:
-        slug = org["org_slug"]
-        host, web_base, api_base = resolve_urls(org.get("base_url", "cnb.cool"), api_override)
+        raw_slug = str(org.get("org_slug") or "")
+        try:
+            slug = validate_org_slug(raw_slug)
+            encoded_slug = encode_org_slug_path(slug)
+            host, web_base, api_base = resolve_urls(
+                org.get("base_url", "cnb.cool"),
+                api_override,
+                allowed_hosts=allow_hosts,
+            )
+        except ValueError as exc:
+            bad_label = raw_slug.strip() or "invalid-org"
+            failed_orgs.append(bad_label)
+            checks.append(
+                {
+                    "id": f"cnb.org.invalid.{len(checks)+1}",
+                    "name": f"组织配置校验 ({bad_label})",
+                    "category": "config",
+                    "status": "critical",
+                    "signal_class": "incident",
+                    "value": "配置无效",
+                    "detail": str(exc),
+                }
+            )
+            findings.append(
+                {
+                    "id": f"cnb-org-invalid-{len(findings)+1}",
+                    "title": f"CNB 组织配置非法：{bad_label}",
+                    "severity": "high",
+                    "category": "config",
+                    "detail": str(exc),
+                }
+            )
+            continue
         include_sub = org.get("include_sub_orgs", "true") != "false"
         include_arch = global_include_archived and (org.get("include_archived", "true") != "false")
 
-        org_status, org_data, _, org_err = cnb_get_json(api_base, f"/{slug}", None, token)
+        org_status, org_data, _, org_err = cnb_get_json(api_base, f"/{encoded_slug}", None, token)
         if org_status in (401, 403):
             restricted_orgs.append(slug)
             checks.append(
@@ -299,7 +441,7 @@ def discover_cnb_orgs(
         org_subgroups: list[dict[str, Any]] = []
         if include_sub:
             subs, sub_status, sub_err = fetch_paginated_list(
-                api_base, f"/{slug}/-/sub-groups", {}, token, page_size
+                api_base, f"/{encoded_slug}/-/sub-groups", {}, token, page_size
             )
             if sub_status == 200:
                 org_subgroups = subs
@@ -320,11 +462,12 @@ def discover_cnb_orgs(
         statuses_to_query = ["active", "archived"] if include_arch else ["active"]
         org_repos: list[dict[str, Any]] = []
         org_partial = False
+        org_fetch_error = False
 
         for repo_state in statuses_to_query:
             items, rep_status, rep_err = fetch_paginated_list(
                 api_base,
-                f"/{slug}/-/repos",
+                f"/{encoded_slug}/-/repos",
                 {"descendant": descendant_mode, "status": repo_state},
                 token,
                 page_size,
@@ -343,7 +486,7 @@ def discover_cnb_orgs(
                 )
                 continue
             if rep_status != 200:
-                org_partial = True
+                org_fetch_error = True
                 failed_orgs.append(slug)
                 findings.append(
                     {
@@ -404,26 +547,33 @@ def discover_cnb_orgs(
                 "description": desc,
             }
 
+        org_chk_status = "warning" if org_fetch_error else ("info" if org_partial else "pass")
+        org_chk_extra: dict[str, str] = {}
+        if org_fetch_error:
+            org_chk_extra["signal_class"] = "warning"
+        elif org_partial:
+            org_chk_extra["signal_class"] = "coverage_gap"
         checks.append(
             {
                 "id": f"cnb.org.{slug}",
                 "name": f"组织 {slug}",
                 "category": "discovery",
-                "status": "info" if org_partial else "pass",
-                **({"signal_class": "coverage_gap"} if org_partial else {}),
+                "status": org_chk_status,
+                **org_chk_extra,
                 "value": f"{len(org_repos)} 仓库 / {len(org_subgroups)} 子组织",
-                "detail": f"角色 {org_data.get('access_role', 'unknown')}，发现 {len(org_repos)} 个仓库（含子组织={include_sub}，含归档={include_arch}）。" + ("部分私有/受限仓库不可见（采样盲区）。" if org_partial else ""),
+                "detail": f"角色 {org_data.get('access_role', 'unknown')}，发现 {len(org_repos)} 个仓库（含子组织={include_sub}，含归档={include_arch}）。"
+                + ("仓库列表接口部分请求失败。" if org_fetch_error else ("部分私有/受限仓库不可见（采样盲区）。" if org_partial else "")),
             }
         )
 
     repos_list = sorted(dedup_repos.values(), key=lambda x: (x["repo_path"], x["external_id"]))
     active_count = sum(1 for r in repos_list if r["repo_status"] == "active")
     archived_count = sum(1 for r in repos_list if r["repo_status"] == "archived")
-    fail_total = len(set(failed_orgs)) + len(set(restricted_orgs))
+    fail_total = len(set(failed_orgs)) + len(set(restricted_orgs)) + (1 if cred_error else 0)
 
     overall_status = "pass"
     if fail_total > 0:
-        overall_status = "critical" if (len(enabled_orgs) > 0 and len(repos_list) == 0) else "warning"
+        overall_status = "critical" if (cred_error or (len(enabled_orgs) > 0 and len(repos_list) == 0)) else "warning"
 
     resources_table = [
         {
@@ -507,18 +657,9 @@ def main() -> int:
         page_size=page_size,
         git_cred_ref=git_cred_ref,
         dry_run=dry_run,
+        token_state=token_state,
     )
     artifact = res["artifact"]
-    if token_state.startswith("cred_file_") and token_state != "cred_file_empty":
-        artifact["findings"].append(
-            {
-                "id": "cnb-cred-file-error",
-                "title": "CNB 凭据文件读取异常",
-                "severity": "high",
-                "category": "credential",
-                "detail": token_state,
-            }
-        )
 
     art_json = redact_secret(json.dumps(artifact, ensure_ascii=False, separators=(",", ":")), token)
     sync_raw = redact_secret(json.dumps(res["sync_payload"], ensure_ascii=False, separators=(",", ":")), token)

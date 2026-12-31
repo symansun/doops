@@ -18,6 +18,7 @@ Thin compatibility wrapper that forwards to the installed DoSql plugin
 
 Options:
   --target <t>            Configured target route (required)
+  --session <s>           Session ID (can also be set before subcommand; generated when omitted)
   --credential <name>     Managed database or opaqueSecret credential bound to target
   --mode <mode>           inspect | explore | query | execute | migrate | schema_diff (default: query)
   --engine <engine>       auto | mysql | postgres | mongodb (default: auto)
@@ -39,6 +40,7 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 	f := flag.NewFlagSet("sql", flag.ContinueOnError)
 	f.SetOutput(out)
 	target := f.String("target", "", "Configured target route (required)")
+	subSession := f.String("session", "", "Session ID (can also be set before subcommand; generated when omitted)")
 	credential := f.String("credential", "", "Managed database or opaqueSecret credential name")
 	mode := f.String("mode", "query", "Execution mode: inspect|explore|query|execute|migrate|schema_diff")
 	engine := f.String("engine", "auto", "Database engine: auto|mysql|postgres|mongodb")
@@ -75,6 +77,9 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 		"--skill", "dosql",
 		"--script", "scripts/dosql_exec.py",
 		"--timeout", strconv.Itoa(*timeoutSec),
+	}
+	if s := strings.TrimSpace(*subSession); s != "" {
+		skillArgs = append(skillArgs, "--session", s)
 	}
 	if cred := strings.TrimSpace(*credential); cred != "" {
 		skillArgs = append(skillArgs, "--credential", "DB="+cred)

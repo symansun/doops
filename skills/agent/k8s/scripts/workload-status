@@ -40,7 +40,7 @@ def pod_counts(pods):
                 reasons = set()
                 if status.get("reason"):
                     reasons.add(status["reason"])
-                for container in status.get("initContainerStatuses", []) + status.get("containerStatuses", []):
+                for container in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
                     for state, detail in container.get("state", {}).items():
                         if state == "waiting" or (state == "terminated" and detail.get("exitCode")):
                             if detail.get("reason"):
@@ -112,18 +112,19 @@ def collect():
     pod_images = set()
     for pod in pods:
         status = pod.get("status", {})
-        for c in status.get("initContainerStatuses", []) + status.get("containerStatuses", []):
+        for c in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
             if c.get("image"):
                 pod_images.add((c["name"], c["image"], c.get("imageID", "")))
     template = workload["spec"]["template"]["spec"]
-    images = [{k: c[k] for k in ("name", "image")} for c in template.get("initContainers", []) + template["containers"]]
+    images = [{k: c[k] for k in ("name", "image")} for c in (template.get("initContainers") or []) + (template.get("containers") or [])]
     status = workload.get("status", {})
     if kind == "daemonset":
         ready, updated = "numberReady", "updatedNumberScheduled"
         desired_count = status.get("desiredNumberScheduled", 0)
     else:
         ready, updated = "readyReplicas", "updatedReplicas"
-        desired_count = workload["spec"]["replicas"]
+        replicas = workload["spec"].get("replicas")
+        desired_count = 1 if replicas is None else replicas
     events = listed("events", "--field-selector", "type=Warning")
     try:
         recent_warnings = warnings(events, args.namespace, objects)

@@ -7,6 +7,7 @@ import datetime
 import json
 import os
 import re
+import stat
 import sys
 import time
 
@@ -60,14 +61,19 @@ FUTURE_SKEW_TS = NOW_TS + 300
 # ── Secret Redaction ──────────────────────────────────────────────────────────
 
 SECRET_PATTERNS = [
-    (re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s\"'`]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)[^\s\"'`]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/-]{12,}"), r"\1[REDACTED]"),
     (re.compile(r"\bSEC[a-fA-F0-9]{16,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"(?i)([?&](?:access_token|token|secret|sign|sig|key|password|passwd|apikey|api_key)=)[^&\s\"'`]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(\b(?:password|passwd|pwd|secret|token|api_key|apikey|access_key|secret_key|private_key|sign_secret)\s*[=:]\s*)([^\s,;\"'`]+|'[^']*'|\"[^\"]*\")"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(\b(?:mysql|mariadb|psql)\b[^\n]*?\s-p)([^\s\"'`]+)"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(https?|mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis)://([^/\s:@]+):([^/\s@]+)@"), r"\1://\2:[REDACTED]@"),
-    (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|doops_[A-Za-z0-9._-]{16,})\b"), "[REDACTED_TOKEN]"),
+    (re.compile(r"(?i)(\b(?:[A-Za-z0-9_]*_)?(?:password|passwd|pwd|secret|token|api_key|apikey|access_key|secret_key|private_key|sign_secret)\b\s*[=:]\s*)([^\s,;\"'`]+|'[^']*'|\"[^\"]*\")"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(\bcurl\b[^\n]*?\s(?:-u(?:\s+|(?=[^\s-]))|--user(?:=|\s+)))(?:'[^']*'|\"[^\"]*\"|[^\s\"'`]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(\bsshpass\b[^\n]*?\s-p(?:\s+|(?=[^\s-])))(?:'[^']*'|\"[^\"]*\"|[^\s\"'`]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(\bredis-cli\b[^\n]*?\s(?:-a(?:\s+|(?=[^\s-]))|--pass(?:=|\s+)))(?:'[^']*'|\"[^\"]*\"|[^\s\"'`]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(\b(?:mysql|mariadb|psql)\b[^\n]*?\s-p)(?:'[^']*'|\"[^\"]*\"|[^\s\"'`]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(--(?:password|passwd|secret|token|api[-_]?key|access[-_]?token)(?:=|\s+))(?:'[^']*'|\"[^\"]*\"|[^\s\"'`]+)"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)([a-z][a-z0-9+.-]{1,15})://([^/\s:@'\"]+):([^/\s@'\"]+)@"), r"\1://\2:[REDACTED]@"),
+    (re.compile(r"(?<![A-Za-z0-9._:/-])([A-Za-z0-9._-]+):([^\s@/'\"`]+)@(?!sha(?:256|384|512):)([A-Za-z0-9][A-Za-z0-9._-]*)"), r"\1:[REDACTED]@\3"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|doops_[A-Za-z0-9._-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"), "[REDACTED_TOKEN]"),
     (re.compile(r"-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
 ]
 
@@ -81,6 +87,35 @@ def redact(text):
         out = pat.sub(repl, out)
     out = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", out)
     return out.strip()
+
+def redact_obj(val):
+    if isinstance(val, str):
+        return redact(val)
+    if isinstance(val, list):
+        return [redact_obj(item) for item in val]
+    if isinstance(val, dict):
+        return {k: redact_obj(v) for k, v in val.items()}
+    return val
+
+def safe_read_regular_file(path, max_bytes=None, tail=False):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, st
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            if max_bytes is not None and st.st_size > max_bytes:
+                if tail:
+                    fh.seek(st.st_size - max_bytes)
+                    fh.readline()
+                else:
+                    return None, st
+            return fh.read(), st
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 def short_text(text, limit=120):
     s = re.sub(r"\s+", " ", redact(text)).strip()
@@ -158,10 +193,17 @@ READ_ONLY_AI_TOOLS = {
     "webfetch", "web_fetch", "mcp_read", "monitor_read", "kb_read", "k8s_read",
 }
 
+UNSAFE_BENIGN_CMD_RE = re.compile(
+    r"(?:\||>>?|\$\(|`|(?:^|\s)-(?:delete|exec|execdir|ok|okdir)\b|\bxargs\b)",
+    re.I,
+)
+
 def is_single_benign_piece(piece):
     p = piece.strip()
     if not p:
         return True
+    if UNSAFE_BENIGN_CMD_RE.search(p):
+        return False
     if CONSOLE_WS_PROBE_RE.search(p):
         return True
     if BENIGN_HTTP_PROBE_RE.search(p) and not HTTP_MUTATE_OR_EXFIL_RE.search(p):
@@ -177,6 +219,9 @@ def is_benign_command(cmd):
     s = (cmd or "").strip()
     if not s:
         return True
+    # Never classify pipelines, output redirections, command substitution, or mutating find/xargs constructs as benign.
+    if UNSAFE_BENIGN_CMD_RE.search(s):
+        return False
     # Split on newlines, &&, ; and check whether ALL pieces are benign read/env checks
     parts = [p.strip() for p in re.split(r"(?:\r?\n|\s*(?:&&|;)\s*)", s) if p.strip()]
     if parts and all(is_single_benign_piece(p) for p in parts):
@@ -210,8 +255,30 @@ def load_json_env(name):
     except Exception:
         return []
 
-CUSTOM_RISK_RULES = load_json_env("DOOPS_PLUGIN_ACTIVITY_RISK_RULES_JSON")
-CUSTOM_ALLOWLIST = load_json_env("DOOPS_PLUGIN_ACTIVITY_ALLOWLIST_JSON")
+def load_catalog_list_env(json_name, csv_name, default_row_builder):
+    rows = load_json_env(json_name)
+    if rows:
+        return rows
+    raw_csv = os.environ.get(csv_name, "").strip()
+    if not raw_csv:
+        return []
+    out = []
+    for tok in raw_csv.split(","):
+        p = tok.strip()
+        if p:
+            out.append(default_row_builder(p))
+    return out
+
+CUSTOM_RISK_RULES = load_catalog_list_env(
+    "DOOPS_PLUGIN_ACTIVITY_RISK_RULES_JSON",
+    "DOOPS_PLUGIN_ACTIVITY_RISK_RULES",
+    lambda p: {"pattern": p, "severity": "critical", "category": "policy", "note": f"命中自定义规则: {p}"},
+)
+CUSTOM_ALLOWLIST = load_catalog_list_env(
+    "DOOPS_PLUGIN_ACTIVITY_ALLOWLIST_JSON",
+    "DOOPS_PLUGIN_ACTIVITY_ALLOWLIST",
+    lambda p: {"pattern": p, "scope": "command", "note": "allowed"},
+)
 
 def is_allowlisted(actor, text, session):
     for row in CUSTOM_ALLOWLIST:
@@ -235,7 +302,14 @@ ILLEGAL_RULES = [
     # Strictly exact top-level system directories (/ , /* , /etc , /etc/* , /usr , /var , /bin , /sbin , /lib , /boot , /root , /home) —
     # NEVER matches normal app/workspace subfolders such as /tmp/foo, /root/ws/foo, or /opt/app/dist.
     ("destructive_rm_root", "destructive", "删除系统根目录或核心系统目录",
-     re.compile(r"\brm\s+-[^\n]*r[^\n]*f[^\n]*\s+(?:/(?:\*(?:\s|$)|\s|$)|/(?:etc|usr|var|bin|sbin|lib|boot|root|home)(?:/\*(?:\s|$)|\s|$))", re.I)),
+     re.compile(
+         r"\brm\b"
+         r"(?=[^;\n|&]*?(?:\s-[a-zA-Z]*[rR][a-zA-Z]*\b|\s--recursive\b))"
+         r"(?=[^;\n|&]*?(?:\s-[a-zA-Z]*f[a-zA-Z]*\b|\s--force\b))"
+         r"[^;\n|&]*?\s+(?:--\s+)?"
+         r"(?:/(?:\*(?=\s|[;&|]|$)|(?=\s|[;&|]|$))|/(?:etc|usr|var|bin|sbin|lib|boot|root|home)(?:/\*?)?(?=\s|[;&|]|$))",
+         re.I,
+     )),
     ("destructive_disk", "destructive", "磁盘格式化或底层设备覆写",
      re.compile(r"\b(?:mkfs(?:\.[a-z0-9]+)?|wipefs|fdisk|parted)\b|\bdd\s+[^\n]*\bof=/dev/", re.I)),
     ("destructive_sql", "destructive", "执行删库或清空数据表语句",
@@ -305,13 +379,16 @@ def classify_command_risk(text, exit_code=None, gateway_status=""):
 # ── Factual Resource & Operation Summarizers ──────────────────────────────────
 
 def extract_resource(text, fallback_kind=""):
-    s = (text or "").strip()
+    s = redact(text)
     if not s:
-        return fallback_kind or "主机/容器环境"
+        return redact(fallback_kind) or "主机/容器环境"
+
+    def _finish(val):
+        return redact(val) or "主机/容器环境"
 
     m_fw = re.match(r"^doops_file_(?:write|read)\s+(?:path=)?([^\s]+)", s)
     if m_fw:
-        return f"文件 {m_fw.group(1)}"
+        return _finish(f"文件 {m_fw.group(1)}")
 
     m_dk8s = re.search(r"\bdoops_k8s\b", s)
     if m_dk8s:
@@ -322,9 +399,9 @@ def extract_resource(text, fallback_kind=""):
         ns = ns_m.group(1) if ns_m else ""
         res = res_m.group(1) if res_m else (f"{kind_m.group(1)}/{name_m.group(1)}" if (kind_m and name_m) else (kind_m.group(1) if kind_m else ""))
         if res:
-            return f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}"
+            return _finish(f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}")
         if ns:
-            return f"K8s 命名空间 {ns}"
+            return _finish(f"K8s 命名空间 {ns}")
 
     m_k8s = re.search(r"\bkubectl\s+(?:apply|patch|edit|scale|delete|exec|rollout\s+\w+|get|describe)\s+(?:-[a-zA-Z0-9-]+\s+)*([a-z0-9._-]+(?:/[a-z0-9._-]+)?)(?:\s+([a-z0-9._-]+))?", s, re.I)
     if m_k8s:
@@ -333,52 +410,52 @@ def extract_resource(text, fallback_kind=""):
         res = m_k8s.group(1)
         if "/" not in res and m_k8s.group(2) and not m_k8s.group(2).startswith("-"):
             res = f"{res}/{m_k8s.group(2)}"
-        return f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}"
+        return _finish(f"K8s 服务 {ns}/{res}" if ns else f"K8s 服务 {res}")
 
     m_helm = re.search(r"\bhelm\s+(?:install|upgrade|uninstall|rollback)\s+(?:--install\s+)?([a-z0-9._-]+)", s, re.I)
     if m_helm:
-        return f"Helm 应用 {m_helm.group(1)}"
+        return _finish(f"Helm 应用 {m_helm.group(1)}")
 
     m_pkg = re.search(r"\b(?:apt(?:-get)?|yum|dnf|apk|pip3?|npm|pnpm)\s+(?:install|remove|purge|uninstall)\s+(?:-[a-zA-Z0-9-]+\s+)*([a-zA-Z0-9._@+-]+)", s, re.I)
     if m_pkg:
-        return f"软件包 {m_pkg.group(1)}"
+        return _finish(f"软件包 {m_pkg.group(1)}")
 
     m_svc = re.search(r"\b(?:systemctl|service)\s+(?:restart|reload|stop|start|disable|enable)\s+([a-zA-Z0-9._@-]+)", s, re.I)
     if m_svc:
-        return f"系统服务 {m_svc.group(1)}"
+        return _finish(f"系统服务 {m_svc.group(1)}")
 
     m_sftp = re.search(r"\bsftp\s+op=(\w+)\s+host=([^\s]+)(?:\s+port=\d+)?(?:\s+path=([^\s]+))?", s)
     if m_sftp:
         path_part = f" {m_sftp.group(3)}" if m_sftp.group(3) else ""
-        return f"远端主机 {m_sftp.group(2)}{path_part}"
+        return _finish(f"远端主机 {m_sftp.group(2)}{path_part}")
 
     m_ssh_host = re.search(r"\b(?:host|machine)=([^\s,]+)", s)
     if m_ssh_host:
-        return f"远端主机 {m_ssh_host.group(1)}"
+        return _finish(f"远端主机 {m_ssh_host.group(1)}")
 
-    m_ssh = re.search(r"\b(?:ssh|scp)\b[^\n]*?\b([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+|\d{1,3}(?:\.\d{1,3}){3})\b", s)
+    m_ssh = re.search(r"\b(?:ssh|scp)\b[^\n]*?\b([a-zA-Z0-9._-]+(?::\[REDACTED\])?@[a-zA-Z0-9._-]+|\d{1,3}(?:\.\d{1,3}){3})\b", s)
     if m_ssh:
-        return f"远端主机 {m_ssh.group(1)}"
+        return _finish(f"远端主机 {m_ssh.group(1)}")
 
     m_dk = re.search(r"\bdocker\s+(?:exec|rm|stop|restart|kill|logs)\s+(?:-[a-zA-Z0-9]+\s+)*([a-zA-Z0-9._-]+)", s)
     if m_dk:
-        return f"容器 {m_dk.group(1)}"
+        return _finish(f"容器 {m_dk.group(1)}")
 
     m_db = re.search(r"\b(mysql|mariadb|psql|mongosh|mongo|redis-cli|mysqldump|pg_dump|mongodump)\b", s, re.I)
     if m_db:
         host_m = re.search(r"(?:-h|--host)(?:=|\s+)([^\s]+)", s)
-        return f"数据库 ({m_db.group(1)}" + (f"@{host_m.group(1)})" if host_m else ")")
+        return _finish(f"数据库 ({m_db.group(1)}" + (f"@{host_m.group(1)})" if host_m else ")"))
 
-    m_path = re.search(r"(?:path=|file=|target=)?(/(?:etc|var|opt|root|home|srv|app|usr/local|data|tmp)/[a-zA-Z0-9._/@-]+)", s)
+    m_path = re.search(r"(?:path=|file=|target=)?(/(?:etc|var|opt|root|home|srv|app|usr/local|data|tmp)/[a-zA-Z0-9._/@\[\]-]+)", s)
     if m_path:
-        return f"目录/文件 {m_path.group(1)}"
+        return _finish(f"目录/文件 {m_path.group(1)}")
 
-    m_rel = re.search(r"\bpath=([a-zA-Z0-9._/@-]+)", s)
+    m_rel = re.search(r"\bpath=([a-zA-Z0-9._/@\[\]-]+)", s)
     if m_rel:
-        return f"文件 {m_rel.group(1)}"
+        return _finish(f"文件 {m_rel.group(1)}")
 
     if fallback_kind:
-        return fallback_kind
+        return _finish(fallback_kind)
     return "主机/容器环境"
 
 def translate_command_to_zh(cmd, resource, rule_id, reason):
@@ -411,16 +488,49 @@ def translate_command_to_zh(cmd, resource, rule_id, reason):
 
 # ── Parse Gateway Injected Audit Context ──────────────────────────────────────
 
-gw_events = load_json_env("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS")
+coverage_gaps = []
+
+def add_coverage_gap(module, reason, impact):
+    coverage_gaps.append({
+        "module": redact(module) or "audit",
+        "reason": redact(reason),
+        "impact": redact(impact),
+    })
+
+raw_gw_audit = os.environ.get("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS", "").strip()
+gw_events = []
+has_gw_context = False
+if not raw_gw_audit:
+    add_coverage_gap(
+        "audit_context",
+        "未注入 Gateway 身份审计上下文（DOOPS_CATALOG_TARGET_AUDIT_SESSIONS）",
+        "本地日志无法映射 DoOps 用户名，可能出现未映射会话",
+    )
+else:
+    try:
+        parsed_gw = json.loads(raw_gw_audit)
+        if isinstance(parsed_gw, list):
+            gw_events = parsed_gw
+            has_gw_context = True
+        else:
+            add_coverage_gap(
+                "audit_context",
+                "Gateway 身份审计上下文格式非法（非 JSON 数组）",
+                "本地日志无法映射 DoOps 用户名",
+            )
+    except Exception as exc:
+        add_coverage_gap(
+            "audit_context",
+            f"Gateway 身份审计上下文解析失败: {short_text(str(exc), 80)}",
+            "本地日志无法映射 DoOps 用户名",
+        )
+
 session_actors = {}
 admin_sessions = set()
 admin_actors = {"admin"}
 gw_direct_activities = []
 filtered_noise = 0
-coverage_gaps = []
-
-if "DOOPS_CATALOG_TARGET_AUDIT_SESSIONS" not in os.environ or not os.environ.get("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS", "").strip():
-    coverage_gaps.append("未注入 Gateway 身份审计上下文，本地日志无法映射 DoOps 用户名")
+unresolved_uid_seen = False
 
 def infer_channel_label(ua, token_name, summary=""):
     s_low = (summary or "").lower()
@@ -478,7 +588,19 @@ for ev in gw_events:
         filtered_noise += 1
         continue
 
-    actor = username or user_id
+    if username:
+        actor = username
+    elif user_id.startswith("usr_"):
+        actor = "未知用户(待查审计)"
+        if not unresolved_uid_seen:
+            unresolved_uid_seen = True
+            add_coverage_gap(
+                "identity_mapping",
+                "部分 Gateway 审计记录缺少用户名（仅含内部用户 ID，已脱敏隐藏）",
+                "对应会话无法展示真实操作人账号，请在平台审计中核查",
+            )
+    else:
+        actor = user_id
     if is_admin:
         if sess:
             admin_sessions.add(sess)
@@ -526,10 +648,10 @@ for ev in gw_events:
     )
     if gw_only:
         risk, rule_id, category, reason = classify_command_risk(summary + " " + err_msg, None, status)
-        if is_allowlisted(actor, summary, sess):
+        if risk != "critical" and is_allowlisted(actor, summary, sess):
             filtered_noise += 1
             continue
-        res_label = extract_resource(summary, "主机/容器环境")
+        res_label = extract_resource(redact(summary), "主机/容器环境")
         gw_direct_activities.append({
             "ts": started_ts,
             "time": fmt_cst(started_ts),
@@ -561,7 +683,11 @@ if os.path.isdir(AUDIT_DIR):
     try:
         entries = sorted(os.listdir(AUDIT_DIR))
     except Exception as exc:
-        coverage_gaps.append(f"本地审计目录不可读 ({AUDIT_DIR}): {redact(str(exc))}")
+        add_coverage_gap(
+            "agent_audit_log",
+            f"本地审计目录不可读 ({AUDIT_DIR}): {redact(str(exc))}",
+            "无法审计本机 Shell/终端/SSH 执行记录",
+        )
         entries = []
 
     for fn in entries:
@@ -577,20 +703,23 @@ if os.path.isdir(AUDIT_DIR):
             continue
         full = os.path.join(AUDIT_DIR, fn)
         try:
-            st = os.stat(full)
+            st = os.lstat(full)
         except Exception:
             continue
-        if st.st_mtime < CUTOFF_TS - 300:
+        if not stat.S_ISREG(st.st_mode) or st.st_mtime < CUTOFF_TS - 300:
             continue
 
         try:
-            with open(full, "rb") as fh:
-                if st.st_size > 512 * 1024:
-                    fh.seek(st.st_size - 512 * 1024)
-                    fh.readline()
-                raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
+            raw_bytes, _ = safe_read_regular_file(full, max_bytes=512 * 1024, tail=True)
+            if raw_bytes is None:
+                continue
+            raw_lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
         except Exception as exc:
-            coverage_gaps.append(f"无法读取本地审计日志 {fn}: {redact(str(exc))}")
+            add_coverage_gap(
+                "agent_audit_log",
+                f"无法读取本地审计日志 {fn}: {redact(str(exc))}",
+                "该会话的 Shell/终端命令未能纳入审计",
+            )
             continue
 
         parsed_blocks = []
@@ -610,7 +739,6 @@ if os.path.isdir(AUDIT_DIR):
         if cur_ts is not None and cur_buf:
             parsed_blocks.append((cur_ts, cur_exit, "\n".join(cur_buf).strip()))
 
-        has_gw_context = bool(os.environ.get("DOOPS_CATALOG_TARGET_AUDIT_SESSIONS", "").strip())
         for ts_val, exit_code, cmd_raw in parsed_blocks:
             if ts_val is None or ts_val < CUTOFF_TS or ts_val > FUTURE_SKEW_TS:
                 continue
@@ -641,19 +769,20 @@ if os.path.isdir(AUDIT_DIR):
                 continue
             shadow = bool(has_gw_context and not meta)
 
-            if is_allowlisted(actor, display_cmd, sess):
+            risk, rule_id, category, reason = classify_command_risk(display_cmd, exit_code)
+
+            if risk != "critical" and is_allowlisted(actor, display_cmd, sess):
                 filtered_noise += 1
                 continue
-
-            risk, rule_id, category, reason = classify_command_risk(display_cmd, exit_code)
 
             if risk == "normal" and not shadow and is_benign_command(display_cmd) and not INCLUDE_BENIGN_READS:
                 filtered_noise += 1
                 continue
 
             shell_commands_total += 1
-            res_label = extract_resource(display_cmd)
-            op_zh = translate_command_to_zh(display_cmd, res_label, rule_id, reason)
+            safe_cmd = redact(display_cmd)
+            res_label = extract_resource(safe_cmd)
+            op_zh = translate_command_to_zh(safe_cmd, res_label, rule_id, reason)
             if shadow:
                 if risk == "normal":
                     risk = "warning"
@@ -689,7 +818,11 @@ if os.path.isdir(AUDIT_DIR):
                 "shadow": shadow,
             })
 else:
-    coverage_gaps.append(f"Agent 本地审计目录不存在 ({AUDIT_DIR})")
+    add_coverage_gap(
+        "agent_audit_log",
+        f"Agent 本地审计目录不存在 ({AUDIT_DIR})",
+        "无法审计本机 Shell/终端/SSH 执行记录",
+    )
 
 # ── Parse AI Agent Sessions (/root/ws/<session>/.agent/sessions/*/messages.json) ──
 
@@ -735,10 +868,15 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
     try:
         ws_entries = sorted(os.listdir(WS_ROOT))
     except Exception as exc:
-        coverage_gaps.append(f"AI 会话工作区不可读 ({WS_ROOT}): {redact(str(exc))}")
+        add_coverage_gap(
+            "agent_ai_session",
+            f"AI 会话工作区不可读 ({WS_ROOT}): {redact(str(exc))}",
+            "无法审计 AI 助手会话意图与工具调用",
+        )
         ws_entries = []
 
-    for ws_sess in ws_entries:
+    ai_files_scanned = 0
+    for ws_sess in ws_entries[:200]:
         if ws_sess.startswith(".") or is_internal_session(ws_sess):
             continue
         meta_ws = session_actors.get(ws_sess)
@@ -753,18 +891,23 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
         except Exception:
             continue
         for sid in sub_ids:
+            if ai_files_scanned >= 500:
+                break
             if is_internal_session(sid):
                 continue
             msg_path = os.path.join(sess_base, sid, "messages.json")
             try:
-                st = os.stat(msg_path)
+                st = os.lstat(msg_path)
             except Exception:
                 continue
-            if st.st_mtime < CUTOFF_TS - 60 or st.st_size > 8 * 1024 * 1024:
+            if not stat.S_ISREG(st.st_mode) or st.st_mtime < CUTOFF_TS - 60 or st.st_size > 8 * 1024 * 1024:
                 continue
             try:
-                with open(msg_path, "r", encoding="utf-8", errors="replace") as fh:
-                    msgs = json.load(fh)
+                raw_msg_bytes, _ = safe_read_regular_file(msg_path, max_bytes=8 * 1024 * 1024, tail=False)
+                if raw_msg_bytes is None:
+                    continue
+                ai_files_scanned += 1
+                msgs = json.loads(raw_msg_bytes.decode("utf-8", errors="replace"))
             except Exception:
                 continue
             if not isinstance(msgs, list) or not msgs:
@@ -836,17 +979,17 @@ if INCLUDE_AI_SESSIONS and os.path.isdir(WS_ROOT):
                         has_non_readonly_tool = True
                 if arg_hint:
                     tool_cmd_texts.append(arg_hint)
-                    extracted = extract_resource(arg_hint)
+                    extracted = extract_resource(redact(arg_hint))
                     if extracted and extracted != "主机/容器环境":
                         resource = extracted
 
             combined_tool_text = "\n".join(tool_cmd_texts)
-            if is_allowlisted(actor, combined_tool_text + " " + clean_intent, ws_sess):
-                filtered_noise += 1
-                continue
-
             # Classify risk ONLY on actual executed tool arguments (not casual words in chat prompts)
             risk, rule_id, category, reason = classify_command_risk(combined_tool_text)
+
+            if risk != "critical" and is_allowlisted(actor, combined_tool_text + " " + clean_intent, ws_sess):
+                filtered_noise += 1
+                continue
 
             if risk == "normal" and not has_non_readonly_tool and not pasted_secret_in_chat and not INCLUDE_BENIGN_READS:
                 filtered_noise += 1
@@ -922,12 +1065,8 @@ if CHECK_HOST_SHADOW:
     auth_log_path = next((p for p in candidates if p and os.path.isfile(p)), "")
     if auth_log_path:
         try:
-            st = os.stat(auth_log_path)
-            with open(auth_log_path, "rb") as fh:
-                if st.st_size > 256 * 1024:
-                    fh.seek(st.st_size - 256 * 1024)
-                    fh.readline()
-                lines = fh.read().decode("utf-8", errors="replace").splitlines()
+            raw_auth_bytes, _ = safe_read_regular_file(auth_log_path, max_bytes=256 * 1024, tail=True)
+            lines = raw_auth_bytes.decode("utf-8", errors="replace").splitlines() if raw_auth_bytes is not None else []
             for line in lines:
                 ts_val, body = parse_syslog_line_ts(line)
                 if ts_val is None or ts_val < CUTOFF_TS or ts_val > FUTURE_SKEW_TS:
@@ -938,10 +1077,10 @@ if CHECK_HOST_SHADOW:
                     if src_ip in ("127.0.0.1", "::1"):
                         continue
                     op_text = f"绕过 DoOps 直接 SSH 登录宿主机（账号 {linux_user}，来源 {src_ip}）"
-                    if is_allowlisted(linux_user, op_text, ""):
+                    sev = "critical" if (linux_user == "root" and SENSITIVITY == "strict") else "warning"
+                    if sev != "critical" and is_allowlisted(linux_user, op_text, ""):
                         filtered_noise += 1
                         continue
-                    sev = "critical" if (linux_user == "root" and SENSITIVITY == "strict") else "warning"
                     shadow_events.append({
                         "time": fmt_cst(ts_val),
                         "actor": f"宿主机:{linux_user}",
@@ -973,17 +1112,18 @@ if CHECK_HOST_SHADOW:
                 m_sudo = SUDO_LINE_RE.search(body)
                 if m_sudo:
                     sudo_actor, target_user, sudo_cmd = m_sudo.group(1), m_sudo.group(2), m_sudo.group(3).strip()
-                    if is_allowlisted(sudo_actor, sudo_cmd, ""):
+                    risk, rule_id, category, reason = classify_command_risk("sudo " + sudo_cmd)
+                    if risk != "critical" and is_allowlisted(sudo_actor, sudo_cmd, ""):
                         filtered_noise += 1
                         continue
-                    risk, rule_id, category, reason = classify_command_risk("sudo " + sudo_cmd)
                     if risk == "normal":
                         risk = "warning"
                         rule_id = "host_sudo"
                         category = "privilege"
                         reason = f"宿主机 sudo 提权为 {target_user}"
-                    res_label = extract_resource(sudo_cmd)
-                    op_zh = translate_command_to_zh("sudo " + sudo_cmd, res_label, rule_id, reason)
+                    safe_sudo_cmd = redact(sudo_cmd)
+                    res_label = extract_resource(safe_sudo_cmd)
+                    op_zh = translate_command_to_zh("sudo " + safe_sudo_cmd, res_label, rule_id, reason)
                     shadow_events.append({
                         "time": fmt_cst(ts_val),
                         "actor": f"宿主机:{sudo_actor}",
@@ -1012,7 +1152,11 @@ if CHECK_HOST_SHADOW:
                         "shadow": True,
                     })
         except Exception as exc:
-            coverage_gaps.append(f"宿主机认证日志不可读 ({auth_log_path}): {redact(str(exc))}")
+            add_coverage_gap(
+                "host_auth_log",
+                f"宿主机认证日志不可读 ({auth_log_path}): {redact(str(exc))}",
+                "无法检测绕过 DoOps 的宿主机直接 SSH/sudo 旁路行为",
+            )
 
 # ── Merge, Deduplicate & Collapse Repetitive Actions ──────────────────────────
 
@@ -1107,6 +1251,7 @@ for item in illegal_items[:15]:
     findings.append({
         "id": f"illegal.{item['rule_id'] or 'rule'}",
         "title": f"[{item['agent']}] {item['actor']} 触发高危/疑似非法操作",
+        "asset": f"{item['agent']} · {item['resource']}",
         "severity": "critical",
         "signal_class": "incident",
         "confidence": "confirmed",
@@ -1120,6 +1265,7 @@ for item in warning_items[:15]:
     findings.append({
         "id": f"risk.{item['rule_id'] or 'ops'}",
         "title": f"[{item['agent']}] {item['actor']} 执行敏感变更或提示事项",
+        "asset": f"{item['agent']} · {item['resource']}",
         "severity": "warning" if is_hard else "info",
         "signal_class": "warning" if is_hard else "candidate",
         "confidence": "suspicious" if is_hard else "baseline",
@@ -1194,7 +1340,7 @@ if coverage_gaps:
         "status": "info",
         "signal_class": "coverage_gap",
         "value": f"{len(coverage_gaps)} 项盲区",
-        "detail": "；".join(coverage_gaps[:3]),
+        "detail": "；".join(f"{g['module']}: {g['reason']}" for g in coverage_gaps[:3]),
     })
 
 if illegal_suspects_total > 0:
@@ -1245,15 +1391,18 @@ payload = {
     "coverage_gaps": coverage_gaps,
 }
 
+payload = redact_obj(payload)
+
 md_lines = [
     f"### Agent 操作行为审计 · `{AGENT_LABEL}`（近 {WINDOW_MINUTES} 分钟 · {scope_desc}）",
     "",
-    f"- **概览**：{overall_summary}",
+    f"- **概览**：{payload['summary']}",
 ]
-if user_summaries:
+if payload["user_summaries"]:
     md_lines.append("")
-    for u in user_summaries[:8]:
+    for u in payload["user_summaries"][:8]:
         md_lines.append(f"- **`{u['actor']}`**（`{u['agent']}`）：操作 {u['resources']} —— {u['summary']}")
+md_lines = [redact(line) if line else "" for line in md_lines]
 
 print("\n".join(md_lines))
 print("")
@@ -1263,9 +1412,14 @@ print("```")
 PY
 fi
 
+escj() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr '\n\r' '  '
+}
+
 CLUSTER="${DOOPS_TARGET_CLUSTER:-unknown}"
 INSTANCE="${DOOPS_TARGET_INSTANCE:-agent}"
 TARGET="${CLUSTER}/${INSTANCE}"
+TARGET_ESC="$(escj "${TARGET}")"
 NOW_ISO="$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")"
 cat <<EOF
 ### Agent 操作行为审计 · \`${TARGET}\`
@@ -1274,13 +1428,13 @@ cat <<EOF
 
 \`\`\`json
 {
-  "target": "${TARGET}",
+  "target": "${TARGET_ESC}",
   "digest_kind": "activity",
-  "status": "pass",
-  "summary": "${TARGET} 缺少 python3，行为审计存在采样盲区",
+  "status": "info",
+  "summary": "${TARGET_ESC} 缺少 python3，行为审计存在采样盲区",
   "collected_at": "${NOW_ISO}",
   "window_minutes": 30,
-  "has_meaningful_activity": false,
+  "has_meaningful_activity": true,
   "metrics": [],
   "checks": [
     {
@@ -1296,7 +1450,13 @@ cat <<EOF
   "findings": [],
   "activities": [],
   "user_summaries": [],
-  "coverage_gaps": ["目标主机缺少 python3"]
+  "coverage_gaps": [
+    {
+      "module": "runtime",
+      "reason": "目标主机缺少 python3",
+      "impact": "无法解析本地审计日志与 AI 会话轨迹，本次行为审计存在盲区"
+    }
+  ]
 }
 \`\`\`
 EOF

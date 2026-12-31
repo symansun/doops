@@ -113,14 +113,78 @@ func TestRuntimeOpaqueCredentialMaterializeAndShredCleanup(t *testing.T) {
 	}
 }
 
-func TestRuntimeOpaqueRejectsNonOpaqueOrWrongUse(t *testing.T) {
+func TestRuntimeOpaqueAcceptsDatabaseUseAndRejectsNonOpaqueOrWrongUse(t *testing.T) {
 	ctx := context.Background()
-	_, err := materializeRuntimeOpaqueCredential(ctx, CredentialMaterializeRequest{
+	raw := []byte(`{"data":{"connection_uri":"mysql://app:SYNTHETIC_DB_PASS@127.0.0.1:3306/app"}}`)
+	digest := runtimeOpaquePayloadDigest(raw)
+
+	// Database-use opaque credentials (e.g. dosql) must materialize cleanly as 0600 runtime-opaque files.
+	dbReq := CredentialMaterializeRequest{
+		SessionID:      "sess-db-opaque-1",
+		Cluster:        "prod",
+		Instance:       "db-1",
+		CredentialID:   "cred_db_aaaaaaaaaaaaaaaaaaaaaa",
+		GrantID:        "credgrant_db_bbbbbbbbbbbbbbbbbb",
+		VersionID:      "credver_db_cccccccccccccccccccc",
 		CredentialType: CredentialTypeOpaque,
-		Scope:          CredentialGrantScope{Use: CredentialUseDatabase},
-	}, map[string]string{"k": "v"}, runtimeOpaquePayloadDigest([]byte(`{"data":{"k":"v"}}`)))
-	if err == nil {
-		t.Fatal("expected runtime opaque to reject non-opaqueSecret use")
+		Scope: CredentialGrantScope{
+			Cluster:   "prod",
+			Instance:  "db-1",
+			Namespace: "ops",
+			Use:       CredentialUseDatabase,
+		},
+		RuntimeEnvOnly: true,
+	}
+	mat, err := materializeRuntimeOpaqueCredential(ctx, dbReq, map[string]string{
+		"connection_uri": "mysql://app:SYNTHETIC_DB_PASS@127.0.0.1:3306/app",
+	}, digest)
+	if err != nil {
+		t.Fatalf("expected runtime opaque to accept CredentialUseDatabase, got: %v", err)
+	}
+	if !validRuntimeOpaqueEnvPath(mat.ContextSocket) {
+		t.Fatalf("invalid ContextSocket path %q", mat.ContextSocket)
+	}
+	if cleaned, err := cleanupRuntimeOpaqueCredential(CredentialCleanupRequest{
+		CredentialType: CredentialTypeOpaque,
+		SessionID:      dbReq.SessionID,
+		CredentialID:   dbReq.CredentialID,
+		GrantID:        dbReq.GrantID,
+		VersionID:      dbReq.VersionID,
+		Namespace:      dbReq.Scope.Namespace,
+		RuntimeEnvOnly: true,
+	}); err != nil || !cleaned {
+		t.Fatalf("cleanupRuntimeOpaqueCredential(database) = (%v, %v), want (true, nil)", cleaned, err)
+	}
+
+	// Non-runtime uses and non-opaque credential types must still fail closed.
+	for _, tc := range []struct {
+		name string
+		req  CredentialMaterializeRequest
+	}{
+		{
+			name: "gitCheckout use",
+			req:  CredentialMaterializeRequest{CredentialType: CredentialTypeOpaque, Scope: CredentialGrantScope{Use: CredentialUseGitCheckout}},
+		},
+		{
+			name: "imagePull use",
+			req:  CredentialMaterializeRequest{CredentialType: CredentialTypeOpaque, Scope: CredentialGrantScope{Use: CredentialUseImagePull}},
+		},
+		{
+			name: "tls use",
+			req:  CredentialMaterializeRequest{CredentialType: CredentialTypeOpaque, Scope: CredentialGrantScope{Use: CredentialUseTLS}},
+		},
+		{
+			name: "non-opaque gitToken type",
+			req:  CredentialMaterializeRequest{CredentialType: CredentialTypeGitToken, Scope: CredentialGrantScope{Use: CredentialUseOpaqueSecret}},
+		},
+		{
+			name: "non-opaque registry type",
+			req:  CredentialMaterializeRequest{CredentialType: CredentialTypeRegistry, Scope: CredentialGrantScope{Use: CredentialUseOpaqueSecret}},
+		},
+	} {
+		if _, err := materializeRuntimeOpaqueCredential(ctx, tc.req, map[string]string{"k": "v"}, digest); err == nil {
+			t.Fatalf("expected runtime opaque to reject %s", tc.name)
+		}
 	}
 	if validRuntimeOpaqueEnvPath("/root/ws/sess/env.json") {
 		t.Fatal("workspace path must never pass validRuntimeOpaqueEnvPath")

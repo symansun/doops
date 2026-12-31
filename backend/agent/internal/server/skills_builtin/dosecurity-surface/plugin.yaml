@@ -183,6 +183,22 @@ ui:
       min: 20
       max: 5000
       unit: 次
+    - key: MAX_URLS
+      label: 单轮最大扫描站点数
+      description: 控制单轮扫描的最大站点数量，超额站点写入覆盖缺口延后排查
+      type: number
+      default: 40
+      min: 5
+      max: 500
+      unit: 个
+    - key: DEADLINE_SEC
+      label: 单轮扫描软截止时长 (s)
+      description: 达到软截止时间后优雅收尾并保留已完成结果，防止超时丢失产物
+      type: number
+      default: 55
+      min: 15
+      max: 300
+      unit: s
   presets:
     - id: surface-standard
       title: 标准暴露面与规则包体检

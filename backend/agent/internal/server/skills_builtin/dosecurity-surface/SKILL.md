@@ -37,6 +37,8 @@ exec_mode: auto
 | `DOOPS_INPUT_SCAN_DEPTH` | `standard` \| `deep` | `standard` | `standard` 广度优先覆盖全站高危规则；`deep` 扩展 Spring 1.x、备份包与全量面板 |
 | `DOOPS_INPUT_REQUEST_DELAY_MS` | 数值 | `150` | 两次探针请求之间的低速限流间隔（20–3000 ms） |
 | `DOOPS_INPUT_MAX_REQUESTS` | 数值 | `400` | 单次扫描最大请求预算（20–5000） |
+| `DOOPS_INPUT_MAX_URLS` | 数值 | `40` | 单轮最大扫描站点数（5–500，deep 档未显式传入时默认 200） |
+| `DOOPS_INPUT_DEADLINE_SEC` | 数值 | `55` | 单轮扫描软截止时间（15–300 秒），避免触碰 85 秒超时丢失结果 |
 
 ## 检查项
 - `surface.python3`：运行依赖缺失时的降级告警。

@@ -9,13 +9,22 @@ const ALLOWED_PRIORITIES = new Set(["P1", "P2", "P3", "P4"])
 const ALLOWED_STATUSES = new Set(["pass", "warning", "critical", "error"])
 
 const SENSITIVE_KEY_PATTERN =
-  /(^|\.)(password|plainpassword|passwordhash|token|cookie|privatekey|apikey|accesskeysecret|authorizationheader|bearertoken)$/i
+  /(?:^|[._-])(?:plain[_-]?password|password(?:[_-]?hash)?|passwd|db[_-]?password|root[_-]?password|admin[_-]?password|api[_-]?key|access[_-]?key(?:[_-]?secret)?|private[_-]?key|client[_-]?secret|jwt[_-]?secret|secret(?:[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|enrollment[_-]?token|id[_-]?token|token|cookie|authorization(?:[_-]?header)?)$/i
+
 const INLINE_SECRET_VALUE_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /ssh-(?:rsa|ed25519)\s+[A-Za-z0-9+/=]{24,}/,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
   /\bgh[pousr]_[A-Za-z0-9]{20,255}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,255}\b/,
   /\b(?:sk|rk)_live_[A-Za-z0-9]{16,255}\b/,
-  /(?<!\w)(?:DB_PASSWORD|ALIYUN_ACCESS_KEY_SECRET|JWT_SECRET|OPENAI_API_KEY)\s*=\s*\S+/i,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /\bAuthorization\s*:\s*Bearer\s+(?!\[?REDACTED\]?\b)[^\s'",;]{8,}/i,
+  /\bBearer\s+(?!\[?REDACTED\]?\b|authentication\b|authorization\b|token\b|header\b|scheme\b|credentials?\b)[A-Za-z0-9._~+/=-]{12,}/i,
+  /\bAuthorization\s*:\s*Basic\s+(?!\[?REDACTED\]?\b)[A-Za-z0-9+/=]{8,}/i,
+  /\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}\b/,
+  /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s/]+/i,
+  /(?:^|[\s{,(\[;])["']?(?:[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|enrollment[_-]?token))["']?\s*[:=]\s*["']?(?!\[?REDACTED\]?(?:["'\s,;}\]`]|$)|\*{3,})[^\s'",;}\]`]{6,}/i,
 ]
 
 export function collectSensitiveLeakIssues(value, path = "") {

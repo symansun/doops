@@ -252,6 +252,15 @@ class CheckRecursionToolTest(unittest.TestCase):
             else:
                 os.environ["DODNS_ALLOWED_ZONE_ROOT"] = previous_root
 
+    def test_alidns_ensure_timeout_budget_aligned_with_wait_public_seconds(self):
+        sys.path.insert(0, str(SERVER_PY.parent))
+        import server
+
+        self.assertGreaterEqual(server._alidns_timeout_seconds({}), 180)
+        self.assertEqual(server._alidns_timeout_seconds({"wait_public_seconds": 0}), 210)
+        self.assertEqual(server._alidns_timeout_seconds({"wait_public_seconds": 180}), 210)
+        self.assertEqual(server._alidns_timeout_seconds({"wait_public_seconds": 300}), 330)
+
 
 if __name__ == "__main__":
     unittest.main()

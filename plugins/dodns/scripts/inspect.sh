@@ -6,11 +6,11 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## DNS 基础设施治理巡检
 
-- **综合结论**：warning — 缺少 python3，未能采集 DNS 基线
+- **综合结论**：info — 缺少 python3，未能采集 DNS 基线（覆盖缺口）
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未采集 DNS 指标","metrics":[],"checks":[{"id":"dns.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"dns-wire","reason":"python3 不可用","impact":"未执行任何 DNS 检查"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"info","summary":"缺少 python3，未采集 DNS 指标","metrics":[],"checks":[{"id":"dns.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"dns-wire","reason":"python3 不可用","impact":"未执行任何 DNS 检查"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -684,25 +684,76 @@ if QUERY_SCOPE != "catalog_only":
             ),
         })
 
-# 3. Domain resolution & latency probes (local zones + DOOPS_CATALOG_DNS_ZONES + DOOPS_INSPECT_DOMAINS)
-catalog_zones = [d.strip().lower().rstrip(".") for d in (os.environ.get("DOOPS_PLUGIN_DNS_ZONES", "") or os.environ.get("DOOPS_CATALOG_DNS_ZONES", "")).split(",") if d.strip()]
+# 3. Domain resolution & latency probes (local zones + DOOPS_PLUGIN_DNS_ZONES_JSON/CSV + DOOPS_INSPECT_DOMAINS)
+def parse_server_endpoint(raw_srv):
+    s = (raw_srv or "").strip()
+    if not s:
+        return "", 0
+    if ":" in s and not s.startswith("["):
+        h, p = s.rsplit(":", 1)
+        if p.isdigit():
+            return h.strip(), max(1, min(65535, int(p)))
+    return s, 53
+
+def parse_catalog_dns_zones():
+    entries = []
+    raw_json = os.environ.get("DOOPS_PLUGIN_DNS_ZONES_JSON", "").strip()
+    if raw_json:
+        try:
+            decoded = json.loads(raw_json)
+            if isinstance(decoded, list):
+                for item in decoded:
+                    if not isinstance(item, dict):
+                        continue
+                    z = str(item.get("zone") or "").strip().lower().rstrip(".")
+                    if not z:
+                        continue
+                    srv = str(item.get("server") or "").strip()
+                    view = str(item.get("view") or "default").strip() or "default"
+                    entries.append({"zone": z, "server": srv, "view": view})
+        except Exception:
+            entries = []
+    if entries:
+        return entries
+    raw_csv = os.environ.get("DOOPS_PLUGIN_DNS_ZONES", "") or os.environ.get("DOOPS_CATALOG_DNS_ZONES", "")
+    for d in raw_csv.split(","):
+        z = d.strip().lower().rstrip(".")
+        if z:
+            entries.append({"zone": z, "server": "", "view": "default"})
+    return entries
+
+catalog_zone_entries = parse_catalog_dns_zones()
 catalog_domains = [d.strip().lower().rstrip(".") for d in os.environ.get("DOOPS_INSPECT_DOMAINS", "").split(",") if d.strip()]
 probe_targets = []
-seen_dom = set()
+seen_keys = set()
+seen_local_doms = set()
 if QUERY_SCOPE != "catalog_only":
     for z in local_bind_zones:
-        if not z.get("is_rpz") and z["zone"] not in seen_dom:
-            seen_dom.add(z["zone"])
-            probe_targets.append((z["zone"], "zone"))
+        if not z.get("is_rpz"):
+            key = (z["zone"], "", "default")
+            if key not in seen_keys:
+                seen_keys.add(key)
+                seen_local_doms.add(z["zone"])
+                probe_targets.append({"zone": z["zone"], "kind": "zone", "server": "", "view": "default"})
 if QUERY_SCOPE != "local_only":
-    for d in catalog_zones:
-        if re.match(r"^[a-z0-9.-]+$", d) and not re.match(r"^\d+\.\d+\.\d+\.\d+$", d) and d not in seen_dom:
-            seen_dom.add(d)
-            probe_targets.append((d, "catalog_zone"))
+    for item in catalog_zone_entries:
+        d = item["zone"]
+        srv = item["server"]
+        view = item["view"]
+        if not (re.match(r"^[a-z0-9.-]+$", d) and not re.match(r"^\d+\.\d+\.\d+\.\d+$", d)):
+            continue
+        if not srv and view == "default" and d in seen_local_doms:
+            continue
+        key = (d, srv.lower(), view.lower())
+        if key not in seen_keys:
+            seen_keys.add(key)
+            probe_targets.append({"zone": d, "kind": "catalog_zone", "server": srv, "view": view})
     for d in catalog_domains:
-        if re.match(r"^[a-z0-9.-]+$", d) and not re.match(r"^\d+\.\d+\.\d+\.\d+$", d) and d not in seen_dom:
-            seen_dom.add(d)
-            probe_targets.append((d, "catalog"))
+        if re.match(r"^[a-z0-9.-]+$", d) and not re.match(r"^\d+\.\d+\.\d+\.\d+$", d):
+            key = (d, "", "default")
+            if key not in seen_keys and d not in seen_local_doms:
+                seen_keys.add(key)
+                probe_targets.append({"zone": d, "kind": "catalog", "server": "", "view": "default"})
 
 resolvers = discover_system_resolvers()
 if not probe_targets:
@@ -721,15 +772,34 @@ if not probe_targets:
         "detail": "无本机 Zone 且无目录网站域名，待补充巡检范围",
     })
 else:
-    srv_host, srv_port = local_dns_target if local_dns_target else (resolvers[0] if resolvers else ("", 0))
-    for dom, kind in probe_targets:
+    default_srv_host, default_srv_port = local_dns_target if local_dns_target else (resolvers[0] if resolvers else ("", 0))
+    for target in probe_targets:
+        dom = target["zone"]
+        kind = target["kind"]
+        cfg_server = target["server"]
+        view = target["view"]
         lat_ms = 0.0
         ans_text = ""
         err = ""
         st = "pass"
+        if cfg_server:
+            srv_host, srv_port = parse_server_endpoint(cfg_server)
+        else:
+            srv_host, srv_port = default_srv_host, default_srv_port
         used_srv = f"{srv_host}:{srv_port}" if srv_host else "system"
+        view_suffix = f" [view={view}]" if view and view != "default" else ""
         if srv_host:
-            resp, err = udp_dns_query(srv_host, dom, qtype="A", port=srv_port, rd=(kind != "zone" or local_dns_target is None), timeout=2.5)
+            query_host = srv_host
+            if not re.match(r"^\d+\.\d+\.\d+\.\d+$", query_host):
+                try:
+                    query_host = socket.gethostbyname(query_host)
+                except Exception as resolve_exc:
+                    query_host = ""
+                    err = f"server_resolve_failed: {resolve_exc}"
+            if query_host:
+                resp, err = udp_dns_query(query_host, dom, qtype="A", port=srv_port, rd=(kind != "zone" or local_dns_target is None), timeout=2.5)
+            else:
+                resp = None
             if resp is not None:
                 lat_ms = resp["latency_ms"]
                 latencies.append(lat_ms)
@@ -742,9 +812,9 @@ else:
                         "id": f"DNS-QRY-{query_failed_hits:03d}",
                         "severity": "high",
                         "root_cause": "dns-resolution-failed",
-                        "title": f"域名 {dom} 解析返回异常 RCODE={resp['rcode']}",
+                        "title": f"域名 {dom}{view_suffix} 解析返回异常 RCODE={resp['rcode']}",
                         "asset": dom,
-                        "evidence": f"server={used_srv} rcode={resp['rcode']} latency={lat_ms}ms",
+                        "evidence": f"server={used_srv} view={view} rcode={resp['rcode']} latency={lat_ms}ms",
                         "recommendation": "核查该域名的权威 NS 委派、A/CNAME 记录与上级解析器可达性。",
                         "priority": "P1",
                     })
@@ -754,9 +824,9 @@ else:
                         "id": f"DNS-LAT-{len(findings)+1:03d}",
                         "severity": "medium",
                         "root_cause": "dns-high-latency",
-                        "title": f"域名 {dom} 解析延迟偏高（{lat_ms} ms）",
+                        "title": f"域名 {dom}{view_suffix} 解析延迟偏高（{lat_ms} ms）",
                         "asset": dom,
-                        "evidence": f"server={used_srv} latency={lat_ms}ms threshold={LATENCY_WARN_MS}ms",
+                        "evidence": f"server={used_srv} view={view} latency={lat_ms}ms threshold={LATENCY_WARN_MS}ms",
                         "recommendation": "核查上游转发链路、本地 Unbound 缓存命中率或网络丢包。",
                         "priority": "P2",
                     })
@@ -768,9 +838,9 @@ else:
                     "id": f"DNS-QRY-{query_failed_hits:03d}",
                     "severity": "high",
                     "root_cause": "dns-resolution-failed",
-                    "title": f"域名 {dom} DNS 探测超时或失败",
+                    "title": f"域名 {dom}{view_suffix} DNS 探测超时或失败",
                     "asset": dom,
-                    "evidence": f"server={used_srv} error={err}",
+                    "evidence": f"server={used_srv} view={view} error={err}",
                     "recommendation": "确认目标网络 53/udp 与 53/tcp 出向/入向安全组策略以及解析器存活。",
                     "priority": "P1",
                 })
@@ -789,9 +859,11 @@ else:
                 st = "critical"
                 ans_text = str(e)
                 query_failed_hits += 1
+        kind_label = "Zone" if kind == "zone" else (f"目录域名 ({view})" if view and view != "default" else "目录域名")
         resources.append({
             "name": dom,
-            "kind": "Zone" if kind == "zone" else "目录域名",
+            "kind": kind_label,
+            "view": view,
             "server": used_srv,
             "answer": ans_text,
             "latency_ms": lat_ms,
@@ -799,12 +871,12 @@ else:
         })
         checks.append({
             "id": f"dns.resolve.{len(resources)}",
-            "name": f"解析校验 {dom}",
+            "name": f"解析校验 {dom}{view_suffix}",
             "category": "availability",
             "status": st,
             "value": f"{lat_ms}ms" if st != "critical" else "失败",
             "threshold": f"< {int(LATENCY_WARN_MS)}ms",
-            "detail": ans_text,
+            "detail": f"{ans_text} (server={used_srv}, view={view})",
         })
 
 # 4. Optional managed AliDNS runtime opaque credential readiness check (zero secret echo)
@@ -871,7 +943,7 @@ charts = [
     }
 ]
 
-overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) or coverage_gaps else "pass")
+overall = "critical" if any(c["status"] == "critical" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else ("warning" if any(c["status"] == "warning" and c.get("signal_class") not in ("baseline", "coverage_gap") for c in checks) else "pass")
 summary = f"核验 {len(resources)} 个域名/Zone，检出 {risk_total} 项 DNS 风险，最高延迟 {max_latency}ms" + (f"（含 {len(coverage_gaps)} 项覆盖说明）" if coverage_gaps else "")
 
 payload = {

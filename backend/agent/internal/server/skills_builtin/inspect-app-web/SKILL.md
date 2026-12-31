@@ -2,6 +2,7 @@
 name: 应用服务与 Web 安全巡检 Skill
 description: 检查本机监听服务端口、Nginx 配置基线及可选 HTTP/HTTPS 端点可用性与安全头
 entrypoint: scripts/inspect.sh
+exec_mode: auto
 ---
 
 # 应用服务与 Web 安全巡检 Skill
@@ -42,7 +43,7 @@ entrypoint: scripts/inspect.sh
 另以 `series[]`（`asset_type=app`，`origin=app_probe`）输出每个站点的 `response_time_ms` 与 `error_rate`，以及本机 Nginx 的 `active_connections` 与 `requests`（`asset_id=nginx`，仅 `stub_status` 可读时输出）；这些曲线在「机器资源」页查看。
 
 ## 输出契约
-先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`series[]`、`checks[]`、`listeners[]`（`state`、`local_address`）、`endpoints[]`（`url`、`status_code`、`latency_ms`、`cert_days_left`、`clock_skew_sec`、`security_headers`、`status`、`error`）。URL 中的认证信息必须已脱敏。
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`series[]`、`checks[]`、`listeners[]`（`state`、`local_address`）、`endpoints[]`（`url`、`status_code`、`latency_ms`、`cert_days_left`、`clock_skew_sec`、`security_headers`、`status`、`signal_class`、`error`）、`findings[]`、`coverage_gaps[]`。URL 中的认证信息必须已脱敏。
 
 ## 失败与降级
 - 缺 `python3`：输出 `app.python3`（`status=info`、`signal_class=coverage_gap`）并写入 `coverage_gaps[]`，整体 `status=pass`。

@@ -26,11 +26,34 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
+import time
 import zipfile
 from datetime import datetime, timezone
 
 COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
+DISCOVERY_DEADLINE_SEC = 55
+DISCOVERY_START = time.monotonic()
+MAX_FILE_READ_BYTES = 262144
+
+
+def _past_deadline():
+    return (time.monotonic() - DISCOVERY_START) >= DISCOVERY_DEADLINE_SEC
+
+
+def _safe_read_text(path, max_bytes=MAX_FILE_READ_BYTES, reject_symlink=False):
+    try:
+        if reject_symlink and os.path.islink(path):
+            return ""
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return ""
+        with open(path, "rb") as f:
+            raw = f.read(max_bytes)
+        return raw.decode("utf-8", errors="replace")
+    except Exception:
+        return ""
 
 def _env_bool(name, default):
     raw = os.environ.get(name)
@@ -65,8 +88,9 @@ def sanitize_text(s):
     if not s:
         return ""
     s = re.sub(r"://[^/\s@]+@", "://***@", s)
-    s = re.sub(r"(?i)(--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|access[-_]?key)[=\s]+)\S+", r"\1***", s)
-    s = re.sub(r"(?i)\b((?:password|passwd|secret|token|apikey|api_key)\s*[=:]\s*)\S+", r"\1***", s)
+    s = re.sub(r"(?i)(^|[\s,;|'\"])([^/\s@:]+:[^/\s@]+@)", r"\1***@", s)
+    s = re.sub(r"(?i)(--?[\w-]*(?:password|passwd|pass|pwd|secret|token|api[-_]?key|access[-_]?key|auth)[=\s]+)\S+", r"\1***", s)
+    s = re.sub(r"(?i)(^|[\s,;|'\"])([A-Za-z0-9_.-]*(?:password|passwd|secret|token|apikey|api_key|access_key)\s*[=:]\s*)\S+", r"\1\2***", s)
     return " ".join(s.split())
 
 def major_minor(ver):
@@ -238,9 +262,9 @@ def _read_proc_pid_ports():
 pid_ports = {}
 port_tool = None
 if shutil.which("ss"):
-    port_tool = "ss"
     rc, out = run_cmd(["ss", "-tlnp"], timeout=5)
     if rc == 0:
+        port_tool = "ss"
         for line in out.splitlines():
             pm = re.search(r":(\d+)\s", line)
             if not pm:
@@ -248,22 +272,26 @@ if shutil.which("ss"):
             port = pm.group(1)
             for pidm in re.finditer(r"pid=(\d+)", line):
                 pid_ports.setdefault(pidm.group(1), set()).add(port)
-elif shutil.which("netstat"):
-    port_tool = "netstat"
+if not port_tool and shutil.which("netstat"):
     rc, out = run_cmd(["netstat", "-tlnp"], timeout=5)
     if rc == 0:
+        port_tool = "netstat"
         for line in out.splitlines():
             pm = re.search(r":(\d+)\s", line)
             pidm = re.search(r"\s(\d+)/", line)
             if pm and pidm:
                 pid_ports.setdefault(pidm.group(1), set()).add(pm.group(1))
-else:
+if not port_tool:
     proc_ok, proc_pid_ports = _read_proc_pid_ports()
     if proc_ok:
         port_tool = "procfs"
         pid_ports = proc_pid_ports
     else:
-        coverage_gaps.append("未检测到 ss/netstat 且无法读取 /proc/net/tcp，无法关联进程监听端口（不影响进程与元数据识别）")
+        coverage_gaps.append({
+            "module": "ports",
+            "reason": "未检测到可用 ss/netstat 且无法读取 /proc/net/tcp",
+            "impact": "无法关联进程监听端口（不影响进程与元数据识别）",
+        })
 
 # --- 3. Local version helper cache ---
 ver_cache = {}
@@ -347,8 +375,10 @@ if not ps_ok and os.path.isdir("/proc"):
             if not entry.isdigit() or entry in (my_pid, ppid):
                 continue
             try:
-                raw_cmd = open(f"/proc/{entry}/cmdline", "rb").read(8192)
-                raw_comm = open(f"/proc/{entry}/comm", "r", encoding="utf-8", errors="replace").read().strip()
+                with open(f"/proc/{entry}/cmdline", "rb") as fc:
+                    raw_cmd = fc.read(8192)
+                with open(f"/proc/{entry}/comm", "r", encoding="utf-8", errors="replace") as fm:
+                    raw_comm = fm.read(256).strip()
             except Exception:
                 continue
             argv = [p.decode("utf-8", errors="replace") for p in raw_cmd.split(b"\x00") if p]
@@ -361,7 +391,11 @@ if not ps_ok and os.path.isdir("/proc"):
     except Exception:
         pass
 if not ps_ok:
-    coverage_gaps.append("无法通过 ps 或 /proc 采集运行中进程")
+    coverage_gaps.append({
+        "module": "process",
+        "reason": "无法通过 ps 或 /proc 采集运行中进程",
+        "impact": "运行中数据库、运行时与业务进程指纹未覆盖",
+    })
 
 # Database / Middleware / Web process signatures
 DB_PROCS = [
@@ -517,7 +551,7 @@ for pid, comm, args in procs:
         roles.add("app")
         for fw in ("odoo", "vllm", "airflow", "superset", "django", "fastapi", "flask", "celery"):
             if fw in low:
-                add_workload("business_app", fw, "unknown", "python", "process", ports, f"pid={pid} {sanitize_text(args)}",
+                add_workload("business_app", fw, "unknown", "python", "process", ports, f"pid={pid} {comm} ({fw})",
                              tag_key="app", tag_val=fw, confidence="medium", source="process")
                 break
 
@@ -605,8 +639,11 @@ def parse_image_ref(image):
     return repo, short, ver, tag
 
 container_cli = None
+failed_container_clis = []
 if SCAN_CONTAINERS:
     for cli in ("docker", "nerdctl", "podman"):
+        if _past_deadline():
+            break
         if shutil.which(cli):
             rc, out = run_cmd([cli, "ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"], timeout=6)
             if rc == 0:
@@ -636,27 +673,33 @@ if SCAN_CONTAINERS:
                         roles.add("app")
                 break
             else:
-                coverage_gaps.append(f"检测到 {cli} 但无法读取容器列表（可能无权限或 daemon 未运行）")
-                break
+                failed_container_clis.append(cli)
+    if not container_cli and failed_container_clis:
+        coverage_gaps.append({
+            "module": "containers",
+            "reason": f"检测到 {'/'.join(failed_container_clis)} 但无法读取容器列表（可能无权限或 daemon 未运行）",
+            "impact": "运行中容器镜像与组件版本未覆盖",
+        })
 
 # --- 6. Safe webroot & Nginx metadata discovery (NEVER read .env / configs with secrets) ---
 scan_dirs = set(active_cwds)
 if SCAN_WEBROOTS:
-    for ng_dir in ("/etc/nginx/conf.d", "/etc/nginx/sites-enabled"):
-        if not os.path.isdir(ng_dir):
+    nginx_dirs_env = os.environ.get("DOOPS_DISCOVERY_NGINX_DIRS", "").strip()
+    nginx_dirs = [d for d in nginx_dirs_env.split(":") if d] if nginx_dirs_env else ["/etc/nginx/conf.d", "/etc/nginx/sites-enabled"]
+    for ng_dir in nginx_dirs:
+        if _past_deadline() or not os.path.isdir(ng_dir):
             continue
         try:
-            for fn in sorted(os.listdir(ng_dir)):
+            for fn in sorted(os.listdir(ng_dir))[:128]:
                 fp = os.path.join(ng_dir, fn)
                 if not os.path.isfile(fp):
                     continue
-                try:
-                    raw = open(fp, "r", encoding="utf-8", errors="replace").read()
-                except Exception:
+                raw = _safe_read_text(fp, max_bytes=MAX_FILE_READ_BYTES, reject_symlink=False)
+                if not raw:
                     continue
                 snames = re.findall(r"^\s*server_name\s+([^;#]+);", raw, re.M)
                 roots = re.findall(r"^\s*root\s+([^;#]+);", raw, re.M)
-                proxies = re.findall(r"^\s*proxy_pass\s+https?://([^/;\s]+)", raw, re.M)
+                proxies = re.findall(r"^\s*proxy_pass\s+https?://(?:[^/@\s]+@)?([^/;\s]+)", raw, re.M)
                 domains = []
                 for sn in snames:
                     for tok in sn.split():
@@ -667,23 +710,24 @@ if SCAN_WEBROOTS:
                     if os.path.isdir(rpath):
                         scan_dirs.add(rpath)
                 if domains or proxies:
+                    clean_upstreams = sorted({sanitize_text(re.sub(r"^[^@\s]+@", "", p)) for p in proxies if p})
                     sites.append({
                         "config": fn,
                         "domains": sorted(set(domains)),
                         "roots": [r.strip().strip("'\"") for r in roots],
-                        "upstreams": sorted(set(sanitize_text(p) for p in proxies)),
+                        "upstreams": clean_upstreams,
                     })
         except Exception:
             pass
 
     for base_root in ("/var/www", "/opt", "/srv", "/data/apps"):
-        if not os.path.isdir(base_root):
+        if _past_deadline() or not os.path.isdir(base_root):
             continue
         try:
-            entries = sorted(os.listdir(base_root))
+            entries = sorted(os.listdir(base_root))[:100]
             for name in entries:
                 p = os.path.join(base_root, name)
-                if os.path.isdir(p) and name not in ("html", "lost+found", "containerd", "cni", "rh"):
+                if os.path.isdir(p) and not os.path.islink(p) and name not in ("html", "lost+found", "containerd", "cni", "rh"):
                     scan_dirs.add(p)
             if os.path.isdir(os.path.join(base_root, "html")):
                 scan_dirs.add(os.path.join(base_root, "html"))
@@ -691,13 +735,13 @@ if SCAN_WEBROOTS:
             pass
 
 def inspect_app_dir(d):
-    if not d or not os.path.isdir(d):
+    if not d or not os.path.isdir(d) or _past_deadline():
         return
     # 6a. WordPress
     wp_ver_file = os.path.join(d, "wp-includes", "version.php")
     if os.path.isfile(wp_ver_file):
-        try:
-            txt = open(wp_ver_file, "r", encoding="utf-8", errors="replace").read()
+        txt = _safe_read_text(wp_ver_file, max_bytes=65536, reject_symlink=True)
+        if txt:
             m = re.search(r"\$wp_version\s*=\s*['\"]([^'\"]+)['\"]", txt)
             ver = m.group(1) if m else "unknown"
             add_workload("business_app", "wordpress", ver, "php", "webroot", [], f"dir={d}",
@@ -706,14 +750,13 @@ def inspect_app_dir(d):
             active_runtimes.add("php")
             roles.add("app")
             return
-        except Exception:
-            pass
 
     # 6b. package.json (Node.js / Next.js / Vue / NestJS / Strapi)
     pkg_json = os.path.join(d, "package.json")
     if os.path.isfile(pkg_json):
         try:
-            data = json.loads(open(pkg_json, "r", encoding="utf-8", errors="replace").read())
+            raw_pkg = _safe_read_text(pkg_json, max_bytes=MAX_FILE_READ_BYTES, reject_symlink=True)
+            data = json.loads(raw_pkg) if raw_pkg else None
             if isinstance(data, dict):
                 name = str(data.get("name") or os.path.basename(d)).strip()
                 ver = str(data.get("version") or "unknown").strip()
@@ -738,7 +781,8 @@ def inspect_app_dir(d):
     comp_json = os.path.join(d, "composer.json")
     if os.path.isfile(comp_json):
         try:
-            data = json.loads(open(comp_json, "r", encoding="utf-8", errors="replace").read())
+            raw_comp = _safe_read_text(comp_json, max_bytes=MAX_FILE_READ_BYTES, reject_symlink=True)
+            data = json.loads(raw_comp) if raw_comp else None
             if isinstance(data, dict):
                 raw_name = str(data.get("name") or os.path.basename(d)).strip()
                 name = raw_name.split("/")[-1]
@@ -765,8 +809,8 @@ def inspect_app_dir(d):
     # 6d. pyproject.toml (Python apps — safe regex extraction of [project] name & version only)
     pyproj = os.path.join(d, "pyproject.toml")
     if os.path.isfile(pyproj):
-        try:
-            txt = open(pyproj, "r", encoding="utf-8", errors="replace").read()
+        txt = _safe_read_text(pyproj, max_bytes=MAX_FILE_READ_BYTES, reject_symlink=True)
+        if txt:
             nm = re.search(r'(?m)^\s*name\s*=\s*["\']([^"\']+)["\']', txt)
             vm = re.search(r'(?m)^\s*version\s*=\s*["\']([^"\']+)["\']', txt)
             if nm:
@@ -777,10 +821,15 @@ def inspect_app_dir(d):
                              confidence="high", source="pyproject.toml")
                 active_runtimes.add("python")
                 roles.add("app")
-        except Exception:
-            pass
 
-for d in sorted(scan_dirs):
+for d in sorted(scan_dirs)[:200]:
+    if _past_deadline():
+        coverage_gaps.append({
+            "module": "webroots",
+            "reason": "达到单次部署挖掘时间预算上限（%d 秒）" % DISCOVERY_DEADLINE_SEC,
+            "impact": "部分应用目录清单未扫描完成",
+        })
+        break
     inspect_app_dir(d)
 
 # --- 7. Optional installed-but-idle runtimes ---
@@ -929,7 +978,7 @@ if coverage_gaps:
         "status": "info",
         "signal_class": "coverage_gap",
         "value": f"{len(coverage_gaps)} 项",
-        "detail": "；".join(coverage_gaps),
+        "detail": "；".join(g.get("reason", "") for g in coverage_gaps if isinstance(g, dict) and g.get("reason")),
     })
 
 charts = [

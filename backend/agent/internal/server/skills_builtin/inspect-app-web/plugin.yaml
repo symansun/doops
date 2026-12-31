@@ -17,6 +17,7 @@ capabilities:
     - linux
   requires_skills:
     - inspect-app-web
+    - nginx-ops
   catalog_inputs:
     - website_urls
 ui:

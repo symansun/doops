@@ -70,49 +70,87 @@ TOOLS = [
 ]
 
 
-def _has_secret_arg(args: dict[str, Any]) -> bool:
-    for k in args:
-        if k.lower() in SECRET_KEYS:
-            return True
+def _has_secret_arg(args: Any) -> bool:
+    if isinstance(args, dict):
+        for k, v in args.items():
+            kl = str(k).lower()
+            if (
+                kl in SECRET_KEYS
+                or "token" in kl
+                or "secret" in kl
+                or "password" in kl
+                or "passwd" in kl
+                or "api_key" in kl
+                or "apikey" in kl
+                or "private_key" in kl
+            ):
+                return True
+            if _has_secret_arg(v):
+                return True
+    elif isinstance(args, list):
+        for item in args:
+            if _has_secret_arg(item):
+                return True
     return False
 
 
 def _load_runtime_token() -> str:
     tok, _ = cnb_sync.load_cnb_token()
-    if tok:
-        return tok
-    return os.environ.get("CNB_TOKEN", "").strip()
+    return tok
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _ok_json_result(payload: Any, token: str) -> dict[str, Any]:
+    text = cnb_sync.redact_secret(json.dumps(payload, ensure_ascii=False), token)
+    return {"content": [{"type": "text", "text": text}]}
 
 
 def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        return {"isError": True, "content": [{"type": "text", "text": "arguments must be a JSON object"}]}
     if _has_secret_arg(args):
         return {"isError": True, "content": [{"type": "text", "text": "Plaintext secret arguments are forbidden."}]}
-    org_slug = str(args.get("org_slug") or "").strip().strip("/")
-    if not org_slug:
-        return {"isError": True, "content": [{"type": "text", "text": "org_slug is required"}]}
-    _, _, api_base = cnb_sync.resolve_urls(str(args.get("base_url") or "cnb.cool"))
+    try:
+        encoded_slug = cnb_sync.encode_org_slug_path(str(args.get("org_slug") or ""))
+    except ValueError as exc:
+        return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
+    try:
+        _, _, api_base = cnb_sync.resolve_urls(
+            str(args.get("base_url") or "cnb.cool"),
+            allowed_hosts=cnb_sync.allowed_cnb_hosts(),
+        )
+    except ValueError as exc:
+        return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     token = _load_runtime_token()
 
     if name == "org_info":
-        status, data, _, err = cnb_sync.cnb_get_json(api_base, f"/{org_slug}", None, token)
+        status, data, _, err = cnb_sync.cnb_get_json(api_base, f"/{encoded_slug}", None, token)
         if status != 200:
-            return {"isError": True, "content": [{"type": "text", "text": f"HTTP {status}: {err}"}]}
-        return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
+            return {"isError": True, "content": [{"type": "text", "text": cnb_sync.redact_secret(f"HTTP {status}: {err}", token)}]}
+        return _ok_json_result(data, token)
 
     if name == "list_subgroups":
-        page = int(args.get("page") or 1)
-        page_size = int(args.get("page_size") or 50)
+        page = _clamp_int(args.get("page"), 1, 1, 100)
+        page_size = _clamp_int(args.get("page_size"), 50, 1, 100)
         status, data, headers, err = cnb_sync.cnb_get_json(
-            api_base, f"/{org_slug}/-/sub-groups", {"page": page, "page_size": page_size}, token
+            api_base, f"/{encoded_slug}/-/sub-groups", {"page": page, "page_size": page_size}, token
         )
         if status != 200:
-            return {"isError": True, "content": [{"type": "text", "text": f"HTTP {status}: {err}"}]}
+            return {"isError": True, "content": [{"type": "text", "text": cnb_sync.redact_secret(f"HTTP {status}: {err}", token)}]}
         out = {"total": headers.get("x-cnb-total"), "items": data or []}
-        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}]}
+        return _ok_json_result(out, token)
 
     if name == "list_org_repos":
-        page = int(args.get("page") or 1)
-        page_size = int(args.get("page_size") or 50)
+        page = _clamp_int(args.get("page"), 1, 1, 100)
+        page_size = _clamp_int(args.get("page_size"), 50, 1, 100)
         q: dict[str, Any] = {
             "page": page,
             "page_size": page_size,
@@ -120,9 +158,9 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         }
         if args.get("status"):
             q["status"] = str(args["status"])
-        status, data, headers, err = cnb_sync.cnb_get_json(api_base, f"/{org_slug}/-/repos", q, token)
+        status, data, headers, err = cnb_sync.cnb_get_json(api_base, f"/{encoded_slug}/-/repos", q, token)
         if status != 200:
-            return {"isError": True, "content": [{"type": "text", "text": f"HTTP {status}: {err}"}]}
+            return {"isError": True, "content": [{"type": "text", "text": cnb_sync.redact_secret(f"HTTP {status}: {err}", token)}]}
         repos = []
         for r in (data or []):
             if isinstance(r, dict):
@@ -139,7 +177,7 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     }
                 )
         out = {"total": headers.get("x-cnb-total"), "items": repos}
-        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}]}
+        return _ok_json_result(out, token)
 
     return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
 
@@ -152,6 +190,8 @@ def main() -> int:
         try:
             req = json.loads(line)
         except Exception:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}) + "\n")
+            sys.stdout.flush()
             continue
         req_id = req.get("id")
         method = req.get("method")

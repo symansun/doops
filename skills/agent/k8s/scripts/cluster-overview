@@ -1,12 +1,10 @@
 #!/usr/bin/python3 -B
 import argparse
 import json
-import os
-import shutil
-import subprocess
+import re
 import sys
 
-from _diagnostic import namespace, read_json, report
+from _diagnostic import exec_argv, is_policy_denied, namespace, public_stderr, read_json, report
 
 
 def _parse_int(val):
@@ -69,7 +67,9 @@ def _pod_owner(meta):
     return str(first.get("kind") or ""), str(first.get("name") or "")
 
 
-def _pod_reason(status):
+def _pod_reason(meta, status):
+    if meta.get("deletionTimestamp"):
+        return "Terminating"
     for cs in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
         state = cs.get("state") or {}
         waiting = state.get("waiting") or {}
@@ -84,36 +84,114 @@ def _pod_reason(status):
     return str(status.get("reason") or status.get("phase") or "Unknown")
 
 
-def _read_helm_releases(ns):
-    if not shutil.which("helm"):
-        return []
-    args = ["helm", "list", "--output", "json"]
+def _read_nodes(ns, coverage_gaps):
+    rc, stdout, stderr, timed_out = exec_argv("kubectl", "get", "nodes", "--output", "json", timeout=25)
+    reason = public_stderr(stderr)
+    if timed_out:
+        detail = f": {reason}" if reason else ""
+        print(f"kubectl get nodes failed: timed out after 25s{detail}", file=sys.stderr)
+        sys.exit(124)
+    if rc != 0:
+        if is_policy_denied(reason):
+            print(f"kubectl get nodes failed: {reason}", file=sys.stderr)
+            sys.exit(rc if rc > 0 else 128 - rc)
+        if ns and re.search(r"\bForbidden\b", reason, re.IGNORECASE):
+            coverage_gaps.append({
+                "module": "nodes",
+                "reason": reason,
+                "impact": "cluster-scoped node and GPU capacity omitted under namespace-scoped RBAC",
+            })
+            return []
+        print(f"kubectl get nodes failed: {reason or 'no diagnostic on stderr'}", file=sys.stderr)
+        sys.exit(rc if rc > 0 else 128 - rc)
+    if reason:
+        print(reason, file=sys.stderr)
+    try:
+        nodes_doc = json.loads(stdout)
+    except (UnicodeError, ValueError):
+        sys.exit("kubectl get nodes returned invalid JSON")
+    if not isinstance(nodes_doc, dict) or not isinstance(nodes_doc.get("items"), list):
+        sys.exit("kubectl get nodes returned an invalid list")
+    return [_node_summary(item) for item in nodes_doc["items"]]
+
+
+def _read_helm_releases(ns, coverage_gaps):
+    args = ["list", "--output", "json"]
     if ns:
         args.extend(["--namespace", ns])
     else:
         args.append("--all-namespaces")
-    shell = "/app/doops-shell" if os.path.exists("/app/doops-shell") else None
-    cmd = [shell, "--argv", *args] if shell else args
+
+    rc, stdout_bytes, stderr_bytes, timed_out = exec_argv("helm", *args, timeout=15)
+    reason = public_stderr(stderr_bytes)
+
+    if rc != 0 and is_policy_denied(reason):
+        print(f"helm list failed: {reason}", file=sys.stderr)
+        sys.exit(rc if rc > 0 else 128 - rc)
+
+    if timed_out:
+        coverage_gaps.append({
+            "module": "helm_releases",
+            "reason": f"helm list timed out after 15s{': ' + reason if reason else ''}",
+            "impact": "Helm release inventory omitted",
+        })
+        return [], 0, False, "timeout"
+
+    if rc != 0:
+        if rc == 127 or re.search(r"not found|no such file", reason, re.IGNORECASE):
+            status = "unavailable"
+        else:
+            status = "error"
+        coverage_gaps.append({
+            "module": "helm_releases",
+            "reason": reason or f"helm list exited {rc}",
+            "impact": "Helm release inventory omitted",
+        })
+        return [], 0, False, status
+
+    if reason:
+        print(reason, file=sys.stderr)
+
+    stdout = stdout_bytes.decode("utf-8", errors="replace") if isinstance(stdout_bytes, (bytes, bytearray)) else str(stdout_bytes or "")
+    if not stdout.strip():
+        coverage_gaps.append({
+            "module": "helm_releases",
+            "reason": "helm list returned empty output",
+            "impact": "Helm release inventory omitted",
+        })
+        return [], 0, False, "error"
+
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return []
-        rows = json.loads(proc.stdout)
-        if not isinstance(rows, list):
-            return []
-        out = []
-        for row in rows[:50]:
-            out.append({
-                "name": row.get("name", ""),
-                "namespace": row.get("namespace", ""),
-                "revision": str(row.get("revision", "")),
-                "status": row.get("status", ""),
-                "chart": row.get("chart", ""),
-                "app_version": row.get("app_version", ""),
-            })
-        return out
-    except Exception:
-        return []
+        rows = json.loads(stdout)
+    except ValueError:
+        coverage_gaps.append({
+            "module": "helm_releases",
+            "reason": "helm list returned invalid JSON",
+            "impact": "Helm release inventory omitted",
+        })
+        return [], 0, False, "error"
+
+    if not isinstance(rows, list):
+        coverage_gaps.append({
+            "module": "helm_releases",
+            "reason": "helm list returned unexpected non-list JSON",
+            "impact": "Helm release inventory omitted",
+        })
+        return [], 0, False, "error"
+
+    out = []
+    for row in rows[:50]:
+        if not isinstance(row, dict):
+            continue
+        out.append({
+            "name": row.get("name", ""),
+            "namespace": row.get("namespace", ""),
+            "revision": str(row.get("revision", "")),
+            "status": row.get("status", ""),
+            "chart": row.get("chart", ""),
+            "app_version": row.get("app_version", ""),
+        })
+    return out, len(rows), len(rows) > 50, "ok"
 
 
 def collect():
@@ -123,8 +201,8 @@ def collect():
     parser.add_argument("-n", "--namespace", type=namespace, default=None)
     args = parser.parse_args()
 
-    nodes_doc = read_json("kubectl", "get", "nodes", "--output", "json")
-    nodes = [_node_summary(item) for item in (nodes_doc.get("items") or [])]
+    coverage_gaps = []
+    nodes = _read_nodes(args.namespace, coverage_gaps)
 
     pod_cmd = ["kubectl", "get", "pods", "--output", "json"]
     if args.namespace:
@@ -132,25 +210,34 @@ def collect():
     else:
         pod_cmd.append("--all-namespaces")
     pods_doc = read_json(*pod_cmd)
-    pod_items = pods_doc.get("items") or []
+    if not isinstance(pods_doc, dict) or not isinstance(pods_doc.get("items"), list):
+        sys.exit("kubectl get pods returned an invalid list")
+    pod_items = pods_doc["items"]
 
-    counts = {"total": len(pod_items), "running": 0, "succeeded": 0, "pending": 0, "failed": 0, "other": 0}
+    counts = {"total": len(pod_items), "running": 0, "succeeded": 0, "pending": 0, "failed": 0, "terminating": 0, "other": 0}
     gpu_pods = []
     abnormal_pods = []
+    abnormal_total = 0
 
     for pod in pod_items:
         meta = pod.get("metadata") or {}
         spec = pod.get("spec") or {}
         status = pod.get("status") or {}
+        terminating = bool(meta.get("deletionTimestamp"))
         phase = str(status.get("phase") or "Unknown")
-        low_phase = phase.lower()
-        if low_phase in counts:
-            counts[low_phase] += 1
+        if terminating:
+            counts["terminating"] += 1
         else:
-            counts["other"] += 1
+            low_phase = phase.lower()
+            if low_phase in ("running", "succeeded", "pending", "failed"):
+                counts[low_phase] += 1
+            else:
+                counts["other"] += 1
 
-        restarts = sum(int(cs.get("restartCount") or 0) for cs in (status.get("containerStatuses") or []))
-        ready_all = all(bool(cs.get("ready")) for cs in (status.get("containerStatuses") or [])) if status.get("containerStatuses") else False
+        all_statuses = (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or [])
+        restarts = sum(int(cs.get("restartCount") or 0) for cs in all_statuses)
+        container_statuses = status.get("containerStatuses") or []
+        ready_all = all(bool(cs.get("ready")) for cs in container_statuses) if container_statuses else False
         gpus = _pod_gpu_count(spec)
         owner_kind, owner_name = _pod_owner(meta)
         images = sorted({str(c.get("image") or "") for c in (spec.get("containers") or []) if c.get("image")})
@@ -160,25 +247,30 @@ def collect():
                 "namespace": meta.get("namespace", ""),
                 "name": meta.get("name", ""),
                 "node": spec.get("nodeName", ""),
-                "phase": phase,
+                "phase": "Terminating" if terminating else phase,
                 "ready": ready_all,
                 "restarts": restarts,
                 "gpus": gpus,
                 "owner": f"{owner_kind}/{owner_name}" if owner_kind and owner_name else "",
                 "images": images[:4],
+                "image_total": len(images),
             })
 
-        is_abnormal = (phase not in ("Running", "Succeeded")) or (phase == "Running" and not ready_all) or restarts >= 5
-        if is_abnormal and len(abnormal_pods) < 30:
-            abnormal_pods.append({
-                "namespace": meta.get("namespace", ""),
-                "name": meta.get("name", ""),
-                "node": spec.get("nodeName", ""),
-                "phase": phase,
-                "restarts": restarts,
-                "reason": _pod_reason(status),
-                "owner": f"{owner_kind}/{owner_name}" if owner_kind and owner_name else "",
-            })
+        is_abnormal = terminating or (phase not in ("Running", "Succeeded")) or (phase == "Running" and not ready_all) or restarts >= 5
+        if is_abnormal:
+            abnormal_total += 1
+            if len(abnormal_pods) < 30:
+                abnormal_pods.append({
+                    "namespace": meta.get("namespace", ""),
+                    "name": meta.get("name", ""),
+                    "node": spec.get("nodeName", ""),
+                    "phase": "Terminating" if terminating else phase,
+                    "restarts": restarts,
+                    "reason": _pod_reason(meta, status),
+                    "owner": f"{owner_kind}/{owner_name}" if owner_kind and owner_name else "",
+                })
+
+    helm_releases, helm_total, helm_truncated, helm_status = _read_helm_releases(args.namespace, coverage_gaps)
 
     return {
         "scope": args.namespace or "all-namespaces",
@@ -186,7 +278,13 @@ def collect():
         "pod_counts": counts,
         "gpu_pods": gpu_pods,
         "abnormal_pods": abnormal_pods,
-        "helm_releases": _read_helm_releases(args.namespace),
+        "abnormal_total": abnormal_total,
+        "abnormal_truncated": abnormal_total > len(abnormal_pods),
+        "helm_releases": helm_releases,
+        "helm_total": helm_total,
+        "helm_truncated": helm_truncated,
+        "helm_status": helm_status,
+        "coverage_gaps": coverage_gaps,
     }
 
 

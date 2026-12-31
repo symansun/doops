@@ -85,36 +85,103 @@ func skillDeclaresCatalogOutput(sk platformSkillRecord, output string) bool {
 	return false
 }
 
-func cleanCatalogSyncSidecars(raw string) (string, *RepositorySyncPayload) {
-	start := strings.Index(raw, catalogSyncGZPrefix)
-	if start < 0 {
-		return raw, nil
-	}
-	end := strings.Index(raw[start:], catalogSyncGZSuffix)
-	if end < 0 {
-		return strings.TrimRight(raw[:start], "\r\n "), nil
-	}
-	b64 := strings.TrimSpace(raw[start+len(catalogSyncGZPrefix) : start+end])
-	cleaned := strings.TrimRight(raw[:start]+raw[start+end+len(catalogSyncGZSuffix):], "\r\n ")
+func cleanCatalogSyncSidecarsRaw(raw string) (string, [][]byte) {
+	var payloads [][]byte
+	cleaned := raw
+	for len(payloads) < maxPluginCatalogInputs {
+		start := strings.Index(cleaned, catalogSyncGZPrefix)
+		if start < 0 {
+			break
+		}
+		end := strings.Index(cleaned[start:], catalogSyncGZSuffix)
+		if end < 0 {
+			cleaned = strings.TrimRight(cleaned[:start], "\r\n ")
+			break
+		}
+		b64 := strings.TrimSpace(cleaned[start+len(catalogSyncGZPrefix) : start+end])
+		cleaned = strings.TrimRight(cleaned[:start]+cleaned[start+end+len(catalogSyncGZSuffix):], "\r\n ")
 
-	compressed, err := base64.StdEncoding.DecodeString(b64)
-	if err != nil || len(compressed) == 0 || len(compressed) > maxCatalogSyncGZBytes {
-		return cleaned, nil
+		compressed, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(compressed) == 0 || len(compressed) > maxCatalogSyncGZBytes {
+			continue
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(compressed))
+		if err != nil {
+			continue
+		}
+		rawJSON, err := io.ReadAll(io.LimitReader(zr, maxCatalogSyncRawJSON+1))
+		_ = zr.Close()
+		if err != nil || len(rawJSON) == 0 || len(rawJSON) > maxCatalogSyncRawJSON {
+			continue
+		}
+		payloads = append(payloads, rawJSON)
 	}
-	zr, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return cleaned, nil
+	return cleaned, payloads
+}
+
+func decodeRepositorySyncPayload(rawJSON []byte) *RepositorySyncPayload {
+	if len(rawJSON) == 0 {
+		return nil
 	}
-	defer zr.Close()
-	rawJSON, err := io.ReadAll(io.LimitReader(zr, maxCatalogSyncRawJSON+1))
-	if err != nil || len(rawJSON) == 0 || len(rawJSON) > maxCatalogSyncRawJSON {
-		return cleaned, nil
+	var peek struct {
+		Kind string `json:"kind"`
+	}
+	if json.Unmarshal(rawJSON, &peek) != nil {
+		return nil
+	}
+	if k := strings.ToLower(strings.TrimSpace(peek.Kind)); k != "" && k != "repository" {
+		return nil
 	}
 	var payload RepositorySyncPayload
 	if json.Unmarshal(rawJSON, &payload) != nil {
-		return cleaned, nil
+		return nil
 	}
-	return cleaned, &payload
+	return &payload
+}
+
+func cleanCatalogSyncSidecars(raw string) (string, *RepositorySyncPayload) {
+	cleaned, rawPayloads := cleanCatalogSyncSidecarsRaw(raw)
+	for _, rawJSON := range rawPayloads {
+		if p := decodeRepositorySyncPayload(rawJSON); p != nil {
+			return cleaned, p
+		}
+	}
+	return cleaned, nil
+}
+
+func ingestSkillCatalogOutputsRaw(
+	ctx context.Context,
+	h *GatewayHub,
+	auth TokenAuth,
+	sk platformSkillRecord,
+	target monitorTargetRef,
+	runID string,
+	rawPayloads [][]byte,
+	item *monitorRunItemRecord,
+) {
+	if h == nil || item == nil {
+		return
+	}
+	if skillDeclaresCatalogOutput(sk, "repository") {
+		var repoPayload *RepositorySyncPayload
+		for _, rawJSON := range rawPayloads {
+			if p := decodeRepositorySyncPayload(rawJSON); p != nil {
+				repoPayload = p
+				break
+			}
+		}
+		ingestSkillCatalogOutputs(ctx, h, auth, sk, target, runID, repoPayload, item)
+	}
+	if skillDeclaresCatalogOutput(sk, "website") {
+		var webPayload *WebsiteSyncPayload
+		for _, rawJSON := range rawPayloads {
+			if p := decodeWebsiteSyncPayload(rawJSON); p != nil {
+				webPayload = p
+				break
+			}
+		}
+		ingestWebsiteCatalogOutput(ctx, h, auth, sk, target, runID, webPayload, item)
+	}
 }
 
 func parseRepositorySyncFromArtifact(artifactJSON json.RawMessage) *RepositorySyncPayload {

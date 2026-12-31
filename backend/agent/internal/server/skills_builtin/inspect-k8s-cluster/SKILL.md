@@ -2,6 +2,7 @@
 name: Kubernetes 容器集群巡检 Skill
 description: 只读检查 K8s 集群资产、Node（含各节点本地磁盘水位与时钟漂移）、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
 entrypoint: scripts/inspect.sh
+exec_mode: auto
 required_mcp: doops
 ---
 
@@ -61,7 +62,7 @@ required_mcp: doops
 KPI 色阶阈值（`pod_bad` ≥ 1 / 3、`pod_pending` ≥ 1 / 10、`pod_restart` ≥ 1 / 20、`ctl_bad` ≥ 1 / 3、`event_warn` ≥ 20 / 100）是页面计数色阶；**最终判定以 `checks[]` 的 `status` 为准**。
 
 ## 输出契约
-先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`series[]`（每个节点 / 命名空间 / 全部 Pod 的 CPU 与内存，不设条数上限）、`checks[]`，以及明细数组：`workload_inventory[]`（控制器清单）、`batch_inventory[]`（Job / CronJob）、`pod_usage` / `node_usage`、`namespace_usage[]`、`asset_inventory`（含 PVC / Service / Ingress）。
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`series[]`（每个节点 / 命名空间 / 全部 Pod 的 CPU 与内存，不设条数上限）、`checks[]`、`coverage_gaps[]`，以及明细数组：`node_inventory[]`、`workload_inventory[]`（控制器清单）、`batch_inventory[]`（Job / CronJob）、`abnormal_pods[]`、`pod_usage` / `node_usage`、`namespace_usage[]`、`namespace_inventory[]`、`node_clock_skew[]`、`asset_inventory`（含 PVC / Service / Ingress）。
 
 ## 失败与降级
 - API 不可达：`k8s.apiserver` 记 `critical`（值 `unreachable`），整体 `status` 为 `critical`，只输出这一项，`metrics[]` 为空，不输出资源检查与指标，也不输出节点数 0。

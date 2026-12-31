@@ -32,6 +32,22 @@ test("account plans and manifest validation enforce Secret references and reject
     () => createAccountCreatePlan({ address: "ops@example.com", "password-secret-ref": "k8s://mail/secret/ops/password", password: "CANARY_PASSWORD" }),
     /plaintext secret/,
   )
+  for (const badField of ["Password", "smtp_password", "IMAP_PASSWD", "API_KEY", "accessToken", "SecretValue", "Authorization"]) {
+    assert.throws(
+      () =>
+        validateAccountManifest({
+          accounts: [
+            {
+              address: "ops@example.com",
+              [badField]: "CANARY_PLAINTEXT_SECRET",
+              passwordSecretRef: "k8s://mail/secret/ops/password",
+            },
+          ],
+        }),
+      /plaintext secret/,
+      `expected case-insensitive secret rejection for field ${badField}`,
+    )
+  }
   assert.throws(
     () => validateAccountManifest({ accounts: [{ address: "ops@example.com", passwordSecretRef: "plain-not-uri" }] }),
     /Secret reference/,

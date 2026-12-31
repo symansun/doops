@@ -22,6 +22,7 @@ exec_mode: auto
 
 ## 执行方式与输入
 - 通道 `script`：`scripts/inspect.sh`，优先使用 `python3`，缺失 `python3` 时自动降级至 **POSIX `sh` 模式**执行核心安全检查（挖矿、反弹 Shell、`ld.so.preload`、`UID=0`、SSH 基线）。
+- 平台资产自动注入：`catalog_schemas: [allowlist_processes, allowlist_ports]`（环境变量 `DOOPS_PLUGIN_HOSTSEC_ALLOW_PROCS(_JSON)` 与 `DOOPS_PLUGIN_HOSTSEC_ALLOW_PORTS(_JSON)`；兼容历史 `DOOPS_INPUT_ALLOWLIST_PROCESSES` / `DOOPS_INPUT_ALLOWLIST_PORTS` 环境变量）。
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -29,8 +30,8 @@ exec_mode: auto
 | `DOOPS_INPUT_CHECK_PROXY` | 布尔 | `true` | 关闭后 `sec.proxy` 值为「已跳过」，状态 `pass` |
 | `DOOPS_INPUT_CHECK_UPDATES` | 布尔 | `true` | 关闭后 `sec.updates` 值为「已跳过」，状态 `pass` |
 | `DOOPS_INPUT_SENSITIVITY` | `standard` \| `strict` | `standard` | `strict` 将 `/tmp`、`/dev/shm` 直接执行升为 `critical`，并告警 SSH `PasswordAuthentication yes` |
-| `DOOPS_INPUT_ALLOWLIST_PROCESSES` | 字符串 | `""` | 逗号分隔的合法业务进程短名白名单，用于降噪 |
-| `DOOPS_INPUT_ALLOWLIST_PORTS` | 字符串 | `""` | 逗号分隔的允许端口白名单，排除已知合法业务端口 |
+| `DOOPS_PLUGIN_HOSTSEC_ALLOW_PROCS(_JSON)` | 目录 Schema (`allowlist_processes`) | 空 | 管理员维护的合法业务进程短名白名单，用于降噪（兼容 `DOOPS_INPUT_ALLOWLIST_PROCESSES`） |
+| `DOOPS_PLUGIN_HOSTSEC_ALLOW_PORTS(_JSON)` | 目录 Schema (`allowlist_ports`) | 空 | 管理员维护的合法端口白名单，排除已知合法业务端口（兼容 `DOOPS_INPUT_ALLOWLIST_PORTS`） |
 
 ## 检查项
 - `sec.mining`：挖矿木马进程、矿池参数、base64 ELF、高算力低内存异常进程、RandomX 大页、GPU 矿工与残留文件。

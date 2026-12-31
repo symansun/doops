@@ -1114,7 +1114,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	item.FinishedAtMs = time.Now().UnixMilli()
 	item.DurationMs = time.Since(started).Milliseconds()
 	cleanedOut, sidecarPayload := cleanSkillArtifactSidecars(sk, rawOut)
-	cleanedOut, catalogSyncPayload := cleanCatalogSyncSidecars(cleanedOut)
+	cleanedOut, catalogSyncRawPayloads := cleanCatalogSyncSidecarsRaw(cleanedOut)
 	parsed := extractInspectionArtifact(cleanedOut, sk.Name, sk.Category)
 	item.ArtifactFormat = parsed.Format
 	item.ArtifactMarkdown = parsed.Markdown
@@ -1126,7 +1126,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		bindVersionArtifact(&item, version, inputs[repositoryBranchKey])
 	}
 	ingestSkillArtifactSidecars(ctx, h.monitorStore, sk, target, runID, sidecarPayload, &item)
-	ingestSkillCatalogOutputs(ctx, h, auth, sk, target, runID, catalogSyncPayload, &item)
+	ingestSkillCatalogOutputsRaw(ctx, h, auth, sk, target, runID, catalogSyncRawPayloads, &item)
 	return item
 }
 

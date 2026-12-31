@@ -14,21 +14,28 @@ export const EMAIL_OPERATION_TYPES = Object.freeze([
 
 const SUPPORTED_OPERATIONS = new Set(EMAIL_OPERATION_TYPES)
 
-const SECRET_FIELD_NAMES = new Set([
-  "password",
-  "plainPassword",
-  "mailboxPassword",
-  "smtpPassword",
-  "imapPassword",
-  "apiKey",
-  "api_key",
-  "privateKey",
-  "private_key",
-  "dkimPrivateKey",
-  "token",
-  "secretValue",
-  "authorization",
+const ALLOWED_SECRET_REF_KEYS = new Set([
+  "passwordsecretref",
+  "password_secret_ref",
+  "password-secret-ref",
+  "secretref",
+  "secret_ref",
+  "secret-ref",
+  "dkimpublickey",
+  "dkim_public_key",
+  "dkim-public-key",
+  "dkimselector",
+  "dkim_selector",
+  "dkim-selector",
 ])
+
+const SECRET_FIELD_PATTERN = /(?:password|passwd|(?:^|[_-])pwd(?:$|[_-])|secret|token|api[_-]?key|private[_-]?key|authorization)/i
+
+export function isForbiddenSecretFieldName(key) {
+  const normalized = String(key || "").trim().toLowerCase()
+  if (!normalized || ALLOWED_SECRET_REF_KEYS.has(normalized)) return false
+  return SECRET_FIELD_PATTERN.test(normalized)
+}
 
 export function assertNoSecretFields(value, path = "") {
   if (value === null || value === undefined || typeof value !== "object") return
@@ -38,7 +45,7 @@ export function assertNoSecretFields(value, path = "") {
   }
   for (const [key, nested] of Object.entries(value)) {
     const nextPath = path ? `${path}.${key}` : key
-    if (SECRET_FIELD_NAMES.has(key)) {
+    if (isForbiddenSecretFieldName(key)) {
       throw new Error(`${nextPath} must not contain plaintext secret fields`)
     }
     assertNoSecretFields(nested, nextPath)

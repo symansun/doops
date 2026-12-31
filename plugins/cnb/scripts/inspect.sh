@@ -6,11 +6,11 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## CNB 组织仓库资产同步
 
-- **综合结论**：warning — 缺少 python3，未能执行 CNB 仓库发现
+- **综合结论**：info — 缺少 python3，未能执行 CNB 仓库发现（覆盖缺口）
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未执行 CNB 仓库发现","metrics":[],"checks":[{"id":"cnb.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"cnb-sync","reason":"python3 不可用","impact":"未执行任何 CNB 仓库发现"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"info","summary":"缺少 python3，未执行 CNB 仓库发现","metrics":[],"checks":[{"id":"cnb.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"cnb-sync","reason":"python3 不可用","impact":"未执行任何 CNB 仓库发现"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD

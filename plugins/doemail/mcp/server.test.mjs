@@ -64,6 +64,10 @@ test("doemail standalone MCP server rejects plaintext passwords, non-URI refs, d
       JSON.stringify({ accounts: [{ address: "ops@example.org", password: "canary-plaintext-pw", passwordSecretRef: "k8s://mail/secret/ops/password" }] }),
     )
     writeFileSync(
+      join(work, "dirty-case.json"),
+      JSON.stringify({ accounts: [{ address: "ops@example.org", Password: "canary-upper-pw", smtp_password: "canary-snake-pw", passwordSecretRef: "k8s://mail/secret/ops/password" }] }),
+    )
+    writeFileSync(
       join(work, "clean.json"),
       JSON.stringify({ accounts: [{ address: "ops@example.org", passwordSecretRef: "k8s://mail/secret/ops/password" }] }),
     )
@@ -96,15 +100,21 @@ test("doemail standalone MCP server rejects plaintext passwords, non-URI refs, d
         jsonrpc: "2.0",
         id: 14,
         method: "tools/call",
+        params: { name: "validate_manifest", arguments: { manifest_file: "dirty-case.json" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 15,
+        method: "tools/call",
         params: { name: "validate_manifest", arguments: { manifest_file: "clean.json" } },
       },
     ], work)
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       assert.equal(resps[i].result.isError, true, `case ${i} should fail closed`)
       assert.ok(!resps[i].result.content[0].text.includes("canary-"), `case ${i} leaked secret`)
     }
-    assert.equal(resps[4].result.isError, false)
-    assert.match(resps[4].result.content[0].text, /"valid": true/)
+    assert.equal(resps[5].result.isError, false)
+    assert.match(resps[5].result.content[0].text, /"valid": true/)
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

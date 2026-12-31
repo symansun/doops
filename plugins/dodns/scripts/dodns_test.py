@@ -307,7 +307,11 @@ class RpzSnippetTest(unittest.TestCase):
                 ],
                 capture_output=True, text=True, timeout=180,
             )
-        if proc.returncode != 0 and "named-checkconf" not in (proc.stderr + proc.stdout) and "pull" in (proc.stderr + proc.stdout).lower():
+        combined_lower = (proc.stderr + proc.stdout).lower()
+        if proc.returncode != 0 and "named-checkconf" not in combined_lower and any(
+            marker in combined_lower
+            for marker in ("pull", "cannot connect to the docker daemon", "is the docker daemon running", "docker daemon")
+        ):
             self.skipTest(proc.stderr[-400:] or proc.stdout[-400:])
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 

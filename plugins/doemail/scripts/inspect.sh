@@ -6,11 +6,11 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## 邮件服务与域治理巡检
 
-- **综合结论**：warning — 缺少 python3，未能采集邮件基线
+- **综合结论**：info — 缺少 python3，未能采集邮件基线（覆盖缺口）
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未采集邮件指标","metrics":[],"checks":[{"id":"mail.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"mail-inspector","reason":"python3 不可用","impact":"未执行任何邮件巡检"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"info","summary":"缺少 python3，未采集邮件指标","metrics":[],"checks":[{"id":"mail.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"mail-inspector","reason":"python3 不可用","impact":"未执行任何邮件巡检"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -177,14 +177,19 @@ def probe_tcp(host, port, use_tls=False, timeout=2.5):
             if not use_tls:
                 return True, None, ""
             ctx = ssl.create_default_context()
-            with ctx.wrap_socket(sock, server_hostname=host) as ssock:
-                cert = ssock.getpeercert()
-                not_after = cert.get("notAfter") if cert else None
-                days = None
-                if not_after:
-                    exp = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-                    days = round((exp - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
-                return True, days, ""
+            try:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+                    not_after = cert.get("notAfter") if cert else None
+                    days = None
+                    if not_after:
+                        exp = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                        days = round((exp - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+                    return True, days, ""
+            except ssl.SSLCertVerificationError as ve:
+                if getattr(ve, "verify_code", None) == 10 or "expired" in str(ve).lower():
+                    return True, -1.0, str(ve)
+                return False, None, str(ve)
     except Exception as e:
         return False, None, str(e)
 
@@ -214,7 +219,7 @@ discovered_domains = []
 # 1. Kubernetes mail runtime discovery
 if CHECK_K8S:
     if shutil.which("kubectl"):
-        rc, out = run_rc(["kubectl", "get", "pods", "-A", "-o", "json"])
+        rc, out = run_rc(["kubectl", "--request-timeout=8s", "get", "pods", "-A", "-o", "json"])
         if rc == 0:
             try:
                 data = json.loads(out)
@@ -262,7 +267,7 @@ if CHECK_K8S:
                         resources.append({"name": f"{ns}/{name}", "kind": "K8s Pod", "detail": f"phase={phase}", "status": st})
                         checks.append({"id": f"mail.k8s.pod.{ns}.{name}", "name": f"邮件 Pod {ns}/{name}", "category": "availability", "status": st, **({"signal_class": "incident"} if st == "critical" else {}), "value": phase, "detail": "Running & Ready" if ready else "未就绪"})
                     for ns in sorted(mail_ns):
-                        prc, pout = run_rc(["kubectl", "-n", ns, "get", "pvc", "-o", "json"])
+                        prc, pout = run_rc(["kubectl", "--request-timeout=8s", "-n", ns, "get", "pvc", "-o", "json"])
                         if prc == 0:
                             pdata = json.loads(pout)
                             for pvc in pdata.get("items", []):
@@ -288,42 +293,110 @@ if CHECK_K8S:
     else:
         coverage_gaps.append({"module": "k8s-mail-runtime", "reason": "目标未安装 kubectl", "impact": "跳过 K8s Pod/PVC 检查"})
 
-# Derive unique domains from DOOPS_CATALOG_MAIL_DOMAINS + K8s discovery + DOOPS_INSPECT_DOMAINS
-catalog_mail_domains = [d.strip().lower().rstrip(".") for d in (os.environ.get("DOOPS_PLUGIN_MAIL_DOMAINS", "") or os.environ.get("DOOPS_CATALOG_MAIL_DOMAINS", "")).split(",") if d.strip()]
-env_domains = [d.strip().lower().rstrip(".") for d in os.environ.get("DOOPS_INSPECT_DOMAINS", "").split(",") if d.strip()]
-domains = []
-seen = set()
-for raw in catalog_mail_domains + discovered_domains + [extract_base_domain(d) for d in env_domains]:
-    if raw and raw not in seen:
-        seen.add(raw)
-        domains.append(raw)
-domains = domains
+# Derive unique domains with per-domain mx_host & dkim_selector from DOOPS_PLUGIN_MAIL_DOMAINS_JSON (fallback CSV) + K8s + website catalog
+def parse_catalog_mail_domains():
+    entries = []
+    raw_json = os.environ.get("DOOPS_PLUGIN_MAIL_DOMAINS_JSON", "").strip()
+    if raw_json:
+        try:
+            decoded = json.loads(raw_json)
+            if isinstance(decoded, list):
+                for item in decoded:
+                    if not isinstance(item, dict):
+                        continue
+                    dom = str(item.get("domain") or "").strip().lower().rstrip(".")
+                    if not dom:
+                        continue
+                    mx_host = str(item.get("mx_host") or "").strip().lower().rstrip(".")
+                    sel = str(item.get("dkim_selector") or "default").strip() or "default"
+                    if not re.match(r"^[A-Za-z0-9._-]+$", sel):
+                        sel = "default"
+                    entries.append({"domain": dom, "mx_host": mx_host, "dkim_selector": sel})
+        except Exception:
+            entries = []
+    if entries:
+        return entries
+    raw_csv = os.environ.get("DOOPS_PLUGIN_MAIL_DOMAINS", "") or os.environ.get("DOOPS_CATALOG_MAIL_DOMAINS", "")
+    for d in raw_csv.split(","):
+        dom = d.strip().lower().rstrip(".")
+        if dom:
+            entries.append({"domain": dom, "mx_host": "", "dkim_selector": "default"})
+    return entries
 
-# 2. Mail domain DNS auth checks (MX / SPF / DMARC / DKIM)
+def ipv4_to_ptr(ip):
+    parts = (ip or "").strip().split(".")
+    if len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
+        return ".".join(reversed(parts)) + ".in-addr.arpa"
+    return ""
+
+domain_configs = {}
+for item in parse_catalog_mail_domains():
+    dom = item["domain"]
+    if dom not in domain_configs:
+        domain_configs[dom] = item
+    else:
+        if item["mx_host"] and not domain_configs[dom]["mx_host"]:
+            domain_configs[dom]["mx_host"] = item["mx_host"]
+        if item["dkim_selector"] and domain_configs[dom]["dkim_selector"] == "default":
+            domain_configs[dom]["dkim_selector"] = item["dkim_selector"]
+
+env_domains = [d.strip().lower().rstrip(".") for d in os.environ.get("DOOPS_INSPECT_DOMAINS", "").split(",") if d.strip()]
+for raw in discovered_domains + [extract_base_domain(d) for d in env_domains]:
+    if raw and raw not in domain_configs:
+        domain_configs[raw] = {"domain": raw, "mx_host": "", "dkim_selector": "default"}
+
+domains = list(domain_configs.keys())
+
+# 2. Mail domain DNS auth checks (A / MX / SPF / DKIM / DMARC / rDNS)
 res_host, res_port = get_resolver()
-mx_hosts = list(dict.fromkeys(discovered_mail_hosts))
+mx_hosts = list(dict.fromkeys([cfg["mx_host"] for cfg in domain_configs.values() if cfg.get("mx_host")] + discovered_mail_hosts))
 if CHECK_DNS_AUTH:
     if not domains:
-        coverage_gaps.append({"module": "mail-dns-auth", "reason": "未发现待核验的邮件域名（K8s 与网站目录均为空）", "impact": "未执行 MX/SPF/DMARC/DKIM 检查"})
+        coverage_gaps.append({"module": "mail-dns-auth", "reason": "未发现待核验的邮件域名（K8s 与网站目录均为空）", "impact": "未执行 A/MX/SPF/DKIM/DMARC/rDNS 检查"})
     elif not res_host:
         coverage_gaps.append({"module": "mail-dns-auth", "reason": "未在 /etc/resolv.conf 发现 IPv4 解析器", "impact": "未执行邮件 DNS 认证记录校验"})
     else:
         for dom in domains:
+            cfg = domain_configs[dom]
+            cfg_mx_host = cfg.get("mx_host", "")
+            selector = cfg.get("dkim_selector") or "default"
+
             mx = dns_query(res_host, res_port, dom, "MX")
+            has_mx = len(mx) > 0
+            if has_mx:
+                mx_hosts.append(mx[0])
+
+            target_mx = (mx[0] if has_mx else cfg_mx_host).strip().lower().rstrip(".")
+            if target_mx:
+                if re.match(r"^\d+\.\d+\.\d+\.\d+$", target_mx):
+                    a_records = [target_mx]
+                else:
+                    a_records = dns_query(res_host, res_port, target_mx, "A")
+            else:
+                a_records = []
+            has_a = len(a_records) > 0
+
+            ptr_records = []
+            for ip in a_records[:2]:
+                ptr_name = ipv4_to_ptr(ip)
+                if ptr_name:
+                    ptr_records.extend(dns_query(res_host, res_port, ptr_name, "PTR"))
+            has_rdns = len(ptr_records) > 0
+
             txts = dns_query(res_host, res_port, dom, "TXT")
             dmarc = dns_query(res_host, res_port, f"_dmarc.{dom}", "TXT")
-            dkim = dns_query(res_host, res_port, f"default._domainkey.{dom}", "TXT")
-            has_mx = len(mx) > 0
+            dkim = dns_query(res_host, res_port, f"{selector}._domainkey.{dom}", "TXT")
             has_spf = any("v=spf1" in t.lower() for t in txts)
             has_dmarc = any("v=dmarc1" in t.lower() for t in dmarc)
             has_dkim = any("v=dkim1" in t.lower() for t in dkim)
-            if has_mx:
-                mx_hosts.append(mx[0])
+
             for ok, code, label, sev, sig_cls in (
+                (has_a, "missing-mail-a", f"邮件主机 {target_mx or dom} 缺少 A 记录", "high", "incident"),
                 (has_mx, "missing-mail-mx", f"邮件域 {dom} 缺少 MX 记录", "high", "incident"),
                 (has_spf, "missing-mail-spf", f"邮件域 {dom} 缺少 SPF 记录", "low", "baseline"),
+                (has_dkim, "missing-mail-dkim", f"邮件域 {dom} 未检出 selector={selector} DKIM 记录", "low", "baseline"),
                 (has_dmarc, "missing-mail-dmarc", f"邮件域 {dom} 缺少 DMARC 记录", "low", "baseline"),
-                (has_dkim, "missing-mail-dkim", f"邮件域 {dom} 未检出默认 selector DKIM 记录", "low", "baseline"),
+                (has_rdns, "missing-mail-rdns", f"邮件主机 {target_mx or dom} 缺少 rDNS (PTR) 记录", "low", "baseline"),
             ):
                 dns_checks_total += 1
                 if ok:
@@ -336,16 +409,20 @@ if CHECK_DNS_AUTH:
                         "root_cause": code,
                         "title": label,
                         "asset": dom,
-                        "evidence": f"resolver={res_host}:{res_port} check={code}",
-                        "recommendation": "参照 DoEmail 域名接入清单补齐 MX/SPF/DKIM/DMARC 及 rDNS 记录。",
+                        "evidence": f"resolver={res_host}:{res_port} check={code} mx_host={target_mx or '-'} dkim_selector={selector}",
+                        "recommendation": "参照 DoEmail 域名接入清单补齐 A/MX/SPF/DKIM/DMARC 及 rDNS 记录。",
                         "priority": "P1" if sev == "high" else "P3",
                     })
-            score_ok = sum(1 for x in (has_mx, has_spf, has_dmarc, has_dkim) if x)
-            st = "pass" if score_ok == 4 else ("critical" if not has_mx else "info")
-            dns_sig = "" if score_ok == 4 else ("incident" if not has_mx else "baseline")
-            detail = f"MX={'OK' if has_mx else '缺'} · SPF={'OK' if has_spf else '缺'} · DMARC={'OK' if has_dmarc else '缺'} · DKIM={'OK' if has_dkim else '缺'}"
+            score_ok = sum(1 for x in (has_a, has_mx, has_spf, has_dkim, has_dmarc, has_rdns) if x)
+            st = "pass" if score_ok == 6 else ("critical" if (not has_mx or not has_a) else "info")
+            dns_sig = "" if score_ok == 6 else ("incident" if (not has_mx or not has_a) else "baseline")
+            detail = (
+                f"A={'OK' if has_a else '缺'} · MX={'OK' if has_mx else '缺'} · "
+                f"SPF={'OK' if has_spf else '缺'} · DKIM({selector})={'OK' if has_dkim else '缺'} · "
+                f"DMARC={'OK' if has_dmarc else '缺'} · rDNS={'OK' if has_rdns else '缺'}"
+            )
             resources.append({"name": dom, "kind": "邮件域 DNS", "detail": detail, "status": st})
-            checks.append({"id": f"mail.dns.{dom}", "name": f"邮件域认证 {dom}", "category": "config", "status": st, **({"signal_class": dns_sig} if dns_sig else {}), "value": f"{score_ok}/4 通过", "detail": detail})
+            checks.append({"id": f"mail.dns.{dom}", "name": f"邮件域认证 {dom}", "category": "config", "status": st, **({"signal_class": dns_sig} if dns_sig else {}), "value": f"{score_ok}/6 通过", "detail": detail})
 
 # 3. SMTP / Submission / IMAPS port & TLS certificate probes
 test_mail_host = os.environ.get("DOOPS_MAIL_TEST_HOST", "").strip()
@@ -438,10 +515,12 @@ payload = {
         "mail-pod-unready": {"label": "邮件服务容器未就绪", "base": 32, "increment": 8, "cap": 50},
         "mail-pvc-unbound": {"label": "邮件持久卷未绑定", "base": 28, "increment": 6, "cap": 42},
         "mail-port-unreachable": {"label": "邮件端口不可达", "base": 14, "increment": 4, "cap": 26},
+        "missing-mail-a": {"label": "邮件主机缺少 A 记录", "base": 20, "increment": 5, "cap": 34},
         "missing-mail-mx": {"label": "邮件域缺少 MX 记录", "base": 22, "increment": 5, "cap": 36},
         "missing-mail-spf": {"label": "邮件域缺少 SPF 认证记录", "base": 10, "increment": 3, "cap": 18},
         "missing-mail-dmarc": {"label": "邮件域缺少 DMARC 策略", "base": 8, "increment": 2, "cap": 16},
-        "missing-mail-dkim": {"label": "邮件域缺少默认 DKIM 记录", "base": 5, "increment": 2, "cap": 10},
+        "missing-mail-dkim": {"label": "邮件域缺少 DKIM 记录", "base": 5, "increment": 2, "cap": 10},
+        "missing-mail-rdns": {"label": "邮件主机缺少 rDNS (PTR) 记录", "base": 6, "increment": 2, "cap": 12},
     },
 }
 emit(["## 邮件服务与域治理巡检", "", f"- **综合结论**：{overall} — {summary}"], payload)

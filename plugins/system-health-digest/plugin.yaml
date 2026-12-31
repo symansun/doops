@@ -276,7 +276,7 @@ ui:
       title: 完整系统运维简报
 schedule_template:
   name: 系统运维监控（1小时）
-  description: 每小时汇总集群 Agent 在线状态、高水位主机资源（CPU/内存/磁盘/GPU）与近期 K8s/主机/网站/安全巡检异常，以通俗中文简报推送（全部健康时自动静默）
+  description: 每小时汇总集群 Agent 在线状态、高水位主机资源（CPU/内存/磁盘/GPU）与近期 K8s/主机/网站巡检异常，以通俗中文简报推送（全部健康时自动静默）
   interval_seconds: 3600
   scope_mode: targets
   inputs:
@@ -285,5 +285,5 @@ schedule_template:
     DISK_WARN_PCT: 85
     GPU_WARN_PCT: 90
     LOOKBACK_HOURS: 6
-    INCLUDE_SECURITY_RUNS: true
+    INCLUDE_SECURITY_RUNS: false
     INCLUDE_OFFLINE_HOSTS: false

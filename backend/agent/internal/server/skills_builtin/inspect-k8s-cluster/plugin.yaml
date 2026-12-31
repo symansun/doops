@@ -58,6 +58,12 @@ ui:
       label: 用量命名空间
       description: 留空时按全集群或受限 RBAC 的自身命名空间采集；填写后完整输出该命名空间全部 Pod
       type: namespace
+    - key: REF_EPOCH_MS
+      label: 参考 UTC 时间戳 (ms)
+      description: 可选参考时间（毫秒 UTC），提供后用于校验集群节点或受限 Pod 时钟偏差
+      type: number
+      min: 0
+      unit: ms
   presets:
     - id: k8s-baseline-health
       title: 集群全量基线体检

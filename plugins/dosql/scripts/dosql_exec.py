@@ -21,9 +21,10 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse, urlunparse
 
 READ_ONLY_PREFIXES = (
     "SELECT",
@@ -72,11 +73,77 @@ WRITE_KEYWORDS = {
 }
 
 DESTRUCTIVE_RE = re.compile(
-    r"^\s*(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+(?:TABLE\s+)?)",
+    r"\b(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+(?:TABLE\s+)?)\b",
     re.IGNORECASE,
 )
-UPDATE_DELETE_RE = re.compile(r"^\s*(UPDATE|DELETE)\b", re.IGNORECASE)
+UPDATE_DELETE_RE = re.compile(r"^\s*\(*\s*(UPDATE|DELETE)\b", re.IGNORECASE)
 HAS_WHERE_RE = re.compile(r"\bWHERE\b", re.IGNORECASE)
+DOLLAR_TAG_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+
+MONGO_FORBIDDEN_RUNTIME_RE = re.compile(
+    r"(?:\bprocess\s*(?:\.|\[\s*['\"`])|\brequire\s*\(|\bimport\s*\(|\bchild_process\b|\beval\s*\(|\bFunction\s*\(|\bload\s*\(|\brunProgram\s*\(|\bcat\s*\(|\bls\s*\()",
+    re.IGNORECASE,
+)
+MONGO_WRITE_METHODS = (
+    "insertOne",
+    "insertMany",
+    "insert",
+    "updateOne",
+    "updateMany",
+    "update",
+    "replaceOne",
+    "findOneAndUpdate",
+    "findOneAndReplace",
+    "findOneAndDelete",
+    "findAndModify",
+    "save",
+    "deleteOne",
+    "deleteMany",
+    "remove",
+    "bulkWrite",
+    "dropDatabase",
+    "dropIndexes",
+    "dropIndex",
+    "dropAllUsersFromDatabase",
+    "dropAllRolesFromDatabase",
+    "dropUser",
+    "drop",
+    "createCollection",
+    "createIndexes",
+    "createIndex",
+    "renameCollection",
+    "createUser",
+    "updateUser",
+    "grantRolesToUser",
+    "revokeRolesFromUser",
+    "shutdownServer",
+    "fsyncLock",
+    "runCommand",
+    "adminCommand",
+    "auth",
+)
+MONGO_DESTRUCTIVE_METHODS = (
+    "dropDatabase",
+    "dropIndexes",
+    "dropAllUsersFromDatabase",
+    "dropAllRolesFromDatabase",
+    "drop",
+    "shutdownServer",
+)
+MONGO_WRITE_METHOD_RE = re.compile(
+    r"(?:\.\s*|\[\s*['\"`])(" + "|".join(MONGO_WRITE_METHODS) + r")(?:['\"`]\s*\]|\b)\s*(?:\(|\[)",
+)
+MONGO_DESTRUCTIVE_METHOD_RE = re.compile(
+    r"(?:\.\s*|\[\s*['\"`])(" + "|".join(MONGO_DESTRUCTIVE_METHODS) + r")(?:['\"`]\s*\]|\b)\s*\(",
+)
+MONGO_DESTRUCTIVE_CMD_RE = re.compile(
+    r"\b(?:runCommand|adminCommand)\s*\([^)]*(?:['\"]?(?:dropDatabase|drop|shutdown)['\"]?\s*:)",
+    re.IGNORECASE | re.DOTALL,
+)
+MONGO_UNFILTERED_MUTATION_RE = re.compile(
+    r"(?:\.\s*|\[\s*['\"`])(deleteMany|remove|updateMany)(?:['\"`]\s*\]|\b)\s*\(\s*(?:\{\s*\}\s*(?:,|\))|\))",
+)
+MONGO_WRITE_STAGE_RE = re.compile(r"['\"]?\$(?:out|merge)['\"]?\s*:")
 
 
 @dataclass
@@ -94,6 +161,9 @@ class DBTarget:
         vals: list[str] = []
         if self.password and len(self.password) >= 4:
             vals.append(self.password)
+            encoded = quote(self.password, safe="")
+            if encoded and encoded not in vals:
+                vals.append(encoded)
         if self.uri and "@" in self.uri:
             vals.append(self.uri)
         return vals
@@ -109,16 +179,30 @@ def redact_text(text: str, secrets: list[str]) -> str:
     return out
 
 
-def strip_sql_comments(sql: str) -> str:
-    """Strip --, #, and /* */ comments while preserving string literals."""
+def _scan_sql_comments(sql: str) -> tuple[str, str | None]:
+    """Strip --, #, and /* */ comments while preserving string literals and PG $tag$...$tag$ quotes.
+
+    Returns (cleaned_sql, error_reason). Rejects MySQL executable comments (/*!...*/),
+    nested block comments, and unterminated comments or dollar-quoted strings.
+    """
     out: list[str] = []
     i, n = 0, len(sql)
     in_single = False
     in_double = False
     in_backtick = False
+    dollar_tag: str | None = None
     while i < n:
         ch = sql[i]
         nxt = sql[i + 1] if i + 1 < n else ""
+        if dollar_tag is not None:
+            if sql.startswith(dollar_tag, i):
+                out.append(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = None
+                continue
+            out.append(ch)
+            i += 1
+            continue
         if in_single:
             out.append(ch)
             if ch == "\\" and i + 1 < n:
@@ -140,12 +224,20 @@ def strip_sql_comments(sql: str) -> str:
                 i += 2
                 continue
             if ch == '"':
+                if nxt == '"':
+                    out.append(nxt)
+                    i += 2
+                    continue
                 in_double = False
             i += 1
             continue
         if in_backtick:
             out.append(ch)
             if ch == "`":
+                if nxt == "`":
+                    out.append(nxt)
+                    i += 2
+                    continue
                 in_backtick = False
             i += 1
             continue
@@ -161,6 +253,15 @@ def strip_sql_comments(sql: str) -> str:
             in_backtick = True
             out.append(ch)
             i += 1
+        elif ch == "$":
+            m = DOLLAR_TAG_RE.match(sql, i)
+            if m:
+                dollar_tag = m.group(0)
+                out.append(dollar_tag)
+                i += len(dollar_tag)
+            else:
+                out.append(ch)
+                i += 1
         elif ch == "-" and nxt == "-":
             i += 2
             while i < n and sql[i] != "\n":
@@ -172,11 +273,94 @@ def strip_sql_comments(sql: str) -> str:
                 i += 1
             out.append(" ")
         elif ch == "/" and nxt == "*":
+            if i + 2 < n and sql[i + 2] == "!":
+                return "", "unsafe_sql_comment: MySQL executable comments (/*!...*/) are forbidden"
             i += 2
-            while i + 1 < n and not (sql[i] == "*" and sql[i + 1] == "/"):
+            closed = False
+            while i + 1 < n:
+                if sql[i] == "/" and sql[i + 1] == "*":
+                    return "", "unsafe_sql_comment: nested block comments are forbidden"
+                if sql[i] == "*" and sql[i + 1] == "/":
+                    i += 2
+                    closed = True
+                    break
                 i += 1
-            i += 2
+            if not closed:
+                return "", "unsafe_sql_comment: unterminated block comment"
             out.append(" ")
+        else:
+            out.append(ch)
+            i += 1
+    if dollar_tag is not None:
+        return "", "invalid_sql: unterminated dollar-quoted string"
+    return "".join(out), None
+
+
+def strip_sql_comments(sql: str) -> str:
+    """Strip --, #, and /* */ comments while preserving string literals and PG dollar quotes."""
+    cleaned, _ = _scan_sql_comments(sql)
+    return cleaned
+
+
+def strip_sql_literals(sql: str) -> str:
+    """Replace string literals, quoted identifiers, and PG dollar-quoted strings with spaces."""
+    out: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        nxt = sql[i + 1] if i + 1 < n else ""
+        if ch == "'":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+        elif ch == '"':
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if sql[i] == '"':
+                    if i + 1 < n and sql[i + 1] == '"':
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+        elif ch == "`":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == "`":
+                    if i + 1 < n and sql[i + 1] == "`":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+        elif ch == "$":
+            m = DOLLAR_TAG_RE.match(sql, i)
+            if m:
+                tag = m.group(0)
+                out.append(" ")
+                i += len(tag)
+                end_idx = sql.find(tag, i)
+                if end_idx == -1:
+                    break
+                i = end_idx + len(tag)
+            else:
+                out.append(ch)
+                i += 1
         else:
             out.append(ch)
             i += 1
@@ -184,17 +368,27 @@ def strip_sql_comments(sql: str) -> str:
 
 
 def split_sql_statements(sql: str) -> list[str]:
-    """Split SQL text into individual statements respecting quotes and comments."""
+    """Split SQL text into individual statements respecting quotes, dollar quotes, and comments."""
     cleaned = strip_sql_comments(sql)
     stmts: list[str] = []
     buf: list[str] = []
     in_single = False
     in_double = False
     in_backtick = False
+    dollar_tag: str | None = None
     i, n = 0, len(cleaned)
     while i < n:
         ch = cleaned[i]
         nxt = cleaned[i + 1] if i + 1 < n else ""
+        if dollar_tag is not None:
+            if cleaned.startswith(dollar_tag, i):
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = None
+                continue
+            buf.append(ch)
+            i += 1
+            continue
         if in_single:
             buf.append(ch)
             if ch == "\\" and i + 1 < n:
@@ -216,12 +410,20 @@ def split_sql_statements(sql: str) -> list[str]:
                 i += 2
                 continue
             if ch == '"':
+                if nxt == '"':
+                    buf.append(nxt)
+                    i += 2
+                    continue
                 in_double = False
             i += 1
             continue
         if in_backtick:
             buf.append(ch)
             if ch == "`":
+                if nxt == "`":
+                    buf.append(nxt)
+                    i += 2
+                    continue
                 in_backtick = False
             i += 1
             continue
@@ -233,6 +435,14 @@ def split_sql_statements(sql: str) -> list[str]:
             buf.append(ch)
         elif ch == "`":
             in_backtick = True
+            buf.append(ch)
+        elif ch == "$":
+            m = DOLLAR_TAG_RE.match(cleaned, i)
+            if m:
+                dollar_tag = m.group(0)
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                continue
             buf.append(ch)
         elif ch == ";":
             stmt = "".join(buf).strip()
@@ -248,6 +458,59 @@ def split_sql_statements(sql: str) -> list[str]:
     return stmts
 
 
+def _extract_with_subclauses(unquoted_stmt: str) -> list[str]:
+    """Extract all CTE subquery bodies and the trailing main query from a WITH statement."""
+    parts: list[str] = []
+    m = re.match(r"^\s*\(*\s*WITH\b(?:\s+RECURSIVE\b)?", unquoted_stmt, re.IGNORECASE)
+    if not m:
+        return [unquoted_stmt]
+    pos = m.end()
+    n = len(unquoted_stmt)
+    while pos < n:
+        # Match CTE header: <name> [(col, ...)] AS [NOT MATERIALIZED | MATERIALIZED] (
+        as_match = re.search(r"\bAS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(", unquoted_stmt[pos:], re.IGNORECASE)
+        if not as_match:
+            break
+        open_idx = pos + as_match.end() - 1
+        depth = 1
+        j = open_idx + 1
+        while j < n and depth > 0:
+            if unquoted_stmt[j] == "(":
+                depth += 1
+            elif unquoted_stmt[j] == ")":
+                depth -= 1
+            j += 1
+        body = unquoted_stmt[open_idx + 1 : j - 1].strip()
+        if body:
+            parts.append(body)
+        pos = j
+        while pos < n and unquoted_stmt[pos].isspace():
+            pos += 1
+        if pos < n and unquoted_stmt[pos] == ",":
+            pos += 1
+            continue
+        break
+    trailing = unquoted_stmt[pos:].strip()
+    if trailing:
+        parts.append(trailing)
+    return parts
+
+
+def _check_unquoted_mutation_safety(unquoted: str, idx: int) -> str | None:
+    """Recursively verify that UPDATE/DELETE statements (including inside CTEs) carry a WHERE clause."""
+    if DESTRUCTIVE_RE.search(unquoted):
+        return f"destructive_blocked: statement #{idx} performs DROP/TRUNCATE (pass --allow-destructive only after explicit approval)"
+    kw = first_sql_keyword(unquoted)
+    if kw == "WITH":
+        for sub in _extract_with_subclauses(unquoted):
+            if err := _check_unquoted_mutation_safety(sub, idx):
+                return err
+        return None
+    if UPDATE_DELETE_RE.search(unquoted) and not HAS_WHERE_RE.search(unquoted):
+        return f"unsafe_mutation_blocked: statement #{idx} runs UPDATE/DELETE without a WHERE clause"
+    return None
+
+
 def first_sql_keyword(stmt: str) -> str:
     m = re.match(r"^\s*\(*\s*([A-Za-z_]+)", stmt)
     return m.group(1).upper() if m else ""
@@ -260,39 +523,134 @@ def validate_sql_policy(
     allow_destructive: bool = False,
 ) -> tuple[bool, str, list[str]]:
     """Validate SQL statements against DoSql read-only and safety guardrails."""
-    stmts = split_sql_statements(sql)
+    cleaned, scan_err = _scan_sql_comments(sql)
+    if scan_err:
+        return False, scan_err, []
+    stmts = split_sql_statements(cleaned)
     if not stmts:
         return False, "empty_sql: no executable SQL statements found", []
     for idx, stmt in enumerate(stmts, start=1):
         kw = first_sql_keyword(stmt)
         if not kw:
             return False, f"invalid_sql: statement #{idx} has no recognizable leading keyword", []
+        unquoted = strip_sql_literals(stmt)
         if read_only:
             if kw not in READ_ONLY_PREFIXES:
                 return False, f"readonly_violation: statement #{idx} starts with {kw!r}, not allowed in query mode", []
             # Guard against CTE wrapping write statements: WITH ... DELETE/UPDATE/INSERT
             if kw == "WITH":
-                tokens = re.findall(r"\b[A-Za-z_]+\b", re.sub(r"'[^']*'|\"[^\"]*\"", " ", stmt))
+                tokens = re.findall(r"\b[A-Za-z_]+\b", unquoted)
                 for tok in tokens[1:]:
                     if tok.upper() in WRITE_KEYWORDS:
                         return False, f"readonly_violation: statement #{idx} CTE contains write keyword {tok.upper()!r}", []
-            if re.search(r"\bINTO\s+(?:OUTFILE|DUMPFILE)\b", stmt, re.IGNORECASE):
+            if re.search(r"\bINTO\s+(?:OUTFILE|DUMPFILE)\b", unquoted, re.IGNORECASE):
                 return False, f"readonly_violation: statement #{idx} attempts file export via INTO OUTFILE/DUMPFILE", []
         else:
             if not allow_destructive:
-                if DESTRUCTIVE_RE.search(stmt):
-                    return (
-                        False,
-                        f"destructive_blocked: statement #{idx} performs DROP/TRUNCATE (pass --allow-destructive only after explicit approval)",
-                        [],
-                    )
-                if UPDATE_DELETE_RE.search(stmt) and not HAS_WHERE_RE.search(stmt):
-                    return (
-                        False,
-                        f"unsafe_mutation_blocked: statement #{idx} runs UPDATE/DELETE without a WHERE clause",
-                        [],
-                    )
+                if err := _check_unquoted_mutation_safety(unquoted, idx):
+                    return False, err, []
     return True, "", stmts
+
+
+def _strip_js_comments(script: str) -> tuple[str, str | None]:
+    """Strip // and /* */ JS comments while preserving single/double/backtick strings."""
+    out: list[str] = []
+    i, n = 0, len(script)
+    quote_ch = ""
+    while i < n:
+        ch = script[i]
+        nxt = script[i + 1] if i + 1 < n else ""
+        if quote_ch:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == quote_ch:
+                quote_ch = ""
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote_ch = ch
+            out.append(ch)
+            i += 1
+        elif ch == "/" and nxt == "/":
+            i += 2
+            while i < n and script[i] != "\n":
+                i += 1
+            out.append(" ")
+        elif ch == "/" and nxt == "*":
+            i += 2
+            closed = False
+            while i + 1 < n:
+                if script[i] == "*" and script[i + 1] == "/":
+                    i += 2
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                return "", "invalid_mongodb_script: unterminated block comment"
+            out.append(" ")
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out), None
+
+
+def validate_mongodb_policy(
+    script: str,
+    *,
+    read_only: bool,
+    allow_destructive: bool = False,
+) -> tuple[bool, str, list[str]]:
+    """Validate MongoDB mongosh script against read-only, destructive, and runtime-escape guardrails."""
+    cleaned, err = _strip_js_comments(script or "")
+    if err:
+        return False, err, []
+    stripped = cleaned.strip()
+    if not stripped:
+        return False, "empty_mongodb_script: no executable script found", []
+    if m := MONGO_FORBIDDEN_RUNTIME_RE.search(stripped):
+        return False, f"unsafe_mongodb_script: runtime/host access {m.group(0).strip()!r} is forbidden", []
+    if read_only:
+        if m := MONGO_WRITE_METHOD_RE.search(stripped):
+            return False, f"readonly_violation: MongoDB write/admin method {m.group(1)!r} is not allowed in query mode", []
+        if m := MONGO_WRITE_STAGE_RE.search(stripped):
+            return False, f"readonly_violation: MongoDB aggregation stage {m.group(0).strip()!r} is not allowed in query mode", []
+        return True, "", [stripped]
+    if not allow_destructive:
+        if m := MONGO_DESTRUCTIVE_METHOD_RE.search(stripped):
+            return (
+                False,
+                f"destructive_blocked: MongoDB destructive operation {m.group(1)!r} blocked (pass --allow-destructive only after explicit approval)",
+                [],
+            )
+        if m := MONGO_DESTRUCTIVE_CMD_RE.search(stripped):
+            return (
+                False,
+                "destructive_blocked: MongoDB destructive admin/runCommand blocked (pass --allow-destructive only after explicit approval)",
+                [],
+            )
+        if m := MONGO_UNFILTERED_MUTATION_RE.search(stripped):
+            return (
+                False,
+                f"unsafe_mutation_blocked: MongoDB {m.group(1)!r} with an empty filter is blocked without --allow-destructive",
+                [],
+            )
+    return True, "", [stripped]
+
+
+def validate_policy(
+    text: str,
+    *,
+    engine: str = "mysql",
+    read_only: bool,
+    allow_destructive: bool = False,
+) -> tuple[bool, str, list[str]]:
+    """Dispatch policy validation to MongoDB or SQL validator based on target engine."""
+    if (engine or "").lower().strip() == "mongodb":
+        return validate_mongodb_policy(text, read_only=read_only, allow_destructive=allow_destructive)
+    return validate_sql_policy(text, read_only=read_only, allow_destructive=allow_destructive)
 
 
 def detect_engine_from_scheme(scheme: str) -> str:
@@ -404,6 +762,10 @@ def load_credential_from_env(cred_env_key: str = "", engine_override: str = "aut
     return None
 
 
+def _sanitize_cnf_value(val: str) -> str:
+    return (val or "").replace("\r", "").replace("\n", "")
+
+
 def _run_mysql(target: DBTarget, sql: str, timeout: int) -> tuple[int, str, str]:
     cli = shutil.which("mysql") or shutil.which("mariadb")
     if not cli:
@@ -413,12 +775,12 @@ def _run_mysql(target: DBTarget, sql: str, timeout: int) -> tuple[int, str, str]
         os.chmod(cfg_path, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("[client]\n")
-            fh.write(f"host={target.host}\n")
+            fh.write(f"host={_sanitize_cnf_value(target.host)}\n")
             fh.write(f"port={target.port}\n")
             if target.user:
-                fh.write(f"user={target.user}\n")
+                fh.write(f"user={_sanitize_cnf_value(target.user)}\n")
             if target.password:
-                escaped = target.password.replace("\\", "\\\\").replace('"', '\\"')
+                escaped = _sanitize_cnf_value(target.password).replace("\\", "\\\\").replace('"', '\\"')
                 fh.write(f'password="{escaped}"\n')
         cmd = [cli, f"--defaults-extra-file={cfg_path}", "--batch", "--raw", "--default-character-set=utf8mb4"]
         if target.database:
@@ -459,23 +821,57 @@ def _run_postgres(target: DBTarget, sql: str, timeout: int) -> tuple[int, str, s
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def _strip_mongodb_uri_userinfo(uri: str) -> tuple[str, str]:
+    """Return (credential_free_uri, auth_source) without any userinfo or password in argv."""
+    parsed = urlparse(uri)
+    netloc = parsed.netloc
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[1]
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    auth_source = ""
+    if "authSource" in qs and qs["authSource"]:
+        auth_source = str(qs["authSource"][0]).strip()
+    safe_uri = urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, ""))
+    return safe_uri, auth_source
+
+
 def _run_mongodb(target: DBTarget, script: str, timeout: int) -> tuple[int, str, str]:
     cli = shutil.which("mongosh") or shutil.which("mongo")
     if not cli:
         return 127, "", "mongosh_cli_missing: neither 'mongosh' nor 'mongo' client is installed on this Agent"
     env = os.environ.copy()
+    auth_source = ""
     if target.uri:
-        cmd = [cli, "--quiet", target.uri, "--eval", script]
+        safe_uri, auth_source = _strip_mongodb_uri_userinfo(target.uri)
+        cmd = [cli, "--quiet", safe_uri]
     else:
         cmd = [cli, "--quiet", "--host", target.host, "--port", str(target.port)]
-        if target.user:
-            cmd.extend(["--username", target.user])
-        if target.password:
-            env["DOOPS_MONGOSH_PWD"] = target.password
-            cmd.extend(["--password", target.password])
         if target.database:
             cmd.append(target.database)
-        cmd.extend(["--eval", script])
+
+    eval_script = script
+    if target.user and target.password:
+        env["DOOPS_MONGOSH_USER"] = target.user
+        env["DOOPS_MONGOSH_PWD"] = target.password
+        env["DOOPS_MONGOSH_AUTH_DB"] = auth_source or target.database or "admin"
+        # Authenticate inside mongosh reading private process env, then immediately delete
+        # the env vars before evaluating the caller script; zero secrets ever appear in argv.
+        auth_preamble = (
+            "(function(){"
+            "var __e=(typeof process!=='undefined'&&process.env)?process.env:null;"
+            "var __u=__e?(__e.DOOPS_MONGOSH_USER||''):'';"
+            "var __p=__e?(__e.DOOPS_MONGOSH_PWD||''):'';"
+            "var __adb=__e?(__e.DOOPS_MONGOSH_AUTH_DB||'admin'):'admin';"
+            "if(__e){delete __e.DOOPS_MONGOSH_USER;delete __e.DOOPS_MONGOSH_PWD;delete __e.DOOPS_MONGOSH_AUTH_DB;}"
+            "if(__u&&__p){"
+            "var __r=db.getSiblingDB(__adb).auth(__u,__p);"
+            "if(!__r||(__r.ok!==undefined&&!__r.ok)){throw new Error('mongodb_auth_failed');}"
+            "}"
+            "})();\n"
+        )
+        eval_script = auth_preamble + script
+
+    cmd.extend(["--eval", eval_script])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -635,35 +1031,97 @@ def run_migrate(
     }
 
 
+def _env_int_safe(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(lo, min(hi, int(float(raw))))
+    except Exception:
+        return default
+
+
+def _build_inspect_metrics(
+    *,
+    checked_total: int,
+    connect_failed: int,
+    latency_ms: int,
+    risk_total: int,
+    warn_ms: int,
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "key": "db_risk_total",
+            "label": "风险项合计",
+            "value": risk_total,
+            "unit": "项",
+            "status": "critical" if risk_total >= 3 else ("warning" if risk_total >= 1 else "pass"),
+        },
+        {
+            "key": "db_checked_total",
+            "label": "核验库实例",
+            "value": checked_total,
+            "unit": "个",
+            "status": "pass",
+        },
+        {
+            "key": "db_latency_max_ms",
+            "label": "最高响应延迟",
+            "value": latency_ms,
+            "unit": "ms",
+            "status": "critical" if latency_ms >= 2000 else ("warning" if latency_ms >= warn_ms else "pass"),
+        },
+        {
+            "key": "db_connect_failed",
+            "label": "连通失败数",
+            "value": connect_failed,
+            "unit": "个",
+            "status": "critical" if connect_failed >= 1 else "pass",
+        },
+    ]
+
+
 def run_inspect(target: DBTarget | None, warn_ms: int, timeout: int) -> dict[str, Any]:
     """Emit a DoOps-compatible EvidenceEnvelope JSON for monitor runs."""
-    checks: list[dict[str, Any]] = []
-    resources: list[dict[str, Any]] = []
-    metrics: dict[str, float] = {
-        "db_checked_total": 0,
-        "db_connect_failed": 0,
-        "db_latency_max_ms": 0,
-        "db_risk_total": 0,
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    target_id = {
+        "cluster": os.environ.get("DOOPS_TARGET_CLUSTER") or None,
+        "instance": os.environ.get("DOOPS_TARGET_INSTANCE") or None,
     }
+    checks: list[dict[str, Any]] = []
+    findings: list[dict[str, Any]] = []
+    coverage_gaps: list[dict[str, Any]] = []
+    resources: list[dict[str, Any]] = []
 
     if target is None:
         checks.append({
             "id": "dosql.credential_bound",
             "name": "数据库凭据绑定",
+            "category": "config",
             "status": "info",
             "signal_class": "coverage_gap",
             "value": "未绑定",
             "detail": "未传入 DOOPS_CRED_FILE_* 数据库凭据，跳过在线库探活；请在巡检参数中绑定 DB_CREDENTIAL。",
         })
+        coverage_gaps.append({
+            "module": "dosql-connectivity",
+            "reason": "未传入 DOOPS_CRED_FILE_* 数据库凭据",
+            "impact": "未执行在线数据库连通性与延迟体检",
+        })
         return {
+            "target": target_id,
             "status": "pass",
             "summary": "DoSql 巡检未绑定 DB_CREDENTIAL（覆盖缺口）",
-            "metrics": metrics,
+            "collected_at": now_iso,
+            "metrics": _build_inspect_metrics(
+                checked_total=0, connect_failed=0, latency_ms=0, risk_total=0, warn_ms=warn_ms
+            ),
             "checks": checks,
+            "findings": findings,
             "resources": resources,
+            "coverage_gaps": coverage_gaps,
         }
 
-    metrics["db_checked_total"] = 1
     probe_sql = {
         "mysql": "SELECT VERSION() AS version, DATABASE() AS current_db;",
         "postgres": "SELECT version() AS version, current_database() AS current_db;",
@@ -673,18 +1131,28 @@ def run_inspect(target: DBTarget | None, warn_ms: int, timeout: int) -> dict[str
     t0 = time.monotonic()
     rc, out, err = execute_raw(target, probe_sql, timeout=timeout)
     latency_ms = int((time.monotonic() - t0) * 1000)
-    metrics["db_latency_max_ms"] = latency_ms
 
     if rc != 0:
-        metrics["db_connect_failed"] = 1
-        metrics["db_risk_total"] = 1
+        detail = err.strip()[:400] or "connect failed"
         checks.append({
             "id": "dosql.connectivity",
             "name": "数据库连通性",
+            "category": "availability",
             "status": "critical",
             "signal_class": "incident",
             "value": f"失败 (exit={rc})",
-            "detail": err.strip()[:400] or "connect failed",
+            "detail": detail,
+        })
+        findings.append({
+            "id": "DOSQL-CONN-001",
+            "severity": "critical",
+            "signal_class": "incident",
+            "root_cause": "db-connect-failed",
+            "title": f"{target.engine} ({target.host}:{target.port}) 连通失败",
+            "asset": f"{target.host}:{target.port}/{target.database or 'default'}",
+            "evidence": detail,
+            "recommendation": "核查目标数据库服务存活、网络策略、端口及受管凭据有效性。",
+            "priority": "P1",
         })
         resources.append({
             "name": target.database or target.source or "default",
@@ -695,26 +1163,60 @@ def run_inspect(target: DBTarget | None, warn_ms: int, timeout: int) -> dict[str
             "status": "critical",
         })
         return {
+            "target": target_id,
             "status": "critical",
             "summary": f"{target.engine} ({target.host}:{target.port}) 连通失败",
-            "metrics": metrics,
+            "collected_at": now_iso,
+            "metrics": _build_inspect_metrics(
+                checked_total=1, connect_failed=1, latency_ms=latency_ms, risk_total=1, warn_ms=warn_ms
+            ),
             "checks": checks,
+            "findings": findings,
             "resources": resources,
+            "coverage_gaps": coverage_gaps,
         }
 
     lines = [ln for ln in out.splitlines() if ln.strip()]
-    version = lines[1].split("\t")[0] if len(lines) >= 2 else (lines[0] if lines else "unknown")
+    version = "unknown"
+    if target.engine == "mongodb" and lines:
+        try:
+            parsed_mongo = json.loads(lines[-1])
+            if isinstance(parsed_mongo, dict) and parsed_mongo.get("version"):
+                version = str(parsed_mongo["version"])
+            else:
+                version = lines[-1]
+        except Exception:
+            version = lines[-1]
+    elif len(lines) >= 2:
+        version = lines[1].split("\t")[0]
+    elif lines:
+        version = lines[0]
+
     lat_status = "warning" if latency_ms >= warn_ms else "pass"
-    if lat_status != "pass":
-        metrics["db_risk_total"] += 1
-    checks.append({
+    risk_total = 1 if lat_status != "pass" else 0
+    check_entry: dict[str, Any] = {
         "id": "dosql.connectivity",
         "name": "数据库连通性与延迟",
+        "category": "availability",
         "status": lat_status,
-        "signal_class": "warning" if lat_status == "warning" else "incident",
         "value": f"{latency_ms}ms",
+        "threshold": f"< {warn_ms}ms",
         "detail": f"{target.engine} {version} ({target.host}:{target.port}/{target.database})",
-    })
+    }
+    if lat_status == "warning":
+        check_entry["signal_class"] = "warning"
+        findings.append({
+            "id": "DOSQL-LAT-001",
+            "severity": "medium",
+            "signal_class": "warning",
+            "root_cause": "db-high-latency",
+            "title": f"{target.engine} ({target.host}:{target.port}) 探活延迟偏高（{latency_ms}ms）",
+            "asset": f"{target.host}:{target.port}/{target.database or 'default'}",
+            "evidence": f"latency_ms={latency_ms} threshold={warn_ms}ms",
+            "recommendation": "排查数据库负载、连接池排队与网络链路抖动。",
+            "priority": "P2",
+        })
+    checks.append(check_entry)
     resources.append({
         "name": target.database or target.source or "default",
         "engine": target.engine,
@@ -724,12 +1226,29 @@ def run_inspect(target: DBTarget | None, warn_ms: int, timeout: int) -> dict[str
         "status": lat_status,
     })
     return {
+        "target": target_id,
         "status": lat_status,
         "summary": f"{target.engine} ({target.host}:{target.port}/{target.database}) 在线，延迟 {latency_ms}ms",
-        "metrics": metrics,
+        "collected_at": now_iso,
+        "metrics": _build_inspect_metrics(
+            checked_total=1, connect_failed=0, latency_ms=latency_ms, risk_total=risk_total, warn_ms=warn_ms
+        ),
         "checks": checks,
+        "findings": findings,
         "resources": resources,
+        "coverage_gaps": coverage_gaps,
     }
+
+
+def format_inspect_markdown(result: dict[str, Any]) -> str:
+    payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return (
+        "## DoSql 数据库健康巡检\n\n"
+        f"- **综合结论**：{result.get('status', 'pass')} — {result.get('summary', '')}\n\n"
+        "```json\n"
+        f"{payload}\n"
+        "```\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -746,8 +1265,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", default="", help="Path to a SQL migrations directory")
     parser.add_argument("--dry-run", action="store_true", help="Plan only without writing to database")
     parser.add_argument("--allow-destructive", action="store_true", help="Explicitly allow DROP/TRUNCATE in execute/migrate")
-    parser.add_argument("--max-rows", type=int, default=int(os.environ.get("DOOPS_INPUT_MAX_ROWS", "200") or "200"))
-    parser.add_argument("--warn-ms", type=int, default=int(os.environ.get("DOOPS_INPUT_LATENCY_WARN_MS", "500") or "500"))
+    parser.add_argument("--max-rows", type=int, default=_env_int_safe("DOOPS_INPUT_MAX_ROWS", 200, 1, 2000))
+    parser.add_argument("--warn-ms", type=int, default=_env_int_safe("DOOPS_INPUT_LATENCY_WARN_MS", 500, 50, 10000))
     parser.add_argument("--timeout", type=int, default=60)
     args = parser.parse_args(argv)
 
@@ -755,8 +1274,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.mode == "inspect":
         result = run_inspect(target, warn_ms=args.warn_ms, timeout=args.timeout)
-        print(json.dumps(result, ensure_ascii=False))
-        return 0 if result["status"] != "critical" else 1
+        sys.stdout.write(format_inspect_markdown(result))
+        return 0
 
     if target is None:
         print(json.dumps({
@@ -804,7 +1323,7 @@ def main(argv: list[str] | None = None) -> int:
         sql_text = Path(args.file).read_text(encoding="utf-8")
 
     if args.mode == "query":
-        ok, err_msg, stmts = validate_sql_policy(sql_text, read_only=True)
+        ok, err_msg, stmts = validate_policy(sql_text, engine=target.engine, read_only=True)
         if not ok:
             print(json.dumps({"ok": False, "mode": "query", "error": err_msg}, ensure_ascii=False))
             return 2
@@ -827,8 +1346,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if rc == 0 else 1
 
     if args.mode == "execute":
-        ok, err_msg, stmts = validate_sql_policy(
-            sql_text, read_only=False, allow_destructive=args.allow_destructive
+        ok, err_msg, stmts = validate_policy(
+            sql_text, engine=target.engine, read_only=False, allow_destructive=args.allow_destructive
         )
         if not ok:
             print(json.dumps({"ok": False, "mode": "execute", "error": err_msg}, ensure_ascii=False))

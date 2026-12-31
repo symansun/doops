@@ -52,7 +52,6 @@ mcp_server:
     - dns_evaluate
     - integration_guide
     - k8s_inspect_plan
-  apply_tools:
     - account_create_plan
     - listener_plan
     - validate_manifest
@@ -148,13 +147,12 @@ ui:
       requires_mcp: doemail
       prompt_template: 请使用 doemail 插件生成有界 run-once 邮箱事件监听计划，明确速率限制、审批边界与审计留痕要求。
     - id: mail-apply
-      label: 受控执行邮件运维
+      label: 校验与规划邮件运维清单
       description: 经 doemail 插件独立 MCP 执行账号规划、有界监听或工作区清单安全校验（强制 Secret 引用，零明文密码）
-      mode: apply
+      mode: plan
       skill: doemail
       requires_mcp: doemail
-      credential_use: opaqueSecret
-      prompt_template: 请使用 doemail 插件自带的 MCP 工具（mcp_doemail_account_create_plan / mcp_doemail_listener_plan / mcp_doemail_validate_manifest）执行受控邮件运维，强制使用 password_secret_ref 且严禁出现任何明文密码。
+      prompt_template: 请使用 doemail 插件自带的只读规划/校验 MCP 工具（mcp_doemail_account_create_plan / mcp_doemail_listener_plan / mcp_doemail_validate_manifest）执行账号规划与清单安全校验，强制使用 password_secret_ref 且严禁出现任何明文密码。
   views:
     - type: kpi_grid
       title: 邮件服务态势

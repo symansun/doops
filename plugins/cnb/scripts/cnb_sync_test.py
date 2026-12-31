@@ -273,6 +273,74 @@ class CNBSyncTest(unittest.TestCase):
             self.assertIn('"key":"cnb_repos_discovered"', proc.stdout)
             self.assertIn('"value":4', proc.stdout)
 
+    def test_base_url_host_allowlist_and_org_slug_validation(self):
+        # Default allowlist permits cnb.cool and https://cnb.cool
+        host, web, api = cnb_sync.resolve_urls("cnb.cool", allowed_hosts={"cnb.cool"})
+        self.assertEqual((host, web, api), ("cnb.cool", "https://cnb.cool", "https://api.cnb.cool"))
+        host2, web2, api2 = cnb_sync.resolve_urls("https://cnb.cool", allowed_hosts={"cnb.cool"})
+        self.assertEqual((host2, web2, api2), ("cnb.cool", "https://cnb.cool", "https://api.cnb.cool"))
+
+        # Declared custom enterprise host in DOOPS_PLUGIN_CNB_ORGS_JSON is allowed (HTTPS only)
+        orig = os.environ.get("DOOPS_PLUGIN_CNB_ORGS_JSON")
+        try:
+            os.environ["DOOPS_PLUGIN_CNB_ORGS_JSON"] = json.dumps(
+                [{"org_slug": "corp-team", "base_url": "https://cnb.corp.example"}]
+            )
+            h, _, a = cnb_sync.resolve_urls("https://cnb.corp.example")
+            self.assertEqual((h, a), ("cnb.corp.example", "https://api.cnb.corp.example"))
+        finally:
+            if orig is None:
+                os.environ.pop("DOOPS_PLUGIN_CNB_ORGS_JSON", None)
+            else:
+                os.environ["DOOPS_PLUGIN_CNB_ORGS_JSON"] = orig
+
+        # Arbitrary host, cleartext http, userinfo, port, path, query, fragment MUST be rejected
+        for bad_url in (
+            "evil.example",
+            "https://evil.example",
+            "http://cnb.cool",
+            "https://user:pass@cnb.cool",
+            "https://cnb.cool:8443",
+            "https://cnb.cool/api",
+            "https://cnb.cool?x=1",
+            "https://169.254.169.254",
+        ):
+            with self.assertRaises(ValueError, msg=f"expected bad base_url rejected: {bad_url!r}"):
+                cnb_sync.resolve_urls(bad_url, allowed_hosts={"cnb.cool"})
+
+        # Valid org_slug and segment encoding
+        self.assertEqual(cnb_sync.encode_org_slug_path("example-org/sub.team_1"), "example-org/sub.team_1")
+
+        # Traversal, query, fragment, empty segments MUST be rejected
+        for bad_slug in (
+            "",
+            "../user/tokens",
+            "x/../../user/tokens?a=1#",
+            "org?foo=bar",
+            "org#frag",
+            "org//sub",
+            "org/..",
+            "org with space",
+            "-leading-dash",
+        ):
+            with self.assertRaises(ValueError, msg=f"expected bad org_slug rejected: {bad_slug!r}"):
+                cnb_sync.encode_org_slug_path(bad_slug)
+
+    def test_unreadable_cred_file_sets_critical_instead_of_false_green(self):
+        res = cnb_sync.discover_cnb_orgs(
+            org_configs=[],
+            token="",
+            global_include_archived=True,
+            page_size=50,
+            git_cred_ref="",
+            dry_run=False,
+            token_state="cred_file_unreadable:PermissionError",
+        )
+        art = res["artifact"]
+        self.assertEqual(art["status"], "critical")
+        metrics = {m["key"]: m["value"] for m in art["metrics"]}
+        self.assertGreaterEqual(metrics["cnb_sync_failed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

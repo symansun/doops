@@ -19,6 +19,29 @@ capabilities:
     - linux
   requires_skills:
     - host-security
+catalog_schemas:
+  - key: allowlist_processes
+    label: 允许业务进程白名单
+    description: 管理员自助维护的合法业务进程短名白名单，用于对已知高算力或临时目录进程降噪
+    env_var: DOOPS_PLUGIN_HOSTSEC_ALLOW_PROCS
+    primary_field: comm
+    max_items: 64
+    fields:
+      - key: comm
+        label: 进程短名
+        placeholder: backup-worker
+        type: label
+  - key: allowlist_ports
+    label: 允许监听/外联端口白名单
+    description: 管理员自助维护的合法业务端口白名单，排除已知正常使用的代理或业务端口
+    env_var: DOOPS_PLUGIN_HOSTSEC_ALLOW_PORTS
+    primary_field: port
+    max_items: 64
+    fields:
+      - key: port
+        label: 端口号
+        placeholder: "8118"
+        type: port
 ui:
   slots:
     sidebar:

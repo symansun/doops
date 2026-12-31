@@ -7,13 +7,13 @@ if ! command -v python3 >/dev/null 2>&1; then
   cat <<'MD'
 ## 镜像与 Harbor 资产自动发现报告
 
-- **综合结论**：warning — 缺少 python3，未能执行镜像与 Harbor 扫描
+- **综合结论**：info — 缺少 python3，未能执行镜像与 Harbor 扫描（覆盖缺口）
 
 MD
   cat <<'MD'
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"pass","summary":"缺少 python3，未完成镜像与 Harbor 发现","metrics":[],"checks":[{"id":"image.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，Harbor 与容器镜像均未采集"}],"registries":[],"projects":[],"repositories":[],"coverage_gaps":[{"module":"image-discovery","reason":"缺少 python3","impact":"Harbor 与容器镜像未采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"info","summary":"缺少 python3，未完成镜像与 Harbor 发现","metrics":[],"checks":[{"id":"image.python3","name":"采集依赖","category":"runtime","status":"info","signal_class":"coverage_gap","value":"missing","detail":"未检测到 python3，Harbor 与容器镜像均未采集"}],"registries":[],"projects":[],"repositories":[],"coverage_gaps":[{"module":"image-discovery","reason":"缺少 python3","impact":"Harbor 与容器镜像未采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   cat <<'MD'
 ```
 MD
@@ -36,18 +36,15 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-START_MONOTONIC = time.monotonic()
-SOFT_BUDGET_SECONDS = float(os.environ.get("DOOPS_IMAGE_SCAN_BUDGET_SECONDS") or "58")
-ARTIFACT_SOFT_BYTES = 185 * 1024
-ARTIFACT_HARD_BYTES = 215 * 1024
-MAX_REPOS_PER_REGISTRY = int(os.environ.get("DOOPS_IMAGE_MAX_REPOS_PER_REGISTRY") or "2000")
-
-
-def _env_bool(name, default):
+def _env_float(name, default, lo, hi):
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
         return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        v = float(raw.strip())
+        return max(lo, min(hi, v))
+    except Exception:
+        return default
 
 
 def _env_int(name, default, lo, hi):
@@ -59,6 +56,20 @@ def _env_int(name, default, lo, hi):
         return max(lo, min(hi, v))
     except Exception:
         return default
+
+
+START_MONOTONIC = time.monotonic()
+SOFT_BUDGET_SECONDS = _env_float("DOOPS_IMAGE_SCAN_BUDGET_SECONDS", 58.0, 5.0, 600.0)
+ARTIFACT_SOFT_BYTES = 185 * 1024
+ARTIFACT_HARD_BYTES = 215 * 1024
+MAX_REPOS_PER_REGISTRY = _env_int("DOOPS_IMAGE_MAX_REPOS_PER_REGISTRY", 2000, 1, 20000)
+
+
+def _env_bool(name, default):
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 SCAN_HARBOR = _env_bool("DOOPS_INPUT_SCAN_HARBOR", True)
@@ -240,18 +251,25 @@ def load_managed_auth_headers():
                 hdr = add_basic(host_hint, user, secret)
                 if hdr:
                     if not host_hint:
-                        default_header = hdr
-                    sources_used.append("opaque_credential")
+                        # Record unscoped credential presence without allowing it to
+                        # be broadcast to arbitrary or cleartext hosts.
+                        default_header = "UNSCOPED_DENIED"
+                    else:
+                        sources_used.append("opaque_credential")
         except Exception:
             pass
 
     return by_host, default_header, sources_used
 
 
-AUTH_BY_HOST, AUTH_DEFAULT, AUTH_SOURCES = load_managed_auth_headers()
+AUTH_BY_HOST, AUTH_UNSCOPED_STATE, AUTH_SOURCES = load_managed_auth_headers()
 
 
-def auth_header_for(registry_host, endpoint_url):
+def auth_header_for(registry_host, endpoint_url, allow_http_auth=False):
+    """Return a Basic Auth header ONLY on explicit host match AND HTTPS (unless allow_http_auth)."""
+    ep = (endpoint_url or "").strip().lower()
+    if not ep.startswith("https://") and not (allow_http_auth and ep.startswith("http://")):
+        return None
     for cand in (normalize_host(registry_host), normalize_host(endpoint_url)):
         if cand and cand in AUTH_BY_HOST:
             return AUTH_BY_HOST[cand]
@@ -259,12 +277,13 @@ def auth_header_for(registry_host, endpoint_url):
             bare = cand.split(":", 1)[0]
             if bare in AUTH_BY_HOST:
                 return AUTH_BY_HOST[bare]
-    return AUTH_DEFAULT
+    return None
 
 
-def http_get_json(url, auth_header=None, tls_insecure=True, timeout=6):
+def http_get_json(url, auth_header=None, tls_insecure=False, timeout=6):
     headers = {"Accept": "application/json", "User-Agent": "doops-image-discovery/1.0"}
     if auth_header:
+        # Defense in depth: never attach Authorization over cleartext http:// unless caller explicitly enabled it
         headers["Authorization"] = auth_header
     req = urllib.request.Request(url, headers=headers, method="GET")
     ctx = ssl._create_unverified_context() if (url.startswith("https://") and tls_insecure) else None
@@ -276,12 +295,16 @@ def http_get_json(url, auth_header=None, tls_insecure=True, timeout=6):
             data = json.loads(raw.decode("utf-8", "replace")) if raw else None
             return status, data, total, None
     except urllib.error.HTTPError as he:
+        try:
+            he.close()
+        except Exception:
+            pass
         return he.code, None, None, f"HTTP {he.code}"
     except Exception as exc:
         return 0, None, None, sanitize_text(str(exc), 120)
 
 
-def probe_harbor_systeminfo(endpoint_url, tls_insecure=True, timeout=4):
+def probe_harbor_systeminfo(endpoint_url, tls_insecure=False, timeout=4):
     ep = normalize_endpoint_url(endpoint_url)
     if not ep:
         return None
@@ -305,7 +328,7 @@ def discover_sources():
     """
     sources_by_registry = {}
 
-    def register_source(registry, endpoint_url, name="", provider="harbor", harbor_version="", tls_insecure=True, auto_discovered=True, source_origin="auto", credential_name=""):
+    def register_source(registry, endpoint_url, name="", provider="harbor", harbor_version="", tls_insecure=False, allow_http_auth=False, auto_discovered=True, source_origin="auto", credential_name=""):
         reg = normalize_host(registry) or normalize_host(endpoint_url)
         ep = normalize_endpoint_url(endpoint_url)
         if not reg or not ep:
@@ -314,14 +337,14 @@ def discover_sources():
             return
         existing = sources_by_registry.get(reg)
         if existing:
-            # Prefer configured metadata & faster in-cluster endpoint if discovered
+            # Prefer configured metadata & faster in-cluster HTTPS endpoint if discovered
             if not existing.get("harbor_version") and harbor_version:
                 existing["harbor_version"] = harbor_version
             if not existing.get("name") and name:
                 existing["name"] = name
             if not existing.get("credential_name") and credential_name:
                 existing["credential_name"] = credential_name
-            if ".svc" in ep and ".svc" not in existing.get("endpoint_url", ""):
+            if ".svc" in ep and ep.startswith("https://") and ".svc" not in existing.get("endpoint_url", ""):
                 existing["endpoint_url"] = ep
             return
         sources_by_registry[reg] = {
@@ -331,6 +354,7 @@ def discover_sources():
             "provider": provider or "harbor",
             "harbor_version": harbor_version,
             "tls_insecure": bool(tls_insecure),
+            "allow_http_auth": bool(allow_http_auth),
             "auto_discovered": bool(auto_discovered),
             "source_origin": source_origin,
             "credential_name": credential_name,
@@ -353,7 +377,8 @@ def discover_sources():
                             endpoint_url=ep,
                             name=str(item.get("name") or reg),
                             provider=str(item.get("provider") or "harbor"),
-                            tls_insecure=bool(item.get("tls_insecure", True)),
+                            tls_insecure=bool(item.get("tls_insecure", False)),
+                            allow_http_auth=bool(item.get("allow_http_auth", False)),
                             auto_discovered=bool(item.get("auto_discovered", False)),
                             source_origin="configured",
                             credential_name=str(item.get("credential_name") or ""),
@@ -392,10 +417,10 @@ def discover_sources():
                     harbor_ns_services[ns] = (sname, 2)
 
             for ns, (sname, _) in harbor_ns_services.items():
-                internal_ep = f"http://{sname}.{ns}.svc"
-                info = probe_harbor_systeminfo(internal_ep, tls_insecure=True, timeout=4)
+                # Prefer HTTPS first; unauthenticated http:// fallback is discovery-only (never receives Basic Auth)
+                info = probe_harbor_systeminfo(f"https://{sname}.{ns}.svc", tls_insecure=False, timeout=4)
                 if not info:
-                    info = probe_harbor_systeminfo(f"https://{sname}.{ns}.svc", tls_insecure=True, timeout=4)
+                    info = probe_harbor_systeminfo(f"http://{sname}.{ns}.svc", tls_insecure=False, timeout=4)
                 if not info:
                     continue
                 ext_host = ""
@@ -432,7 +457,8 @@ def discover_sources():
                     name=f"集群 Harbor ({canonical_reg})",
                     provider="harbor",
                     harbor_version=info["harbor_version"],
-                    tls_insecure=True,
+                    tls_insecure=False,
+                    allow_http_auth=False,
                     auto_discovered=True,
                     source_origin=f"k8s:{ns}/{sname}",
                 )
@@ -457,10 +483,10 @@ def discover_sources():
                     continue
                 if ONLY_REGISTRY and host != ONLY_REGISTRY:
                     continue
-                # Try https then http with short timeout
-                info = probe_harbor_systeminfo(f"https://{host}", tls_insecure=True, timeout=3)
+                # Try HTTPS (verified TLS) then unauthenticated HTTP for public discovery only
+                info = probe_harbor_systeminfo(f"https://{host}", tls_insecure=False, timeout=3)
                 if not info:
-                    info = probe_harbor_systeminfo(f"http://{host}", tls_insecure=True, timeout=3)
+                    info = probe_harbor_systeminfo(f"http://{host}", tls_insecure=False, timeout=3)
                 if info:
                     register_source(
                         registry=host,
@@ -468,7 +494,8 @@ def discover_sources():
                         name=f"{mname} ({host})" if mname else host,
                         provider="harbor",
                         harbor_version=info["harbor_version"],
-                        tls_insecure=True,
+                        tls_insecure=False,
+                        allow_http_auth=False,
                         auto_discovered=True,
                         source_origin="machine_hint",
                     )
@@ -651,8 +678,9 @@ def scan_harbor_source(src):
     """
     reg = src["registry"]
     ep = src["endpoint_url"]
-    tls_insecure = src.get("tls_insecure", True)
-    auth_hdr = auth_header_for(reg, ep)
+    tls_insecure = bool(src.get("tls_insecure", False))
+    allow_http_auth = bool(src.get("allow_http_auth", False))
+    auth_hdr = auth_header_for(reg, ep, allow_http_auth=allow_http_auth)
     auth_used = bool(auth_hdr)
     auth_fallback = False
 
@@ -971,6 +999,13 @@ repositories_out = []
 checks = []
 coverage_gaps = []
 
+if AUTH_UNSCOPED_STATE == "UNSCOPED_DENIED":
+    coverage_gaps.append({
+        "module": "harbor-auth",
+        "reason": "HARBOR_CREDENTIAL 未声明 registry/host 绑定主机，已拒绝向未匹配或明文主机广播 Basic Auth",
+        "impact": "请在托管凭据 JSON 中显式指定 registry/host 字段后仅经 HTTPS 认证扫描私有项目",
+    })
+
 for src in sources:
     reg_out, projs, repos, chk = scan_harbor_source(src)
     registries_out.append(reg_out)
@@ -1122,7 +1157,11 @@ if not registries_out and not repositories_out:
         "value": "未发现",
         "detail": "未在当前目标探测到 Harbor 服务或运行容器镜像，可在镜像台账手动登记 Harbor 源后重试",
     })
-    coverage_gaps.append("当前目标未发现 Harbor 实例或运行中容器镜像")
+    coverage_gaps.append({
+        "module": "image-discovery",
+        "reason": "当前目标未发现 Harbor 实例或运行中容器镜像",
+        "impact": "未采集到 Harbor 项目或运行态容器镜像",
+    })
 
 running_repos_total = sum(1 for r in repositories_out if int(r.get("running_count") or 0) > 0)
 vuln_high_total = sum(int(r.get("vuln_critical") or 0) + int(r.get("vuln_high") or 0) for r in repositories_out)
@@ -1189,6 +1228,7 @@ for r in repositories_out:
 
 artifact = {
     "target": target_identity(),
+    "collected_at": full_ledger_payload["scanned_at"],
     "scanned_at": full_ledger_payload["scanned_at"],
     "status": overall_status,
     "summary": summary,
