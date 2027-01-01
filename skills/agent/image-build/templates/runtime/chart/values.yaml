@@ -1,0 +1,11 @@
+# Supply these fields through project values. Do not put credentials here.
+image: ""
+replicas: null
+readinessPath: ""
+resources:
+  requests:
+    cpu: ""
+    memory: ""
+  limits:
+    cpu: ""
+    memory: ""

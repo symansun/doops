@@ -50,6 +50,7 @@ var guideScenarios = map[string]guideScenario{
 			"doops k8s --target <t> helm history <release> -n <ns>   # new revision is deployed",
 		},
 		notes: []string{
+			"to apply a reviewed JSON plan instead of --msg, use doops -session <id> ask --target <t> --apply --application-plan plan.json [--credential <name>]",
 			"the Agent runs native Helm with --wait and verifies this call's deployed revision; Charts need no workload, Ingress or image",
 			"Chart download credentials are selected by HTTPS origin; --credential <name> selects among bindings for the same origin",
 			"exec runs helm/kubectl as given when you need a lower-level command",

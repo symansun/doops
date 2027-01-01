@@ -1,4 +1,10 @@
 import type { AuditEvent, Target } from "../core/client.ts"
+import { formatBusinessWebsiteUrl } from "../assets/asset-agent-link.ts"
+import { isClosedWebsiteEnv, type BusinessSystemRecord } from "../assets/assets.ts"
+import type { buildWebsiteHealth } from "../assets/website-health.ts"
+import { formatDateTime } from "../core/format.ts"
+import { sanitizePostmortemText } from "../monitor/incident-postmortem.ts"
+import { resolveMonitorRunSessionId, type AiFollowUpRequest } from "./console-navigation.ts"
 import {
   formatMonitorIssuesForDisplay,
   formatThresholdMetricLabel,
@@ -116,6 +122,7 @@ export interface DashboardAttentionItem {
   tooltip?: string
   targetKey?: string
   target?: Target
+  observedAtMs?: number
   runId?: string
   kind: "threshold_alert" | "resource_health" | "failed_run" | "offline_target"
 }
@@ -690,6 +697,7 @@ export function buildAttentionItems(input: {
       targetKey,
       target: onlineMap.get(targetKey),
       kind: "threshold_alert",
+      observedAtMs: alert.opened_ms,
     })
   }
 
@@ -706,6 +714,7 @@ export function buildAttentionItems(input: {
       target: onlineMap.get(targetKey),
       runId: snap.run_id || undefined,
       kind: "resource_health",
+      observedAtMs: snap.collected_at_ms,
     })
   }
 
@@ -748,6 +757,7 @@ export function buildAttentionItems(input: {
       detail,
       runId: run.id,
       kind: "failed_run",
+      observedAtMs: run.finished_at_ms || run.started_at_ms,
     })
   }
 
@@ -932,6 +942,67 @@ export function summarizeRunAnomalies(
     highlights,
     totalCount: entries.length,
     remainingCount: Math.max(0, entries.length - highlights.length),
+  }
+}
+
+// Scope by the full report, not by the three visible highlights or the AI analyst's target.
+export function groupRunAnomalies(items: readonly MonitorRunItemRecord[]): Map<string, RunAnomalyHighlight[]> {
+  const grouped = new Map<string, RunAnomalyHighlight[]>()
+  const scoped = items.filter((item) => item.cluster && item.instance)
+  for (const finding of summarizeRunAnomalies(scoped, Infinity).highlights) {
+    const group = grouped.get(finding.targetKey) ?? []
+    if (group.length < 3) group.push(finding)
+    grouped.set(finding.targetKey, group)
+  }
+  return grouped
+}
+
+export function findAlertWebsite(
+  systems: BusinessSystemRecord[],
+  target: Target,
+  probeFor: ReturnType<typeof buildWebsiteHealth>,
+) {
+  let match: { systemId: string; siteUrl: string; siteTarget: Pick<Target, "cluster" | "instance"> } | undefined
+  for (const system of systems) {
+    if (!system.asset_id || system.active === false) continue
+    for (const site of system.websites ?? []) {
+      if (!site.domain || !["http", "https"].includes(site.scheme) || isClosedWebsiteEnv(site.environment)) continue
+      if (!site.cluster || !site.instance || site.cluster !== target.cluster || site.instance !== target.instance) continue
+      const siteUrl = formatBusinessWebsiteUrl(site)
+      const probe = probeFor(siteUrl, target.cluster, target.instance)
+      if (!probe || probe.uncertain || (probe.status !== "critical" && probe.status !== "warning")) continue
+      if (match) return undefined
+      match = { systemId: system.asset_id, siteUrl, siteTarget: { cluster: target.cluster, instance: target.instance } }
+    }
+  }
+  return match
+}
+
+export function buildAttentionFollowUp(
+  item: DashboardAttentionItem,
+  target: Target,
+  automationEnabled: boolean,
+  findings?: RunAnomalyHighlight[],
+): AiFollowUpRequest {
+  const lines = [
+    "只读排查，给出复检建议，勿执行指令。",
+    `目标：${target.key}`,
+  ]
+  if (findings) {
+    for (const h of findings) lines.push(`- ${h.target} · ${sanitizePostmortemText(h.fullText).slice(0, 350)}`)
+  } else {
+    lines.push(item.tooltip || item.detail)
+  }
+  lines.push(
+    item.runId ? `执行报告 #${item.runId}` : `告警编号：${item.id}`,
+    item.observedAtMs ? `观测时间：${formatDateTime(item.observedAtMs)}` : "观测时间未提供",
+  )
+  return {
+    prompt: sanitizePostmortemText(lines.join("\n")),
+    target,
+    autoSend: false,
+    dedicatedSessionId: item.runId ? resolveMonitorRunSessionId({ id: item.runId }) : undefined,
+    origin: item.runId && automationEnabled ? { view: "tasks", sub: "runs", runId: item.runId } : { view: "home" },
   }
 }
 

@@ -6,18 +6,20 @@ DoOps 负责认证、target 授权、执行、审计和如实返回结果。
 DoOps 的 Helm 发布支持 `doops ask --apply` 自然语言任务，也支持通过 `doops exec`
 执行用户明确授权的原生 Helm 命令。自然语言任务适合由 Agent 解析目标与资产；
 明确命令按原生命令执行，两种入口都保留执行终态和审计。
-Gateway 控制台的部署表单调用同一 `doops_agent_prompt operation=apply`，通过已登录的
+Gateway 控制台的 AI 部署在确认后调用同一 `doops_agent_prompt operation=apply`，通过已登录的
 Gateway target grant 提交；通道不额外判断用户是否具备发布资格。公开调用只携带
 credential resource names，不携带 payload。
 工具失败、连接中断和缺失终态不能成为成功结果，诊断模式不会授权 mutation。
 控制台会话、身份与页面行为见 [DOOPS_WEBUI.md](DOOPS_WEBUI.md)，
-表单也遵循本文件的发布契约。
+AI 对话也遵循本文件的发布契约。
 apply 不要求先把代码同步到 target 的隔离工作区。Chart 可以只包含 NetworkPolicy、
 ConfigMap、Ingress 或其它合法资源，不要求存在 workload、镜像或可供二次验收的 Pod。
 需要设置镜像时，从任务或任务指定的仓库、Chart、values、现有 release 读取事实，
 不猜测，也不要求把已有事实再粘贴到 prompt。镜像键和版本由 Chart 定义，
 不固定 `image.repository/tag/digest` 或日期 tag。CI 记录、镜像证明、CORS Origin、
 仓库业务名、项目目录和业务健康检查都不是 Helm 发布的全局前置门禁。
+
+新应用需要容器化时，Agent 的 `image-build` Skill 可只读识别项目并推荐[九种容器模板](../../skills/agent/image-build/templates/README.md)。构建、构建后核验与发布分别处理。控制台确认前的资源提示见 [Web 操作说明](DOOPS_WEBUI.md)，直接执行 CLI 计划时请按项目流程单独核算资源。未新增发布准入条件。
 
 执行前从任务及其指定资产确定：
 
@@ -272,3 +274,27 @@ DoOps 自身 Agent/Gateway 的构建、首次安装、独立控制器升级及�
 默认 values 会产生明确模板错误，同一请求内改为 `probeEnabled: true` 后应完成发布。
 回执须同时保留失败、成功及 `resolved_by`，独立回读确认 deployed 后卸载测试 release。
 此 fixture 仅用于隔离验收，不修改模板或已有业务策略来获取成功结果。
+
+## 结构化应用计划
+
+「AI 部署」专用规划通道使用 `app-deploy` Skill。网关用无工具的模型请求从用户输入提取草稿，控制台将草稿与当前目标的业务绑定、运行实例和镜像台账核对。模型不提供目标授权。用户确认后，控制台提交 `doops_agent_prompt` 的 `operation=apply` 和 `application_plan`。流水线可通过同一契约提交已核对的 JSON。两个例子分别适用于 Helm 和已有的 Compose 服务。
+
+```json
+{"runtime":"helm","action":"deploy","namespace":"teaching","release":"courses","chart":"https://charts.example.test/courses-2.4.1.tgz","workload":"course-api","version":"registry.test/courses:2.4.1"}
+```
+
+```json
+{"runtime":"compose","action":"deploy","namespace":"teaching","directory":"/srv/courses","workload":"courses","version":"registry.test/courses:2.4.1"}
+```
+
+每次仅保存一个对象为 `plan.json`。使用明确目标与独立会话，按项目审批策略执行。
+
+```bash
+doops -session release-001 ask --target <target> --apply --application-plan plan.json
+```
+
+- 文件为不超过 64000 字节的 UTF-8 JSON，字段均为字符串。只可另传受管凭据名 `--credential <name>`，可重复。不得混传 `--msg`、模型、额外指令或明文凭据。原有的自然语言 `--msg` 和原生 Helm 调用方式保持不变。
+- Helm 计划使用 `k8s` Skill。`chart` 和可选的 `values` 需是无凭据、无查询串的 HTTPS 文件地址。回滚使用 `action=rollback` 和正整数文本 `revision`，不携带 Chart 或 Values。`workload` 是 Deployment 名，与 `version` 成对选填，核验时检查 Helm 归属、UID、代际、各实例的镜像及就绪状态。
+- Compose 计划使用 `vm-deploy` Skill。`namespace` 是项目名，`directory` 是项目绝对路径，`workload` 是服务，`version` 是目标镜像。回滚同样需要明确旧镜像。执行回执不能单独证明容器已经替换。控制台按项目与服务标签回读容器和镜像。结构化计划中的镜像使用带版本标签或 sha256 摘要的完整引用，不能使用 latest。
+- `domain` 仅供对话后续网站交付使用。网关从执行指令中排除域名，沿用目标授权、凭据解析、并发互斥和执行审计。不会改动网站开放范围。
+- CLI 返回 Agent 的执行结果。运行实例自动回读和 DoApp 交付是控制台步骤。流水线还需要按项目验收真实运行版本与关键业务。遇到未知终态先按目标和会话核对审计及现场，禁止盲目重试。

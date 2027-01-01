@@ -1,5 +1,9 @@
 "use client"
 
+import type { SystemFocus } from "../assets/asset-inventory-panel"
+import { isCertIssue } from "@/lib/assets/website-health"
+import { useWebsiteHealth } from "@/lib/assets/use-website-health"
+
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Session, Target } from "@/lib/core/client"
 import {
@@ -111,10 +115,6 @@ function fmtDateTime(ms?: number): string {
   return new Date(ms).toLocaleString("zh-CN", { hour12: false })
 }
 
-function normalizeUrl(raw?: string): string {
-  return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
-}
-
 function hasTag(m: MachineAssetRecord, tag: string): boolean {
   return (m.tags ?? []).some((t) => t.toLowerCase() === tag.toLowerCase())
 }
@@ -175,7 +175,7 @@ export function SituationalDashboardPanel({
   onOpenTarget?: (cluster: string, instance: string, tab: TargetTab) => void
   onOpenInspection?: (runId?: string) => void
   onOpenResourceMonitor?: (targetKey?: string) => void
-  onOpenArea?: (area: "systems" | "clusters" | "machines") => void
+  onOpenArea?: (area: "systems" | "clusters" | "machines", focus?: SystemFocus) => void
 }) {
   const [internalSubTab, setInternalSubTab] = useState<SituationSubTab>(controlledSubTab ?? "dashboard")
   const subTab: SituationSubTab = controlledSubTab ?? internalSubTab
@@ -186,7 +186,6 @@ export function SituationalDashboardPanel({
   }
 
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
-  const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
   const [securityRunDetails, setSecurityRunDetails] = useState<MonitorRunDetailData[]>([])
   const [securitySkillSlugs, setSecuritySkillSlugs] = useState<Set<string> | null>(null)
   const [securitySkillsError, setSecuritySkillsError] = useState("")
@@ -256,23 +255,17 @@ export function SituationalDashboardPanel({
     }
   }, [session])
 
-  // Fetch details of latest website probe run, latest security-category telemetry runs, and latest overall run
+  // Fetch details of latest security-category telemetry runs, and latest overall run
   useEffect(() => {
     let cancelled = false
     const runs = overview?.recent_runs ?? []
     const latestRun = runs[0]
-    const webRun = runs.find(
-      (r) =>
-        (r.skills ?? []).some((sk) => sk.toLowerCase().includes("web") || sk.toLowerCase().includes("site")) &&
-        (r.passed_checks + r.warning_checks + r.failed_checks > 0),
-    )
     const secRuns = securitySkillSlugs ? selectLatestSecurityRuns(runs, securitySkillSlugs) : []
     const secRunIds = secRuns.map((r) => r.id)
 
-    const idsToFetch = Array.from(new Set([latestRun?.id, webRun?.id, ...secRunIds].filter(Boolean) as string[]))
+    const idsToFetch = Array.from(new Set([latestRun?.id, ...secRunIds].filter(Boolean) as string[]))
     if (idsToFetch.length === 0) {
       setLatestDetail(null)
-      setWebRunDetail(null)
       setSecurityRunDetails([])
       return
     }
@@ -287,7 +280,6 @@ export function SituationalDashboardPanel({
       if (cancelled) return
       const byId = new Map(entries)
       setLatestDetail(latestRun?.id ? (byId.get(latestRun.id) ?? null) : null)
-      setWebRunDetail(webRun?.id ? (byId.get(webRun.id) ?? null) : null)
       setSecurityRunDetails(secRunIds.map((id) => byId.get(id)).filter((d): d is MonitorRunDetailData => Boolean(d)))
     })
     return () => {
@@ -336,10 +328,10 @@ export function SituationalDashboardPanel({
     [securityRunDetails, securitySkillSlugs],
   )
 
-  // Real website inventory & probed status from latest website probe run
+  const { probeFor, loading: checkingSites, error: siteError } = useWebsiteHealth(session, overview, error)
   const websiteStats = useMemo(() => {
     const activeSystems = systems.filter((sys) => sys.active !== false)
-    const sites: { systemId: string; systemName: string; owner: string; name: string; url: string; env: string; isPublic: boolean }[] = []
+    const sites: { cluster?: string; instance?: string; systemId: string; systemName: string; owner: string; name: string; url: string; env: string; isPublic: boolean }[] = []
     let closedCount = 0
     for (const sys of activeSystems) {
       for (const w of sys.websites ?? []) {
@@ -351,43 +343,14 @@ export function SituationalDashboardPanel({
         }
         sites.push({
           systemId: sys.asset_id,
+          cluster: w.cluster,
+          instance: w.instance,
           systemName: sys.name,
           owner: sys.owner || "",
           name: w.name || sys.name,
           url: u,
           env: w.environment || "仅内网",
           isPublic: isPublicWebsiteEnv(w.environment),
-        })
-      }
-    }
-
-    const probedByUrl = new Map<
-      string,
-      { status: "pass" | "warning" | "critical"; code: number; latencyMs: number; error: string; certDays?: number | null; internalUrl?: string }
-    >()
-    for (const it of webRunDetail?.items ?? []) {
-      const aj = it.artifact_json as Record<string, unknown> | undefined
-      const endpoints = Array.isArray(aj?.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
-      for (const ep of endpoints) {
-        const rawUrl = String(ep.url || "")
-        if (!rawUrl) continue
-        const stRaw = String(ep.status || "pass")
-        const st: "pass" | "warning" | "critical" =
-          stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
-        const internalUrl =
-          (typeof ep.internal_url === "string" && ep.internal_url.trim()) ||
-          (typeof ep.backend_url === "string" && ep.backend_url.trim()) ||
-          (typeof ep.upstream_url === "string" && ep.upstream_url.trim()) ||
-          (typeof ep.resolved_ip === "string" && ep.resolved_ip.trim()) ||
-          (typeof ep.dns_internal === "string" && ep.dns_internal.trim()) ||
-          ""
-        probedByUrl.set(normalizeUrl(rawUrl), {
-          status: st,
-          code: Number(ep.status_code || 0),
-          latencyMs: Number(ep.latency_ms || 0),
-          error: String(ep.error || ""),
-          certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
-          internalUrl: internalUrl || undefined,
         })
       }
     }
@@ -400,6 +363,11 @@ export function SituationalDashboardPanel({
     let unprobedCount = 0
     let certIssueCount = 0
     const abnormalSites: {
+      cluster?: string
+      instance?: string
+      systemId: string
+      runId: string
+      uncertain: boolean
       name: string
       url: string
       internalUrl?: string
@@ -415,21 +383,15 @@ export function SituationalDashboardPanel({
     for (const site of sites) {
       if (site.isPublic) publicCount++
       else internalCount++
-      const p = probedByUrl.get(normalizeUrl(site.url))
-      if (!p) {
+      const p = probeFor(site.url, site.cluster, site.instance)
+      if (!p || p.status === "unknown") {
         unprobedCount++
       } else {
-        const isCertProblem =
-          (p.certDays != null && p.certDays <= 30) ||
-          p.error.includes("certificate") ||
-          p.error.includes("SSL")
-        if (isCertProblem) certIssueCount++
-        if (p.status === "critical") {
-          critCount++
-          abnormalSites.push({ ...site, status: "critical", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays, internalUrl: p.internalUrl })
-        } else if (p.status === "warning") {
-          warnCount++
-          abnormalSites.push({ ...site, status: "warning", code: p.code, latencyMs: p.latencyMs, error: p.error, certDays: p.certDays, internalUrl: p.internalUrl })
+        if (isCertIssue(p)) certIssueCount++
+        if (p.status === "critical" || p.status === "warning") {
+          if (p.status === "critical") critCount++
+          else warnCount++
+          abnormalSites.push({ ...site, ...p, status: p.status })
         } else {
           okCount++
         }
@@ -460,10 +422,8 @@ export function SituationalDashboardPanel({
       certIssueCount,
       availabilityPct,
       abnormalSites,
-      lastRunId: webRunDetail?.run.id,
-      lastRunAtMs: webRunDetail?.run.finished_at_ms || webRunDetail?.run.started_at_ms,
     }
-  }, [systems, webRunDetail])
+  }, [systems, probeFor])
 
   // Machine inventory summary (real CMDB machines only)
   const machineStats = useMemo(() => {
@@ -579,12 +539,12 @@ export function SituationalDashboardPanel({
     )
     for (const site of certBroken.slice(0, 4)) {
       pushUnique({
-        id: `cert:${site.url}`,
+        id: `cert:${site.systemId}:${site.url}`,
         priority: "P0",
         source: "网站证书",
         title: `${site.name}（${site.url}）`,
         evidence: humanizeError(site.error),
-        runId: websiteStats.lastRunId,
+        runId: site.runId,
       })
     }
 
@@ -599,7 +559,7 @@ export function SituationalDashboardPanel({
         source: "外网网站",
         title: `${publicOutages.length} 个对外公开网站探活异常`,
         evidence: `${sample}${publicOutages.length > 3 ? ` 等 ${publicOutages.length} 个站点` : ""}`,
-        runId: websiteStats.lastRunId,
+        runId: publicOutages.every(s => s.runId === publicOutages[0].runId) ? publicOutages[0].runId : undefined,
       })
     }
 
@@ -711,6 +671,7 @@ export function SituationalDashboardPanel({
       />
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {siteError && siteError !== error && <StatusBanner tone="warning">{siteError}</StatusBanner>}
       {assetWarning && <StatusBanner tone="warning">{assetWarning}</StatusBanner>}
 
       {subTab === "topology" ? (
@@ -781,7 +742,7 @@ export function SituationalDashboardPanel({
                   <span className="ml-1 text-sm font-normal text-muted-foreground">/ {websiteStats.totalSites} 站</span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  已测 {websiteStats.probedCount} · 未测 {websiteStats.unprobedCount} · 外网 {websiteStats.publicCount} · 内网 {websiteStats.internalCount}
+                  已测 {websiteStats.probedCount} · 待核实 {websiteStats.unprobedCount} · 外网 {websiteStats.publicCount} · 内网 {websiteStats.internalCount}
                   {websiteStats.certIssueCount > 0 ? ` · 证书异常 ${websiteStats.certIssueCount}` : ""}
                 </div>
               </CardContent>
@@ -814,12 +775,12 @@ export function SituationalDashboardPanel({
                   </Badge>
                 </div>
                 <div className="font-mono text-2xl font-semibold text-foreground">
-                  {summary ? `${summary.avg_memory_percent.toFixed(0)}%` : "—"}
+                  {typeof summary?.avg_memory_percent === "number" ? `${summary.avg_memory_percent.toFixed(0)}%` : "—"}
                   <span className="ml-1 text-sm font-normal text-muted-foreground">内存均载</span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  CPU {summary ? `${summary.avg_cpu_percent.toFixed(1)}%` : "—"} · 磁盘均值{" "}
-                  {summary ? `${summary.avg_disk_percent.toFixed(1)}%` : "—"}
+                  CPU {typeof summary?.avg_cpu_percent === "number" ? `${summary.avg_cpu_percent.toFixed(1)}%` : "—"} · 磁盘均值{" "}
+                  {typeof summary?.avg_disk_percent === "number" ? `${summary.avg_disk_percent.toFixed(1)}%` : "—"}
                   {summary && typeof summary.max_disk_percent === "number" && summary.max_disk_percent > 0
                     ? `（峰值 ${summary.max_disk_percent.toFixed(1)}%${summary.peak_disk_asset ? ` · ${summary.peak_disk_asset}` : ""}）`
                     : ""} · {summary?.total_cpu_cores ?? 0} 核 / {formatBytesCompact(summary?.total_memory_bytes)}
@@ -1001,10 +962,14 @@ export function SituationalDashboardPanel({
                 </div>
 
                 {(() => {
+                  if (checkingSites) return <p role="status" className="text-sm text-muted-foreground">正在核对网站巡检记录…</p>
                   const visibleSites = websiteStats.abnormalSites.filter((s) =>
                     websiteSeverityFilter === "all" ? true : s.status === websiteSeverityFilter,
                   )
                   if (websiteStats.abnormalSites.length === 0) {
+                    if (siteError || websiteStats.unprobedCount > 0) {
+                      return <p role="status" className="py-6 text-center text-sm text-warning">{siteError || `${websiteStats.unprobedCount} 个在用入口待核实，请检查巡检范围和最近结果。`}</p>
+                    }
                     return (
                       <p className="py-6 text-center text-sm text-muted-foreground">
                         {websiteStats.probedCount > 0
@@ -1032,7 +997,7 @@ export function SituationalDashboardPanel({
                       </TableHeader>
                       <TableBody>
                         {visibleSites.slice(0, 8).map((site) => (
-                          <TableRow key={site.url}>
+                          <TableRow key={JSON.stringify([site.systemId, site.url, site.cluster, site.instance, site.runId])}>
                             <TableCell className="whitespace-nowrap">
                               <Badge variant={site.status === "critical" ? "danger" : "warning"}>
                                 {site.status === "critical" ? "严重" : "告警"}
@@ -1052,6 +1017,14 @@ export function SituationalDashboardPanel({
                             </TableCell>
                             <TableCell className={site.status === "critical" ? "text-xs text-destructive" : "text-xs text-warning"}>
                               {humanizeError(site.error)}
+                              {site.uncertain && <div>最近结果待核实，保留已知异常</div>}
+                              <div className="flex flex-wrap gap-1">
+                                {onOpenArea && <Button size="sm" variant="ghost" onClick={() => onOpenArea("systems", {
+                                  systemId: site.systemId, siteUrl: site.url,
+                                  siteTarget: site.cluster && site.instance ? { cluster: site.cluster, instance: site.instance } : undefined,
+                                })}>定位业务</Button>}
+                                {onOpenInspection && <Button size="sm" variant="ghost" onClick={() => onOpenInspection(site.runId)}>原始报告</Button>}
+                              </div>
                             </TableCell>
                           </TableRow>
                         ))}

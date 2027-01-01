@@ -151,6 +151,14 @@ const GATEWAY_PHRASES: Record<string, string> = {
 
 // 有中文说明的 lower_snake 类别；其它类别由调用方自己的映射解释，message 按状态码给。
 const CATEGORY_MESSAGES: Record<string, string> = {
+  doapp_forbidden: "无权操作当前目标或业务系统，请检查授权和配对",
+  doapp_unavailable: "DoApp 连接不可用，请检查私网配对和证书",
+  doapp_not_found: "未找到对应源站或部署申请，请刷新回执",
+  doapp_conflict: "源站版本或申请状态已变化，请刷新回执后重新核对",
+  doapp_invalid_request: "请检查源站参数、版本和申请信息",
+  doapp_evidence_required: "请使用自己最近 15 分钟在此目标成功执行的运维审计编号",
+  doapp_outcome_unknown: "操作结果待核实，请刷新回执，勿重复提交",
+  doapp_audit_unavailable: "审计服务不可用，请联系运维核对操作结果",
   repository_unavailable: "仓库不存在或不属于当前授权目标",
   repository_identity: "缺少可核对的 CNB 仓库身份或路径，请检查受管来源",
   repository_grant: "当前目标没有可用的仓库 Git 读取授权，请联系管理员检查绑定",

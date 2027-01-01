@@ -6,6 +6,18 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **容器化模板与部署前评估**。构建 Skill 按项目清单推荐 Java、Go、Python、Node.js、静态前端、Next.js、PHP、Rust 或 Ruby 示例，共用 Helm 和 Compose 配置。AI 部署确认前展示授权目标直采趋势、缺失项和已有 Deployment 的滚动配额风险。
+
+- **AI 部署与回滚**。在 AI 助手说出需求或选择已有业务，按目标核对运行版本和镜像台账，补齐缺项后确认。支持 Helm 和已有 Compose 服务，反馈运行差异与审计编号，可转入 DoApp 人工交付。流水线可用 `ask --apply --application-plan` 提交同一格式的计划。
+
+- **业务异常定位与复检**。首页可以从已授权的异常定位到具体网站入口，按目标预填 AI 排查草稿，返回原报告手动复检。业务台账按全部在用入口筛选，保留待复核的异常，缺失结果不计为通过。
+- **运行版本核验**。从业务详情或 Agent 概览查看部署关系，按已绑定的 Kubernetes Deployment 或确认过的 Compose 服务核对运行实例、镜像和读取时间。离线时明确标记本次登录保留的历史快照。
+- **网站工作台可选接入 DoApp**。运维人员在已授权目标上交付主机、静态站和 Kubernetes 源站，领取部署申请，回传运维凭证并查询站点验收状态。已接管站点的对外发布入口统一移交 DoApp，独立 Nginx 站点保留原维护路径。
+
 ## [0.3.319] — 2026-12-31
 
 ### Fixed

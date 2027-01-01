@@ -11,7 +11,7 @@ import {
   type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { BookOpen, Globe, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide, Wrench } from "lucide-react"
+import { BookOpen, Globe, History, KeyRound, ListTodo, Plus, RefreshCw, Rocket, Sparkles, Terminal as TerminalLucide, Wrench } from "lucide-react"
 import { IncidentPostmortemDialog } from "../monitor/incident-postmortem-dialog"
 import { ControlPlaneAssistantSheet } from "../console/control-plane-assistant-sheet"
 import type { ControlPlaneAIPlanResponse } from "@/lib/console/control-plane-ai"
@@ -58,6 +58,8 @@ import {
 import { fetchAgentSessions, fetchAudit, sessionIsAdmin, type AuditEvent, type Session, type Target } from "@/lib/core/client"
 import { AgentExecBar } from "./agent-exec-bar"
 import { AgentTaskDispatchDialog } from "./agent-task-dispatch-dialog"
+import { ApplicationDeployment } from "../deploy/application-deployment"
+import type { DeliveryEvidence } from "@/lib/deploy/doapp"
 import { ServicePreviewDialog } from "../deploy/service-preview-dialog"
 import { extractPreviewCandidatesFromTimeline, type TimelinePreviewItemLike } from "@/lib/deploy/service-preview"
 
@@ -102,6 +104,8 @@ export function AgentUiPanel({
   onConfigureModel,
   onOpenCredentials,
   onDispatchToTargetChat,
+  deploymentIntent,
+  onOpenWebsite,
   onOpenAutomationRun,
   onOpenInFiles,
   reconnectNonce = 0,
@@ -127,6 +131,8 @@ export function AgentUiPanel({
   onConfigureModel?: (options?: { focusType?: CredentialType }) => void
   onOpenCredentials?: () => void
   onDispatchToTargetChat?: (target: Target, prompt: string) => void
+  deploymentIntent?: { current: ((text: string) => void) | null }
+  onOpenWebsite?: (target: Target, domain: string, evidence?: DeliveryEvidence) => void
   onOpenAutomationRun?: (runId: string) => void
   onOpenInFiles?: (filePath: string) => void
   reconnectNonce?: number
@@ -172,13 +178,26 @@ export function AgentUiPanel({
   )
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const busy = isDoopsAgentSessionBusy(snapshot)
+  const [deployment, setDeployment] = useState<string | null>(null)
+  useEffect(() => {
+    if (!active || !deploymentIntent) {
+      setDeployment(null)
+      return
+    }
+    deploymentIntent.current = setDeployment
+    return () => { deploymentIntent.current = null }
+  }, [active, deploymentIntent])
   const composerOptions = useMemo<ComposerHostOptions>(
     () => ({
       ...(composerPrefill ? { prefill: composerPrefill, onPrefillApplied: onComposerPrefillApplied } : {}),
+      resolveCommands: deploymentIntent ? (commands) => [
+        ...commands,
+        { name: "deploy", label: "AI 部署", group: "plugins", requiresArgument: true },
+      ] : undefined,
       references: resourceReferences,
       referenceButton: true,
     }),
-    [composerPrefill, onComposerPrefillApplied, resourceReferences],
+    [composerPrefill, onComposerPrefillApplied, resourceReferences, deploymentIntent],
   )
   const [workspaceArtifacts, setWorkspaceArtifacts] = useState<AgentArtifactItem[]>([])
   const [workspaceError, setWorkspaceError] = useState("")
@@ -504,13 +523,13 @@ export function AgentUiPanel({
       clientLabel="doops-console"
       config={workspaceConfig}
       renderHeader={({ controls, identity }) => (
-        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/80 bg-background/95 px-4 backdrop-blur-sm sm:gap-3">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <header className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border/80 bg-background/95 px-3 backdrop-blur-sm sm:gap-3 sm:px-4">
+          <div className="hidden size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary sm:flex">
             <Sparkles aria-hidden="true" className="size-4" />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="hidden min-w-0 flex-1 sm:block">
             <div className="truncate text-sm font-semibold tracking-tight text-foreground">AI 运维助手</div>
-            <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground sm:flex">
+            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground">
               <span className="truncate">{target.cluster}/{target.instance}</span>
             </div>
           </div>
@@ -519,7 +538,7 @@ export function AgentUiPanel({
         </header>
       )}
       headerActions={
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center sm:gap-1 max-sm:[&>button]:px-2">
           {workspaceError && (
             <Button
               type="button"
@@ -735,6 +754,21 @@ export function AgentUiPanel({
               <span className={splitMode ? "sr-only" : "hidden sm:inline"}>台账与规则</span>
             </Button>
           )}
+          {deploymentIntent && (
+            <Button
+              aria-label="AI 部署"
+              variant="ghost"
+              size="sm"
+              icon={splitMode}
+              disabled={busy}
+              onClick={() => setDeployment("")}
+              title="描述部署或回滚需求，核对计划后再执行"
+              type="button"
+            >
+              <Rocket aria-hidden="true" className={splitMode ? "size-3.5" : "hidden size-3.5 sm:block"} />
+              <span className={splitMode ? "sr-only" : ""}>AI 部署</span>
+            </Button>
+          )}
           <Button
             aria-label="在线预览"
             data-testid="ask-preview-trigger"
@@ -795,7 +829,7 @@ export function AgentUiPanel({
               type="button"
             >
               <TerminalLucide aria-hidden="true" className="size-3.5" />
-              <span>终端{executionEntries.length > 0 ? ` · ${executionEntries.length}` : ""}</span>
+              <span className="hidden sm:inline">终端{executionEntries.length > 0 ? ` · ${executionEntries.length}` : ""}</span>
               {hasRunningTool && <span aria-label="命令执行中" className="size-1.5 rounded-full bg-accent animate-pulse" />}
             </Button>
           )}
@@ -812,6 +846,10 @@ export function AgentUiPanel({
       composer={composerOptions}
       showFullscreen={false}
     />
+    {active && deploymentIntent && deployment !== null && (
+      <ApplicationDeployment session={session} target={target} initialIntent={deployment || undefined}
+        onClose={() => setDeployment(null)} onOpenWebsite={onOpenWebsite} />
+    )}
     <AgentExecBar
       target={target}
       items={snapshot.items}

@@ -46,6 +46,7 @@ export interface MonitorMetricSeries {
 }
 
 export interface MonitorMetricSeriesResponse {
+  source?: string
   skill: string
   cluster: string
   instance: string
@@ -141,10 +142,10 @@ export function buildMonitorMetricsPath(
 
 export async function fetchMonitorMetricSeries(
   session: Session,
-  opts: { skill: string; cluster: string; instance: string; range: MonitorMetricRange },
+  opts: { skill: string; cluster: string; instance: string; range: MonitorMetricRange; directOnly?: boolean },
   signal?: AbortSignal,
 ): Promise<MonitorMetricSeriesResponse> {
-  const path = buildMonitorMetricsPath(opts.skill, opts.cluster, opts.instance, opts.range)
+  const path = buildMonitorMetricsPath(opts.skill, opts.cluster, opts.instance, opts.range) + (opts.directOnly ? "&source=direct" : "")
   if (session.demo) {
     const { demoMonitorEngineRequest } = await import("../demo/demo.ts")
     return (await demoMonitorEngineRequest(path, undefined)) as MonitorMetricSeriesResponse

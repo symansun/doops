@@ -18,6 +18,7 @@ export function AgentOverviewPanel({
   pluginState,
   monitorEnabled,
   onSelectTab,
+  onOpenSystems,
   onOpenResourceMonitor,
   onAskManifestResource,
   onRunningChange,
@@ -29,6 +30,7 @@ export function AgentOverviewPanel({
   pluginState: PluginStateResponse | null
   monitorEnabled: boolean
   onSelectTab: (tab: TargetTab) => void
+  onOpenSystems?: () => void
   onOpenResourceMonitor?: () => void
   onAskManifestResource?: (resource: ManifestResource) => void
   onRunningChange: (running: boolean) => void
@@ -37,15 +39,18 @@ export function AgentOverviewPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-3 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-3 sm:px-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">Agent 运行概览</h2>
         </div>
-        {monitorEnabled && onOpenResourceMonitor && (
-          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={onOpenResourceMonitor}>
-            查看机器资源
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {onOpenSystems && <Button size="sm" onClick={onOpenSystems}>关联业务与版本</Button>}
+          {monitorEnabled && onOpenResourceMonitor && (
+            <Button type="button" size="sm" variant="ghost" onClick={onOpenResourceMonitor}>
+              查看机器资源
+            </Button>
+          )}
+        </div>
       </div>
 
       <ConsolePage contentClassName="space-y-4">

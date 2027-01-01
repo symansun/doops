@@ -5,6 +5,7 @@ import dynamic from "next/dynamic"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/assets/asset-agent-link"
 import type { AdminGrantFilterContext } from "@/lib/admin/authorization-links"
 import type { ChangelogRelease } from "@/lib/console/changelog"
+import type { WebsiteLaunch } from "@/lib/deploy/doapp"
 import type { Session, Target } from "@/lib/core/client"
 import { returnOriginLabel, type AiFollowUpRequest, type ReturnOrigin } from "@/lib/console/console-navigation"
 import { consoleScopeKey } from "@/lib/console/console-persistence"
@@ -40,7 +41,7 @@ import type { PluginStateResponse, PluginOwnerRef } from "@/lib/plugins/types"
 import type { VulnerabilityDraftInput } from "@/lib/security/vulnerabilities"
 import { pageNavigationBlocker } from "@/lib/agent/shell-blocks"
 import { AgentOverviewPanel } from "../agent/agent-overview-panel"
-import { AssetInventory, assetReturnLabel, type AssetPage } from "../assets/asset-inventory-panel"
+import { AssetInventory, assetReturnLabel, type AssetPage, type SystemFocus } from "../assets/asset-inventory-panel"
 import type { WhatsNewOpen } from "@/lib/hooks/use-console-shell"
 import { DeployView } from "../deploy/deploy-view"
 import { GlobalSearchDialog } from "./global-search-dialog"
@@ -116,7 +117,7 @@ export function ConsoleGlobalModals({
   setAssetOrigin: (val: { origin: ReturnOrigin; targetKey: string; scope: string } | null) => void
   setView: (next: ConsoleView) => void
   openAssetPage: (next: AssetPage) => void
-  openAssetArea: (area: AssetArea) => void
+  openAssetArea: (area: AssetArea, focusSystem?: SystemFocus) => void
   navigateDestination: (dest: ConsoleNavEntry["destination"]) => void
   openCredentialsForTarget: (opts?: {
     targetKey?: string
@@ -135,7 +136,7 @@ export function ConsoleGlobalModals({
         open={globalSearchOpen}
         onOpenChange={setGlobalSearchOpen}
         session={session}
-        onNavigate={(nav) => {
+        onNavigate={(nav, item) => {
           if (nav.type === "assets") {
             if (nav.area === "machines" && nav.machineId) {
               if (view !== "assets" && blockTerminalSwitch()) return
@@ -144,6 +145,13 @@ export function ConsoleGlobalModals({
               setAssetOrigin(null)
               setView("assets")
               openAssetPage({ section: "machines", machineId: nav.machineId })
+              return
+            }
+            if (nav.area === "systems") {
+              const systemId = item.kind === "system" ? item.id : item.attributes?.system_id
+              const siteUrl = item.kind === "website" ? item.attributes?.url : undefined
+              if (typeof systemId !== "string" || !systemId) { setError("此条搜索结果缺少业务系统编号，请刷新搜索。"); return }
+              openAssetArea("systems", { systemId, siteUrl: typeof siteUrl === "string" ? siteUrl : undefined })
               return
             }
             openAssetArea(nav.area)
@@ -247,7 +255,9 @@ export function ConsoleReturnContextBar({
                 if (blockTerminalSwitch()) return
                 const origin = assetOrigin.origin
                 setAssetOrigin(null)
-                if (origin.view === "assets") {
+                if (origin.view === "home") {
+                  openView(CONSOLE_HOME)
+                } else if (origin.view === "assets") {
                   setView("assets")
                   openAssetPage(origin.page)
                 } else if (origin.view === "observability") {
@@ -535,7 +545,7 @@ export function ConsolePlatformHubView({
   openView: (next: ConsoleView) => void
   selectTab: (next: Tab) => void
   openAssetPage: (next: AssetPage) => void
-  openAssetArea: (area: AssetArea) => void
+  openAssetArea: (area: AssetArea, focusSystem?: SystemFocus) => void
   openObservabilityArea: (
     area: ObservabilityArea,
     opts?: {
@@ -646,7 +656,7 @@ export function ConsolePlatformHubView({
           setAdminTab(nextTab)
           openView("admin")
         } : undefined}
-        onOpenAssetArea={(area) => openAssetArea(area)}
+        onOpenAssetArea={openAssetArea}
         onOpenMachineLedger={isAdmin ? (machineId) => {
           const check = canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin })
           if (!check.ok) { setError(check.reason); return }
@@ -796,12 +806,13 @@ export function ConsoleTargetToolSection({
   loading,
   pluginState,
   resource,
-  websiteLaunchDomain,
+  websiteLaunch,
   assetNamespace,
   filesInitialPath,
   setFilesInitialPath,
   selectTab,
   openView,
+  onOpenSystems,
   openObservabilityArea,
   openTargetAskWithPrompt,
   openAskWithPrompt,
@@ -820,13 +831,14 @@ export function ConsoleTargetToolSection({
   selected: Target
   onlineSelected: Target | null
   directory: Target[]
+  onOpenSystems?: () => void
   sessionId: string
   clusterAvailable: boolean | undefined
   isAdmin: boolean
   loading: boolean
   pluginState: PluginStateResponse | null
   resource: CatalogRow | null
-  websiteLaunchDomain: string
+  websiteLaunch?: WebsiteLaunch
   assetNamespace: string
   filesInitialPath: string | null
   setFilesInitialPath: (path: string | null) => void
@@ -861,6 +873,7 @@ export function ConsoleTargetToolSection({
       pluginState={pluginState}
       monitorEnabled={!pluginState || isPluginEnabled(pluginState, "doops.inspection")}
       onSelectTab={selectTab}
+      onOpenSystems={onOpenSystems}
       onOpenResourceMonitor={() => openObservabilityArea("monitor", { monitorSub: "target", targetKey: selected.key })}
       onAskManifestResource={(manifestRes) => {
         if (!onlineSelected) return
@@ -930,8 +943,8 @@ export function ConsoleTargetToolSection({
     <div className="min-h-0 flex-1">
         {tab === "website" && (
           <WebsitePanel
-            key={`website-${selected.key}-${sessionId}-${websiteLaunchDomain}`}
-            initialDomain={websiteLaunchDomain || undefined}
+            key={`website-${selected.key}-${sessionId}-${websiteLaunch?.domain}-${websiteLaunch?.evidence?.auditId}`}
+            initialLaunch={websiteLaunch}
             session={session}
             target={selected}
             sessionId={sessionId}

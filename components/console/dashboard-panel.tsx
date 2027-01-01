@@ -13,7 +13,9 @@ import {
 } from "@/lib/core/client"
 import { listInstances } from "@/lib/admin/admin"
 import { commandPreview, summarizeInstanceScope, type InstanceScope } from "@/lib/admin/admin-views"
-import { assetGet, fetchMachines, fetchSystems } from "@/lib/assets/assets"
+import type { SystemFocus } from "../assets/asset-inventory-panel"
+import { assetGet, fetchMachines, fetchSystems, type BusinessSystemRecord } from "@/lib/assets/assets"
+import type { AiFollowUpRequest } from "@/lib/console/console-navigation"
 import type { ConsoleNavEntry, TargetTab } from "@/lib/console/console-views"
 import {
   buildAttentionItems,
@@ -93,6 +95,8 @@ export function DashboardPanel({
   securityBrief,
   onOpenDestination,
   onOpenTargetTool,
+  onOpenSystem,
+  onAskAiFollowUp,
   onOpenInspectionRun,
 }: {
   session: Session
@@ -105,6 +109,8 @@ export function DashboardPanel({
   securityBrief?: SecurityHeadlineBrief | null
   onOpenDestination?: (dest: ConsoleNavEntry["destination"]) => void
   onOpenTargetTool?: (target: Target, tab: TargetTab) => void
+  onOpenSystem?: (focus: SystemFocus) => void
+  onAskAiFollowUp: (req: AiFollowUpRequest) => void
   onOpenInspectionRun?: (runId: string) => void
 }) {
   const [refreshVersion, setRefreshVersion] = useState(0)
@@ -123,6 +129,7 @@ export function DashboardPanel({
     taggedMachines: 0,
     untaggedMachines: 0,
   })
+  const [systems, setSystems] = useState<BusinessSystemRecord[]>([])
   const [websiteCount, setWebsiteCount] = useState<number | null>(null)
   const [scopedSystemCount, setScopedSystemCount] = useState<number | null>(null)
   const [databaseCount, setDatabaseCount] = useState<number | null>(null)
@@ -146,7 +153,7 @@ export function DashboardPanel({
   const databaseEnabled = isPluginEnabled(pluginState, "doops.database")
   const shouldLoadMonitor = inspectionEnabled || automationEnabled
   const shouldLoadAssets = isAdmin && (cmdbEnabled || k8sEnabled || websiteEnabled)
-  const shouldLoadScopedSystems = !isAdmin && (cmdbEnabled || websiteEnabled)
+  const shouldLoadScopedSystems = (!isAdmin && (cmdbEnabled || websiteEnabled)) || (websiteEnabled && Boolean(onOpenSystem))
 
   const { data: monitorOverview, loading: monitorLoading } = useMonitorOverview(
     session,
@@ -221,6 +228,10 @@ export function DashboardPanel({
         setMachineTags({ byTarget: new Map(), totalMachines: 0, taggedMachines: 0, untaggedMachines: 0 })
       }
 
+      setSystems(scopedSystemsResult.status === "fulfilled" ? scopedSystemsResult.value?.systems ?? [] : [])
+      if (scopedSystemsResult.status === "rejected" && assetResult.status !== "rejected") {
+        setAssetDashboardError("业务系统读取失败，无法定位异常网站")
+      }
       if (!shouldLoadAssets) {
         if (scopedSystemsResult.status === "fulfilled" && scopedSystemsResult.value && Array.isArray(scopedSystemsResult.value.systems)) {
           const list = scopedSystemsResult.value.systems
@@ -564,6 +575,7 @@ export function DashboardPanel({
 
         {(attention.total > 0 || secCritHigh > 0) && (
           <AttentionSection
+            key={refreshVersion}
             session={session}
             items={attention.items}
             total={attention.total + secCritHigh}
@@ -573,7 +585,10 @@ export function DashboardPanel({
             inspectionEnabled={inspectionEnabled}
             automationEnabled={automationEnabled}
             onOpenDestination={onOpenDestination}
-            onOpenTargetTool={onOpenTargetTool}
+            targets={targets}
+            systems={systems}
+            onOpenSystem={websiteEnabled ? onOpenSystem : undefined}
+            onAskAiFollowUp={onAskAiFollowUp}
             onOpenInspectionRun={onOpenInspectionRun}
           />
         )}

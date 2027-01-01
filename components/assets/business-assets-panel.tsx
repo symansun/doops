@@ -5,7 +5,10 @@ import { sessionIsAdmin, type Session, type Target } from "@/lib/core/client"
 import { assetGet, assetPost, isClosedWebsiteEnv, isPublicWebsiteEnv } from "@/lib/assets/assets"
 import { buildBusinessWebsitePrompt, formatBusinessWebsiteUrl } from "@/lib/assets/asset-agent-link"
 import { formatDateTime } from "@/lib/core/format"
-import { fetchMonitorRunDetail, type MonitorRunDetailData } from "@/lib/monitor/monitor-engine"
+import { isCertIssue, isDnsIssue, matchesHealth, normalizeProbeUrl, probeRank, selectWebsites, type HealthFilter, type WebProbeInfo } from "@/lib/assets/website-health"
+import { useWebsiteHealth } from "@/lib/assets/use-website-health"
+import type { SystemFocus } from "./asset-inventory-panel"
+import { DeploymentEvidence } from "./deployment-evidence"
 import { useMonitorOverview } from "@/lib/hooks/use-monitor-overview"
 import {
   Badge,
@@ -70,6 +73,10 @@ type Props = {
   session: Session
   targets: Target[]
   onOpenDeployment?: (system: BusinessSystem, deployment: BusinessDeployment, target: Target, tab: "ask" | "terminal" | "k8s") => void
+  focusSystem?: SystemFocus
+  directory: Target[]
+  onOpenInspection?: (runId: string) => void
+  onOpenWorkspace?: () => void
   onOpenWebsite?: (system: BusinessSystem, website: BusinessWebsite, target: Target, mode: "website" | "ask") => void
 }
 
@@ -88,32 +95,23 @@ const siteKey = (w: BusinessWebsite) =>
     w.instance ?? "",
   ])
 
-export function BusinessAssetsPanel({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
+export function BusinessAssetsPanel(props: Props) {
+  const { session, targets } = props
   const admin = sessionIsAdmin(session)
   const scope = admin ? [] : targets.map((t) => sourceKey(t.cluster, t.instance)).sort()
   const identity = JSON.stringify([session.gateway, session.username, session.tokenId, session.issuedAt, admin, scope])
-  return <Ledger key={identity} session={session} targets={targets} onOpenDeployment={onOpenDeployment} onOpenWebsite={onOpenWebsite} />
+  return <Ledger key={identity} {...props} />
 }
 
-type WebDnsStatus = "ok" | "nxdomain" | "dangling_cname" | "drift" | "ip_only"
-
-type WebProbeInfo = {
-  status: "pass" | "warning" | "critical"
-  code: number
-  latencyMs: number
-  certDays: number | null
-  error: string
-  internalUrl?: string
-  internalSource?: string
-  todayPv?: number | null
-  todayUv?: number | null
-  weekPv?: number | null
-  monthPv?: number | null
-  dnsStatus?: WebDnsStatus
-  dnsInternal?: string
-  dnsPublic?: string
-  dnsCname?: string
-  dnsNote?: string
+function ProbeBadge({ probe }: { probe?: WebProbeInfo }) {
+  if (!probe) return <Badge variant="outline">待探活</Badge>
+  const { status, code } = probe
+  const text = status === "critical" ? "异常" : status === "warning" ? "预警" : status === "pass" ? "通过" : "待核实"
+  return (
+    <Badge variant={status === "critical" ? "danger" : status === "pass" ? "success" : "warning"}>
+      {text}{code > 0 ? ` · HTTP ${code}` : ""}{probe.uncertain && status !== "unknown" ? " · 待复核" : ""}
+    </Badge>
+  )
 }
 
 function normalizeInternalSourceLabel(raw?: string): string {
@@ -159,30 +157,10 @@ function resolveInternalEndpoint(
   return { address, source: "内网 DNS", isProxyOrigin: false }
 }
 
-type WebTrafficSummary = {
-  dayVisits: number
-  yesterdayVisits?: number
-  monthVisits?: number
-  activeTrafficSites?: number
-}
-
-function normalizeProbeUrl(raw?: string): string {
-  return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
-}
-
-function extractDomain(rawUrl?: string): string {
-  const s = (rawUrl || "").trim()
-  if (!s) return ""
-  try {
-    return new URL(s).hostname.toLowerCase()
-  } catch {
-    return s.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].toLowerCase()
-  }
-}
-
 function formatOwnerLabel(owner?: string): string {
   const v = (owner || "").trim()
-  if (!v || /^usr_[a-f0-9]{12,}$/i.test(v)) return "未标注部门"
+  if (!v) return "归属待确认"
+  if (/^usr_[a-f0-9]{12,}$/i.test(v)) return "历史负责人待确认"
   return v
 }
 
@@ -193,24 +171,9 @@ function formatCompactPv(pv?: number | null): string {
   return pv.toLocaleString("zh-CN")
 }
 
-function isCertIssue(p?: WebProbeInfo): boolean {
-  if (!p) return false
-  return (
-    (p.certDays != null && p.certDays <= 14) ||
-    p.error.includes("certificate") ||
-    p.error.includes("SSL")
-  )
-}
-
-function isDnsIssue(p?: WebProbeInfo): boolean {
-  if (!p?.dnsStatus) return false
-  return p.dnsStatus === "nxdomain" || p.dnsStatus === "dangling_cname" || p.dnsStatus === "drift"
-}
-
 function isSystemInactive(system: BusinessSystem): boolean {
-  if (system.active === false) return true
-  const primary = system.websites?.[0]
-  return Boolean(primary && isClosedWebsiteEnv(primary.environment))
+  const sites = system.websites ?? []
+  return system.active === false || (sites.length > 0 && sites.every(w => isClosedWebsiteEnv(w.environment)))
 }
 
 function collectSystemTags(system: BusinessSystem): string[] {
@@ -283,22 +246,41 @@ const lifecycleOptions = [
   { value: "inactive", label: "已停用" },
 ] as const
 
-function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
+type LedgerFilters = {
+  query: string
+  lifecycleFilter: "all" | "active" | "inactive"
+  healthFilter: HealthFilter
+  exposureFilter: "all" | "public" | "internal"
+  tagFilter: string
+  trafficFilter: "all" | "high" | "active" | "zero"
+  ownerFilter: string
+  sortBy: "status" | "pv_desc" | "latency_desc" | "cert_asc" | "name"
+}
+
+// A return from another workspace should restore this login's list, never another user's.
+const savedFilters = new WeakMap<Session, LedgerFilters>()
+
+function Ledger({ session, targets, directory, onOpenDeployment, onOpenWebsite, onOpenWorkspace, focusSystem, onOpenInspection }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
   const [dbSuggestions, setDbSuggestions] = useState<string[]>([])
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
-  const [query, setQuery] = useState("")
-  const [lifecycleFilter, setLifecycleFilter] = useState<"all" | "active" | "inactive">("all")
-  const [healthFilter, setHealthFilter] = useState<
-    "all" | "ok" | "abnormal" | "traffic_abnormal" | "slow" | "cert" | "dns_issue" | "unprobed" | "closed"
-  >("all")
-  const [exposureFilter, setExposureFilter] = useState<"all" | "public" | "internal">("all")
-  const [tagFilter, setTagFilter] = useState("all")
-  const [trafficFilter, setTrafficFilter] = useState<"all" | "high" | "active" | "zero">("all")
-  const [ownerFilter, setOwnerFilter] = useState("all")
-  const [sortBy, setSortBy] = useState<"status" | "pv_desc" | "latency_desc" | "cert_asc" | "name">("status")
+  const [targetFilter, setTargetFilter] = useState(focusSystem?.target)
+  const restored = focusSystem?.target ? undefined : savedFilters.get(session)
+  const [query, setQuery] = useState<LedgerFilters["query"]>(restored?.query ?? "")
+  const [lifecycleFilter, setLifecycleFilter] = useState<LedgerFilters["lifecycleFilter"]>(restored?.lifecycleFilter ?? "all")
+  const [healthFilter, setHealthFilter] = useState<LedgerFilters["healthFilter"]>(restored?.healthFilter ?? "all")
+  const [exposureFilter, setExposureFilter] = useState<LedgerFilters["exposureFilter"]>(restored?.exposureFilter ?? "all")
+  const [tagFilter, setTagFilter] = useState<LedgerFilters["tagFilter"]>(restored?.tagFilter ?? "all")
+  const [trafficFilter, setTrafficFilter] = useState<LedgerFilters["trafficFilter"]>(restored?.trafficFilter ?? "all")
+  const [ownerFilter, setOwnerFilter] = useState<LedgerFilters["ownerFilter"]>(restored?.ownerFilter ?? "all")
+  const [sortBy, setSortBy] = useState<LedgerFilters["sortBy"]>(restored?.sortBy ?? "status")
+  useEffect(() => {
+    if (!focusSystem?.target) {
+      savedFilters.set(session, { query, lifecycleFilter, healthFilter, exposureFilter, tagFilter, trafficFilter, ownerFilter, sortBy })
+    }
+  }, [session, focusSystem, query, lifecycleFilter, healthFilter, exposureFilter, tagFilter, trafficFilter, ownerFilter, sortBy])
   const [version, setVersion] = useState(0)
   const [editor, setEditor] = useState<{ system?: BusinessSystem } | null>(null)
   const [detailSystem, setDetailSystem] = useState<BusinessSystem | null>(null)
@@ -307,127 +289,29 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
-  const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
-
-  const { data: overview, refresh: refreshOverview } = useMonitorOverview(session, { range: "24h" })
-
+  const { data: overview, refresh: refreshOverview, loading, error: overviewError } = useMonitorOverview(session, { range: "24h" })
+  const { probeFor, loading: readingReports, error: reportError } = useWebsiteHealth(session, overview, overviewError)
+  const reading = loading || readingReports
   const onlineBySource = new Map(
     targets.filter((t) => t.status !== "offline").map((t) => [sourceKey(t.cluster, t.instance), t]),
   )
 
-  const latestWebRunId = useMemo(() => {
-    const res = overview?.resources ?? []
-    const runs = overview?.recent_runs ?? []
-    return (
-      runs.find(
-        (r) =>
-          (r.skills ?? []).some((sk) => {
-            const low = sk.toLowerCase()
-            return low.includes("web") || low.includes("site")
-          }) &&
-          r.passed_checks + r.warning_checks + r.failed_checks > 0,
-      )?.id ??
-      res.find((r) => r.asset_kind === "app" && r.run_id)?.run_id ??
-      ""
-    )
-  }, [overview])
-
+  const [dismissedFocus, setDismissedFocus] = useState<SystemFocus>()
+  const focusedId = focusSystem !== dismissedFocus ? focusSystem?.systemId : undefined
   useEffect(() => {
-    if (!latestWebRunId) {
-      setWebRunDetail(null)
-      return
-    }
-    const ctrl = new AbortController()
-    fetchMonitorRunDetail(session, latestWebRunId, ctrl.signal)
-      .then((det) => {
-        if (!ctrl.signal.aborted) setWebRunDetail(det)
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setWebRunDetail(null)
-      })
-    return () => ctrl.abort()
-  }, [session, latestWebRunId])
-
-  const { probeByUrl, trafficSummary } = useMemo(() => {
-    const map = new Map<string, WebProbeInfo>()
-    const topByDomain = new Map<string, { todayPv?: number; todayUv?: number; weekPv?: number; monthPv?: number }>()
-    let tSummary: WebTrafficSummary | null = null
-
-    for (const it of webRunDetail?.items ?? []) {
-      const aj = it.artifact_json as Record<string, unknown> | undefined
-      if (!aj) continue
-      const ts = aj.traffic_summary as Record<string, unknown> | undefined
-      if (ts && typeof ts.day_visits === "number" && !tSummary) {
-        tSummary = {
-          dayVisits: ts.day_visits,
-          yesterdayVisits: typeof ts.yesterday_visits === "number" ? ts.yesterday_visits : undefined,
-          monthVisits: typeof ts.month_visits === "number" ? ts.month_visits : undefined,
-          activeTrafficSites: typeof ts.active_traffic_sites === "number" ? ts.active_traffic_sites : undefined,
-        }
-      }
-      const topList = Array.isArray(aj.traffic_top) ? (aj.traffic_top as Record<string, unknown>[]) : []
-      for (const row of topList) {
-        const dom = String(row.domain || "").trim().toLowerCase()
-        if (!dom) continue
-        topByDomain.set(dom, {
-          todayPv: typeof row.today_pv === "number" ? row.today_pv : undefined,
-          todayUv: typeof row.today_uv === "number" ? row.today_uv : undefined,
-          weekPv: typeof row.week_pv === "number" ? row.week_pv : undefined,
-          monthPv: typeof row.month_pv === "number" ? row.month_pv : undefined,
-        })
-      }
-      const endpoints = Array.isArray(aj.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
-      for (const ep of endpoints) {
-        const rawUrl = String(ep.url || "")
-        if (!rawUrl) continue
-        const stRaw = String(ep.status || "pass")
-        const status: "pass" | "warning" | "critical" =
-          stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
-        const dom = extractDomain(rawUrl)
-        const top = dom ? topByDomain.get(dom) : undefined
-        const rawDnsStatus = typeof ep.dns_status === "string" ? ep.dns_status.trim().toLowerCase() : ""
-        const dnsStatus: WebDnsStatus | undefined =
-          rawDnsStatus === "ok" ||
-          rawDnsStatus === "nxdomain" ||
-          rawDnsStatus === "dangling_cname" ||
-          rawDnsStatus === "drift" ||
-          rawDnsStatus === "ip_only"
-            ? rawDnsStatus
-            : undefined
-        const rawInternalUrl =
-          (typeof ep.internal_url === "string" && ep.internal_url.trim()) ||
-          (typeof ep.backend_url === "string" && ep.backend_url.trim()) ||
-          (typeof ep.upstream_url === "string" && ep.upstream_url.trim()) ||
-          (typeof ep.resolved_ip === "string" && ep.resolved_ip.trim()) ||
-          ""
-        const rawInternalSource =
-          (typeof ep.internal_source === "string" && ep.internal_source.trim()) ||
-          (typeof ep.backend_source === "string" && ep.backend_source.trim()) ||
-          ""
-        map.set(normalizeProbeUrl(rawUrl), {
-          status,
-          code: Number(ep.status_code || 0),
-          latencyMs: Number(ep.latency_ms || 0),
-          certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
-          error: String(ep.error || ""),
-          internalUrl: rawInternalUrl || undefined,
-          internalSource: rawInternalSource || undefined,
-          todayPv: typeof ep.today_pv === "number" ? ep.today_pv : (top?.todayPv ?? null),
-          todayUv: typeof ep.today_uv === "number" ? ep.today_uv : (top?.todayUv ?? null),
-          weekPv: typeof ep.week_pv === "number" ? ep.week_pv : (top?.weekPv ?? null),
-          monthPv: typeof ep.month_pv === "number" ? ep.month_pv : (top?.monthPv ?? null),
-          dnsStatus,
-          dnsInternal: typeof ep.dns_internal === "string" ? ep.dns_internal : undefined,
-          dnsPublic: typeof ep.dns_public === "string" ? ep.dns_public : undefined,
-          dnsCname: typeof ep.dns_cname === "string" ? ep.dns_cname : undefined,
-          dnsNote: typeof ep.dns_note === "string" ? ep.dns_note : undefined,
-        })
-      }
-    }
-    return { probeByUrl: map, trafficSummary: tSummary }
-  }, [webRunDetail])
+    if (systems && focusedId) setDetailSystem(systems.find(s => s.asset_id === focusedId) ?? null)
+  }, [systems, focusedId, focusSystem])
+  const focusUrl = detailSystem && detailSystem.asset_id === focusedId ? normalizeProbeUrl(focusSystem?.siteUrl) : ""
+  const source = focusSystem?.siteTarget
+  const matchesFocus = (w: BusinessWebsite) => Boolean(focusUrl && normalizeProbeUrl(formatBusinessWebsiteUrl(w)) === focusUrl &&
+    (!source || (source.cluster === w.cluster && source.instance === w.instance)))
+  const focusedSites = detailSystem?.websites?.filter(matchesFocus) ?? []
+  const focusedSite = focusedSites.length === 1 ? focusedSites[0] : undefined
+  const detailSites = detailSystem?.websites ?? []
+  const siteProbe = (w: BusinessWebsite) => probeFor(formatBusinessWebsiteUrl(w), w.cluster, w.instance)
 
   function refresh() {
+    setDismissedFocus(focusSystem)
     setError("")
     setSystems(null)
     setConfirmDelete(null)
@@ -587,8 +471,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     let unprobedSites = 0
     let certWarnSites = 0
     let dnsIssueSites = 0
-    let activeTrafficSites = 0
-    let sumTodayPv = 0
+    const traffic = new Map<string, WebProbeInfo>()
     for (const s of all) {
       const ws = s.websites ?? []
       const sysInactive = isSystemInactive(s)
@@ -599,27 +482,23 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         else activeSites++
         if (isPublicWebsiteEnv(w.environment)) publicSites++
         else internalSites++
-        const p = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(w)))
-        if (!p) {
-          if (!closed) unprobedSites++
-        } else {
-          if (isDnsIssue(p)) dnsIssueSites++
-          if (!closed) {
-            if (p.status === "pass") okSites++
-            else {
-              abnormalSites++
-              if ((p.todayPv ?? 0) > 0) trafficAbnormalSites++
-            }
-            if (p.latencyMs >= 1000) slowSites++
-            if (isCertIssue(p)) certWarnSites++
-          }
-          if ((p.todayPv ?? 0) > 0) {
-            activeTrafficSites++
-            sumTodayPv += p.todayPv ?? 0
-          }
+        if (closed) continue
+        const p = probeFor(formatBusinessWebsiteUrl(w), w.cluster, w.instance)
+        if (matchesHealth(p, "unprobed")) unprobedSites++
+        if (!p) continue
+        if (isDnsIssue(p)) dnsIssueSites++
+        if (p.status === "pass") okSites++
+        if (matchesHealth(p, "abnormal")) abnormalSites++
+        if (matchesHealth(p, "traffic_abnormal")) trafficAbnormalSites++
+        if (p.latencyMs >= 1000) slowSites++
+        if (isCertIssue(p)) certWarnSites++
+        if (p.todayPv != null) {
+          const domain = new URL(formatBusinessWebsiteUrl(w)).hostname.replace(/\.$/, "")
+          if ((traffic.get(domain)?.atMs ?? -1) < p.atMs) traffic.set(domain, p)
         }
       }
     }
+    const trafficByDomain = [...traffic.values()]
     return {
       totalSystems: all.length,
       totalSites,
@@ -634,14 +513,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       unprobedSites,
       certWarnSites,
       dnsIssueSites,
-      activeTrafficSites: trafficSummary?.activeTrafficSites ?? activeTrafficSites,
-      dayVisits: trafficSummary?.dayVisits ?? sumTodayPv,
-      monthVisits: trafficSummary?.monthVisits,
+      activeTrafficSites: trafficByDomain.filter(p => p.todayPv! > 0).length,
+      dayVisits: trafficByDomain.length ? trafficByDomain.reduce((sum, p) => sum + p.todayPv!, 0) : null,
+      monthVisits: trafficByDomain.length && trafficByDomain.every(p => p.monthPv != null)
+        ? trafficByDomain.reduce((sum, p) => sum + p.monthPv!, 0) : null,
     }
-  }, [systems, probeByUrl, trafficSummary])
+  }, [systems, probeFor])
 
   const hasActiveFilter =
-    Boolean(query.trim()) ||
+    !!targetFilter || Boolean(query.trim()) ||
     lifecycleFilter !== "all" ||
     healthFilter !== "all" ||
     exposureFilter !== "all" ||
@@ -650,6 +530,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     ownerFilter !== "all"
 
   function resetFilters() {
+    setTargetFilter(undefined)
     setQuery("")
     setLifecycleFilter("all")
     setHealthFilter("all")
@@ -661,80 +542,58 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   }
 
   const term = query.trim().toLowerCase()
-  const filtered = useMemo(() => {
+  const { filtered, selectedSites } = useMemo(() => {
+    const selectedSites = new Map<BusinessSystem, { site: BusinessWebsite; probe?: WebProbeInfo }>()
     const list = (systems ?? []).filter((s) => {
+      if (targetFilter && !s.deployments.some(d => d.cluster === targetFilter.cluster && d.instance === targetFilter.instance)) return false
       const ownerLabel = formatOwnerLabel(s.owner)
       if (ownerFilter !== "all" && ownerLabel !== ownerFilter) return false
-      const websites = s.websites ?? []
-      const primarySite = websites[0]
       const closed = isSystemInactive(s)
-      const probe = primarySite ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primarySite))) : undefined
-
       if (lifecycleFilter === "active" && closed) return false
       if (lifecycleFilter === "inactive" && !closed) return false
-
-      if (healthFilter === "ok" && (closed || !probe || probe.status !== "pass")) return false
-      if (healthFilter === "abnormal" && (closed || !probe || probe.status === "pass")) return false
-      if (healthFilter === "traffic_abnormal" && (closed || !probe || probe.status === "pass" || (probe.todayPv ?? 0) <= 0)) return false
-      if (healthFilter === "slow" && (!probe || probe.latencyMs < 1000)) return false
-      if (healthFilter === "cert" && !isCertIssue(probe)) return false
-      if (healthFilter === "dns_issue" && !isDnsIssue(probe)) return false
-      if (healthFilter === "unprobed" && (Boolean(probe) || closed)) return false
-      if (healthFilter === "closed" && !closed) return false
-
-      if (exposureFilter === "public" && !websites.some((w) => isPublicWebsiteEnv(w.environment))) return false
-      if (exposureFilter === "internal" && !websites.some((w) => !isPublicWebsiteEnv(w.environment))) return false
+      if (healthFilter === "closed" ? !closed : healthFilter !== "all" && closed) return false
 
       const systemTags = collectSystemTags(s)
       if (tagFilter === "__untagged__" && systemTags.length > 0) return false
       if (tagFilter !== "all" && tagFilter !== "__untagged__" && !systemTags.includes(tagFilter)) return false
 
-      if (trafficFilter === "high" && (probe?.todayPv ?? 0) < 1000) return false
-      if (trafficFilter === "active" && (probe?.todayPv ?? 0) <= 0) return false
-      if (trafficFilter === "zero" && (probe?.todayPv ?? 0) > 0) return false
-
+      const sites = (s.websites ?? []).map(site => ({
+        site, probe: probeFor(formatBusinessWebsiteUrl(site), site.cluster, site.instance),
+      }))
+      const inScope = sites.filter(({ site }) => closed || !isClosedWebsiteEnv(site.environment))
+      const matches = selectWebsites(inScope, healthFilter).filter(({ site, probe }) => {
+        if (exposureFilter !== "all" && isPublicWebsiteEnv(site.environment) !== (exposureFilter === "public")) return false
+        if (trafficFilter === "high") return (probe?.todayPv ?? 0) >= 1000
+        if (trafficFilter === "active") return (probe?.todayPv ?? 0) > 0
+        if (trafficFilter === "zero") return probe?.todayPv === 0
+        return true
+      })
+      if (matches.length) selectedSites.set(s, matches[0])
+      else if (!["all", "closed"].includes(healthFilter) || exposureFilter !== "all" || trafficFilter !== "all") return false
       if (!term) return true
       return [
-        s.asset_id,
-        s.name,
-        ownerLabel,
-        closed ? "已停用" : "在用",
-        ...systemTags,
-        probe?.internalUrl ?? "",
-        probe?.internalSource ?? "",
-        probe?.dnsInternal ?? "",
-        probe?.dnsPublic ?? "",
-        probe?.dnsCname ?? "",
-        probe?.dnsNote ?? "",
-        ...websites.flatMap((w) => [w.name, w.environment ?? "", w.domain, w.path, w.cluster ?? "", w.instance ?? ""]),
+        s.asset_id, s.name, ownerLabel, closed ? "已停用" : "在用", ...systemTags,
+        ...sites.flatMap(({ site: w, probe }) => [
+          w.name, w.environment, w.domain, w.path, w.cluster, w.instance, probe?.internalUrl,
+          probe?.internalSource, probe?.dnsInternal, probe?.dnsPublic, probe?.dnsCname, probe?.dnsNote,
+        ]),
         ...s.deployments.flatMap((d) => [d.cluster, d.instance, d.namespace, d.application, d.database]),
-      ].some((field) => field.toLowerCase().includes(term))
+      ].some((field) => field?.toLowerCase().includes(term))
     })
 
-    return [...list].sort((a, b) => {
-      const aInactive = isSystemInactive(a) ? 1 : 0
-      const bInactive = isSystemInactive(b) ? 1 : 0
-      const pa = a.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(a.websites[0]))) : undefined
-      const pb = b.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(b.websites[0]))) : undefined
-      if (sortBy === "pv_desc") {
-        return (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
-      }
-      if (sortBy === "latency_desc") {
-        return (pb?.latencyMs ?? -1) - (pa?.latencyMs ?? -1) || a.name.localeCompare(b.name, "zh-CN")
-      }
-      if (sortBy === "cert_asc") {
-        const ca = pa?.certDays ?? 99999
-        const cb = pb?.certDays ?? 99999
-        return ca - cb || a.name.localeCompare(b.name, "zh-CN")
-      }
-      if (sortBy === "name") {
-        return a.name.localeCompare(b.name, "zh-CN")
-      }
-      if (aInactive !== bInactive) return aInactive - bInactive
-      const rank = (p?: WebProbeInfo) => (!p ? 3 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 2)
-      return rank(pa) - rank(pb) || (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
+    list.sort((a, b) => {
+      const pa = selectedSites.get(a)?.probe
+      const pb = selectedSites.get(b)?.probe
+      const byName = a.name.localeCompare(b.name, "zh-CN")
+      if (sortBy === "pv_desc") return (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || byName
+      if (sortBy === "latency_desc") return (pb?.latencyMs ?? -1) - (pa?.latencyMs ?? -1) || byName
+      if (sortBy === "cert_asc") return (pa?.certDays ?? Infinity) - (pb?.certDays ?? Infinity) || byName
+      if (sortBy === "name") return byName
+      return Number(isSystemInactive(a)) - Number(isSystemInactive(b)) || probeRank(pa) - probeRank(pb) ||
+        (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || byName
     })
-  }, [systems, ownerFilter, lifecycleFilter, healthFilter, exposureFilter, tagFilter, trafficFilter, sortBy, term, probeByUrl])
+    return { filtered: list, selectedSites }
+  }, [systems, targetFilter, ownerFilter, lifecycleFilter, healthFilter, exposureFilter, tagFilter, trafficFilter, sortBy, term, probeFor])
 
   return (
     <section aria-label="业务系统与网站资产" className="min-w-0 space-y-4">
@@ -744,6 +603,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         description="统一查看网站可用性、响应耗时、证书有效期与暴露面；点击详情查看完整配置、部署依赖与运维操作。"
         actions={
           <>
+            {onOpenWorkspace && <Button size="sm" onClick={onOpenWorkspace}>站点运维</Button>}
             <Button size="sm" onClick={refresh} disabled={!systems && !error}>
               刷新
             </Button>
@@ -789,31 +649,40 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
       {systems && (
         <>
+          {targetFilter && <Inline>
+            <Badge variant="outline">部署目标 · {targetFilter.cluster}/{targetFilter.instance}</Badge>
+            <Button size="sm" variant="ghost" onClick={() => setTargetFilter(undefined)}>查看全部目标</Button>
+          </Inline>}
+          {focusedId && !systems.some(s => s.asset_id === focusedId) && (
+            <StatusBanner tone="warning">未找到对应业务系统，或当前账号无权查看。</StatusBanner>
+          )}
+          {reportError && <StatusBanner tone="warning">网站健康信息不完整。{reportError}</StatusBanner>}
+          {reading && <p role="status" className="text-xs text-muted-foreground">正在读取各入口巡检结果…</p>}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardContent className="p-3.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>探活可用状态</span>
-                  <Badge variant={summary.abnormalSites > 0 ? "danger" : summary.okSites > 0 ? "success" : "outline"}>
-                    {summary.abnormalSites > 0 ? `异常 ${summary.abnormalSites}` : summary.okSites > 0 ? "全部正常" : "待探活"}
+                  <Badge variant={summary.abnormalSites > 0 ? "danger" : !summary.unprobedSites && summary.okSites > 0 ? "success" : "outline"}>
+                    {summary.abnormalSites > 0 ? `异常 ${summary.abnormalSites}` : summary.unprobedSites ? `待核实 ${summary.unprobedSites}` : summary.okSites > 0 ? "全部正常" : "无在用入口"}
                   </Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
                   {summary.okSites} <span className="text-xs font-normal text-muted-foreground">/ {summary.activeSites} 在用站</span>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  有流量异常 {summary.trafficAbnormalSites} · 已停用 {summary.closedSites} · 慢响应 {summary.slowSites}
+                  待核实 {summary.unprobedSites} · 已停用 {summary.closedSites} · 慢响应 {summary.slowSites}
                 </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>今日访问流量</span>
-                  <Badge variant="outline">活跃 {summary.activeTrafficSites} 站</Badge>
+                  <span>今日访问流量（按域名去重）</span>
+                  <Badge variant="outline">活跃域名 {summary.activeTrafficSites}</Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
-                  {summary.dayVisits > 0 ? formatCompactPv(summary.dayVisits) : "—"}
+                  {formatCompactPv(summary.dayVisits)}
                   <span className="ml-1 text-xs font-normal text-muted-foreground">PV</span>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
@@ -836,12 +705,12 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               <CardContent className="p-3.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>TLS 证书 / DNS 核对</span>
-                  <Badge variant={summary.certWarnSites > 0 || summary.dnsIssueSites > 0 ? "warning" : "success"}>
+                  <Badge variant={summary.certWarnSites > 0 || summary.dnsIssueSites > 0 ? "warning" : "outline"}>
                     {summary.dnsIssueSites > 0
                       ? `DNS 异常 ${summary.dnsIssueSites}`
                       : summary.certWarnSites > 0
                         ? `证书预警 ${summary.certWarnSites}`
-                        : "正常"}
+                        : "无已知预警"}
                   </Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
@@ -875,14 +744,14 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               onChange={(ev) => setHealthFilter(ev.target.value as typeof healthFilter)}
             >
               <option value="all">全部状态 ({summary.totalSystems})</option>
-              <option value="traffic_abnormal">有流量且异常 ({summary.trafficAbnormalSites})</option>
-              <option value="abnormal">全部异常 ({summary.abnormalSites})</option>
-              <option value="dns_issue">DNS 异常/漂移 ({summary.dnsIssueSites})</option>
-              <option value="ok">探活正常 ({summary.okSites})</option>
-              <option value="slow">慢响应 ≥1s ({summary.slowSites})</option>
-              <option value="cert">证书异常/临期 ({summary.certWarnSites})</option>
-              <option value="unprobed">待探活 ({summary.unprobedSites})</option>
-              <option value="closed">已停用/已关闭 ({summary.closedSites})</option>
+              <option value="traffic_abnormal">有流量且异常 ({summary.trafficAbnormalSites} 入口)</option>
+              <option value="abnormal">全部异常 ({summary.abnormalSites} 入口)</option>
+              <option value="dns_issue">DNS 异常/漂移 ({summary.dnsIssueSites} 入口)</option>
+              <option value="ok">全部在用入口通过</option>
+              <option value="slow">慢响应 ≥1s ({summary.slowSites} 入口)</option>
+              <option value="cert">证书异常/临期 ({summary.certWarnSites} 入口)</option>
+              <option value="unprobed">待探活 / 待核实 ({summary.unprobedSites} 入口)</option>
+              <option value="closed">已停用/已关闭</option>
             </Select>
             <Select
               scale="sm"
@@ -891,8 +760,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               onChange={(ev) => setExposureFilter(ev.target.value as typeof exposureFilter)}
             >
               <option value="all">全部暴露面</option>
-              <option value="public">外网可见 ({summary.publicSites})</option>
-              <option value="internal">仅内网 ({summary.internalSites})</option>
+              <option value="public">外网可见 ({summary.publicSites} 入口)</option>
+              <option value="internal">仅内网 ({summary.internalSites} 入口)</option>
             </Select>
             {availableTags.length > 0 && (
               <Select
@@ -918,16 +787,16 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             >
               <option value="all">全部流量</option>
               <option value="high">高流量 ≥1,000 PV</option>
-              <option value="active">有流量 ({summary.activeTrafficSites})</option>
-              <option value="zero">零流量 / 未统计</option>
+              <option value="active">有流量</option>
+              <option value="zero">零流量</option>
             </Select>
             <Select
               scale="sm"
-              aria-label="按归属部门筛选"
+              aria-label="按部门或负责人筛选"
               value={ownerFilter}
               onChange={(ev) => setOwnerFilter(ev.target.value)}
             >
-              <option value="all">全部归属部门 ({owners.length})</option>
+              <option value="all">全部部门与负责人 ({owners.length})</option>
               {owners.map(([dept, cnt]) => (
                 <option key={dept} value={dept}>
                   {dept} ({cnt})
@@ -1009,35 +878,35 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   { header: "编号", value: (s) => s.asset_id },
                   { header: "名称", value: (s) => s.name },
                   { header: "在用状态", value: (s) => (isSystemInactive(s) ? "已停用" : "在用") },
-                  { header: "主入口", value: (s) => { const p = (s.websites ?? [])[0]; return p ? formatBusinessWebsiteUrl(p) : "" } },
+                  { header: "当前显示入口", value: (s) => { const p = selectedSites.get(s)?.site; return p ? formatBusinessWebsiteUrl(p) : "" } },
                   {
                     header: "内网地址",
                     value: (s) => {
-                      const p = (s.websites ?? [])[0]
+                      const p = selectedSites.get(s)?.site
                       if (!p) return ""
                       const url = formatBusinessWebsiteUrl(p)
-                      return resolveInternalEndpoint(probeByUrl.get(normalizeProbeUrl(url)), url).address
+                      return resolveInternalEndpoint(selectedSites.get(s)?.probe, url).address
                     },
                   },
                   {
                     header: "内网地址来源",
                     value: (s) => {
-                      const p = (s.websites ?? [])[0]
+                      const p = selectedSites.get(s)?.site
                       if (!p) return ""
                       const url = formatBusinessWebsiteUrl(p)
-                      return resolveInternalEndpoint(probeByUrl.get(normalizeProbeUrl(url)), url).source
+                      return resolveInternalEndpoint(selectedSites.get(s)?.probe, url).source
                     },
                   },
                   {
                     header: "内网 DNS",
                     value: (s) => {
-                      const p = (s.websites ?? [])[0]
+                      const p = selectedSites.get(s)?.site
                       if (!p) return ""
-                      return probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(p)))?.dnsInternal || ""
+                      return selectedSites.get(s)?.probe?.dnsInternal || ""
                     },
                   },
-                  { header: "归属部门", value: (s) => formatOwnerLabel(s.owner) },
-                  { header: "暴露面", value: (s) => { const p = (s.websites ?? [])[0]; return p ? (isPublicWebsiteEnv(p.environment) ? "外网可见" : "仅内网") : "" } },
+                  { header: "部门 / 负责人", value: (s) => formatOwnerLabel(s.owner) },
+                  { header: "暴露面", value: (s) => { const p = selectedSites.get(s)?.site; return p ? (isPublicWebsiteEnv(p.environment) ? "外网可见" : "仅内网") : "" } },
                   { header: "标签", value: (s) => collectSystemTags(s).join(" ") },
                 ],
               }}
@@ -1064,7 +933,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     cell: ({ row }) => {
                       const s = row.original
                       const websites = s.websites ?? []
-                      const primary = websites[0]
+                      const primary = selectedSites.get(s)?.site
                       const url = primary ? formatBusinessWebsiteUrl(primary) : ""
                       const systemTags = collectSystemTags(s)
                       return (
@@ -1104,9 +973,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   {
                     id: "internalUrl",
                     accessorFn: (s) => {
-                      const primary = (s.websites ?? [])[0]
+                      const primary = selectedSites.get(s)?.site
                       if (!primary) return ""
-                      const probe = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primary)))
+                      const probe = selectedSites.get(s)?.probe
                       return probe?.internalUrl || probe?.dnsInternal || ""
                     },
                     header: "内网地址",
@@ -1116,9 +985,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       cellClassName: "max-w-44",
                     },
                     cell: ({ row }) => {
-                      const primary = (row.original.websites ?? [])[0]
+                      const primary = selectedSites.get(row.original)?.site
                       const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const probe = selectedSites.get(row.original)?.probe
                       const resolved = resolveInternalEndpoint(probe, url)
                       if (!resolved.address) {
                         return <span className="text-xs text-muted-foreground">—</span>
@@ -1178,9 +1047,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     meta: { cellClassName: "whitespace-nowrap" },
                     cell: ({ row }) => {
                       const s = row.original
-                      const primary = (s.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const probe = selectedSites.get(s)?.probe
                       const closed = isSystemInactive(s)
                       if (closed) {
                         return (
@@ -1192,22 +1059,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           </Badge>
                         )
                       }
-                      if (probe) {
-                        return (
-                          <Badge
-                            variant={
-                              probe.status === "critical"
-                                ? "danger"
-                                : probe.status === "warning"
-                                  ? "warning"
-                                  : "success"
-                            }
-                          >
-                            {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
-                          </Badge>
-                        )
-                      }
-                      return <Badge variant="outline">待探活</Badge>
+                      if (!s.websites?.length) return <Badge variant="outline">无网站入口</Badge>
+                      return <ProbeBadge probe={probe} />
                     },
                   },
                   {
@@ -1216,9 +1069,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     enableSorting: false,
                     meta: { cellClassName: "max-w-32" },
                     cell: ({ row }) => {
-                      const primary = (row.original.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const probe = selectedSites.get(row.original)?.probe
                       const dnsInfo = renderDnsSummary(probe)
                       const dnsTitle = probe
                         ? [
@@ -1252,9 +1103,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   {
                     id: "todayPv",
                     accessorFn: (s) => {
-                      const primary = (s.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      return probeByUrl.get(normalizeProbeUrl(url))?.todayPv ?? -1
+                      return selectedSites.get(s)?.probe?.todayPv ?? -1
                     },
                     header: ({ column }) => <DataTableColumnHeader column={column} title="今日流量" />,
                     meta: {
@@ -1262,9 +1111,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap",
                     },
                     cell: ({ row }) => {
-                      const primary = (row.original.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const probe = selectedSites.get(row.original)?.probe
                       if (probe?.todayPv == null) return <span className="text-muted-foreground">—</span>
                       return (
                         <div>
@@ -1281,9 +1128,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   {
                     id: "latency",
                     accessorFn: (s) => {
-                      const primary = (s.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      return probeByUrl.get(normalizeProbeUrl(url))?.latencyMs ?? -1
+                      return selectedSites.get(s)?.probe?.latencyMs ?? -1
                     },
                     header: ({ column }) => <DataTableColumnHeader column={column} title="响应 / 证书" />,
                     meta: {
@@ -1291,9 +1136,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap",
                     },
                     cell: ({ row }) => {
-                      const primary = (row.original.websites ?? [])[0]
-                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const probe = selectedSites.get(row.original)?.probe
                       return (
                         <>
                           <div className={probe && probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
@@ -1322,7 +1165,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     enableSorting: false,
                     meta: { cellClassName: "whitespace-nowrap" },
                     cell: ({ row }) => {
-                      const primary = (row.original.websites ?? [])[0]
+                      const primary = selectedSites.get(row.original)?.site
                       if (!primary) return <span className="text-xs text-muted-foreground">—</span>
                       const isPublic = isPublicWebsiteEnv(primary.environment)
                       return <Badge variant={isPublic ? "primary" : "outline"}>{isPublic ? "外网可见" : "仅内网"}</Badge>
@@ -1331,7 +1174,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   {
                     id: "owner",
                     accessorFn: (s) => formatOwnerLabel(s.owner),
-                    header: "归属部门",
+                    header: "部门 / 负责人",
                     meta: { cellClassName: "whitespace-nowrap text-xs text-muted-foreground" },
                     cell: ({ row }) => {
                       const ownerLabel = formatOwnerLabel(row.original.owner)
@@ -1352,7 +1195,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     },
                     cell: ({ row }) => {
                       const s = row.original
-                      const primary = (s.websites ?? [])[0]
+                      const primary = selectedSites.get(s)?.site
                       const onlineTarget =
                         primary?.cluster && primary.instance
                           ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
@@ -1411,10 +1254,11 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         <Modal
           open
           onClose={() => {
+            setDismissedFocus(focusSystem)
             setDetailSystem(null)
             setConfirmDelete(null)
           }}
-          size="lg"
+          size="xl"
           title={detailSystem.name}
           description={`${detailSystem.asset_id} · ${isSystemInactive(detailSystem) ? "已停用" : "在用"} · ${formatOwnerLabel(detailSystem.owner)}`}
         >
@@ -1461,146 +1305,64 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">关联网站入口（{(detailSystem.websites ?? []).length}）</h3>
-              {(detailSystem.websites ?? []).length ? (
+              {focusSystem?.siteUrl && detailSystem.asset_id === focusedId && !focusedSite && (
+                <StatusBanner tone="warning">{focusedSites.length > 1 ? "该入口绑定多个目标，请核对绑定 Agent。" : "此系统已找不到选定入口，请核对网站登记。"}</StatusBanner>
+              )}
+              {detailSites.length ? (
                 <DataTable<BusinessWebsite, unknown>
                   bordered={false}
                   density="compact"
-                  data={detailSystem.websites ?? []}
+                  data={focusedSite ? [focusedSite, ...detailSites.filter(w => w !== focusedSite)] : detailSites}
+                  rowClassName={w => w === focusedSite ? "bg-primary/10" : undefined}
                   getRowId={(w) => siteKey(w)}
-                  columns={[
-                    {
-                      id: "address",
-                      header: "地址与暴露面",
-                      meta: { cellClassName: "text-xs" },
-                      cell: ({ row }) => {
-                        const w = row.original
-                        const url = formatBusinessWebsiteUrl(w)
-                        return (
-                          <>
-                            <div className="font-medium text-foreground">{w.name}</div>
-                            <div className="font-mono text-muted-foreground">{url}</div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1">
-                              <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
-                                {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
-                              </Badge>
-                              {(w.tags ?? []).map((tag) => (
-                                <Badge key={tag} variant="default">
-                                  {tag}
-                                </Badge>
-                              ))}
-                            </div>
-                          </>
-                        )
-                      },
+                  columns={[{
+                    id: "entry",
+                    header: "网站、巡检结果与排查",
+                    meta: { cellClassName: "whitespace-normal break-all text-xs" },
+                    cell: ({ row }) => {
+                      const w = row.original
+                      const url = formatBusinessWebsiteUrl(w)
+                      const closed = isSystemInactive(detailSystem) || isClosedWebsiteEnv(w.environment)
+                      const p = closed ? undefined : siteProbe(w)
+                      const resolved = resolveInternalEndpoint(p, url)
+                      const agent = w.cluster && w.instance ? onlineBySource.get(sourceKey(w.cluster, w.instance)) : undefined
+                      return <div className="space-y-2 py-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {w === focusedSite && <Badge variant="primary">当前入口</Badge>}
+                          <strong>{w.name}</strong>
+                          <Badge variant="outline">{w.environment?.trim() || "仅内网"}</Badge>
+                          {w.tags?.map(tag => <Badge key={tag}>{tag}</Badge>)}
+                          {closed ? <Badge variant="outline">已停用</Badge> : <ProbeBadge probe={p} />}
+                        </div>
+                        <div className="font-mono">{url}</div>
+                        {p?.error && <p className="text-destructive">{p.error}</p>}
+                        <div className="space-y-1 text-muted-foreground">
+                          <p>Agent · {w.cluster && w.instance ? `${w.cluster}/${w.instance}` : "未绑定"}
+                            {resolved.address && ` · 内网 ${resolved.address} ${resolved.source}`}</p>
+                          {p && <p>{p.atMs ? formatDateTime(p.atMs, { unit: "ms" }) : "时间待核实"} · {p.runId}
+                            {p.latencyMs > 0 && ` · ${p.latencyMs.toFixed(0)} ms`}
+                            {p.certDays != null && ` · 证书剩 ${Math.floor(p.certDays)} 天`}</p>}
+                          {p?.todayPv != null && <p>域名今日 {formatCompactPv(p.todayPv)} PV
+                            {p.todayUv != null && ` / ${formatCompactPv(p.todayUv)} UV`}
+                            {p.weekPv != null && ` · 周 ${formatCompactPv(p.weekPv)}`}
+                            {p.monthPv != null && ` · 月 ${formatCompactPv(p.monthPv)}`}</p>}
+                          {p?.dnsStatus && <p>DNS · {renderDnsSummary(p).label} {p.dnsNote}</p>}
+                          {p?.dnsInternal && <p>内网 DNS · {p.dnsInternal}</p>}
+                          {p?.dnsPublic && <p>公网 DNS · {p.dnsPublic}</p>}
+                          {p?.dnsCname && <p>CNAME · {p.dnsCname}</p>}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {onOpenInspection && p?.runId && <Button size="sm" onClick={() => onOpenInspection(p.runId)}>原始报告</Button>}
+                          {onOpenWebsite && <>
+                            <Button size="sm" disabled={!agent} title={agent ? w.domain : "绑定的 Agent 未在线"}
+                              onClick={() => agent && onOpenWebsite(detailSystem, w, agent, "website")}>站点运维</Button>
+                            <Button size="sm" variant="secondary" disabled={!agent}
+                              onClick={() => agent && onOpenWebsite(detailSystem, w, agent, "ask")}>AI 排查</Button>
+                          </>}
+                        </div>
+                      </div>
                     },
-                    {
-                      id: "internal_address",
-                      header: "内网地址与来源",
-                      meta: { cellClassName: "text-xs" },
-                      cell: ({ row }) => {
-                        const url = formatBusinessWebsiteUrl(row.original)
-                        const p = probeByUrl.get(normalizeProbeUrl(url))
-                        const resolved = resolveInternalEndpoint(p, url)
-                        if (!resolved.address) {
-                          return <span className="text-muted-foreground">待探测</span>
-                        }
-                        return (
-                          <div className="space-y-1">
-                            <div className="break-all font-mono text-foreground">{resolved.address}</div>
-                            <div className="flex flex-wrap items-center gap-1">
-                              {resolved.source && (
-                                <Badge variant={resolved.isProxyOrigin ? "primary" : "outline"}>
-                                  来源：{resolved.source}
-                                </Badge>
-                              )}
-                            </div>
-                            {p?.dnsInternal && p.dnsInternal !== resolved.address && (
-                              <div className="font-mono text-2xs text-muted-foreground">内网 DNS：{p.dnsInternal}</div>
-                            )}
-                          </div>
-                        )
-                      },
-                    },
-                    {
-                      id: "probe",
-                      header: "状态 / 耗时 / 证书",
-                      meta: { cellClassName: "text-xs" },
-                      cell: ({ row }) => {
-                        const url = formatBusinessWebsiteUrl(row.original)
-                        const p = probeByUrl.get(normalizeProbeUrl(url))
-                        if (!p) return <Badge variant="outline">待探活</Badge>
-                        return (
-                          <div className="space-y-1">
-                            <Badge variant={p.status === "critical" ? "danger" : p.status === "warning" ? "warning" : "success"}>
-                              {p.code > 0 ? `HTTP ${p.code}` : "连接失败"}
-                            </Badge>
-                            <div className="font-mono text-muted-foreground">
-                              {p.latencyMs > 0 ? `${p.latencyMs.toFixed(0)}ms` : "—"}
-                              {p.certDays != null ? ` · 证书剩 ${Math.floor(p.certDays)} 天` : ""}
-                            </div>
-                            {p.todayPv != null && (
-                              <div className="font-mono text-foreground">
-                                今日 {formatCompactPv(p.todayPv)} PV
-                                {p.todayUv != null ? ` / ${formatCompactPv(p.todayUv)} UV` : ""}
-                                {p.weekPv != null ? ` · 周 ${formatCompactPv(p.weekPv)}` : ""}
-                                {p.monthPv != null ? ` · 月 ${formatCompactPv(p.monthPv)}` : ""}
-                              </div>
-                            )}
-                            {p.dnsStatus && (
-                              <div className="space-y-0.5 text-muted-foreground">
-                                <div>
-                                  DNS：{renderDnsSummary(p).label}
-                                  {p.dnsNote ? ` · ${p.dnsNote}` : ""}
-                                </div>
-                                {p.dnsInternal && <div className="font-mono">内网：{p.dnsInternal}</div>}
-                                {p.dnsPublic && <div className="font-mono">公网：{p.dnsPublic}</div>}
-                                {p.dnsCname && <div className="font-mono">CNAME：{p.dnsCname}</div>}
-                              </div>
-                            )}
-                            {p.error && <div className="text-destructive">{p.error}</div>}
-                          </div>
-                        )
-                      },
-                    },
-                    {
-                      id: "agent",
-                      header: "绑定 Agent",
-                      meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
-                      cell: ({ row }) =>
-                        row.original.cluster && row.original.instance
-                          ? `${row.original.cluster}/${row.original.instance}`
-                          : "未绑定",
-                    },
-                    ...(onOpenWebsite
-                      ? [
-                          {
-                            id: "actions",
-                            header: "操作",
-                            meta: { align: "right" as const, sticky: "right" as const },
-                            cell: ({ row }: { row: { original: BusinessWebsite } }) => {
-                              const w = row.original
-                              const onlineTarget =
-                                w.cluster && w.instance ? onlineBySource.get(sourceKey(w.cluster, w.instance)) : undefined
-                              return (
-                                <DataTableRowActions
-                                  primary={[
-                                    {
-                                      key: "ask",
-                                      label: "AI 排查",
-                                      variant: "secondary",
-                                      disabled: !onlineTarget,
-                                      onClick: () => {
-                                        if (onlineTarget) onOpenWebsite(detailSystem, w, onlineTarget, "ask")
-                                      },
-                                    },
-                                  ]}
-                                />
-                              )
-                            },
-                          },
-                        ]
-                      : []),
-                  ]}
+                  }]}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">尚未登记关联网站入口。</p>
@@ -1608,83 +1370,17 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">部署与数据库依赖（{detailSystem.deployments.length}）</h3>
               {detailSystem.deployments.length ? (
-                <DataTable<BusinessDeployment, unknown>
-                  bordered={false}
-                  density="compact"
-                  data={detailSystem.deployments}
-                  getRowId={(d) => edgeKey(d)}
-                  columns={[
-                    {
-                      id: "target",
-                      header: "目标 / 命名空间",
-                      meta: { cellClassName: "text-xs" },
-                      cell: ({ row }) => (
-                        <>
-                          {row.original.cluster}/{row.original.instance}
-                          <div className="text-muted-foreground">{row.original.namespace}</div>
-                        </>
-                      ),
-                    },
-                    {
-                      id: "application",
-                      accessorKey: "application",
-                      header: "应用",
-                      meta: { cellClassName: "text-xs" },
-                    },
-                    {
-                      id: "database",
-                      header: "依赖数据库",
-                      meta: { cellClassName: "text-xs" },
-                      cell: ({ row }) => row.original.database || "未登记",
-                    },
-                    {
-                      id: "verified_at",
-                      header: "核验时间",
-                      meta: { cellClassName: "text-xs whitespace-nowrap" },
-                      cell: ({ row }) => formatDateTime(row.original.verified_at),
-                    },
-                    ...(onOpenDeployment
-                      ? [
-                          {
-                            id: "actions",
-                            header: "联动",
-                            meta: { align: "right" as const, sticky: "right" as const },
-                            cell: ({ row }: { row: { original: BusinessDeployment } }) => {
-                              const d = row.original
-                              const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
-                              return (
-                                <DataTableRowActions
-                                  primary={[
-                                    {
-                                      key: "ask",
-                                      label: "AI 排查",
-                                      variant: "primary",
-                                      disabled: !onlineTarget,
-                                      onClick: () => {
-                                        if (onlineTarget) onOpenDeployment(detailSystem, d, onlineTarget, "ask")
-                                      },
-                                    },
-                                    {
-                                      key: "k8s",
-                                      label: "K8s",
-                                      disabled: !onlineTarget || onlineTarget.kubernetes_available === false,
-                                      onClick: () => {
-                                        if (onlineTarget) onOpenDeployment(detailSystem, d, onlineTarget, "k8s")
-                                      },
-                                    },
-                                  ]}
-                                />
-                              )
-                            },
-                          },
-                        ]
-                      : []),
-                  ]}
+                <DeploymentEvidence
+                  session={session}
+                  targets={directory}
+                  systemId={detailSystem.asset_id}
+                  revision={detailSystem.revision}
+                  deployments={detailSystem.deployments}
+                  onOpen={onOpenDeployment && ((d, target, tab) => onOpenDeployment(detailSystem, d, target, tab))}
                 />
               ) : (
-                <p className="text-xs text-muted-foreground">尚未登记集群部署或数据库依赖。</p>
+                <p className="text-xs text-muted-foreground">尚未登记部署或数据库依赖。</p>
               )}
             </div>
           </div>
@@ -1844,7 +1540,7 @@ function SystemForm({
           <Input name="name" required maxLength={256} defaultValue={system?.name} />
         </label>
         <label>
-          负责人
+          归属部门或负责人（保留原登记值）
           <Input name="owner" required maxLength={256} defaultValue={system?.owner} />
         </label>
         <label>

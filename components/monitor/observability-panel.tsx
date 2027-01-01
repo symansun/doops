@@ -1,5 +1,7 @@
 "use client"
 
+import type { SystemFocus } from "../assets/asset-inventory-panel"
+
 import dynamic from "next/dynamic"
 import {
   type AdminTab,
@@ -65,7 +67,7 @@ export function ObservabilityHub({
   pluginState?: PluginStateResponse | null
   onOpenMonitorTarget?: (target: Target, tab: WorkspaceTab, origin: ObservabilityPage, operationId?: string) => void
   onOpenResourceMonitor?: (origin: ObservabilityPage, targetKey?: string) => void
-  onOpenAssetArea?: (area: AssetArea) => void
+  onOpenAssetArea?: (area: AssetArea, focus?: SystemFocus) => void
   onOpenMachineLedger?: (machineId?: string) => void
   onOpenSkillCenter?: () => void
   onOpenAutomation?: (opts?: { sub?: "schedules" | "runs" | "bg"; runId?: string; scheduleId?: string }) => void
@@ -133,11 +135,11 @@ export function ObservabilityHub({
             onOpenInspection={openAutomationRun}
             onOpenResourceMonitor={openResourceMonitor}
             onOpenArea={
-              onOpenAssetArea
-                ? (area) => {
+              onOpenAssetArea && canNavigateDestination({ view: "assets", area: "systems" }, pluginState, { isAdmin }).ok
+                ? (area, focus) => {
                     const check = canNavigateDestination({ view: "assets", area }, pluginState, { isAdmin })
                     if (!check.ok) return
-                    onOpenAssetArea(area)
+                    onOpenAssetArea(area, focus)
                   }
                 : undefined
             }

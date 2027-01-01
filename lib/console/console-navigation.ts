@@ -9,6 +9,7 @@ import type {
 import type { MonitorRunItemRecord, MonitorRunRecord } from "../monitor/monitor-engine.ts"
 
 export type ReturnOrigin =
+  | { view: "home"; label?: string }
   | { view: "assets"; page: AssetPage; label?: string }
   | { view: "observability"; page: ObservabilityPage; label?: string }
   | { view: "security"; page: SecurityPage; vulnId?: string; label?: string }
@@ -44,6 +45,8 @@ export function returnOriginLabel(
   }
   if (origin.label) return origin.label
   switch (origin.view) {
+    case "home":
+      return "返回首页"
     case "assets":
       return helpers?.assetLabel ? helpers.assetLabel(origin.page) : "返回资产台账"
     case "observability":

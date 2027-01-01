@@ -318,6 +318,7 @@ export async function callTool(
     tool: WebToolName
     arguments: Record<string, unknown>
     signal?: AbortSignal
+    persistOnDisconnect?: boolean
     requiredProtocol?: "structuredSSH"
     expectedReleaseCommit?: string
     onCancelReady?: (cancel: ToolCancel) => void
@@ -378,6 +379,7 @@ export async function callTool(
       instance: opts.instance,
       tool: opts.tool,
       arguments: opts.arguments,
+      persistOnDisconnect: opts.persistOnDisconnect,
       requiredProtocol: opts.requiredProtocol,
       expectedReleaseCommit: opts.expectedReleaseCommit,
       requestId,

@@ -3,6 +3,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react"
 import type { AgentSessionRuntime, ComposerPrefill } from "@agent-cloud/agent-ui"
 import type { AdminGrantFilterContext } from "@/lib/admin/authorization-links"
+import type { DeliveryEvidence, WebsiteLaunch } from "../deploy/doapp.ts"
 import { sessionIsAdmin, type Session, type Target } from "../core/client.ts"
 import type { AiFollowUpRequest, ReturnOrigin } from "@/lib/console/console-navigation"
 import { consoleScopeKey } from "./console-persistence.ts"
@@ -23,9 +24,10 @@ import type { CredentialType } from "@/lib/credentials/credentials"
 import { randomSession } from "../core/gateway.ts"
 import { canNavigateDestination } from "../plugins/resolver.ts"
 import type { PluginStateResponse } from "@/lib/plugins/types"
+import { agentTurnRunning } from "../agent/agent-error.ts"
 import { nextTerminalPrefill, type TerminalPrefill } from "../agent/shell-blocks.ts"
 import { dispatchTerminalPromptToAi } from "../terminal/terminal-ai.ts"
-import type { AssetPage } from "@/components/assets/asset-inventory-panel"
+import type { AssetPage, SystemFocus } from "@/components/assets/asset-inventory-panel"
 import type { CredentialLaunchContext } from "@/components/console/console-shell-views"
 import type { CatalogRow } from "@/components/assets/resource-catalog-panel"
 
@@ -63,7 +65,7 @@ export function buildConsoleLaunchers({
   setAdminTab,
   setCredentialLaunch,
   setCatalogContext,
-  setWebsiteLaunchDomain,
+  setWebsiteLaunch,
   setAssetNamespace,
   setAuditOperationId,
   setAssetOrigin,
@@ -109,7 +111,7 @@ export function buildConsoleLaunchers({
   setAdminTab: (t: AdminTab | undefined) => void
   setCredentialLaunch: (ctx: CredentialLaunchContext | null) => void
   setCatalogContext: (ctx: { row: CatalogRow; targetKey: string; sessionId: string; scope: string } | null) => void
-  setWebsiteLaunchDomain: (d: string) => void
+  setWebsiteLaunch: (launch?: WebsiteLaunch) => void
   setAssetNamespace: (ns: string) => void
   setAuditOperationId: (id: string) => void
   setAssetOrigin: (val: { origin: ReturnOrigin; targetKey: string; scope: string } | null) => void
@@ -117,13 +119,18 @@ export function buildConsoleLaunchers({
   setNeedsTarget: (val: boolean) => void
   setError: (msg: string) => void
 }) {
-  function openAssetArea(area: AssetArea): void {
+  function openAssetArea(area: AssetArea, focusSystem?: SystemFocus): void {
+    if (area === "systems") {
+      const check = canNavigateDestination({ view: "assets", area }, pluginState, { isAdmin: session ? sessionIsAdmin(session) : false })
+      if (!check.ok) { setError(check.reason); return }
+    }
     if (view !== "assets" && blockTerminalSwitch()) return
     setError("")
     setNeedsTarget(false)
     setAssetOrigin(null)
     setView("assets")
     if (area === "machines") return openAssetPage({ section: "machines" })
+    if (area === "systems" && focusSystem) return openAssetPage({ section: area, focusSystem })
     if (lastLedger.current.section === area) return openAssetPage(lastLedger.current)
     if (area === "clusters") return openAssetPage({ section: "clusters", query: "", expanded: [] })
     return openAssetPage({ section: "systems" })
@@ -233,58 +240,56 @@ export function buildConsoleLaunchers({
       setError(`目标 ${target.cluster}/${target.instance} 当前离线，无法发送到 AI 助手`)
       return
     }
+    const check = canNavigateDestination({ view: "console", tab: "ask" }, pluginState, {
+      isAdmin: session ? sessionIsAdmin(session) : false,
+      targetMode: target.mode,
+    })
+    if (!check.ok) { setError(check.reason); return }
+    const activeSessionId = pluginAskSessionId || sessionId
     const dedicated = request.dedicatedSessionId?.trim() || null
     const sameTarget = selected?.key === target.key
     let nextSessionId = dedicated || sessionId
 
     if (!sameTarget) {
       if (!selectTarget(target)) return
-      if (dedicated) {
-        setPluginAskSessionId(dedicated)
-        nextSessionId = dedicated
-      } else {
-        setPluginAskSessionId(null)
+      if (!dedicated) {
         nextSessionId = randomSession()
         setSessionId(nextSessionId)
       }
+    } else if (agentRuntime) {
+      if (nextSessionId !== activeSessionId && agentTurnRunning(agentRuntime.getSnapshot(activeSessionId))) {
+        setError("请先停止当前 AI 任务，再切换会话")
+        return
+      }
+      setOpenedAgentRuntime(agentRuntime)
+    }
+    setPluginAskSessionId(dedicated)
+    // The runtime clears the old composer when its target or session changes.
+    if (!sameTarget || nextSessionId !== activeSessionId) {
       pendingAskPrefill.current = {
         targetKey: target.key,
         sessionId: nextSessionId,
         text: request.prompt,
         autoSend: request.autoSend,
       }
-    } else {
-      setPluginAskSessionId(dedicated)
-      if (agentRuntime) setOpenedAgentRuntime(agentRuntime)
-      if (request.autoSend && agentRuntime) {
-        const activeAskSession = pluginAskSessionId || sessionId
-        if (nextSessionId !== activeAskSession) {
-          pendingAskPrefill.current = {
-            targetKey: target.key,
-            sessionId: nextSessionId,
-            text: request.prompt,
-            autoSend: true,
-          }
-        } else {
-          void dispatchTerminalPromptToAi({
-            runtime: agentRuntime,
-            sessionId: nextSessionId,
-            request: {
-              id: crypto.randomUUID(),
-              prompt: request.prompt,
-              fallbackPrefill: request.prompt,
-            },
-            onPrefill: (payload) => setAiComposerPrefill(payload),
-          })
-        }
-      } else {
-        setAiComposerPrefill({
+    } else if (request.autoSend && agentRuntime) {
+      void dispatchTerminalPromptToAi({
+        runtime: agentRuntime,
+        sessionId: nextSessionId,
+        request: {
           id: crypto.randomUUID(),
-          sessionId: nextSessionId,
-          text: request.prompt,
-          mode: "append",
-        })
-      }
+          prompt: request.prompt,
+          fallbackPrefill: request.prompt,
+        },
+        onPrefill: (payload) => setAiComposerPrefill(payload),
+      })
+    } else {
+      setAiComposerPrefill({
+        id: crypto.randomUUID(),
+        sessionId: nextSessionId,
+        text: request.prompt,
+        mode: "append",
+      })
     }
     setError("")
     openView("console")
@@ -337,6 +342,7 @@ export function buildConsoleLaunchers({
       origin?: ReturnOrigin | null
       clearCatalog?: boolean
       websiteDomain?: string
+      websiteEvidence?: DeliveryEvidence
     },
   ) {
     if (blockTerminalSwitch()) return
@@ -351,7 +357,9 @@ export function buildConsoleLaunchers({
     }
     if (target.key !== selected?.key && !selectTarget(target)) return
     if (opts?.clearCatalog) setCatalogContext(null)
-    setWebsiteLaunchDomain(nextTab === "website" ? (opts?.websiteDomain ?? "") : "")
+    setWebsiteLaunch(nextTab === "website" && opts?.websiteDomain
+      ? { cluster: target.cluster, instance: target.instance, domain: opts.websiteDomain, evidence: opts.websiteEvidence }
+      : undefined)
     setAssetNamespace(opts?.namespace ?? "")
     setAuditOperationId(opts?.operationId ?? "")
     openView("console")
@@ -376,7 +384,7 @@ export function buildConsoleLaunchers({
       if (options.aiPrompt && options.aiPrompt.trim()) {
         setAiComposerPrefill({
           id: crypto.randomUUID(),
-          sessionId,
+          sessionId: pluginAskSessionId || sessionId,
           text: options.aiPrompt.trim(),
           mode: "append",
         })

@@ -6,6 +6,8 @@ import { callTool, extractText, type Session, type Target, type ToolCancel } fro
 import { TOOLS } from "@/lib/core/gateway"
 import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, type AgentRun, type AgentRunNote } from "@/lib/agent/agent-output"
 import { getTunnelStatus, isSafePreviewUrl, issueTunnelPreviewGrant } from "@/lib/deploy/tunnels"
+import { matchDomain, type WebsiteLaunch } from "@/lib/deploy/doapp"
+import { DoAppPanel, useDoApp } from "./doapp-panel"
 import { useLoader } from "@/lib/hooks/use-loader"
 import { AgentRunOutput } from "@/components/agent/agent-run-output"
 import { Badge, Button, ConsolePage, Input, Select, SegmentedControl, StatusBanner, Textarea } from "../ui"
@@ -52,18 +54,20 @@ export function WebsitePanel({
   target,
   sessionId,
   onRunningChange,
-  initialDomain,
+  initialLaunch,
 }: {
-  initialDomain?: string
+  initialLaunch?: WebsiteLaunch
   session: Session
   target: Target
   sessionId: string
   onRunningChange: (running: boolean) => void
 }) {
-  const [mode, setMode] = useState<WebsiteMode>(initialDomain ? "check" : "apply")
+  const initialDomain = initialLaunch?.cluster === target.cluster && initialLaunch.instance === target.instance
+    ? initialLaunch.domain : undefined
+  const [chosenMode, setMode] = useState<WebsiteMode>(initialDomain ? "check" : "apply")
   const [siteKind, setSiteKind] = useState<SiteKind>("auto")
   const [httpsMode, setHttpsMode] = useState<HttpsMode>("keep")
-  const [domain, setDomain] = useState(initialDomain ?? "")
+  const [domainInput, setDomain] = useState(initialDomain ?? "")
   const [sourceOrUpstream, setSourceOrUpstream] = useState("")
   const [request, setRequest] = useState(() =>
     initialDomain
@@ -86,6 +90,25 @@ export function WebsitePanel({
   const [lastPreviewUrl, setLastPreviewUrl] = useState("")
 
   const { cluster, instance } = target
+  const bridge = useDoApp(session, target, domainInput, initialLaunch)
+  const domain = domainInput || bridge.selected?.domain || ""
+  const managed = bridge.managed
+  const independent = !managed && !bridge.pending
+  const mode = bridge.pending ? "check" : chosenMode
+
+  function changeDomain(value: string, originId = "") {
+    bridge.select(originId || matchDomain(bridge.origins, value)?.originId || "")
+    setDomain(value)
+    if (originId || bridge.selected || matchDomain(bridge.origins, value)) {
+      setMode("check")
+      setSiteKind("auto")
+      setHttpsMode("keep")
+      setSourceOrUpstream("")
+      setRequest("")
+      setCredentials("")
+    }
+  }
+
   const { data: tunnelStatus, error: tunnelLoadError, loading: tunnelLoading } = useLoader(
     (signal) => getTunnelStatus(session, cluster, instance, signal),
     [session, cluster, instance, tunnelRevision],
@@ -134,6 +157,10 @@ export function WebsitePanel({
   async function run() {
     const text = request.trim()
     if (!text || running || stopPending) return
+    if (mode !== "check" && managed && (siteKind === "proxy" || httpsMode !== "keep")) {
+      setError("请核对站点归属，已接管入口在 DoApp 配置。")
+      return
+    }
     const credentialRefs = mode === "apply" ? credentials.split(/[\s,]+/).filter(Boolean) : []
     if (credentialRefs.some((value) => !/^[a-z0-9][a-z0-9.-]*$/.test(value))) {
       setError("受管凭据只能填写资源名")
@@ -156,6 +183,7 @@ export function WebsitePanel({
 
     const instruction = [
       `使用 nginx-ops Skill 处理目标 ${target.cluster}/${target.instance}。`,
+      managed ? "该站点由 DoApp 管理访问入口。仅维护内网源站，禁止新增对外监听、变更入口域名或对外反代和证书。" : "",
       mode === "check" ? "保持只读，不修改 Nginx 配置或站点文件。" : "",
       mode === "plan" ? "只生成部署或变更计划（配置草案、验证步骤与回滚方案），不执行写入。" : "",
       mode === "apply"
@@ -225,6 +253,7 @@ export function WebsitePanel({
 
   return (
     <ConsolePage className="h-full" contentClassName="space-y-4">
+      <DoAppPanel bridge={bridge} target={target} disabled={running} onSelect={(origin) => changeDomain(origin?.domain ?? "", origin?.originId)} />
       <section aria-label="在线端口与内部站点直达" className="card-surface space-y-3 p-4">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -237,7 +266,7 @@ export function WebsitePanel({
                     {tunnelStatus.connected ? "隧道在线" : "等待隧道接入"}
                   </Badge>
                 ) : (
-                  <Badge variant="outline">未接入隧道网关</Badge>
+                  <Badge variant="outline">未接入预览隧道</Badge>
                 )}
               </div>
               <p className="break-all text-xs text-muted-foreground">
@@ -263,7 +292,7 @@ export function WebsitePanel({
 
         {tunnelStatus && !tunnelStatus.configured ? (
           <p className="rounded-md bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground">
-            尚未配置隧道网关。在 Gateway 配置 <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_URL</code> 与{" "}
+            DoOps 端口预览尚未配置。在 Gateway 配置 <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_URL</code> 与{" "}
             <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_SECRET</code>，并为目标 Agent 启用{" "}
             <code className="font-mono text-foreground">tunnel-agent</code> 后，即可自动发现监听端口并一键在线访问内部站点。
           </p>
@@ -291,14 +320,14 @@ export function WebsitePanel({
                         <ExternalLink aria-hidden="true" className="size-3" />
                         {openingPort === item.port ? "签发中…" : "在线访问"}
                       </Button>
-                      <Button
+                      {(managed || independent) && <Button
                         type="button"
                         size="sm"
-                        disabled={running}
-                        onClick={() => bindPortToNginx(item.port)}
+                        disabled={running || bridge.pending}
+                        onClick={() => managed ? bridge.setDelivery({ port: item.port }) : bindPortToNginx(item.port)}
                       >
-                        挂到域名
-                      </Button>
+                        {managed ? "交给 DoApp" : "挂到域名"}
+                      </Button>}
                     </div>
                   </li>
                 ))}
@@ -363,15 +392,15 @@ export function WebsitePanel({
           <div className="flex min-w-0 items-center gap-2.5">
             <Globe2 aria-hidden="true" className="size-5 shrink-0 text-primary" />
             <div className="min-w-0">
-              <h2 className="text-base font-semibold">动态建站与 Nginx 多站网关</h2>
+              <h2 className="text-base font-semibold">{independent ? "动态建站与 Nginx 多站网关" : "Nginx 源站运维"}</h2>
               <p className="break-all text-xs text-muted-foreground">
-                统一 80/443 入口动态共存（静态/SPA/反代/容器/子路径）· {target.cluster}/{target.instance}
+                {managed ? "对外域名和访问策略由 DoApp 管理" : independent ? "统一 80/443 入口动态共存（静态/SPA/反代/容器/子路径）" : "站点归属待核实，仅可只读巡检"} · {target.cluster}/{target.instance}
               </p>
             </div>
           </div>
           <SegmentedControl
             value={mode}
-            disabled={running}
+            disabled={running || bridge.pending}
             ariaLabel="网站操作模式"
             onChange={setMode}
             options={(["check", "plan", "apply"] as const).map((value) => ({ value, label: modeLabel(value) }))}
@@ -380,12 +409,12 @@ export function WebsitePanel({
 
         <div className="flex flex-col items-stretch gap-3">
           <div className="flex flex-wrap gap-2">
-            {QUICK_REQUESTS.map((item) => (
+            {QUICK_REQUESTS.filter((item) => independent || item.kind !== "proxy").map((item) => (
               <Button
                 key={item.label}
                 type="button"
                 size="sm"
-                disabled={running}
+                disabled={running || (bridge.pending && item.mode === "apply")}
                 onClick={() => {
                   setMode(item.mode)
                   setSiteKind(item.kind)
@@ -399,11 +428,11 @@ export function WebsitePanel({
             ))}
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className={independent ? "grid gap-2 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-2 lg:grid-cols-3"}>
             <Input
               aria-label="域名"
               value={domain}
-              onChange={(event) => setDomain(event.target.value)}
+              onChange={(event) => changeDomain(event.target.value)}
               disabled={running}
               placeholder="域名，例如 app.example.com"
             />
@@ -416,7 +445,7 @@ export function WebsitePanel({
             >
               <option value="auto">自动识别 / 存量站点</option>
               <option value="static">静态网站 / SPA</option>
-              <option value="proxy">反向代理站点</option>
+              {independent && <option value="proxy">反向代理站点</option>}
             </Select>
             <Input
               aria-label="静态路径或后端地址"
@@ -425,7 +454,7 @@ export function WebsitePanel({
               disabled={running}
               placeholder={sourcePlaceholder}
             />
-            <Select
+            {independent && <Select
               scale="sm"
               aria-label="HTTPS 策略"
               value={httpsMode}
@@ -435,7 +464,7 @@ export function WebsitePanel({
               <option value="keep">HTTPS：保持现有 / 仅 HTTP</option>
               <option value="auto">HTTPS：自动申请证书 (ACME)</option>
               <option value="existing">HTTPS：使用已有证书路径</option>
-            </Select>
+            </Select>}
           </div>
 
           <label className="flex min-h-28 grow shrink-0 flex-col gap-1.5">
@@ -445,7 +474,7 @@ export function WebsitePanel({
               value={request}
               onChange={(event) => setRequest(event.target.value)}
               disabled={running}
-              placeholder="例如：把工作区 dist 发布到 app.example.com，/api 反代到 127.0.0.1:8080，并开启 HTTPS。"
+              placeholder={!independent ? "例如，核对内网源站版本和健康检查记录。" : "例如，把工作区 dist 发布到 app.example.com，/api 反代到 127.0.0.1:8080，并开启 HTTPS。"}
               className="min-h-28 flex-1 resize-y text-sm leading-6 focus:ring-2 focus:ring-ring/20"
             />
           </label>
@@ -468,7 +497,7 @@ export function WebsitePanel({
                 <Square aria-hidden="true" className="size-3.5" /> {stopPending ? "停止中…" : "停止"}
               </Button>
             ) : (
-              <Button type="button" onClick={() => void run()} disabled={!request.trim()} variant="primary">
+              <Button type="button" onClick={() => void run()} disabled={!request.trim() || (mode !== "check" && bridge.pending)} variant="primary">
                 <Send aria-hidden="true" className="size-3.5" /> {mode === "apply" ? "执行部署 / 变更" : "开始执行"}
               </Button>
             )}

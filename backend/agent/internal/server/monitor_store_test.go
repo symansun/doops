@@ -43,7 +43,7 @@ func TestGatewayMongoMonitorStoreFailClosedWhenUninitialized(t *testing.T) {
 	if _, _, err := nilStore.GetMonitorRunDetail(ctx, auth, "run_1"); err == nil {
 		t.Fatal("nil MongoGatewayStore GetMonitorRunDetail must fail closed")
 	}
-	if _, err := nilStore.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "sk", 0, 1); err == nil {
+	if _, err := nilStore.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "sk", 0, 1, false); err == nil {
 		t.Fatal("nil MongoGatewayStore ListInspectionMetricSeries must fail closed")
 	}
 	if _, err := nilStore.ListLatestInspectionMetricPairs(ctx, []monitorLatestMetricPair{{Skill: "sk", Key: "k"}}, nil); err == nil {
@@ -287,7 +287,7 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 		t.Fatalf("op CountMonitorRuns = (%d, %v)", opCount, err)
 	}
 
-	series, err := store.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "edge-a-mon-skill", 0, now.Add(time.Minute).UnixMilli())
+	series, err := store.ListInspectionMetricSeries(ctx, "prod-east", "edge-a", "edge-a-mon-skill", 0, now.Add(time.Minute).UnixMilli(), false)
 	if err != nil || len(series) != 2 {
 		t.Fatalf("ListInspectionMetricSeries = (%+v, %v), want 2 series", series, err)
 	}

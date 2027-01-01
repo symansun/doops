@@ -4,6 +4,7 @@ import Link from "next/link"
 import { Menu, Search } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import type { WebsiteLaunch } from "@/lib/deploy/doapp"
 import { clearServerSession, sessionIsAdmin, type Session, type Target } from "@/lib/core/client"
 import { AccountMenu } from "@/components/console/account-menu"
 import { randomSession, targetClusterAvailable } from "@/lib/core/gateway"
@@ -138,6 +139,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     terminalAiNotice,
     setTerminalAiNotice,
     pendingControlPlanePlan,
+    deploymentIntent,
     codeWorkspace,
     agentRuntime,
     openedAgentRuntime,
@@ -162,8 +164,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     session,
     selected,
     onlineSelected,
-    sessionId,
-    pluginAskSessionId,
+    sessionId: askSessionId,
     view,
     tab,
     setError,
@@ -196,7 +197,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [imageCatalogSub, setImageCatalogSub] = useState<ImageCatalogSubTab>("projects")
   const [activePluginId, setActivePluginId] = useState<string>("")
   const [catalogContext, setCatalogContext] = useState<{row: CatalogRow; targetKey: string; sessionId: string; scope:string} | null>(null)
-  const [websiteLaunchDomain, setWebsiteLaunchDomain] = useState("")
+  const [websiteLaunch, setWebsiteLaunch] = useState<WebsiteLaunch>()
+  useEffect(() => {
+    if (websiteLaunch && (!session || view !== "console" || tab !== "website" ||
+      onlineSelected?.cluster !== websiteLaunch.cluster || onlineSelected?.instance !== websiteLaunch.instance)) {
+      setWebsiteLaunch(undefined)
+    }
+  }, [websiteLaunch, session, view, tab, onlineSelected?.cluster, onlineSelected?.instance])
   const [assetNamespace, setAssetNamespace] = useState("")
   const [auditOperationId, setAuditOperationId] = useState("")
   const [credentialLaunch, setCredentialLaunch] = useState<CredentialLaunchContext | null>(null)
@@ -423,7 +430,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function openAssetPage(next: AssetPage) {
-    lastLedger.current = next
+    lastLedger.current = "focusSystem" in next ? { section: "systems" } : next
     setAssetPage(next)
   }
 
@@ -520,7 +527,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (blockTerminalSwitch()) return false
     const blocker = targetSwitchBlocker({
       skillRunning,
-      agentBusy: Boolean(agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(sessionId))),
+      agentBusy: Boolean(agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(askSessionId))),
       execRunning: false,
     })
     if (blocker) { setError(blocker); return false }
@@ -596,7 +603,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setAdminTab,
     setCredentialLaunch,
     setCatalogContext,
-    setWebsiteLaunchDomain,
+    setWebsiteLaunch,
     setAssetNamespace,
     setAuditOperationId,
     setAssetOrigin,
@@ -772,6 +779,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     pluginState,
   )
   const pluginsReady = pluginStatus !== "loading"
+  const deploymentReady = pluginStatus === "ready" && findPluginView(pluginState, "doops.delivery")?.effective
   const currentPluginEnabled = !currentOwningPlugin || !pluginState || isPluginEnabled(pluginState, currentOwningPlugin.id)
   if (!currentOwningPlugin) {
     activeMountedPluginRef.current = null
@@ -838,7 +846,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onSelect={chooseWorkspaceTarget}
             onViewAll={() => {
               if (blockTerminalSwitch()) return
-              if (agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(sessionId))) { setError("请等待当前 Agent 操作结束。"); return }
+              if (agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(askSessionId))) { setError("请等待当前 Agent 操作结束。"); return }
               clearSelection(browserSessionStorage(), session)
               setSelected(null); setAssetOrigin(null); setTab("overview"); setSessionId(randomSession())
             }}
@@ -1017,6 +1025,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       )}
       {view === CONSOLE_HOME ? (
         <DashboardPanel session={session} targets={targets} directory={directory} loading={loading}
+          onOpenSystem={canNavigateDestination({ view: "assets", area: "systems" }, pluginState, { isAdmin }).ok
+            ? focus => openAssetArea("systems", focus) : undefined}
           onRefresh={() => {
             invalidateSecurityBriefCache(session)
             setSecurityBriefTick((t) => t + 1)
@@ -1026,6 +1036,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           pluginState={pluginState}
           securityBrief={securityBrief}
           onOpenDestination={navigateDestination}
+          onAskAiFollowUp={openAiFollowUp}
           onOpenTargetTool={(target, targetTab) => openTargetConsoleTool(target, targetTab)}
           onOpenInspectionRun={(runId) => {
             const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
@@ -1327,12 +1338,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               loading={loading}
               pluginState={pluginState}
               resource={resource}
-              websiteLaunchDomain={websiteLaunchDomain}
+              websiteLaunch={websiteLaunch}
               assetNamespace={assetNamespace}
               filesInitialPath={filesInitialPath}
               setFilesInitialPath={setFilesInitialPath}
               selectTab={selectTab}
               openView={openView}
+              onOpenSystems={canNavigateDestination({ view: "assets", area: "systems" }, pluginState, { isAdmin }).ok
+                ? () => openAssetArea("systems", { target: { cluster: selected.cluster, instance: selected.instance } }) : undefined}
               openObservabilityArea={openObservabilityArea}
               openTargetAskWithPrompt={openTargetAskWithPrompt}
               openAskWithPrompt={openAskWithPrompt}
@@ -1434,6 +1447,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onDispatchToTargetChat={(nextTarget, prompt) => {
               openTargetAskWithPrompt(nextTarget, prompt)
             }}
+            deploymentIntent={deploymentReady ? deploymentIntent : undefined}
+            onOpenWebsite={deploymentReady && findPluginView(pluginState, "doops.website")?.effective
+              ? (target, domain, evidence) => openTargetConsoleTool(target, "website", { clearCatalog: true, websiteDomain: domain, websiteEvidence: evidence })
+              : undefined}
             onOpenAutomationRun={!pluginState || isPluginEnabled(pluginState, "doops.automation") ? (runId) => {
               setTasksSub("runs")
               setTasksRunId(runId)

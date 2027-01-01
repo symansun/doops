@@ -450,6 +450,22 @@ func TestMonitorArtifactMetricsAreNeverCapped(t *testing.T) {
 	}
 }
 
+func TestDeploymentMetricSources(t *testing.T) {
+	const skill = "test-skill"
+	runs := map[string]bool{"local": false, "ssh": false, "mixed": false, "unknown": false, "wrong": false}
+	for _, id := range []string{"local", "mixed", "outside"} {
+		markDirectMetricItem(runs, skill, mongoMonitorRunItemRecord{RunID: id, AssetKind: "skill", AssetID: skill})
+	}
+	for _, id := range []string{"mixed", "ssh"} {
+		markDirectMetricItem(runs, skill, mongoMonitorRunItemRecord{RunID: id, AssetKind: "vm", CollectorMethod: "ssh_skill_script"})
+	}
+	markDirectMetricItem(runs, skill, mongoMonitorRunItemRecord{RunID: "ssh", AssetKind: "skill", AssetID: skill})
+	markDirectMetricItem(runs, skill, mongoMonitorRunItemRecord{RunID: "wrong", AssetKind: "skill", AssetID: "other"})
+	if !runs["local"] || runs["ssh"] || runs["mixed"] || runs["unknown"] || runs["wrong"] || runs["outside"] {
+		t.Fatalf("only direct runs can supply deployment utilization: %+v", runs)
+	}
+}
+
 func TestMonitorMetricsHTTP(t *testing.T) {
 	f := monitorEngineFixture(t)
 	now := time.Now().UTC()
@@ -486,6 +502,15 @@ func TestMonitorMetricsHTTP(t *testing.T) {
 	}
 	if cpu.Points[0].RunID != "run_http_metrics_a" || cpu.Points[1].RunID != "run_http_metrics_b" {
 		t.Fatalf("points must carry their run id: %+v", cpu.Points)
+	}
+
+	const endpoint = "/v1/monitor/metrics?skill=web-inspector&target=local/host-a&range=1h&source="
+	f.http(t, f.admin, "GET", endpoint+"wrong", "", 400)
+	var direct monitorMetricSeriesResponse
+	if err := json.Unmarshal(f.http(t, f.admin, "GET", endpoint+"direct", "", 200), &direct); err != nil ||
+		direct.Source != "direct" || len(direct.Series) != 2 || len(direct.Series[0].Points) != 2 ||
+		direct.Series[0].Points[1].Value != 60 {
+		t.Fatalf("direct metrics response: %+v, err: %v", direct, err)
 	}
 
 	f.http(t, f.admin, "GET", "/v1/monitor/metrics?skill=web-inspector&target=local/host-a&range=30d", "", 200)
@@ -818,7 +843,7 @@ func TestInspectionMetricSeriesDownsamplesByBucketExtremes(t *testing.T) {
 		t.Fatalf("seed metric points: %v", err)
 	}
 	rawTotal := rawPoints + 1
-	series, err := store.ListInspectionMetricSeries(ctx, "local", "host-a", metricTestSkillSlug, fromMs, toMs)
+	series, err := store.ListInspectionMetricSeries(ctx, "local", "host-a", metricTestSkillSlug, fromMs, toMs, false)
 	if err != nil {
 		t.Fatalf("list series: %v", err)
 	}
@@ -891,7 +916,7 @@ func TestInspectionMetricSeriesStaysScopedToTarget(t *testing.T) {
 		t.Fatalf("seed metric points: %v", err)
 	}
 	for ti, target := range targets {
-		series, err := store.ListInspectionMetricSeries(ctx, target[0], target[1], metricTestSkillSlug, base-1, base+pointsPerTarget*1000)
+		series, err := store.ListInspectionMetricSeries(ctx, target[0], target[1], metricTestSkillSlug, base-1, base+pointsPerTarget*1000, false)
 		if err != nil {
 			t.Fatalf("list series %s/%s: %v", target[0], target[1], err)
 		}

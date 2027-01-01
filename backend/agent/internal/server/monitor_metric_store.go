@@ -90,6 +90,7 @@ type monitorMetricSeries struct {
 }
 
 type monitorMetricSeriesResponse struct {
+	Source   string                `json:"source,omitempty"`
 	Skill    string                `json:"skill"`
 	Cluster  string                `json:"cluster"`
 	Instance string                `json:"instance"`

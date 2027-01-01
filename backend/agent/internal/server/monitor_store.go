@@ -1520,7 +1520,7 @@ func attachMongoMonitorRunItemDiffs(ctx context.Context, s *MongoGatewayStore, r
 
 // ListInspectionMetricSeries returns time-series points grouped by metric_key
 // ordered oldest-to-newest.
-func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, instance, skill string, fromMs, toMs int64) ([]monitorMetricSeries, error) {
+func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, instance, skill string, fromMs, toMs int64, directOnly bool) ([]monitorMetricSeries, error) {
 	if s == nil || s.database == nil {
 		return nil, errors.New("gateway_mongodb_store_uninitialized")
 	}
@@ -1547,6 +1547,7 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 	}
 	defer cursor.Close(ctx)
 
+	runIDs := make(map[string]bool)
 	byKey := make(map[string]*monitorMetricSeries)
 	for cursor.Next(ctx) {
 		var doc mongoInspectionMetricDoc
@@ -1554,6 +1555,9 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 			return nil, err
 		}
 		m := doc.Metric
+		if directOnly && m.RunID != "" {
+			runIDs[m.RunID] = false
+		}
 		series, ok := byKey[m.Key]
 		if !ok {
 			series = &monitorMetricSeries{Key: m.Key}
@@ -1576,8 +1580,25 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 		return nil, err
 	}
 
+	if len(runIDs) > 0 {
+		if err := markDirectMetricRuns(ctx, s.Collection("runs"), cluster, instance, skill, runIDs); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]monitorMetricSeries, 0, len(byKey))
 	for _, series := range byKey {
+		if directOnly {
+			keep := series.Points[:0]
+			for _, point := range series.Points {
+				if runIDs[point.RunID] {
+					keep = append(keep, point)
+				}
+			}
+			series.Points = keep
+			if len(keep) == 0 {
+				continue
+			}
+		}
 		sort.Slice(series.Points, func(i, j int) bool {
 			if series.Points[i].AtMs != series.Points[j].AtMs {
 				return series.Points[i].AtMs < series.Points[j].AtMs
@@ -1589,6 +1610,44 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+// A relay also records SSH samples under its own target. Check the originating
+// run items before bucketing. A mixed run cannot identify an individual point.
+func markDirectMetricRuns(ctx context.Context, collection *mongo.Collection, cluster, instance, skill string, runs map[string]bool) error {
+	ids := make([]string, 0, len(runs))
+	for id := range runs {
+		ids = append(ids, id)
+	}
+	cursor, err := collection.Find(ctx, bson.M{
+		"kind": "monitor_run_item", "item.cluster": cluster, "item.instance": instance,
+		"item.run_id": bson.M{"$in": ids},
+	}, options.Find().SetProjection(bson.M{
+		"item.run_id": 1, "item.asset_kind": 1, "item.asset_id": 1, "item.collector_method": 1,
+	}))
+	if err != nil {
+		return err
+	}
+	defer cursor.Close(ctx)
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return err
+		}
+		markDirectMetricItem(runs, skill, doc.Item)
+	}
+	return cursor.Err()
+}
+
+func markDirectMetricItem(runs map[string]bool, skill string, item mongoMonitorRunItemRecord) {
+	if _, tracked := runs[item.RunID]; !tracked {
+		return
+	}
+	if item.AssetKind != "skill" || item.CollectorMethod == "ssh_skill_script" {
+		delete(runs, item.RunID)
+	} else if item.AssetID == skill {
+		runs[item.RunID] = true
+	}
 }
 
 // ListLatestInspectionMetrics aggregates the latest metric value per (skill, key).

@@ -47,6 +47,24 @@
 
 Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/monitor/*` 接口完成。
 
+## DoApp 接入
+
+按 [Gateway 配对配置](CONFIGURATION.md#doapp-私网接入) 启用后，登录用户通过 `GET /v1/plugins/doapp?cluster=dev&instance=local` 查询当前目标对应的 `enabled` 及 `origins[]`。每次调用都会重新校验用户目标授权和业务台账归属。未配置返回 `enabled=false` 及空数组，无权操作目标返回 403。
+
+`POST /v1/plugins/doapp` 接收单个不超过 8 KiB 的 JSON 对象，公共字段为 `cluster`、`instance`、`originId`、`action`。服务端根据配对选择地址、目标和业务系统，拒绝未知字段。
+
+| action | 附加字段 | 结果 |
+| --- | --- | --- |
+| `status` | 无 | 源站状态及关联站点回执。多网关可附带 `gatewaysApplied` 与 `gatewaysTotal`，已同步数小于总数时仍待同步。仅上游明确返回 `404 origin_not_found` 时显示 `unregistered`、版本 0 |
+| `requests` | 无 | 同一目标与业务系统的 `requests[]` |
+| `claim`、`reject` | `requestId` | 领取或拒绝后返回该条申请。领取后运维人员使用已授权的执行通道实施变更 |
+| `deliver` | 人工复核声明 `reviewed=true`、递增 `revision`、`source`、`evidenceRef`，可附带 `version`、`rollbackVersion`、`requestId` | 登记候选并回读状态。关联申请须使用已领取的申请编号和一致的制品、回滚版本。静态站也要求两项版本 |
+| `withdraw` | 新递增 `revision` | 撤回候选并返回受影响站点。在用站点的停用和撤权由 DoApp 管理人员执行 |
+
+`source` 填 `type`、`scheme`（http 或 https）、整数 `port`。类型 `kubernetes` 还要填 `namespace`、`service` 和 `uid`。类型 `host` 或 `static` 还要填 `host`，可选 `hostHeader`、`entryPath`。运维人员须核实目标、制品、执行记录和回滚版本，提交人工复核声明后才可交付。十进制字符串 `evidenceRef` 指向本人在同一目标最近 15 分钟内的成功 exec 审计事件。Gateway 校验事件归属、时间和执行状态，候选有效期从该事件结束时起算。最终业务验收在 DoApp 完成。
+
+私网请求使用独立双向 TLS，以审计事件编号作为 `X-Request-ID`。请求超时、跳转、异常响应或回执不匹配时返回 `doapp_outcome_unknown`。先查询站点或申请的当前状态，勿重复提交。审计不可用返回 503。审计写入失败、成员被撤权或相关台账移除时，交付不会自动改走其他路径。
+
 ## 受管凭据配置
 
 运行时引用凭据只要求该 target 的 grant，不要求额外凭据权限或逐用户绑定。
@@ -1724,3 +1742,8 @@ JSON-RPC 错误：
   [`NATURAL_LANGUAGE_DEPLOYMENT.md`](NATURAL_LANGUAGE_DEPLOYMENT.md)。
 - 升级 agent 镜像前，先确认新镜像已能在目标环境拉取。
 - 生成的脚本和报告放在 `/root/ws/<session>`，成为产品流程后要拉回源码仓库。
+
+
+### 部署评估的直采指标
+
+`GET /v1/monitor/metrics` 支持可选的 `source=direct`。沿用原 target 和巡检权限。按目标与 run_id 查验采集项后才做降采样，无法确定来源、SSH 代采或同一目标混合采集的运行不进入结果。成功响应回显 `source: "direct"`，未指定时沿用原查询。旧网关没有回显时，部署评估将来源标记为未知。无需迁移已有数据。

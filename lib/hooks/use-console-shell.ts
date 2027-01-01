@@ -260,7 +260,6 @@ export function useConsoleAgentWorkspace({
   selected,
   onlineSelected,
   sessionId,
-  pluginAskSessionId,
   view,
   tab,
   setError,
@@ -269,7 +268,6 @@ export function useConsoleAgentWorkspace({
   selected: Target | null
   onlineSelected: Target | null
   sessionId: string
-  pluginAskSessionId: string | null
   view: ConsoleView
   tab: Tab
   setError: (msg: string) => void
@@ -300,6 +298,8 @@ export function useConsoleAgentWorkspace({
     if (!session || !onlineSelected) return null
     return createDoopsCodeWorkspace({ session, target: onlineSelected, sessionId })
   }, [session, onlineSelected?.cluster, onlineSelected?.instance, sessionId])
+  // The visible assistant subscribes only for this target and session. Hidden or replaced panels cannot open a draft.
+  const deploymentIntent = useMemo<{ current: ((text: string) => void) | null }>(() => ({ current: null }), [codeWorkspace])
   const agentRuntime = useMemo(() => {
     if (!session || !onlineSelected || !codeWorkspace) return null
     return createDoopsAgentUiRuntime({
@@ -307,6 +307,10 @@ export function useConsoleAgentWorkspace({
       target: onlineSelected,
       sessionId,
       codeWorkspace,
+      onDeploymentIntent: (text) => {
+        if (!deploymentIntent.current) throw new Error("当前会话无法打开 AI 部署，请核对已授权目标与交付插件。")
+        deploymentIntent.current(text)
+      },
       onControlPlanePlan: (payload) => {
         setPendingControlPlanePlan({
           id: crypto.randomUUID(),
@@ -322,7 +326,7 @@ export function useConsoleAgentWorkspace({
         return false
       },
     })
-  }, [session, onlineSelected?.cluster, onlineSelected?.instance, sessionId, codeWorkspace])
+  }, [session, onlineSelected?.cluster, onlineSelected?.instance, sessionId, codeWorkspace, deploymentIntent])
   const handleControlPlanePlanConsumed = useCallback(() => {
     setPendingControlPlanePlan(null)
   }, [])
@@ -343,14 +347,13 @@ export function useConsoleAgentWorkspace({
   }, [agentRuntime, tab, terminalAiOpen, view])
   useEffect(() => {
     const pending = pendingAskPrefill.current
-    const activeAskSession = pluginAskSessionId || sessionId
-    if (pending && pending.targetKey === selected?.key && pending.sessionId === activeAskSession) {
+    if (pending && pending.targetKey === selected?.key && pending.sessionId === sessionId) {
       if (pending.autoSend && agentRuntime) {
         pendingAskPrefill.current = null
         setOpenedAgentRuntime(agentRuntime)
         void dispatchTerminalPromptToAi({
           runtime: agentRuntime,
-          sessionId: activeAskSession,
+          sessionId,
           request: {
             id: crypto.randomUUID(),
             prompt: pending.text,
@@ -362,7 +365,7 @@ export function useConsoleAgentWorkspace({
         pendingAskPrefill.current = null
         setAiComposerPrefill({
           id: crypto.randomUUID(),
-          sessionId: activeAskSession,
+          sessionId,
           text: pending.text,
           mode: "append",
         })
@@ -372,7 +375,7 @@ export function useConsoleAgentWorkspace({
     }
     setTerminalAiNotice("")
     setAskFocusedToolId(undefined)
-  }, [selected?.key, sessionId, pluginAskSessionId, agentRuntime])
+  }, [selected?.key, sessionId, agentRuntime])
   const handleComposerPrefillApplied = useCallback((id: string) => {
     setAiComposerPrefill((current) => (current?.id === id ? undefined : current))
   }, [])
@@ -472,15 +475,14 @@ export function useConsoleAgentWorkspace({
   const [agentSnapshot, setAgentSnapshot] = useState<AgentSessionSnapshot | null>(null)
   const [vulnImportBusy, setVulnImportBusy] = useState(false)
   const [vulnImportReceipt, setVulnImportReceipt] = useState<{ signature: string; message: string } | null>(null)
-  const activeAgentSessionId = pluginAskSessionId || sessionId
   useEffect(() => {
     if (!agentRuntime) { setAgentSnapshot(null); return }
     const read = () => {
-      try { setAgentSnapshot(agentRuntime.getSnapshot(activeAgentSessionId)) } catch { setAgentSnapshot(null) }
+      try { setAgentSnapshot(agentRuntime.getSnapshot(sessionId)) } catch { setAgentSnapshot(null) }
     }
     read()
-    try { return agentRuntime.subscribe(activeAgentSessionId, read) } catch { return undefined }
-  }, [agentRuntime, activeAgentSessionId])
+    try { return agentRuntime.subscribe(sessionId, read) } catch { return undefined }
+  }, [agentRuntime, sessionId])
   const detectedVulnImport = useMemo(
     () => extractLatestVulnImportDraftsFromItems((agentSnapshot?.items ?? []) as readonly unknown[]),
     [agentSnapshot?.items],
@@ -535,7 +537,7 @@ export function useConsoleAgentWorkspace({
           session,
           {
             ...draft,
-            import_session_id: activeAgentSessionId,
+            import_session_id: sessionId,
             cluster: draft.cluster || selected?.cluster || "",
             instance: draft.instance || selected?.instance || "",
           },
@@ -566,7 +568,7 @@ export function useConsoleAgentWorkspace({
     } finally {
       setVulnImportBusy(false)
     }
-  }, [session, detectedVulnImport, vulnImportBusy, activeAgentSessionId, selected?.cluster, selected?.instance, setError])
+  }, [session, detectedVulnImport, vulnImportBusy, sessionId, selected?.cluster, selected?.instance, setError])
   const askExecutionEntries = useMemo(
     () => extractAgentExecutionEntries((agentSnapshot?.items ?? []) as readonly AgentTimelineToolItemLike[]),
     [agentSnapshot?.items],
@@ -600,6 +602,7 @@ export function useConsoleAgentWorkspace({
     terminalAiNotice,
     setTerminalAiNotice,
     pendingControlPlanePlan,
+    deploymentIntent,
     codeWorkspace,
     agentRuntime,
     openedAgentRuntime,

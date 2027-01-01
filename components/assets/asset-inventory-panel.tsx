@@ -31,7 +31,10 @@ export type ClusterSourcePage = {
 type TargetOrigin = (MachinePage | ClusterSourcePage) & { returnTab?: TargetTab }
 type LedgerSection = "machines" | "clusters" | "systems"
 export type ClusterListState = Pick<ClusterSourcePage, "query" | "expanded">
-export type AssetPage = { section: LedgerSection } | ({ section: "clusters" } & ClusterListState) | TargetOrigin
+export type SystemFocus =
+  | { systemId: string; siteUrl?: string; siteTarget?: Pick<Target, "cluster" | "instance">; target?: never }
+  | { target: Pick<Target, "cluster" | "instance">; systemId?: never; siteUrl?: never; siteTarget?: never }
+export type AssetPage = { section: LedgerSection } | { section: "systems"; focusSystem: SystemFocus } | ({ section: "clusters" } & ClusterListState) | TargetOrigin
 
 export function assetReturnLabel(page: AssetPage): string {
   if ("machineId" in page) return `返回机器 ${page.machineId}`
@@ -191,8 +194,14 @@ export function AssetInventory({
         )}
         {page.section === "systems" && (
           <BusinessAssetsPanel
+            focusSystem={"focusSystem" in page ? page.focusSystem : undefined}
+            directory={directory}
+            onOpenInspection={openAutomationRun}
             session={session}
             targets={targets}
+            onOpenWorkspace={selectedTarget && selectedTarget.status !== "offline" && onOpenWebsite
+              ? () => onOpenWebsite(selectedTarget, "", page)
+              : undefined}
             onOpenDeployment={(system, dep, target, tab) => {
               if (tab === "ask" && onAskAsset) {
                 onAskAsset(target, buildBusinessDeploymentPrompt(system, dep), page)

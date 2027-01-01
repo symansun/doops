@@ -234,7 +234,7 @@ func formatDynamicSkillCatalog(skillsRoot string, kubernetes bool) string {
 		if slug == "" || slug == "distill" {
 			continue
 		}
-		if !kubernetes && (slug == "k8s" || slug == "image-build" || slug == "inspect-k8s-cluster") {
+		if !kubernetes && (slug == "k8s" || slug == "inspect-k8s-cluster") {
 			continue
 		}
 		desc := strings.Join(strings.Fields(strings.TrimSpace(sk.Description)), " ")

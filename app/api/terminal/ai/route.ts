@@ -6,7 +6,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
-const ALLOWED_ACTIONS = new Set(["ask", "explain", "fix", "followup"])
+const ALLOWED_ACTIONS = new Set(["ask", "explain", "fix", "followup", "application-plan"])
 
 const RESPONSE_HEADERS = {
   "Cache-Control": "no-store",
@@ -66,6 +66,9 @@ export async function POST(req: Request) {
   if (!question || question.length > 4000) {
     return Response.json({ error: "提问内容不能为空且不能超过 4000 字符" }, { status: 400, headers: RESPONSE_HEADERS })
   }
+  if (action === "application-plan" && (cwd || contextPrompt)) {
+    return Response.json({ error: "部署草稿只接收明确填写的部署需求" }, { status: 400, headers: RESPONSE_HEADERS })
+  }
   if (!ALLOWED_ACTIONS.has(action)) {
     return Response.json({ error: "不支持的操作类型" }, { status: 400, headers: RESPONSE_HEADERS })
   }
@@ -106,7 +109,8 @@ export async function POST(req: Request) {
           {
             error: "terminal_ai_gateway_unsupported",
             code: "terminal_ai_gateway_unsupported",
-            message: "当前 Gateway 尚未升级单次终端 AI 接口，请升级 Gateway 或改用右侧「AI 协同」",
+            message: action === "application-plan" ? "当前网关不支持部署计划，请升级网关。"
+              : "当前 Gateway 尚未升级单次终端 AI 接口，请升级 Gateway 或改用右侧「AI 协同」",
           },
           { status: 501, headers: RESPONSE_HEADERS },
         )

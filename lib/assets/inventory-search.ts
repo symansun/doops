@@ -149,7 +149,7 @@ const DEMO_SEARCH_ITEMS: InventorySearchItem[] = [
     description: "统一云控制台官网入口",
     target: "prod-cn/web-01",
     state: "active",
-    attributes: { domain: "portal.acme.example" },
+    attributes: { domain: "portal.acme.example", url: "https://portal.acme.example/", system_id: "sys-cloud-portal" },
   },
   {
     kind: "database",

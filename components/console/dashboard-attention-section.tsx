@@ -16,9 +16,16 @@ import {
   unacknowledgeAlert,
   type AlertGovernanceSnapshot,
 } from "@/lib/monitor/alert-governance"
+import type { SystemFocus } from "../assets/asset-inventory-panel"
+import type { BusinessSystemRecord } from "@/lib/assets/assets"
+import { buildWebsiteHealth } from "@/lib/assets/website-health"
 import type { Session, Target } from "@/lib/core/client"
-import type { ConsoleNavEntry, TargetTab } from "@/lib/console/console-views"
+import type { AiFollowUpRequest } from "@/lib/console/console-navigation"
+import type { ConsoleNavEntry } from "@/lib/console/console-views"
 import {
+  buildAttentionFollowUp,
+  findAlertWebsite,
+  groupRunAnomalies,
   summarizeRunAnomalies,
   type DashboardAttentionItem,
   type RunAnomalySummary,
@@ -27,9 +34,56 @@ import { fetchMonitorRunDetail } from "@/lib/monitor/monitor-engine"
 import type { SecurityHeadlineBrief } from "@/lib/security/security-brief"
 import { SEVERITY_LABELS } from "@/lib/security/security-center"
 import { ChevronRightIcon } from "../shared/icons"
-import { Badge, Button, Input, Modal, Stack } from "../ui"
+import { Badge, Button, Input, Modal, Select, Stack } from "../ui"
 
 const DEFAULT_VISIBLE_ALERTS = 3
+
+interface DashboardRunSummary extends RunAnomalySummary {
+  byTarget: ReturnType<typeof groupRunAnomalies>
+  probeFor: ReturnType<typeof buildWebsiteHealth>
+}
+
+function AttentionFollowUp({
+  item, summary, targets, systems, onOpenSystem, automationEnabled, onAsk,
+}: {
+  item: DashboardAttentionItem
+  summary?: DashboardRunSummary | null
+  targets: Target[]
+  systems: BusinessSystemRecord[]
+  onOpenSystem?: (focus: SystemFocus) => void
+  automationEnabled: boolean
+  onAsk: (request: AiFollowUpRequest) => void
+}) {
+  const [selected, setSelected] = useState("")
+  if (item.kind === "offline_target") return null
+  if (item.kind === "failed_run" && !summary) {
+    return <span className="text-xs text-muted-foreground">{summary === null ? "报告读取失败" : "读取异常明细…"}</span>
+  }
+
+  const candidates = summary
+    ? targets.filter((t) => t.status !== "offline" && summary.byTarget.has(t.key))
+    : []
+  const multiple = summary && summary.byTarget.size > 1
+  const target = summary ? (multiple ? candidates.find((t) => t.key === selected) : candidates[0]) : item.target
+  if (summary && !candidates.length) return <span className="text-xs text-muted-foreground">无可用的异常目标</span>
+  if (!summary && !item.target) return null
+  const focus = onOpenSystem && target && summary && findAlertWebsite(systems, target, summary.probeFor)
+  return (
+    <>
+      {multiple && (
+        <Select scale="sm" aria-label="选择排查目标" className="w-44 max-w-full" value={selected} onChange={(e) => setSelected(e.target.value)}>
+          <option value="">选择排查目标</option>
+          {candidates.map((t) => <option key={t.key} value={t.key}>{t.key}</option>)}
+        </Select>
+      )}
+      {focus && onOpenSystem && <Button size="sm" variant="ghost" onClick={() => onOpenSystem(focus)}>定位业务</Button>}
+      <Button size="sm" variant="ghost" disabled={!target}
+        onClick={() => target && onAsk(buildAttentionFollowUp(item, target, automationEnabled, summary?.byTarget.get(target.key)))}>
+        AI 排查
+      </Button>
+    </>
+  )
+}
 
 export function AttentionSection({
   session,
@@ -41,7 +95,10 @@ export function AttentionSection({
   inspectionEnabled,
   automationEnabled,
   onOpenDestination,
-  onOpenTargetTool,
+  targets,
+  systems,
+  onOpenSystem,
+  onAskAiFollowUp,
   onOpenInspectionRun,
 }: {
   session: Session
@@ -53,11 +110,14 @@ export function AttentionSection({
   inspectionEnabled: boolean
   automationEnabled: boolean
   onOpenDestination?: (dest: ConsoleNavEntry["destination"]) => void
-  onOpenTargetTool?: (target: Target, tab: TargetTab) => void
+  targets: Target[]
+  systems: BusinessSystemRecord[]
+  onOpenSystem?: (focus: SystemFocus) => void
+  onAskAiFollowUp: (request: AiFollowUpRequest) => void
   onOpenInspectionRun?: (runId: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [runAnomalies, setRunAnomalies] = useState<Record<string, RunAnomalySummary>>({})
+  const [runAnomalies, setRunAnomalies] = useState<Record<string, DashboardRunSummary | null>>({})
   const [governance, setGovernance] = useState<AlertGovernanceSnapshot | null>(null)
   const [govBusyKey, setGovBusyKey] = useState("")
   const [govError, setGovError] = useState("")
@@ -70,7 +130,7 @@ export function AttentionSection({
     reason: string
   } | null>(null)
   const hasCritical = items.some((i) => i.severity === "critical") || securityCriticalCount > 0
-  const displayed = expanded ? items : items.slice(0, DEFAULT_VISIBLE_ALERTS)
+  const displayed = useMemo(() => expanded ? items : items.slice(0, DEFAULT_VISIBLE_ALERTS), [expanded, items])
   const hiddenCount = Math.max(0, items.length - displayed.length)
 
   useEffect(() => {
@@ -157,25 +217,25 @@ export function AttentionSection({
 
   // 按需拉取当前展示的失败巡检批次详情，直接告诉用户具体是哪台节点、哪个检查项异常。
   useEffect(() => {
-    const missing = visibleFailedRunIds.filter((id) => !runAnomalies[id])
+    const missing = visibleFailedRunIds.filter((id) => !Object.hasOwn(runAnomalies, id))
     if (missing.length === 0) return
     const ctrl = new AbortController()
     void Promise.allSettled(
       missing.map(async (runId) => {
         const detail = await fetchMonitorRunDetail(session, runId, ctrl.signal)
-        return { runId, summary: summarizeRunAnomalies(detail.items ?? [], 3, detail.run?.ai_analysis) }
+        if (detail.run?.id !== runId || detail.items?.some((row) => row.run_id && row.run_id !== runId)) {
+          throw new Error("巡检明细与当前报告不匹配")
+        }
+        return {
+          ...summarizeRunAnomalies(detail.items ?? [], 3, detail.run.ai_analysis),
+          byTarget: groupRunAnomalies(detail.items ?? []),
+          probeFor: buildWebsiteHealth([detail]),
+        }
       }),
     ).then((results) => {
       if (ctrl.signal.aborted) return
-      const next: Record<string, RunAnomalySummary> = {}
-      for (const r of results) {
-        if (r.status === "fulfilled") {
-          next[r.value.runId] = r.value.summary
-        }
-      }
-      if (Object.keys(next).length > 0) {
-        setRunAnomalies((prev) => ({ ...prev, ...next }))
-      }
+      const next = Object.fromEntries(results.map((r, i) => [missing[i], r.status === "fulfilled" ? r.value : null]))
+      setRunAnomalies((prev) => ({ ...prev, ...next }))
     })
     return () => ctrl.abort()
   }, [session, visibleFailedRunIds, runAnomalies])
@@ -292,15 +352,11 @@ export function AttentionSection({
         ))}
         {displayed.map((item) => {
           const runSummary = item.kind === "failed_run" && item.runId ? runAnomalies[item.runId] : undefined
-          const inferredTargetKey =
-            item.targetKey ||
-            (runSummary && runSummary.highlights.length > 0 && runSummary.highlights.every((h) => h.targetKey === runSummary.highlights[0].targetKey)
-              ? runSummary.highlights[0].targetKey
-              : undefined)
+          const inferredTargetKey = item.targetKey || (runSummary?.byTarget.size === 1 ? runSummary.byTarget.keys().next().value : undefined)
           const targetScope = parseTargetKeyScope(inferredTargetKey)
           const ackScope = targetScope.cluster && targetScope.instance ? targetScope : undefined
           const ack = governance ? findAlertAck(governance.acks, item.id, Date.now(), ackScope) : undefined
-          const canAck = isAdmin || Boolean(ackScope)
+          const canAck = isAdmin || (ackScope && (item.kind === "offline_target" || targets.some((t) => t.key === inferredTargetKey)))
           const silenced = governance ? matchAlertSilence(governance.silences, targetScope) : undefined
           return (
             <div key={item.id} className="space-y-1 py-2 first:pt-0 last:pb-0">
@@ -332,7 +388,7 @@ export function AttentionSection({
                   <span className="truncate font-mono font-medium text-foreground">{item.title}</span>
                   <span className="min-w-0 truncate text-muted-foreground" title={item.tooltip || item.detail}>{item.detail}</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
                   {canAck && (
                     <Button
                       size="sm"
@@ -343,7 +399,7 @@ export function AttentionSection({
                       {ack ? "取消认领" : "认领"}
                     </Button>
                   )}
-                  {!silenced && (item.targetKey || isAdmin) && (
+                  {!silenced && canAck && (item.targetKey || isAdmin) && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -376,11 +432,10 @@ export function AttentionSection({
                       监控
                     </Button>
                   )}
-                  {item.target && onOpenTargetTool && (
-                    <Button size="sm" variant="ghost" onClick={() => onOpenTargetTool(item.target!, "ask")}>
-                      AI 排查
-                    </Button>
-                  )}
+                  <AttentionFollowUp
+                    item={item} summary={runSummary} targets={targets} systems={systems}
+                    onOpenSystem={onOpenSystem} automationEnabled={automationEnabled} onAsk={onAskAiFollowUp}
+                  />
                   {item.runId && automationEnabled && onOpenInspectionRun && (
                     <Button size="sm" variant="ghost" onClick={() => onOpenInspectionRun(item.runId!)}>
                       查看报告

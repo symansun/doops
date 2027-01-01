@@ -20,7 +20,7 @@ type monitorPersistence interface {
 	PersistMonitorRunResults(context.Context, monitorRunRecord, []monitorRunItemRecord, []monitorResourceSnapshot, []monitorSeriesBridgeEntry) (int, error)
 	ListMonitorRunsFiltered(context.Context, TokenAuth, monitorRunListFilter) ([]monitorRunRecord, error)
 	GetMonitorRunDetail(context.Context, TokenAuth, string) (monitorRunRecord, []monitorRunItemRecord, error)
-	ListInspectionMetricSeries(context.Context, string, string, string, int64, int64) ([]monitorMetricSeries, error)
+	ListInspectionMetricSeries(context.Context, string, string, string, int64, int64, bool) ([]monitorMetricSeries, error)
 	ListLatestInspectionMetricPairs(context.Context, []monitorLatestMetricPair, func(string, string) bool) ([]monitorLatestMetricItem, error)
 	ListLatestInspectionMetrics(context.Context, []string, []string, func(string, string) bool) ([]monitorLatestMetricItem, error)
 	ListMonitorTargetsByTags(context.Context, []string) ([]monitorTargetRef, error)

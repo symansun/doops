@@ -20,6 +20,21 @@ export function isDoopsAgentSessionBusy(snapshot: AgentSessionSnapshot): boolean
   return agentTurnRunning(snapshot)
 }
 
+// Route only the opening request. The planner receives its words unchanged and owns all field extraction.
+export function deploymentIntentFromText(text: string) {
+  const message = text.trim()
+  if (message.startsWith("/deploy ")) return message.slice("/deploy ".length).trim()
+  const polite = ["请帮我", "帮我", "请"].find(prefix => message.startsWith(prefix))
+  const request = message.slice(polite?.length ?? 0).trimStart().toLowerCase()
+  if (!request || ["?", "？", "吗", "如何", "怎么", "为什么", "什么", "是否", "能否", "不需要", "不要", "不用", "禁止",
+    "取消", "暂不", "检查", "排查", "确认一下", "查看", "查询", "日志", "状态", "进度", "失败", "报错", "说明", "方案", "教程",
+    "公告", "通知", "新闻", "文章", "动态", "doops", "agent 自身", "管理系统自身"].some(word => request.includes(word))) return
+  const action = ["部署", "发布", "回滚"].some(verb => request.startsWith(verb))
+  const directed = ["把", "将", "给"].some(prefix => request.startsWith(prefix)) &&
+    ["更新到", "升级到", "部署到", "发布到", "回滚到"].some(verb => request.includes(verb))
+  if (action || directed) return message
+}
+
 export function createDoopsAgentUiRuntime(options: {
   session: Session
   target: Target
@@ -27,6 +42,7 @@ export function createDoopsAgentUiRuntime(options: {
   codeWorkspace?: CodeWorkspaceSource
   readOnly?: boolean
   reconnectDelaysMs?: readonly number[]
+  onDeploymentIntent?: (intent: string) => void
   onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
   shouldBypassControlPlane?: (text: string) => boolean
 }): SimpleAgentRuntime {
@@ -38,7 +54,25 @@ export function createDoopsAgentUiRuntime(options: {
     defaultAgentLabel: "AI 运维助手",
     interactionMode: "acp",
     toolNamespace: "doagent",
-    transport,
+    transport: {
+      ...transport,
+      send(params) {
+        const { input } = params
+        if (!options.onDeploymentIntent || options.readOnly || input.attachments?.length || input.references?.length || input.promptContext) {
+          return transport.send(params)
+        }
+        const intent = deploymentIntentFromText(input.text)
+        if (!intent) return transport.send(params)
+        // Keep SDK command confirmation and timeline semantics, without dispatching an Agent operation.
+        options.onDeploymentIntent(intent)
+        const id = `${params.commandId}:deployment-draft`
+        params.emit({ type: "text-start", id, role: "assistant" })
+        params.emit({ type: "text-delta", id, delta: "已打开 AI 部署，请核对计划。尚未执行任何变更。" })
+        params.emit({ type: "text-end", id })
+        params.emit({ type: "run-finish", status: "idle" })
+        return Promise.resolve()
+      },
+    },
     loadArtifact: async (sessionId, artifactId) =>
       loadDoopsWorkspaceArtifact(codeWorkspace, sessionId, artifactId),
     projectSnapshot: (snapshot) => ({

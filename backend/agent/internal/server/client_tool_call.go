@@ -66,7 +66,13 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		return h.handleCOSToolCall(ctx, auth, cluster, instance, req, params, writeJSON)
 	}
 	var promptArgs api.AgentPromptParams
+	var applicationSummary string
 	if params.Name == "doops_agent_prompt" {
+		prepared, summary, err := prepareApplicationPlan(params.Arguments)
+		if err != nil {
+			return writeJSON(buildErrorResponse(req.ID, -32602, err.Error()))
+		}
+		params.Arguments, applicationSummary = prepared, summary
 		if err := json.Unmarshal(params.Arguments, &promptArgs); err != nil {
 			writeJSON(buildErrorResponse(req.ID, -32602, "invalid agent prompt arguments"))
 			return nil
@@ -155,6 +161,12 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		params.Arguments = arguments
 	}
+	callSummary := func() string {
+		if applicationSummary != "" {
+			return applicationSummary
+		}
+		return summarizeToolCall(params.Name, params.Arguments)
+	}
 	startAudit := h.store.StartAudit
 	if params.Name == "doops_file_write" || action == ActionAgentUpgrade {
 		startAudit = h.store.startMutationAudit
@@ -174,7 +186,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		Instance:       instance,
 		Action:         action,
 		Session:        extractSession(params.Arguments),
-		CommandSummary: summarizeToolCall(params.Name, params.Arguments),
+		CommandSummary: callSummary(),
 		CorrelationID:  correlationID,
 		Digest:         digest,
 		Model:          initialModel,
@@ -204,7 +216,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			ActivityLabel: activity.OperationLabel, ActivityRiskLevel: activity.RiskLevel,
 			ActivityTarget: activity.TargetResource, SuppressWebhook: activity.SuppressNotification,
 			Session: extractSession(params.Arguments), Kind: "rpc",
-			CommandSummary: summarizeToolCall(params.Name, params.Arguments),
+			CommandSummary: callSummary(),
 		}, func() {})
 		_ = h.finishExecutionAudit(auditID, *pendingFinish)
 		h.finishActiveOperation(id)
@@ -431,7 +443,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		ActivityTarget:    activity.TargetResource,
 		SuppressWebhook:   activity.SuppressNotification,
 		Session:           extractSession(params.Arguments),
-		CommandSummary:    summarizeToolCall(params.Name, params.Arguments),
+		CommandSummary:    callSummary(),
 		Kind:              "rpc",
 	}
 	if h.hasCancellationBarrier(operation) {
@@ -768,7 +780,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			Cluster:        cluster,
 			Instance:       instance,
 			Session:        extractSession(params.Arguments),
-			CommandSummary: summarizeToolCall(params.Name, params.Arguments),
+			CommandSummary: callSummary(),
 			Status:         "running",
 			StartedAt:      time.Now().UTC(),
 			cancel:         cancelOp,

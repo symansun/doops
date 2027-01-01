@@ -2,7 +2,7 @@
 name: image-build
 description: 按项目约定准备容器镜像构建配置并核对构建产物
 triggers:
-  keywords: [dockerfile, 镜像, 编译, 构建, compile, build, "source code", 打包, 打镜像]
+  keywords: [容器化, 容器模板, dockerfile, 镜像, 编译, 构建, compile, build, "source code", 打包, 打镜像]
   regex: "docker\\s+build|镜像构建|构建镜像|打.*镜像"
 phase: [analyze, translate, cleanup]
 priority: 20
@@ -20,6 +20,13 @@ conflicts: []
 先读现有 Dockerfile、依赖锁文件、语言版本声明、CI 构建配置和启动命令；保留已验证的
 项目要求，不按语言名重写工作方式。只要构建配置或检查制品的任务到对应产物和证据为止，
 不自行追加推送、部署或清理；推送和发布只在已有明确授权的目标范围内进行。
+
+### 新应用的容器模板
+
+用户要求容器化时，在其指定且已能读取的单个源码目录，用 `python3 -I` 运行本 Skill 目录的 `scripts/recommend.py`。脚本只读当前目录，不联网、不执行项目脚本。先从已有项目资料找答案，只有缺项才问用户。
+- `existing` 沿用原构建文件。`review` 说明歧义并追问，不猜入口或替换包管理器。
+- `candidate` 按返回的相对路径读指南，对照 [九套模板与运行说明](templates/README.md) 核对版本、依赖、启动方式、端口和目标架构。候选不代表已能构建。仅在用户要求生成配置时，把经核对的文件写入业务项目，保留现有配置和差异供评审。
+- 需要运行配置时按目标选 Helm 或 Compose。报告容量依据、预计增量和不确定项，缺少依据时先问压测或同类负载数据。不能凭语言猜配额。生成配置后按运行说明验证，反馈结果和未测项。
 
 ### Dockerfile 审查顺序
 

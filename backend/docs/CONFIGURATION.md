@@ -142,6 +142,35 @@
 | `DOOPS_EDGE_CONN_ID_QUARANTINE` | `30s` | Edge 已释放 `conn_id` 隔离冷却期（兼容裸秒） |
 | `DOOPS_EDGE_HELLO_TIMEOUT` | `5s` | Edge TLS ClientHello 握手读取死线（兼容裸秒） |
 
+### DoApp 私网接入
+
+Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时交付功能关闭，存量 Nginx 运维与临时预览仍可独立运行。Gateway 启动时读取配对和证书，轮换后须重启。配置错误或证书校验失败会中止交付。网站插件的控制台显示开关只影响入口可见性，停止交付需停用私网连接配置。
+
+```json
+{
+  "url": "https://portal-plugin.internal.example:9443",
+  "connection": "campus",
+  "caFile": "/run/secrets/doapp/server-ca.pem",
+  "certFile": "/run/secrets/doapp/client.crt",
+  "keyFile": "/run/secrets/doapp/client.key",
+  "origins": [
+    {
+      "cluster": "dev",
+      "instance": "local",
+      "targetRef": "campus-test",
+      "businessSystemRef": "teaching",
+      "originId": "course-web",
+      "domain": "course.example.test"
+    }
+  ]
+}
+```
+
+- 每个 Gateway 配置一个 DoApp 私网 HTTPS 入口，只填协议、主机、可选端口。使用独立的客户端证书和私钥文件，在 DoApp 侧登记对应证书指纹与 `connection`。不得复用隧道预览密钥、用户令牌或管理员凭据。服务端证书必须由 `caFile` 的信任根签发并覆盖请求主机。
+- `targetRef` 只映射一个实际的 `cluster`、`instance` 组合。两端配置相同的 `targetRef` 和 `businessSystemRef`，后者必须是当前在役业务系统的资产编号。系统须在该目标有已核验的部署或明确绑定的站点。Kubernetes 还要求交付的命名空间与部署记录相符。
+- `originId` 在连接内唯一，历史编号不得分配给其他系统。可选的 `domain` 必须为小写、唯一且已登记到该目标与系统，供控制台识别已接管的网站。交付时仍须单独核对真实源站。
+- Gateway 不主动轮询。停用配对或归档业务系统前，先在 [DoApp 接入接口](DOOPS_API_GUIDE.md#doapp-接入) 读取回执、撤回候选，并在 DoApp 处理仍在运行的站点。断开连接不会关闭在用站点，也无法即时撤销已发送的候选。
+
 ---
 
 ## 3. Agent 节点环境变量（`doops-agent`）

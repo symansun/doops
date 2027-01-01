@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -58,7 +59,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   capabilities 检查 target Agent 的协议能力
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
   ssh         通过结构化 argv 代理 SSH，避免多层命令引号被远端 shell 重解析（--raw/--quiet 纯输出模式）
-  ask         发送自然语言指令 (由边缘端智能体完成受控的通用运维协作)
+  ask         发送自然语言指令，或用 --apply --application-plan FILE 提交已核对的应用部署计划
   web         通过统一 Gateway/Agent 入口使用 DoWeb 网站 skill
   image       通用 OCI 镜像构建与复制（目标 Agent 执行）
   read        查看目标节点上的小文本文件（不用于下载大文件/二进制）
@@ -88,6 +89,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   -session    会话/任务ID (可省略，省略时自动生成并打印到 stderr；复用同名即延续同一工作区)
   -contract   输出机器可读的 CLI 契约版本
   -help       显示此帮助信息
+
+	结构化应用部署示例:
+	  doops -session release-<id> ask --target <target> --apply --application-plan plan.json [--credential <name>]
+	  计划文件为一个 UTF-8 JSON 对象，最多 64000 字节。只引用托管凭据名称，不填写密码或令牌。
+	  不能与 --msg、位置指令、--model、--database-ref 或 --repo-ref 合用。
 
 	自然语言发布示例:
 	  # --apply 授权本次任务做变更；目标 Agent 按原生 Helm 处理请求。
@@ -472,6 +478,8 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName, sudoUser, sudoCredential string
 		var sshPort int
 		var credentialRefs stringListFlag
+		var applicationPlanFiles stringListFlag
+		var applicationPlan json.RawMessage
 		var databaseRefs stringListFlag
 		var repositoryRefs stringListFlag
 		var sshOptions stringListFlag
@@ -504,6 +512,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.StringVar(&sudoCredential, "sudo-credential", "", "Managed opaque credential name/ID bound to target for sudo password only (preserves SSH key auth; implies --sudo)")
 		case "ask":
 			subFlag.StringVar(&msgStr, "msg", "", "Instruction")
+			subFlag.Var(&applicationPlanFiles, "application-plan", "Reviewed application deployment plan in a UTF-8 JSON `FILE` (max 64000 bytes). Requires --apply; incompatible with --msg, positional instructions, --model, --database-ref and --repo-ref")
 			subFlag.StringVar(&modelStr, "model", "", "Model to use for this instruction (optional)")
 			subFlag.BoolVar(&apply, "apply", false, "Allow the instruction to make the changes it requests")
 			subFlag.Var(&credentialRefs, "credential", "Managed credential resource name (repeatable; requires --apply). A Helm credential bound to the target is used without this flag; name one to pick among several, or to add a registry, TLS or opaque credential")
@@ -522,6 +531,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 		subFlag.Parse(cmdArgs)
+		if command == "ask" {
+			var err error
+			applicationPlan, err = readAskApplicationPlan(subFlag, applicationPlanFiles, apply)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+		}
 
 		// 智能指令补充：支持位置参数直接作为 msg/cmd
 		positionalArgs := subFlag.Args()
@@ -572,7 +589,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 		// 指令/命令校验 (支持位置参数提取后)
-		if command == "ask" && strings.TrimSpace(msgStr) == "" {
+		if command == "ask" && applicationPlan == nil && strings.TrimSpace(msgStr) == "" {
 			fmt.Println(withNext("Error: ask needs an instruction", "doops ask --target "+target+" --msg '<what to do>'", "doops guide diagnose"))
 			os.Exit(1)
 		}
@@ -707,20 +724,24 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			arguments["command"] = positionalArgs
 		case "ask":
 			toolName = "doops_agent_prompt"
-			instruction, err := appendConversationReferences(msgStr, []string(databaseRefs), []string(repositoryRefs))
-			if err != nil {
-				fmt.Printf("Error: %v\n", err)
-				os.Exit(1)
+			if applicationPlan != nil {
+				arguments["application_plan"] = applicationPlan
+			} else {
+				instruction, err := appendConversationReferences(msgStr, []string(databaseRefs), []string(repositoryRefs))
+				if err != nil {
+					fmt.Printf("Error: %v\n", err)
+					os.Exit(1)
+				}
+				arguments["instruction"] = instruction
+				if modelStr != "" {
+					arguments["model"] = modelStr
+				}
 			}
-			arguments["instruction"] = instruction
 			if apply {
 				arguments["operation"] = "apply"
 			}
 			if len(credentialRefs) != 0 {
 				arguments["credential_refs"] = []string(credentialRefs)
-			}
-			if modelStr != "" {
-				arguments["model"] = modelStr
 			}
 		case "write":
 			content, err := resolveWriteContent(contentStr, fileStr, subFlag.Args(), os.Stdin)

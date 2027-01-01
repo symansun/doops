@@ -12,7 +12,7 @@
 
 ## 导航结构与核心模块
 
-主导航位于左侧。桌面侧栏可独立滚动，窄屏点左上角「菜单」打开左侧抽屉，选择入口或按 Esc 收起。运维工作台、监控中心、资产台账、资源与凭据以及扩展与交付按 5 组排列；当前页用蓝底、亮边和粗体标识。普通用户仅展示自身已授权目标及其下资源：隐藏「机器资产」「集群资产」、「业务态势」「Agent 连接与用量」「升级 Agent」「首次接入」与「平台管理」（直连 URL 均校验并拦截），保留「插件中心」（应用看板与个人技能包全功能开放，平台级场景装配与 MCP 服务只读提示），开放只读「业务系统」（仅返回本人获授权目标关联的部署与网站，可直接发起站点运维 / AI 排查 / K8s / 终端），首页隐藏管理员全局 CMDB 规模卡（保留已授权范围的「业务系统」与「数据库目录」），「机器资源」仅展示单目标时序与告警，「自动化」默认与仅展示「一次性后台执行 / 执行记录」，「镜像」仅展示「项目与镜像 / 手工登记目录」（隐藏 Harbor 仓库源与自动扫描策略管理）。目标相关入口共享右上角选择的目标；首次登录、无历史选中记录或上次目标失效时，控制台自动选中第一个在线目标（全离线时选第一个可用目标），仅在当前已选目标中途被吊销/移除时清空选择防误操作。「资产登记」「资源目录」「凭据管理」「监控中心」「插件中心」等平台级视图读取 Gateway 持久化数据，无在线 Agent 目标时也可直接进入；仅「发布工作负载」和「升级 Agent」依赖在线目标，未选在线目标时置灰并给出提示。刷新或断线后，仍获授权的目标会保留。离线时导航仍可使用，可查看登记资产、历史指标、凭据和审计记录；需要 Agent 执行的工具会提示等待连接，当前目标重新上线后自动恢复。平台管理员可在「凭据」中指定一条已激活的平台级 `modelProvider` 为「平台公共模型」，并在「平台管理 → 实例」中为每个 Agent 开关「公共模型」；普通用户亦可在 AI 助手与「凭据」中直接配置个人级（`personal`）`modelProvider` 模型，按 `个人模型 > 目标专属平台模型 > 平台公共模型` 生效。
+主导航位于左侧。桌面侧栏可独立滚动，窄屏点左上角「菜单」打开左侧抽屉，选择入口或按 Esc 收起。运维工作台、监控中心、资产台账、资源与凭据以及扩展与交付按 5 组排列；当前页用蓝底、亮边和粗体标识。普通用户仅展示自身已授权目标及其下资源：隐藏「机器资产」「集群资产」、「业务态势」「Agent 连接与用量」「升级 Agent」「首次接入」与「平台管理」（直连 URL 均校验并拦截），保留「插件中心」（应用看板与个人技能包全功能开放，平台级场景装配与 MCP 服务只读提示），开放只读「业务系统」（仅返回本人获授权目标关联的部署与网站，可直接发起站点运维 / AI 排查 / K8s / 终端），首页隐藏管理员全局 CMDB 规模卡（保留已授权范围的「业务系统」与「数据库目录」），「机器资源」仅展示单目标时序与告警，「自动化」默认与仅展示「一次性后台执行 / 执行记录」，「镜像」仅展示「项目与镜像 / 手工登记目录」（隐藏 Harbor 仓库源与自动扫描策略管理）。目标相关入口共享右上角选择的目标；首次登录、无历史选中记录或上次目标失效时，控制台自动选中第一个在线目标（全离线时选第一个可用目标），仅在当前已选目标中途被吊销/移除时清空选择防误操作。「资产登记」「资源目录」「凭据管理」「监控中心」「插件中心」等平台级视图读取 Gateway 持久化数据，无在线 Agent 目标时也可直接进入；运行版本核验和升级 Agent 需要对应目标在线。刷新或断线后，仍获授权的目标会保留。离线时导航仍可使用，可查看登记资产、历史指标、凭据和审计记录；需要 Agent 执行的工具会提示等待连接，当前目标重新上线后自动恢复。平台管理员可在「凭据」中指定一条已激活的平台级 `modelProvider` 为「平台公共模型」，并在「平台管理 → 实例」中为每个 Agent 开关「公共模型」；普通用户亦可在 AI 助手与「凭据」中直接配置个人级（`personal`）`modelProvider` 模型，按 `个人模型 > 目标专属平台模型 > 平台公共模型` 生效。
 
 「监控中心」「资产登记」「资源目录」「凭据管理」与「插件中心」采用职责正交的独立入口（原单目标「Agent 资产」已整合进「目标运维 → Agent 概览」，原全网「系统资源」与单目标「Agent 监控」已统一整合进「机器资源」，原独立「自动化」入口已彻底合并进「目标运维 → 自动化」，原「应用看板」「能力配置」「技能包」「工具服务」及管理端重复页签已彻底收口为单一「插件中心」）：
 - **「业务态势」**（`?view=assets&area=situation`）：聚焦「全局态势总览」与「业务→集群→机器拓扑」两张纯态势页签，采用「先定性总览与异常聚焦 → 再业务/应用/集群/机器四层联动影响追踪」呈现逻辑，默认高清标准分层并支持按需切换 3D 立体/俯瞰与「仅看异常链路」，点击或悬停任一节点自动高亮上下游影响面；同时提供防标签重叠的可交互 3D 态势核心与 3D 立体拓扑。本页不再重复渲染全网主机水位图或「采集主机基线」，从顶部或任一节点跳转至「机器资源」查看水位、曲线、阈值与基线采集；非演示模式下仅呈现真实台账与实采快照，空层自动折叠为单行引导条。
@@ -29,6 +29,49 @@
 - **「Agent 连接与用量」**（`?view=observability&area=board`）：纯粹面向 **Agent 隧道与控制面维度**，按「运行总览」「Agent 节点」「使用排行」「运行与异常」切换同一时间窗（`1h` / `24h` / `7d` / `30d`）与集群筛选下的连接、版本漂移与离线聚合、并发水位、调用与大模型 Token 统计；点击节点可打开「单 Agent 详情抽屉」查看连接时间线与近期异常，并一键跳转至「机器资源」。
 - **「机器资产」**（`?view=assets&area=machines`）：负责机器登记、自定义标签、Agent 在线/离线状态筛选、快捷主机采样，以及与「凭据管理」「自动化」打通的 **1 对 N 受管 SSH 凭据托管与无 Agent 巡检**：管理员可在「凭据管理」用「主机 SSH（密码）」或「主机 SSH（私钥）」预设录入通用密钥（`opaque`）并完成授权、验证与激活，再在「机器资产」勾选单台或多台主机执行「批量绑定受管 SSH 凭据」（支持同步指定中转 Agent 节点、SSH 端口与可选用户名覆写）、「批量验证 SSH 连通」（经中转 Agent 只读探测并内联展示每台主机的连通状态、主机名与内核信息）、「批量 SSH 巡检」（选择内置零 Token Skill 立即并发采集并一键查看完整可视化报告，或直接保存为周期定时巡检计划）及「批量解绑凭据」，单机详情面板同样支持绑定/更换凭据、实时测试 SSH 连通、受管 SSH 巡检与解绑；「自动化 → 定时任务」编辑器亦支持选择「托管 SSH 主机（无 Agent）」按全量或标签动态调度。
 - **「业务系统」**（`?view=assets&area=systems`，兼容旧书签 `?view=catalog&kind=website`）：统一收敛业务系统与网站资产台账（原独立「网站」资源目录已并入并退役），在同一系统下管理关联网站入口（名称、环境、协议、域名、访问路径、可选标签 `tags`、可选绑定 Agent）、集群部署与数据库依赖（支持从数据库目录候选补全）。列表展示在用状态（支持管理员一键停用/启用）、探活健康状态、DNS 解析状态（含悬空 CNAME / NXDOMAIN / 解析漂移明细）、今日/本月流量、响应耗时与证书剩余天数，并支持按在用状态、健康/DNS、暴露面、网站标签、流量与归属部门多维筛选。管理员拥有增删改（`create`/`update`/`delete`）完整权限；普通用户按自身获授权目标只读查看授权范围内的业务系统与网站，支持按系统/域名/标签/DNS/数据库检索，并可直接点击「详情」「AI 排查」「K8s」与「终端」。
+
+### 从异常定位业务和复检
+
+1. 在首页「待处理异常」查看失败项。多目标报告先选分析目标。只有当前可见的在用站点能按协议、域名、路径和 Agent 唯一对应异常时，首页才显示「定位业务」。在「业务态势」也能按异常入口查看来源报告。全局搜索选择业务或网站后直接打开对应详情。
+2. 在「资产台账 → 业务系统」选「全部异常」。例如电脑入口正常、移动入口返回 HTTP 500，该系统会出现在结果里，详情显示两个入口各自的报告编号、观测时间和响应。关闭的入口不参与在用统计。同一域名的流量不因多路径重复累计。离开台账再回来，同一登录页面保留列表筛选。
+3. 「全部在用入口通过」要求每个在用入口都有通过记录。台账使用最近 24 小时概览可见的巡检报告，按完整网址和目标合并。缺少状态、结果过期、部分报告不可读时，无法确认的通过项归为待核实。已知异常后续缺少结果时保留异常，标注待复核。监控概览未返回的历史不在本次计算范围内。
+4. 在首页认领后刷新，核对认领人和目标。认领表示有人跟进。进入 AI 排查会预填所选目标的摘要、观测时间和原报告号，检查草稿后自行发送。返回原报告，手动发起复检，以新报告中的同一入口结果确认恢复。只有阈值告警时，可从 AI 返回首页。未获授权、目标离线或报告编号不一致时不能从该异常进入对应分析会话。
+
+### 只读核验运行版本
+
+从「业务系统 → 详情」查看关联网站、数据库和运行版本。也可从「Agent 概览 → 关联业务与版本」仅查看登记在该目标上的系统。每条部署关系的登记时间只表示台账更新。点击「核验运行版本」才会发起目标读取，沿用当前登录的目标授权、工具权限与审计，不会安装、升级、重启或发布网站。
+
+- **Kubernetes**　管理员在「业务态势 → 业务→集群→机器拓扑」采集运行快照并确认应用与 Deployment 的 UID 绑定。核验会比对读取前后的 Deployment，沿控制器 UID 查找所属 ReplicaSet 和存活 Pod。核对配置镜像、实际镜像标识、期望副本和就绪情况。未绑定、归属不唯一、读到进行中的切换或版本不一致时，保持待核实。同名资源操作只在该目标最近 100 条可见审计中匹配命名空间、资源名、成功的扩缩容或重启，不能据此推断发布人和故障原因。
+- **Docker Compose**　仅当登记的命名空间、应用名分别等于实际 Compose 项目名、服务名时，勾选本次确认后再读。核对容器标签、镜像 ID、启动时间、运行与健康状态。Linux 或 Docker Agent 同时具备 Kubernetes 能力时，默认读已绑定的 Deployment，勾选后改查 Compose。两种查询不会在失败时自动互换。
+- **离线与时效**　当前页面内，同一登录和同一业务修订有成功读回且目标仍在可见目录时，离线展示带时间的历史快照。刷新浏览器或重新登录后需再次核验。运行镜像一致只反映读取时实例的状态，网站可用性仍以独立巡检为准。
+
+### AI 助手里的部署与回滚
+
+选中目标后，打开「AI 助手」，说“帮我部署教学选课”。也可以直接点「AI 部署」选择业务和操作，无需写提示词。对话沿用当前目标，换目标要重新核对。询问部署原理、查看状态等普通消息不自动提交部署计划。
+
+1. **认出应用**。助手读取当前目标下在用业务与近期部署审计。名称和部署关系唯一时，按已绑定的 Deployment UID 或 Compose 项目及服务标签读取当前实例。遇到重名或多个部署关系，先点选对应业务。未绑定的系统可以从明确提供的完整发布需求开始。
+2. **补齐缺项**。助手根据上一步的回答继续提问。Kubernetes 从已绑定的工作负载读取 Helm 归属，发布需要明确的新 Chart 下载地址，回滚需要指定修订号。Compose 读取已有服务配置的项目目录和镜像。镜像仓库唯一、台账有效且只有一个运行镜像时，提供当前目标下其他可选版本，最多五项。点击标签只准备草稿。Helm 的目标镜像用于核验，实际镜像由发布包和 Values 决定。
+3. **确认影响**。在对话中核对目标、应用、版本和部署方式。修改时继续说需求，切换业务请点「重新开始」。确认前只执行规划和读取。只提供已登记的凭据名，请勿粘贴密码、令牌或带凭据的链接。
+4. **查看报告**。确认后由目标 Agent 执行。对话会核对运行实例、镜像和就绪状态。缺少核验对象时只显示执行回执。实际版本不符时先检查制品和实例，「重新核验」只读现场。执行结果未确认时检查审计和现场状态，禁止直接重发。运行核验不包含业务登录和接口验收。
+5. **交付网站**。提供了网站域名、运行核验通过且成功审计可查时，可进入 DoApp 人工交付。仅在同一目标和域名唯一匹配时预填制品版本与审计编号。开放范围由 DoApp 独立审核。
+6. **查历史**。「部署记录」展示该目标最近 100 条可见执行审计中的结构化部署任务。可根据成功记录准备回滚，仍须明确给出目标修订号或旧镜像并重新确认。关闭对话后不保存草稿和模型原文，历史状态不能替代当前运行核验。
+
+确认部署或回滚前，控制台只读获取目标最近 24 小时的 CPU、内存和磁盘指标。80% 和 90% 为两档提醒。只采用能核实为目标直采的样本，超过 15 分钟、经过抽样、缺数据或权限不足会明确提示。可点「重新评估」。主机还需对照新镜像内存需求核算。
+
+已有 Helm Deployment 会按当前副本、所有普通容器的 requests 和 limits、maxSurge 与命名空间配额估算额外需求。只读必要资源字段。初始化容器、Pod 级开销、带范围配额或归属不符时显示待复核项。此估算未渲染新 Chart，无法判断单节点调度或终止期资源。评估期间确认按钮禁用，超时或数据不完整会给出提示，由用户核对后决定是否继续，不会替用户调整资源或提交变更。
+
+控制台入口依赖交付插件和在线目标，使用部署草稿需要网关加载 `skills/agent/app-deploy/SKILL.md` 并能使用已配置的模型。模型、台账或工作负载读取失败时页面会说明具体环节。原有 CI/CD 接入指南保持独立。
+
+### 从站点运维交付给 DoApp
+
+选择已授权的在线目标，在「资产台账 → 业务系统」右上角打开「站点运维」，也可从单个系统的「详情 → 关联网站」按域名进入。Gateway 已启用接入并配置业务系统配对时，工作台顶部显示「DoApp 接入」。选择配对的业务系统，核对当前目标。首次未交付时，工作台会显示「尚未交付」。工作台按当前账户和目标在本标签页保留所选配对编号，重载后重新查询授权和归属。
+
+1. 核对目标、源站和最近的成功运维记录。如有部署申请，先查看制品与回滚版本，选择「领取申请」或「拒绝申请」。领取后仍需按既有运维流程部署并核验。操作结果未知时先查实际状态，不重复执行。
+2. 已有源站点「交给 DoApp」，已领取的申请点「交付部署回执」。主机或静态站填写隧道可达的真实地址，按需指定 Host 头和入口路径。Kubernetes 服务填写命名空间、Service、UID 与端口。在线预览端口只预填端口号，不能把预览链接、回环地址或公网入口作为源站。
+3. 从「审计记录」找到本人最近 15 分钟在该目标成功执行的操作，填入记录的数字编号，省略 `#`。系统校验执行人、目标、时间与成功状态，仍需人工核对记录中的源站、版本和回滚证据。确认后，点「刷新回执」核实候选版本、申请和站点状态。
+4. 已交付的候选还需 DoApp 管理员审核。请分别核对网关同步状态和业务验收状态。配置了多网关且站点正在使用时，可查看已同步数量和总数。显示「网关已同步 1/2」表示仍有一台未确认。撤回候选会阻止后续使用，已有站点和会话须在 DoApp 单独停用或撤销。
+
+当回执已关联站点，端口行「挂到域名」改为「交给 DoApp」，工作台移除对外反代与 HTTPS 入口，保留在线预览、源站巡检、静态部署与回滚。独立站点保留原有 Nginx 路径。核对归属期间或无法取得可信回执时，对外发布入口暂时隐藏，仍可只读巡检。请先排查连接或权限并刷新。
 
 ## 自动化与资产登记
 
@@ -116,7 +159,7 @@
 
 目标选择器显示当前账号可见的在线和已登记离线 Agent；有目标但未选中时显示「选择 Agent 目标」，不显示无目标告警。在线状态表示 Agent 已连接 Gateway。「AI 助手会话」中的连接状态表示控制台能否读取该会话并接收事件。AI 助手的模型标签显示目标已下发的模型。旧版 Agent 在启动后收到凭据时，控制台会核对目标上报的模型列表和连接状态。读取会话状态失败时，可在「目标运维 → 审计记录」查看该目标的请求记录。
 
-「AI 助手」与「发布工作负载」固定运行于运维「工作」模式（通过 `allowedModes={["work"]}` 禁用代码工作台与代码模式切换，不再展示「工作 / 代码」页签），保留会话时间线、工作区成果列表与文件下载能力。会话中的执行轨迹按轮次和工具分组展示。Agent 侧 `publicDoagentUINotification` 在维持原始 `rawInput`/`rawOutput`/凭据证据严格隔离的前提下，仅提取经 `redactDoagentUIText` 脱敏的公开命令行（`displayCommand`）、安全元数据摘要（`displaySummary`）、`cwd` 与 `exitCode`，由 BFF 映射为 `shell.execute` / `filesystem.*` 语义键及耗时 `timing`，使实时对话与历史水合均可直接显示 Agent 执行的命令与输出。一组工具调用开始执行后保持展开，直到用户手动收起，长链路巡检不会随每个工具的完成反复自动展开、收起；轮次结束的未确认工具按未确认展示，不据此判定成功。顶栏右侧提供「终端」开关，可在「AI 助手」页原地展开可拖拽调宽的右侧终端分栏（内含「执行过程」平铺实时命令流与复用同一会话 PTY 句柄的「交互终端」两张页签）：点击左侧命令可在右侧高亮完整输出或填入交互终端重跑，AI 建议命令在「AI 助手」页点击「填入终端」/「终端运行」直接落地右侧交互终端而不再跳离对话页（高风险命令仍强制仅填入不回车），建议命令栏顶部支持一键「收起 / 展开」或「关闭」当前回复的建议命令（切目标或收到新一轮含命令的助手回复时自动重新显示），在右侧交互终端操作完成后可一键「← 发给 AI」将最近命令块或终端缓冲输出回传左侧继续人机协作。此外，「交互终端」在「AI 助手」右侧分栏与「终端 + AI 协同」双入口下均默认开启 **「AI 回显」**（可一键开关，状态持久化至 `doops.terminal.aiMirror`）：AI 执行的脱敏 Shell 命令在运行中会于终端顶部展示实时状态条（支持一键跳转「执行过程」），完成后自动将命令与有界安全输出（剥离 OSC/清屏/备用屏等控制序列）无损回显到交互终端画布并重建当前提示符锚点（OSC 133 终端保留 `133;A/B` 锚点，普通 shell 保留原样提示符），当用户正在输入或处于 `vim`/`top` 等备用屏时自动排队等待提示符空闲后刷入，绝不打断人工操作；Agent 侧 `doops_terminal` 打开新 PTY 时若当前会话工作区目录（如 `/root/ws/<session>`）已存在则优先落在该目录，与 AI 会话保持同一工作现场，否则回退至 `/workspace`。工作区成果列表仅在会话已建立连接后刷新，并在重连成功或点击「重新检查连接」/「成果读取失败」时自动重试，不因执行中或短暂重启残留过期失败告警；控制台在反代或服务重启返回非 JSON 的 HTTP 502/503/504 页面时，统一展示中文可用性提示，不暴露原始 `Unexpected token '<'` 解析异常。
+「AI 助手」固定运行于运维「工作」模式（通过 `allowedModes={["work"]}` 禁用代码工作台与代码模式切换，不再展示「工作 / 代码」页签），保留会话时间线、工作区成果列表与文件下载能力。会话中的执行轨迹按轮次和工具分组展示。Agent 侧 `publicDoagentUINotification` 在维持原始 `rawInput`/`rawOutput`/凭据证据严格隔离的前提下，仅提取经 `redactDoagentUIText` 脱敏的公开命令行（`displayCommand`）、安全元数据摘要（`displaySummary`）、`cwd` 与 `exitCode`，由 BFF 映射为 `shell.execute` / `filesystem.*` 语义键及耗时 `timing`，使实时对话与历史水合均可直接显示 Agent 执行的命令与输出。一组工具调用开始执行后保持展开，直到用户手动收起，长链路巡检不会随每个工具的完成反复自动展开、收起；轮次结束的未确认工具按未确认展示，不据此判定成功。顶栏右侧提供「终端」开关，可在「AI 助手」页原地展开可拖拽调宽的右侧终端分栏（内含「执行过程」平铺实时命令流与复用同一会话 PTY 句柄的「交互终端」两张页签）：点击左侧命令可在右侧高亮完整输出或填入交互终端重跑，AI 建议命令在「AI 助手」页点击「填入终端」/「终端运行」直接落地右侧交互终端而不再跳离对话页（高风险命令仍强制仅填入不回车），建议命令栏顶部支持一键「收起 / 展开」或「关闭」当前回复的建议命令（切目标或收到新一轮含命令的助手回复时自动重新显示），在右侧交互终端操作完成后可一键「← 发给 AI」将最近命令块或终端缓冲输出回传左侧继续人机协作。此外，「交互终端」在「AI 助手」右侧分栏与「终端 + AI 协同」双入口下均默认开启 **「AI 回显」**（可一键开关，状态持久化至 `doops.terminal.aiMirror`）：AI 执行的脱敏 Shell 命令在运行中会于终端顶部展示实时状态条（支持一键跳转「执行过程」），完成后自动将命令与有界安全输出（剥离 OSC/清屏/备用屏等控制序列）无损回显到交互终端画布并重建当前提示符锚点（OSC 133 终端保留 `133;A/B` 锚点，普通 shell 保留原样提示符），当用户正在输入或处于 `vim`/`top` 等备用屏时自动排队等待提示符空闲后刷入，绝不打断人工操作；Agent 侧 `doops_terminal` 打开新 PTY 时若当前会话工作区目录（如 `/root/ws/<session>`）已存在则优先落在该目录，与 AI 会话保持同一工作现场，否则回退至 `/workspace`。工作区成果列表仅在会话已建立连接后刷新，并在重连成功或点击「重新检查连接」/「成果读取失败」时自动重试，不因执行中或短暂重启残留过期失败告警；控制台在反代或服务重启返回非 JSON 的 HTTP 502/503/504 页面时，统一展示中文可用性提示，不暴露原始 `Unexpected token '<'` 解析异常。
 
 ### AI 助手 `@资源` 引用与派任务
 
@@ -150,7 +193,7 @@
 
 目标选择器和 Agent 概览按 `mode` 显示 K8s、Docker、Linux 或「常规主机」。菜单和模板先看 `kubernetes_available`：探测为 `false` 就按无可用集群处理。其余情况下，有已确认清单时使用在线目标的 `manifest_cluster_available`；首次确认前该字段缺省，使用 `kubernetes_available`。两者都未上报时，保留入口和模板。
 
-判断结果为 `false` 时，隐藏或禁用绑定当前目标的实时 K8s 视图与「发布工作负载」入口，并移除 Kubernetes 排障模板和「发布与交付」组；全局「集群资产」台账仍保持可访问，以便用户浏览已登记集群或切换至其他在线 Agent。直接进入目标绑定页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些目标级入口。
+判断结果为 `false` 时，隐藏或禁用绑定当前目标的实时 K8s 视图，并移除 Kubernetes 排障模板和「发布与交付」组；全局「集群资产」台账仍保持可访问，以便用户浏览已登记集群或切换至其他在线 Agent。直接进入目标绑定页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些目标级入口。
 
 维护者可在 [DoOps 提示词配置](../../lib/agent/doops-start-prompts.ts) 调整分组、标题和正文；控制台通过 Agent UI 的 `startPromptGroups` 注入，不修改 Agent 的系统提示词。
 
@@ -223,16 +266,15 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
 
 - AI conversation uses the shared Agent Cloud `AgentWorkspace`, v2 runtime,
   queue and store. The host supplies only Gateway transport, target/session
-  routing and deployment forms. The session API requires the Agent's
+  routing and the AI deployment dialog. The session API requires the Agent's
   explicit structured ACP event capability and never downgrades to the old chat
   engine. This source change needs a new shared package publication and matching
   Agent/Web rollout; local fixture evidence is not production acceptance.
 - AI diagnostics run on the Agent and query runtime metadata instead of reading
   settings or API keys. The console sends them, and the database and website pages
   use the same prompt RPC with `operation=ask` (the website page sends
-  `operation=apply` when the user submits a change). The deployment form sends
-  `operation=apply` with target, release, namespace, Chart, optional values, task
-  text and managed credential references.
+  `operation=apply` when the user submits a change). The AI deployment dialog submits `operation=apply` with a reviewed
+  `application_plan` and optional managed credential names. It never forwards draft chat text to the executor.
 - After Gateway initialization succeeds, the console clears the 45-second
   connection timer. Gateway owns the normal prompt/apply execution deadline
   (currently 60 minutes); the console keeps a 65-minute watchdog margin so it
@@ -303,10 +345,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
 - Open **数据库** and select an instance. Choose its managed connection to read the database directory. Open a database for its tables and schemas, then select a table to preview rows. The breadcrumb returns to the previous level. Access to each database uses the binding for the selected credential.
 - Inventory groups a StatefulSet with Pods whose controller reference matches its UID, kind, name and namespace. Its governing Service supplies the address only when the selector matches its Pods exclusively. Other candidates remain separate. A missing service endpoint is shown as **未确认服务地址**. Previously discovered member IDs can still be used with their existing credential bindings.
 - Database assets are managed strictly as lightweight CMDB metadata records (**资源目录 → 数据库** `?view=catalog&kind=database`) and read-only Kubernetes Service/StatefulSet discovery; DoSql query/migration execution and SQL drivers have been retired.
-- The **网站** tab loads DoWeb-published sites using `doops_web` with `operation=site-list`. Filter by site ID or domain. Select a site to prefill a read-only inspection with its ID and domain. The listing reads release records from the target on the first visit, before any files have been uploaded to the session workspace. It requires an Agent with `site-list` support.
-- The website operations form routes through the same `doops_agent_prompt` Gateway RPC and
-  invokes the bundled DoWeb skill. It reuses the selected target and Gateway
-  audit for SiteSpec, Nginx validation, reload, health and rollback evidence.
+- 从「业务系统」台账进入「站点运维」，可按关联域名预填只读巡检。Nginx 工作台通过 `doops_agent_prompt` 调用 `nginx-ops`，沿用当前目标、授权与执行审计。[交给 DoApp](#从站点运维交付给-doapp) 通过可选配对接口单独提交，运维提示词不会直接发布站点。
 - Administrator mutations are audited with actor/token IDs, resource metadata,
   HTTP result and stable errors. Credential/configuration bodies are excluded.
   Unavailable audit storage blocks a mutation.

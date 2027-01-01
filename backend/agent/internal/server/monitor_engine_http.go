@@ -754,12 +754,18 @@ func (h *GatewayHub) HandleMonitorMetrics(w http.ResponseWriter, r *http.Request
 	now := time.Now().UTC()
 	toMs := now.UnixMilli()
 	fromMs := now.Add(-window).UnixMilli()
-	series, err := h.monitorStore.ListInspectionMetricSeries(r.Context(), cluster, instance, skill, fromMs, toMs)
+	source := q.Get("source")
+	if source != "" && source != "direct" {
+		writeMonitorHTTPError(w, 400, "invalid_monitor_metrics_query", "source 参数仅支持 direct")
+		return
+	}
+	series, err := h.monitorStore.ListInspectionMetricSeries(r.Context(), cluster, instance, skill, fromMs, toMs, source == "direct")
 	if err != nil {
 		writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取巡检指标时序")
 		return
 	}
 	writeJSONHTTP(w, monitorMetricSeriesResponse{
+		Source:   source,
 		Skill:    skill,
 		Cluster:  cluster,
 		Instance: instance,

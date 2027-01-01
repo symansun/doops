@@ -13,6 +13,14 @@ import (
 	"time"
 )
 
+func TestApplicationContainerCatalogOnHost(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..", "skills", "agent")
+	catalog := formatDynamicSkillCatalog(root, false)
+	if !strings.Contains(catalog, "`image-build`") || strings.Contains(catalog, "`k8s`") {
+		t.Fatalf("host should see container builds without Kubernetes skills: %s", catalog)
+	}
+}
+
 func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 	tests := []struct {
 		name          string

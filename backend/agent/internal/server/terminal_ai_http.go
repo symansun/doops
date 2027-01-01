@@ -274,6 +274,10 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 	version := resolved.Version
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
+	summary := summarizeTerminalAIQuestion(req.Action, req.Question)
+	if req.Action == applicationPlanAction {
+		summary = "app-deploy: 生成应用部署草稿"
+	}
 	auditID, err := h.runtimeStore.StartAudit(AuditEvent{
 		Cluster:        req.Cluster,
 		Instance:       req.Instance,
@@ -282,7 +286,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		GrantID:        binding.Grant.ID,
 		Action:         GatewayAction("terminal:ai"),
 		Session:        req.SessionID,
-		CommandSummary: summarizeTerminalAIQuestion(req.Action, req.Question),
+		CommandSummary: summary,
 	}.withAuth(auth))
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
@@ -335,6 +339,25 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 			Code:    errCode,
 			Message: errMsg,
 		})
+		return
+	}
+
+	if req.Action == applicationPlanAction {
+		plan, ok := parseApplicationPlan(req.Question, rawText)
+		if !ok {
+			finishErr(http.StatusBadGateway, "invalid_application_plan", "模型未返回与原文一致的部署字段，请补充具体的变更信息。")
+			return
+		}
+		if err := h.runtimeStore.FinishAudit(auditID, AuditFinish{
+			Status: "success", Model: endpoint.FullModel, InputTokens: usage.InputTokens,
+			OutputTokens: usage.OutputTokens, TotalTokens: usage.TotalTokens,
+		}); err != nil {
+			writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
+				Error: "credential_audit_unavailable", Code: "credential_audit_unavailable", Message: "无法保存部署计划审计记录",
+			})
+			return
+		}
+		writeJSONHTTP(w, map[string]any{"ok": true, "plan": plan})
 		return
 	}
 
@@ -406,6 +429,13 @@ func validateTerminalAIRequest(req *terminalAIRequest) (string, error) {
 		req.Action = "ask"
 	}
 	switch req.Action {
+	case applicationPlanAction:
+		if req.Cwd != "" || req.ContextPrompt != "" {
+			return "invalid_request", errors.New("部署草稿只接收明确填写的部署需求")
+		}
+		if sensitiveApplicationPlan(req.Question) {
+			return "sensitive_prompt_blocked", errors.New("请移除敏感内容，只填写已登记的凭据资源名")
+		}
 	case "ask", "explain", "fix", "followup":
 	default:
 		return "invalid_request", errors.New("不支持的操作类型")
@@ -878,6 +908,13 @@ func invokeTerminalAIUpstream(
 	ep terminalAIProviderEndpoint,
 	req terminalAIRequest,
 ) (content string, usage terminalAIUsage, httpStatus int, errCode string, errMsg string) {
+	if req.Action == applicationPlanAction {
+		system, ok := applicationPlanPrompt()
+		if !ok {
+			return "", terminalAIUsage{}, http.StatusServiceUnavailable, "application_plan_skill_unavailable", "网关未安装可用的应用部署 Skill，请联系管理员"
+		}
+		return invokeGatewayModelPrompt(ctx, ep, system, req.Question)
+	}
 	systemPrompt, userPrompt := buildTerminalAIPrompts(req)
 	return invokeGatewayModelPrompt(ctx, ep, systemPrompt, userPrompt)
 }

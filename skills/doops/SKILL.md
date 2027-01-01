@@ -82,6 +82,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | 监控与复检 | `doops monitor overview --target <t>`；`doops monitor runs get --target <t> --id <run-id> [--failed-only]`；`doops monitor runs trigger --target <t> --skill <slug> --bound-target <cluster>/<instance> [--wait]`；`doops monitor schedule export --target <t> [--out <file>]`；`doops monitor schedule apply --target <t> -f <file> [--dry-run]`；`doops monitor schedule toggle --target <t> --id <id> --enabled true\|false [--dry-run]` |
 | 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] -- <cmd>` |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更'` |
+| 已审核的应用计划 | `doops -session <s> ask --target <t> --apply --application-plan plan.json [--credential <name>...]`，字段见 `docs/NATURAL_LANGUAGE_DEPLOYMENT.md`。与 `--msg` 互斥，核对执行回执和运行版本。 |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |
 | DoSql 数据库 | `doops -session <s> sql --target <t> --credential <name> --mode inspect\|explore\|query\|execute\|migrate\|schema_diff [--engine auto\|mysql\|postgres\|mongodb] [--sql '<sql>'] [--file <path>] [--dir <path>] [--dry-run]`（`--mode inspect` 可省略 `--credential`） |
 | Skill 脚本 | `doops -session <s> skill run --target <t> --skill <slug> --script <scripts/...> [--credential KEY=<name>] [--env KEY=VAL] [--timeout <sec>] [--json] [-- <args...>]` |

@@ -72,7 +72,7 @@ var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`
 // Builtin system inspection/plugin skills are merged dynamically from builtinSystemSkills
 // so adding or retiring a builtin skill package never requires hand-editing a second Go map.
 var agentRuntimeImageSkills = []string{
-	"k8s", "image-build", "docker-runtime", "java-ops", "middleware-ops", "vm-deploy",
+	"app-deploy", "k8s", "image-build", "docker-runtime", "java-ops", "middleware-ops", "vm-deploy",
 	"agent-onboard", "security-baseline", "crowdsec-admin",
 	"dosecurity", "nginx-ops", "shell", "distill", "vuln-tracker",
 }

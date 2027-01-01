@@ -1,0 +1,12 @@
+# Project-local settings only. Keep this file and the chosen version in the project release history.
+services:
+  app:
+    image: "${APP_IMAGE:?provide the full versioned image reference}"
+    cpus: "${APP_CPUS:?set the CPU limit in cores}"
+    mem_limit: "${APP_MEMORY:?set the memory limit}"
+    ports:
+      - "127.0.0.1:${APP_PORT:?select an available local port}:8080"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

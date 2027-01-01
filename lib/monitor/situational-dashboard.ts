@@ -36,7 +36,7 @@ function fmtCompactNum(val: unknown): string {
   return String(val ?? "—")
 }
 
-export function formatWebsiteKpiBadge(stats: Pick<WebsiteHealthStats, "probedCount" | "warnCount" | "critCount">): WebsiteBadgeSummary {
+export function formatWebsiteKpiBadge(stats: Pick<WebsiteHealthStats, "probedCount" | "warnCount" | "critCount"> & { unprobedCount?: number }): WebsiteBadgeSummary {
   if (stats.probedCount <= 0) {
     return { label: "待探活", variant: "outline" }
   }
@@ -49,12 +49,13 @@ export function formatWebsiteKpiBadge(stats: Pick<WebsiteHealthStats, "probedCou
       variant: stats.critCount > 0 ? "danger" : "warning",
     }
   }
+  if (stats.unprobedCount) return { label: `待核实 ${stats.unprobedCount}`, variant: "outline" }
   return { label: "全部正常", variant: "success" }
 }
 
-export function formatWebsitePanelBadge(stats: Pick<WebsiteHealthStats, "probedCount" | "warnCount" | "critCount">): WebsiteBadgeSummary {
+export function formatWebsitePanelBadge(stats: Pick<WebsiteHealthStats, "probedCount" | "warnCount" | "critCount"> & { unprobedCount?: number }): WebsiteBadgeSummary {
   const base = formatWebsiteKpiBadge(stats)
-  if (stats.probedCount <= 0) return base
+  if (stats.probedCount <= 0 || base.variant === "outline") return base
   if (stats.critCount === 0 && stats.warnCount === 0) {
     return { label: `全部正常 / 已测 ${stats.probedCount}`, variant: "success" }
   }

@@ -510,6 +510,12 @@ doops logout --target demo-node
 
 DoOps 把普通 Helm release 发布收敛到 `ask --apply`，把 Agent 自身升级交给独立控制器或外部发布脚本。两条路径都保留实际执行终态和审计；业务范围、镜像事实、原因和验收条件按任务需要提供，不是 DoOps 的统一发布门禁。模型回答、页面提示或单个健康码都不能单独证明发布完成。
 
+### 在 AI 助手中部署
+
+选中目标后说“帮我部署教学选课”，或点「AI 部署」选择已有业务和版本。助手核对运行信息、追问缺项，确认后执行并报告版本差异。详见[控制台操作](backend/docs/DOOPS_WEBUI.md#ai-助手里的部署与回滚)。
+
+已审批的流水线任务可用 `doops -session release-001 ask --target <target> --apply --application-plan plan.json`，参见[计划字段和验收边界](backend/docs/NATURAL_LANGUAGE_DEPLOYMENT.md#结构化应用计划)。
+
 ### Helm release 发布
 
 ```bash

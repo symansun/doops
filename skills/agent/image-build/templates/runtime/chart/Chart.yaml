@@ -1,0 +1,5 @@
+apiVersion: v2
+name: doops-http
+description: Single HTTP service with a project-supplied image, resource budget and readiness path
+type: application
+version: 0.1.0
