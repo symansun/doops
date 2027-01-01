@@ -50,7 +50,7 @@ func (s *planTestStore) FinishAudit(_ int64, finish AuditFinish) error {
 }
 
 func TestApplicationPlanGateway(t *testing.T) {
-	t.Chdir("../../../..")
+	t.Chdir(t.TempDir()) // The systemd Gateway has no Skill files in its working directory.
 	store := &planTestStore{}
 	h := &GatewayHub{lifecycleStore: store, runtimeStore: store}
 	mux := http.NewServeMux()
@@ -130,7 +130,9 @@ func TestApplicationPlanGateway(t *testing.T) {
 	if store.finish.Status != "error" {
 		t.Fatal("invalid model output must fail the audit")
 	}
-	t.Chdir(t.TempDir())
+	original := applicationPlanSkill
+	t.Cleanup(func() { applicationPlanSkill = original })
+	applicationPlanSkill = ""
 	call(intent, 503)
 	if calls != 5 {
 		t.Fatal("missing Skill must not invoke another planner")

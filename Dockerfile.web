@@ -57,8 +57,6 @@ COPY --from=go-builder /out/tunnel-gateway /usr/local/bin/tunnel-gateway
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY public ./public
-# The Gateway loads this single read-only planning prompt in its /app working directory.
-COPY skills/agent/app-deploy/SKILL.md ./skills/agent/app-deploy/SKILL.md
 # The console prerenders the release log, but keep the file in the runtime image
 # so a future dynamic /console keeps working with the same cwd contract.
 COPY --from=builder /app/CHANGELOG.md ./CHANGELOG.md

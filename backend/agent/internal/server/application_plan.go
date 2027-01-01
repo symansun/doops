@@ -1,23 +1,22 @@
 package server
 
 import (
+	_ "embed"
 	"encoding/json"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 )
 
 const applicationPlanAction = "application-plan"
 
-// The Gateway and Agent images ship the same instructions. Never substitute the
-// terminal command-generation prompt when the deployment Skill is unavailable.
+// The standalone Gateway may start in / without an Agent filesystem.
+//
+//go:embed app-deploy/SKILL.md
+var applicationPlanSkill string
+
 func applicationPlanPrompt() (string, bool) {
-	raw, err := os.ReadFile("skills/agent/app-deploy/SKILL.md")
-	if err != nil {
-		return "", false
-	}
-	md := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	md := strings.ReplaceAll(applicationPlanSkill, "\r\n", "\n")
 	name, description := parseSkillFrontmatter(md)
 	_, body, ok := strings.Cut(md, "\n---\n")
 	if !ok || name != "app-deploy" || description == "" || !strings.Contains(body, "## 应用部署草稿模式") {

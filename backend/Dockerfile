@@ -22,6 +22,7 @@ USER root
 WORKDIR /app
 COPY backend /app
 COPY skills/agent /app/agent-skills
+COPY backend/agent/internal/server/app-deploy/SKILL.md /app/agent-skills/app-deploy/SKILL.md
 WORKDIR /app/agent
 RUN CGO_ENABLED=0 go build \
     -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
