@@ -32,19 +32,25 @@ func run(args []string) int {
 		}
 	}
 
-	// Support optional leading subcommand (e.g. `dosql-engine query --sql ...`)
-	// as well as flag style (`dosql-engine --mode query --sql ...`).
-	subMode := ""
+	// Support leading --readonly (injected by scripts/dosql-read) followed by
+	// either subcommand style (`dosql-engine --readonly query --sql ...`) or
+	// flag style (`dosql-engine --readonly --mode query --sql ...`).
+	forcedReadOnly := false
 	parseArgs := args
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		subMode = args[0]
-		parseArgs = args[1:]
+	for len(parseArgs) > 0 && (parseArgs[0] == "--readonly" || parseArgs[0] == "-readonly") {
+		forcedReadOnly = true
+		parseArgs = parseArgs[1:]
+	}
+	subMode := ""
+	if len(parseArgs) > 0 && !strings.HasPrefix(parseArgs[0], "-") {
+		subMode = parseArgs[0]
+		parseArgs = parseArgs[1:]
 	}
 
 	fs := flag.NewFlagSet("dosql-engine", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	mode := fs.String("mode", subMode, "Operation mode: inspect|explore|query|execute|schema_diff|migrate|self-check")
-	hardReadOnly := fs.Bool("readonly", false, "Hard read-only lock (rejects execute and non-dry-run migrate)")
+	hardReadOnly := fs.Bool("readonly", forcedReadOnly, "Hard read-only lock (rejects execute and non-dry-run migrate)")
 	engine := fs.String("engine", envOrDefault("DOOPS_INPUT_ENGINE", "auto"), "Engine override: auto|mysql|postgres|mongodb")
 	database := fs.String("database", "", "Optional target database override")
 	credKey := fs.String("cred-key", "", "Optional DOOPS_CRED_FILE_<KEY> selector")
@@ -80,7 +86,7 @@ func run(args []string) int {
 
 	req := ops.Request{
 		Mode:             *mode,
-		HardReadOnly:     *hardReadOnly,
+		HardReadOnly:     forcedReadOnly || *hardReadOnly,
 		EngineOverride:   *engine,
 		DatabaseOverride: *database,
 		CredEnvKey:       *credKey,

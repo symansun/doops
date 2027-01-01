@@ -251,17 +251,25 @@ func matchDollarTag(sql string, pos int) (string, int, bool) {
 	if j < n && sql[j] == '$' {
 		return "$$", j + 1, true
 	}
-	if j >= n || !isWordStart(sql[j]) {
+	if j >= n || !isDollarTagStart(sql[j]) {
 		return "", 0, false
 	}
 	j++
-	for j < n && isWordContinue(sql[j]) {
+	for j < n && isDollarTagContinue(sql[j]) {
 		j++
 	}
 	if j < n && sql[j] == '$' {
 		return sql[pos : j+1], j + 1, true
 	}
 	return "", 0, false
+}
+
+func isDollarTagStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isDollarTagContinue(b byte) bool {
+	return isDollarTagStart(b) || (b >= '0' && b <= '9')
 }
 
 func isWordStart(b byte) bool {
