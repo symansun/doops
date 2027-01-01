@@ -29,6 +29,7 @@ const (
 	skillExecInternalTool      = "doops_skill_exec"
 	gatewayOpaqueAcquireMethod = "gateway/credential/opaque_acquire"
 	gatewayOpaqueReleaseMethod = "gateway/credential/opaque_release"
+	skillExecPolicyFileName    = ".doops-exec-policy.json"
 
 	skillExecDefaultTimeoutSec = 60
 	skillExecMinTimeoutSec     = 5
@@ -619,6 +620,32 @@ func executeSkillScriptWithOpaqueFilesAndSystemEnv(
 	}, nil
 }
 
+type skillExecPolicyFile struct {
+	ApplyScripts []string `json:"apply_scripts,omitempty"`
+}
+
+func isApplyOnlySkillScript(skillsRoot, slug, relScript string) bool {
+	norm := filepath.ToSlash(filepath.Clean(strings.TrimSpace(relScript)))
+	// 1. Check plugin-synced exec policy file (.doops-exec-policy.json).
+	policyPath := filepath.Join(strings.TrimSpace(skillsRoot), strings.TrimSpace(slug), skillExecPolicyFileName)
+	if raw, err := os.ReadFile(policyPath); err == nil {
+		var pol skillExecPolicyFile
+		if json.Unmarshal(raw, &pol) == nil {
+			for _, s := range pol.ApplyScripts {
+				if filepath.ToSlash(filepath.Clean(strings.TrimSpace(s))) == norm {
+					return true
+				}
+			}
+		}
+	}
+	// 2. Fail-closed naming convention fallback (e.g. scripts/dosql-apply, scripts/dns_apply.sh)
+	// so image-bundled skills remain protected before Gateway sync.
+	base := strings.ToLower(filepath.Base(norm))
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	return strings.HasSuffix(stem, "-apply") || strings.HasSuffix(stem, "_apply")
+}
+
 // ── Agent-side UDS Broker (/skill-exec) & MCP Client ──────────────────────
 
 func handleLocalSkillExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
@@ -645,18 +672,24 @@ func handleLocalSkillExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	inventorySearchBroker.Lock()
+	binding, hasBinding := inventorySearchBroker.bySession[sessionID]
+	inventorySearchBroker.Unlock()
+
+	if isApplyOnlySkillScript(skillsRoot, normalized.Skill, normalized.Script) {
+		if !hasBinding || !binding.ApplyMode {
+			http.Error(w, "skill_exec_apply_required: script requires an --apply session", http.StatusForbidden)
+			return
+		}
+	}
+
 	credFiles := make(map[string]string, len(normalized.Credentials))
 	usedCreds := make([]skillExecCredentialRefUsed, 0, len(normalized.Credentials))
 	var leaseIDs []string
 	var acquiredLeases []gatewayOpaqueLeaseDescriptor
-	var binding activeInventorySearchBinding
 
 	if len(normalized.Credentials) > 0 {
-		inventorySearchBroker.Lock()
-		var ok bool
-		binding, ok = inventorySearchBroker.bySession[sessionID]
-		inventorySearchBroker.Unlock()
-		if !ok || binding.searchToken == "" || binding.callGateway == nil {
+		if !hasBinding || binding.searchToken == "" || binding.callGateway == nil {
 			http.Error(w, "skill_exec_unauthorized: no active authorized session for credential injection", http.StatusUnauthorized)
 			return
 		}
@@ -713,7 +746,16 @@ func handleLocalSkillExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	resp, execErr := executeSkillScriptWithOpaqueFiles(r.Context(), skillsRoot, normalized, credFiles, usedCreds)
+	sysEnv := map[string]string{
+		"DOOPS_SESSION_APPLY": "0",
+	}
+	if hasBinding && binding.ApplyMode {
+		sysEnv["DOOPS_SESSION_APPLY"] = "1"
+	}
+	if validateSession(sessionID) == nil {
+		sysEnv["DOOPS_WORKSPACE_ROOT"] = filepath.Join(workspaceRoot(), sessionID)
+	}
+	resp, execErr := executeSkillScriptWithOpaqueFilesAndSystemEnv(r.Context(), skillsRoot, normalized, credFiles, usedCreds, sysEnv)
 	if execErr != nil {
 		execStatus = "error"
 		execErrText = sanitizeSecretText(execErr.Error())
@@ -928,6 +970,9 @@ func acquireOpaqueCredentialLeases(
 				EndedAt: time.Now().UTC(),
 			})
 			rollback(credentialOperationErrorCategory(matErr))
+			if scope.Use == CredentialUseDatabase && strings.Contains(matErr.Error(), "runtime_opaque_context_invalid") {
+				return nil, nil, fmt.Errorf("%w: target Agent does not yet accept use=database runtime opaque credentials; upgrade target Agent to >= v0.3.318", matErr)
+			}
 			return nil, nil, matErr
 		}
 		if mat.ContextKind != runtimeOpaqueContextKind || !validRuntimeOpaqueEnvPath(mat.ContextSocket) {

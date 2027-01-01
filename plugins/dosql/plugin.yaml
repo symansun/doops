@@ -16,6 +16,8 @@ capabilities:
     - dosql
   requires_mcp:
     - dosql
+  apply_scripts:
+    - scripts/dosql-apply
   catalog_inputs:
     - database_refs
 mcp_server:

@@ -476,3 +476,136 @@ func TestSkillExecRedactionPreservesLargeOutputAndMetadataKeys(t *testing.T) {
 		t.Fatalf("expected >1200-byte output not to be truncated (len=%d)", len(out))
 	}
 }
+
+func TestSkillExecBrokerEnforcesApplyModeAndInjectsMCPBrokerEnv(t *testing.T) {
+	skillsRoot := t.TempDir()
+	wsRoot := t.TempDir()
+	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", skillsRoot)
+	t.Setenv("WORKSPACE", wsRoot)
+	sockPath := filepath.Join("/tmp", "doops-dosql-"+randomHex(6)+".sock")
+	t.Cleanup(func() { _ = os.Remove(sockPath) })
+	t.Setenv(envInventorySearchSock, sockPath)
+
+	skillDir := filepath.Join(skillsRoot, "dosql", "scripts")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readScript := filepath.Join(skillDir, "dosql-read")
+	applyScript := filepath.Join(skillDir, "dosql-apply")
+	customApplyScript := filepath.Join(skillDir, "custom-mutate.sh")
+	for _, s := range []string{readScript, applyScript, customApplyScript} {
+		body := "#!/bin/sh\nset -eu\nprintf 'apply=%s ws=%s cred=%s\\n' \"${DOOPS_SESSION_APPLY:-}\" \"${DOOPS_WORKSPACE_ROOT:-}\" \"${DOOPS_CRED_FILE_DB:-}\"\n"
+		if err := os.WriteFile(s, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policyBytes := []byte(`{"apply_scripts":["scripts/dosql-apply","scripts/custom-mutate.sh"]}`)
+	if err := os.WriteFile(filepath.Join(skillsRoot, "dosql", skillExecPolicyFileName), policyBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var acquireCalls int
+	canarySecret := "CanaryDbApplyGate#2027"
+	mockGateway := func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		switch method {
+		case gatewayOpaqueAcquireMethod:
+			acquireCalls++
+			mat, err := materializeRuntimeOpaqueCredential(ctx, CredentialMaterializeRequest{
+				SessionID:      "sess-apply-gate",
+				CredentialID:   "cred_db_gate",
+				GrantID:        "grant_db_gate",
+				VersionID:      "ver_db_gate",
+				CredentialType: CredentialTypeOpaque,
+				RuntimeEnvOnly: true,
+				Scope:          CredentialGrantScope{Cluster: "c1", Instance: "i1", Namespace: "doops", Use: CredentialUseDatabase},
+			}, map[string]string{"password": canarySecret}, runtimeOpaquePayloadDigest([]byte(canarySecret)))
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(gatewayOpaqueAcquireResult{
+				Leases: []gatewayOpaqueLeaseDescriptor{{
+					LeaseID:        "lease_db_gate",
+					EnvKey:         "DB",
+					CredentialName: "agentcloud-mysql-dosql",
+					CredentialID:   mat.CredentialID,
+					GrantID:        mat.GrantID,
+					VersionID:      mat.VersionID,
+					FilePath:       mat.ContextSocket,
+				}},
+			})
+		case gatewayOpaqueReleaseMethod:
+			return json.RawMessage(`{"released":1}`), nil
+		default:
+			return nil, errors.New("unexpected method: " + method)
+		}
+	}
+
+	// 1. Read-only session (ApplyMode=false) must block both dosql-apply and
+	// manifest-declared custom-mutate.sh BEFORE calling Gateway opaque_acquire.
+	unbindRO := bindSessionInventorySearchWithOptions("sess-ro-1", "tok-ro", false, mockGateway)
+	defer unbindRO()
+
+	for _, blockedScript := range []string{"scripts/dosql-apply", "scripts/custom-mutate.sh"} {
+		_, err := callLocalSkillExecBroker(context.Background(), "sess-ro-1", skillExecRequest{
+			Skill:       "dosql",
+			Script:      blockedScript,
+			Credentials: map[string]string{"DB": "agentcloud-mysql-dosql"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "skill_exec_apply_required") {
+			t.Fatalf("expected 403 skill_exec_apply_required for %s in read-only session, got %v", blockedScript, err)
+		}
+	}
+	if acquireCalls != 0 {
+		t.Fatalf("read-only session must fail closed before requesting Gateway credential lease (acquireCalls=%d)", acquireCalls)
+	}
+
+	// Read-only script in read-only session succeeds with use=database credential and DOOPS_SESSION_APPLY=0.
+	roResp, err := callLocalSkillExecBroker(context.Background(), "sess-ro-1", skillExecRequest{
+		Skill:       "dosql",
+		Script:      "scripts/dosql-read",
+		Credentials: map[string]string{"DB": "agentcloud-mysql-dosql"},
+	})
+	if err != nil || !roResp.OK {
+		t.Fatalf("dosql-read failed in read-only session: err=%v resp=%+v", err, roResp)
+	}
+	if !strings.Contains(roResp.Stdout, "apply=0") || !strings.Contains(roResp.Stdout, filepath.Join(workspaceRoot(), "sess-ro-1")) {
+		t.Fatalf("unexpected dosql-read env output: %q", roResp.Stdout)
+	}
+	if acquireCalls != 1 {
+		t.Fatalf("expected 1 acquire call for dosql-read, got %d", acquireCalls)
+	}
+
+	// 2. Apply session (ApplyMode=true) permits scripts/dosql-apply and sets DOOPS_SESSION_APPLY=1.
+	unbindApply := bindSessionInventorySearchWithOptions("sess-apply-1", "tok-apply", true, mockGateway)
+	defer unbindApply()
+
+	applyResp, err := callLocalSkillExecBroker(context.Background(), "sess-apply-1", skillExecRequest{
+		Skill:       "dosql",
+		Script:      "scripts/dosql-apply",
+		Credentials: map[string]string{"DB": "agentcloud-mysql-dosql"},
+	})
+	if err != nil || !applyResp.OK {
+		t.Fatalf("dosql-apply failed in apply session: err=%v resp=%+v", err, applyResp)
+	}
+	if !strings.Contains(applyResp.Stdout, "apply=1") {
+		t.Fatalf("expected DOOPS_SESSION_APPLY=1 in apply session, got %q", applyResp.Stdout)
+	}
+
+	// 3. Stdio plugin MCP settings receive non-secret DOOPS_BROKER_SOCKET and DOOPS_WORKSPACE_ROOT_BASE.
+	setting := mcpEntryToDoagentSetting(agentMCPServerEntry{
+		Name:      "dosql",
+		Transport: "stdio",
+		Command:   "python3",
+		Args:      []string{"${SKILL_DIR}/mcp/server.py"},
+	})
+	envMap, ok := setting["env"].(map[string]string)
+	if !ok {
+		t.Fatalf("expected env map on stdio MCP setting, got %#v", setting["env"])
+	}
+	if envMap["DOOPS_BROKER_SOCKET"] != inventorySearchSocketPath() {
+		t.Fatalf("DOOPS_BROKER_SOCKET = %q, want %q", envMap["DOOPS_BROKER_SOCKET"], inventorySearchSocketPath())
+	}
+	if envMap["DOOPS_WORKSPACE_ROOT_BASE"] != workspaceRoot() {
+		t.Fatalf("DOOPS_WORKSPACE_ROOT_BASE = %q, want %q", envMap["DOOPS_WORKSPACE_ROOT_BASE"], workspaceRoot())
+	}
+}

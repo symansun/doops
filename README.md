@@ -81,8 +81,8 @@ DoOps 从底层架构上将 AI 视为与人类并列的受控执行者，提供�
 
 1. **面向外部 AI 编码助手的 IDE Skill + CLI**：通过 `scripts/install.sh` 自动将校验过的 `~/.local/bin/doops`、权威 `SKILL.md` 及配套文档安装至项目 `.agent/skills/doops/`（并同步 `.codex/`、`.agents/` 目录）。Claude Code、Codex、Cursor 等助手可结合 `.agent/doops-credentials.yaml` 元数据预检与 `.dosql/policy.yaml` 策略门禁，零密码、零 SSH 密钥地执行诊断、数据治理与受控发布。
 2. **面向 `doagent` 的读写隔离 MCP 工具矩阵与平台 MCP Registry**：
-   - **只读观察工具（诊断模式 `ask`）**：`mcp_doops_k8s_read`（禁止读取 Secret/SA）、`mcp_dosql_read`（五引擎只读查询与资产发现）、`mcp_doops_web_read`、`mcp_doops_kb_read`。
-   - **受控变更工具（仅显式 `--apply` 且领域匹配时开放）**：`mcp_doops_helm`（实测 revision 回读）、`mcp_dosql_exec`（门禁 + 哈希链版本日志）、`mcp_doops_web`（`nginx -t` + 健康检查 + 自动回滚）。
+   - **只读观察工具（诊断模式 `ask`）**：`mcp_doops_k8s_read`（禁止读取 Secret/SA）、`mcp_doops_kb_read`、`mcp_doops_inventory_search`、`mcp_doops_monitor_read`，以及按插件声明开放的只读插件 MCP（如 `dosql` 插件的 `mcp_dosql_explore` / `query` / `inspect_health` / `schema_diff` / `migrate_plan`）。
+   - **受控变更工具（仅显式 `--apply` 且领域匹配时开放）**：`mcp_doops_helm`（实测 revision 回读），以及按插件 `apply_tools` / `apply_scripts` 隔离开放的变更工具（如 `dosql` 插件的 `mcp_dosql_execute` / `migrate_apply`、`scripts/dosql-apply`）。
    - **平台级自定义 MCP 与 Skill 仓库**：平台管理员可统一登记自定义 MCP Server（`env`/`headers` 经 `DOOPS_GATEWAY_SECRET_KEY` AEAD 加密落库）及团队自定义 `SKILL.md`，一键下发至目标 Agent。
 3. **面向自动化与自定义 Agent 的 Gateway JSON-RPC 工具原语**：`/v1/rpc` 公开 `doops_shell`、`doops_bg`、`doops_terminal`、`doops_k8s`、`doops_ssh`、`doops_web`、`doops_agent_prompt`、`doops_file_read/write`、`doops_workspace_*`、`doops_database_inventory`、`doops_agent_upgrade` 等结构化原子工具；凭据物化/导入/清理与 MCP/Skill 同步严格隔离在 `gatewayInternal`，任何公开 RPC 或 AI 调用均无法触及。
 

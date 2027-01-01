@@ -251,6 +251,7 @@ type SkillPluginCapabilities struct {
 	TargetModes    []string `yaml:"target_modes,omitempty" json:"target_modes,omitempty"`
 	RequiresSkills []string `yaml:"requires_skills,omitempty" json:"requires_skills,omitempty"`
 	RequiresMCP    []string `yaml:"requires_mcp,omitempty" json:"requires_mcp,omitempty"`
+	ApplyScripts   []string `yaml:"apply_scripts,omitempty" json:"apply_scripts,omitempty"`
 	CatalogInputs  []string `yaml:"catalog_inputs,omitempty" json:"catalog_inputs,omitempty"`
 	CatalogOutputs []string `yaml:"catalog_outputs,omitempty" json:"catalog_outputs,omitempty"`
 }
@@ -607,6 +608,27 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		cleanReqMCP = append(cleanReqMCP, rm)
 	}
 	m.Capabilities.RequiresMCP = cleanReqMCP
+
+	if len(m.Capabilities.ApplyScripts) > 16 {
+		return m, &pluginManifestError{Field: "capabilities.apply_scripts", Reason: "最多声明 16 个变更脚本"}
+	}
+	cleanApplyScripts := make([]string, 0, len(m.Capabilities.ApplyScripts))
+	seenApplyScripts := make(map[string]bool, len(m.Capabilities.ApplyScripts))
+	for i, rawScript := range m.Capabilities.ApplyScripts {
+		s := strings.ReplaceAll(strings.TrimSpace(rawScript), "\\", "/")
+		if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, "\r\n\x00") {
+			return m, &pluginManifestError{Field: fmt.Sprintf("capabilities.apply_scripts[%d]", i), Reason: "变更脚本必须是 scripts/ 下的相对路径"}
+		}
+		norm, relErr := validateSkillRelPath(s)
+		if relErr != nil || !strings.HasPrefix(norm, "scripts/") || norm == "scripts" {
+			return m, &pluginManifestError{Field: fmt.Sprintf("capabilities.apply_scripts[%d]", i), Reason: "变更脚本必须是 scripts/ 下的合法相对路径"}
+		}
+		if !seenApplyScripts[norm] {
+			seenApplyScripts[norm] = true
+			cleanApplyScripts = append(cleanApplyScripts, norm)
+		}
+	}
+	m.Capabilities.ApplyScripts = cleanApplyScripts
 
 	if len(m.Capabilities.CatalogInputs) > maxPluginCatalogInputs {
 		return m, &pluginManifestError{Field: "capabilities.catalog_inputs", Reason: fmt.Sprintf("最多声明 %d 个资产目录注入项", maxPluginCatalogInputs)}

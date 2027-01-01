@@ -10,6 +10,13 @@
 
 ### Added
 
+- **DoSql 独立静态协议引擎（`dosql-engine`）与插件 MCP 按次凭据租约闭环**：
+  - 新增零内核耦合的独立静态 Go 协议引擎 `backend/dosql-engine`（纯 Go 驱动 MySQL/MariaDB、PostgreSQL/Kingbase/OpenGauss 与 MongoDB），随 `backend/Dockerfile` 预置 `/usr/local/bin/dosql-engine` 及默认同步技能 `/app/skills/dosql`，彻底消除宿主机 `mysql`/`psql`/`mongosh` CLI 缺失阻塞；内置真 SQL 词法门禁（拦截写 CTE、可执行注释、多语句与文件逃逸）、数据库会话级 `READ ONLY` 事务、跨库只读 `explore` 与 SQL-08 零 DDL `migrate --dry-run`。
+  - 平台通用 `skill_exec` 本地 UDS Broker 补齐 `ApplyMode` 与 `capabilities.apply_scripts` 强门禁（只读 `ask` 会话在申请凭据租约前即以 `403 skill_exec_apply_required` 拦截写脚本），并向插件 stdio MCP 注入非敏感 `DOOPS_BROKER_SOCKET` / `DOOPS_WORKSPACE_ROOT_BASE` 路径；`plugins/dosql/mcp/server.py` 升级为零凭据薄转发壳，按次接收受管 `credential` 名经 `/skill-exec` 申请一次性 `0600` 凭据租约并在单会话内自由切库。
+  - `doops sql` 按读写模式自动分流至 `scripts/dosql-read` / `scripts/dosql-apply`（保留 `scripts/dosql_exec.py` 兼容垫片），新增 `--database`、`--keywords`、`--allow-unsafe-dml`，并对旧版 Agent 触发 `use=database` 凭据 `runtime_opaque_context_invalid` 时输出明确升级提示。
+
+- **AI 蓝绿部署**。已领取的 DoApp 申请可从业务台账生成 Kubernetes 候选计划，按完整副本评估配额。确认后用内置 HTTP 模板独立部署，复查运行版本、Service UID 和审计记录，操作人勾选确认后再交由 DoApp 审核切流。支持只读核验已部署候选和识别已完成的回滚。
+
 - **容器化模板与部署前评估**。构建 Skill 按项目清单推荐 Java、Go、Python、Node.js、静态前端、Next.js、PHP、Rust 或 Ruby 示例，共用 Helm 和 Compose 配置。AI 部署确认前展示授权目标直采趋势、缺失项和已有 Deployment 的滚动配额风险。
 
 - **AI 部署与回滚**。在 AI 助手说出需求或选择已有业务，按目标核对运行版本和镜像台账，补齐缺项后确认。支持 Helm 和已有 Compose 服务，反馈运行差异与审计编号，可转入 DoApp 人工交付。流水线可用 `ask --apply --application-plan` 提交同一格式的计划。

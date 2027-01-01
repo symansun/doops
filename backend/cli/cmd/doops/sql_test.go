@@ -11,31 +11,46 @@ import (
 	"testing"
 )
 
-func TestBuildDoSqlSkillRunArgsTranslatesToDosqlPlugin(t *testing.T) {
+func TestBuildDoSqlSkillRunArgsRoutesReadAndApplyScripts(t *testing.T) {
 	var buf bytes.Buffer
-	got, handled, err := buildDoSqlSkillRunArgs([]string{
+	gotRead, handled, err := buildDoSqlSkillRunArgs([]string{
 		"--target", "gw-test",
 		"--credential", "lab-test-mysql-migration",
+		"--database", "orders_db",
 		"--mode", "migrate",
 		"--dir", "/root/ws/s1/migrations",
 		"--dry-run",
 	}, &buf)
 	if err != nil || handled {
-		t.Fatalf("buildDoSqlSkillRunArgs error=%v handled=%v", err, handled)
+		t.Fatalf("buildDoSqlSkillRunArgs(dry-run) error=%v handled=%v", err, handled)
 	}
-	joined := strings.Join(got, " ")
+	joinedRead := strings.Join(gotRead, " ")
 	for _, want := range []string{
 		"--target gw-test",
 		"--skill dosql",
-		"--script scripts/dosql_exec.py",
+		"--script scripts/dosql-read",
 		"--credential DB=lab-test-mysql-migration",
 		"-- --mode migrate",
+		"--database orders_db",
 		"--dir /root/ws/s1/migrations",
 		"--dry-run",
 	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("translated args %q missing %q", joined, want)
+		if !strings.Contains(joinedRead, want) {
+			t.Fatalf("translated read args %q missing %q", joinedRead, want)
 		}
+	}
+
+	gotApply, handled, err := buildDoSqlSkillRunArgs([]string{
+		"--target", "gw-test",
+		"--credential", "lab-test-mysql-migration",
+		"--mode", "execute",
+		"--sql", "UPDATE t SET x=1 WHERE id=1",
+	}, &buf)
+	if err != nil || handled {
+		t.Fatalf("buildDoSqlSkillRunArgs(execute) error=%v handled=%v", err, handled)
+	}
+	if !strings.Contains(strings.Join(gotApply, " "), "--script scripts/dosql-apply") {
+		t.Fatalf("expected execute to route to scripts/dosql-apply, got %q", strings.Join(gotApply, " "))
 	}
 }
 
@@ -52,7 +67,7 @@ func TestRunSQLCommandHelpAndSessionAutoGeneration(t *testing.T) {
 	if err := runSQLCommand([]string{"-h"}, "", nil, errors.New("no config"), &helpBuf); err != nil {
 		t.Fatalf("sql -h failed: %v", err)
 	}
-	if !strings.Contains(helpBuf.String(), "--session") || !strings.Contains(helpBuf.String(), "--credential") {
+	if !strings.Contains(helpBuf.String(), "--session") || !strings.Contains(helpBuf.String(), "--credential") || !strings.Contains(helpBuf.String(), "--database") {
 		t.Fatalf("sql -h output missing expected flags: %s", helpBuf.String())
 	}
 
@@ -87,7 +102,7 @@ func TestRunSQLCommandHelpAndSessionAutoGeneration(t *testing.T) {
 					t.Fatalf("decode body: %v", err)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"ok":true,"skill":"dosql","script":"scripts/dosql_exec.py","exit_code":0,"stdout":"{\"ok\":true}"}`))
+				_, _ = w.Write([]byte(`{"ok":true,"skill":"dosql","script":"scripts/dosql-read","exit_code":0,"stdout":"{\"ok\":true}"}`))
 			}))
 			defer srv.Close()
 
@@ -119,7 +134,7 @@ func TestRunSQLCommandHelpAndSessionAutoGeneration(t *testing.T) {
 				return
 			}
 			if !generatedPattern.MatchString(gotSession) {
-				t.Fatalf("session_id = %q, want auto-generated ses_<16 hex>", gotSession)
+				t.Fatalf("expected auto-generated session id matching %s, got %q", generatedPattern, gotSession)
 			}
 		})
 	}

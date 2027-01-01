@@ -169,9 +169,9 @@ func mcpEntryToDoagentSetting(e agentMCPServerEntry) map[string]any {
 	if timeout <= 0 {
 		timeout = 120
 	}
-	env := e.Env
-	if env == nil {
-		env = map[string]string{}
+	env := make(map[string]string, len(e.Env)+2)
+	for k, v := range e.Env {
+		env[k] = v
 	}
 	entry := map[string]any{
 		"name":              e.Name,
@@ -188,6 +188,16 @@ func mcpEntryToDoagentSetting(e agentMCPServerEntry) map[string]any {
 			entry["headers"] = e.Headers
 		}
 	} else {
+		// Provide non-secret local broker socket & workspace root base so
+		// plugin stdio MCP servers can delegate per-call credential leases
+		// through the audited local /skill-exec UDS broker without holding
+		// any credential payloads or static env files.
+		if _, ok := env["DOOPS_BROKER_SOCKET"]; !ok {
+			env["DOOPS_BROKER_SOCKET"] = inventorySearchSocketPath()
+		}
+		if _, ok := env["DOOPS_WORKSPACE_ROOT_BASE"]; !ok {
+			env["DOOPS_WORKSPACE_ROOT_BASE"] = workspaceRoot()
+		}
 		entry["command"] = e.Command
 		entry["args"] = expandPluginMCPArgsForAgent(e.Name, e.Args)
 		entry["env"] = env

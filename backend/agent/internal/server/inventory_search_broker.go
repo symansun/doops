@@ -28,6 +28,7 @@ type gatewayReverseRPCCaller func(ctx context.Context, method string, params any
 type activeInventorySearchBinding struct {
 	bindID      string
 	searchToken string
+	ApplyMode   bool
 	callGateway gatewayReverseRPCCaller
 }
 
@@ -97,6 +98,10 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 // to an active doops_agent_prompt session on the Agent's 0600 local broker
 // socket and returns an idempotent unbind closure.
 func bindSessionInventorySearch(sessionID, searchToken string, caller gatewayReverseRPCCaller) func() {
+	return bindSessionInventorySearchWithOptions(sessionID, searchToken, false, caller)
+}
+
+func bindSessionInventorySearchWithOptions(sessionID, searchToken string, applyMode bool, caller gatewayReverseRPCCaller) func() {
 	sessionID = strings.TrimSpace(sessionID)
 	searchToken = strings.TrimSpace(searchToken)
 	if sessionID == "" || searchToken == "" || caller == nil {
@@ -109,6 +114,7 @@ func bindSessionInventorySearch(sessionID, searchToken string, caller gatewayRev
 	inventorySearchBroker.bySession[sessionID] = activeInventorySearchBinding{
 		bindID:      bindID,
 		searchToken: searchToken,
+		ApplyMode:   applyMode,
 		callGateway: caller,
 	}
 	inventorySearchBroker.Unlock()

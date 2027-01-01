@@ -1120,6 +1120,9 @@ func (h *GatewayHub) syncOneSkillToAgent(ctx context.Context, auth TokenAuth, ta
 		"files":      filterAgentSyncSkillFiles(sk.Files),
 		"remove":     false,
 	}
+	if manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON); manifest != nil && len(manifest.Capabilities.ApplyScripts) > 0 {
+		payload["apply_scripts"] = manifest.Capabilities.ApplyScripts
+	}
 	var lastErr error
 	for attempt := 0; attempt <= len(skillSyncBusyBackoffs); attempt++ {
 		if attempt > 0 {

@@ -23,11 +23,12 @@ type agentLoadedSkillInfo struct {
 }
 
 type skillSyncParams struct {
-	SessionID string              `json:"session_id"`
-	Slug      string              `json:"slug"`
-	SkillMD   string              `json:"skill_md"`
-	Files     []platformSkillFile `json:"files,omitempty"`
-	Remove    bool                `json:"remove,omitempty"`
+	SessionID    string              `json:"session_id"`
+	Slug         string              `json:"slug"`
+	SkillMD      string              `json:"skill_md"`
+	Files        []platformSkillFile `json:"files,omitempty"`
+	ApplyScripts []string            `json:"apply_scripts,omitempty"`
+	Remove       bool                `json:"remove,omitempty"`
 }
 
 func agentSkillsRoot() string {
@@ -122,6 +123,17 @@ func (gw *Gateway) handleToolSkillSync(call toolInvocation) {
 			return
 		}
 		written++
+	}
+	if len(params.ApplyScripts) > 0 {
+		policyBytes, err := json.Marshal(skillExecPolicyFile{ApplyScripts: params.ApplyScripts})
+		if err != nil {
+			writeJSON(buildToolErrorResponse(reqID, "skill_policy_marshal_failed: "+err.Error()))
+			return
+		}
+		if err := os.WriteFile(filepath.Join(tmpDir, skillExecPolicyFileName), append(policyBytes, '\n'), 0644); err != nil {
+			writeJSON(buildToolErrorResponse(reqID, "skill_file_write_failed: "+err.Error()))
+			return
+		}
 	}
 
 	if err := os.RemoveAll(skillDir); err != nil {

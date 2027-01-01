@@ -510,7 +510,8 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 					if sess == "" {
 						sess = "default"
 					}
-					unbind := bindSessionInventorySearch(sess, params.SearchToken, callGatewayReverseRPC)
+					applyMode := params.Name == "doops_agent_prompt" && strings.EqualFold(extractStringArg(params.Arguments, "operation"), "apply")
+					unbind := bindSessionInventorySearchWithOptions(sess, params.SearchToken, applyMode, callGatewayReverseRPC)
 					defer unbind()
 				}
 				gw.handleToolCallOverWS(ctx, req.ID, params.Name, params.Arguments, params.TimeoutMS, write)

@@ -1,0 +1,39 @@
+#!/bin/sh
+# Hard read-only DoSql entrypoint. Always enforces --readonly on dosql-engine.
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SKILL_DIR="$(dirname -- "${SCRIPT_DIR}")"
+
+find_engine() {
+  if [ -n "${DOOPS_DOSQL_ENGINE:-}" ] && [ -x "${DOOPS_DOSQL_ENGINE}" ]; then
+    printf '%s\n' "${DOOPS_DOSQL_ENGINE}"
+    return 0
+  fi
+  ARCH="$(uname -m 2>/dev/null || echo amd64)"
+  case "${ARCH}" in
+    x86_64) ARCH="amd64" ;;
+    aarch64|arm64) ARCH="arm64" ;;
+  esac
+  if [ -x "${SKILL_DIR}/bin/dosql-engine-${ARCH}" ]; then
+    printf '%s\n' "${SKILL_DIR}/bin/dosql-engine-${ARCH}"
+    return 0
+  fi
+  if [ -x "/usr/local/bin/dosql-engine" ]; then
+    printf '%s\n' "/usr/local/bin/dosql-engine"
+    return 0
+  fi
+  if command -v dosql-engine >/dev/null 2>&1; then
+    command -v dosql-engine
+    return 0
+  fi
+  return 1
+}
+
+ENGINE_BIN="$(find_engine || true)"
+if [ -z "${ENGINE_BIN}" ]; then
+  printf '{"ok":false,"error":"dosql_engine_missing: /usr/local/bin/dosql-engine is not installed on this Agent; upgrade target Agent image"}\n'
+  exit 127
+fi
+
+exec "${ENGINE_BIN}" --readonly "$@"
