@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.321] — 2027-01-02
+
+### Fixed
+
+- **对齐 GitHub Release 契约测试与 `backend/dosql-engine` CI 门禁**：将 `backend/dosql-engine` 纳入 `test_github_release_contract.py` 预期 Go 模块测试集合，完成 `v0.3.321` 正式 Release（CLI / Gateway / Skill 资产与正式镜像）交付（`v0.3.320` GitHub Release 因该契约集合未同步被 CI 门禁拦截，本次由 `v0.3.321` 正式发布）。
+
 ## [0.3.320] — 2027-01-02
 
 ### Added
