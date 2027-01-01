@@ -32,7 +32,7 @@ RUN CGO_ENABLED=0 go build \
     -o /app/doops-agent ./cmd/agent \
     && CGO_ENABLED=0 go build -o /app/doops-shell ./cmd/doops-shell \
     && (cd /app/tunnel-gateway && CGO_ENABLED=0 go build -o /app/tunnel-agent ./cmd/tunnel-agent) \
-    && (cd /app/dosql-engine && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${DOOPS_RELEASE_TAG} -X main.commit=${DOOPS_SOURCE_COMMIT}" -o /app/dosql-engine ./cmd/dosql-engine) \
+    && (cd /app/dosql-engine && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${DOOPS_RELEASE_TAG} -X main.commit=${DOOPS_SOURCE_COMMIT}" -o /app/dosql-engine-bin ./cmd/dosql-engine) \
     && apk add --no-cache ca-certificates curl \
     && arch="${TARGETARCH:-amd64}" \
     && case "$arch" in \
@@ -74,7 +74,7 @@ ENV LANG=C.UTF-8 \
 COPY --from=builder /app/doops-agent /app/doops-agent
 COPY --from=builder /app/doops-shell /app/doops-shell
 COPY --from=builder /app/tunnel-agent /usr/local/bin/tunnel-agent
-COPY --from=builder /app/dosql-engine /usr/local/bin/dosql-engine
+COPY --from=builder /app/dosql-engine-bin /usr/local/bin/dosql-engine
 COPY --from=builder /app/kubernetes-mcp-server /usr/local/bin/kubernetes-mcp-server
 COPY --from=builder /app/agent/config/kubernetes-mcp-server.toml /app/config/kubernetes-mcp-server.toml
 COPY --from=doagent-runtime /usr/local/bin/do-agent /usr/local/bin/do-agent
