@@ -13,6 +13,10 @@ spec:
     type: Recreate
   template:
     metadata:
+      {{- if and .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
+      annotations:
+        checksum/amp-auth-config: {{ include (print $.Template.BasePath "/amp-auth-configmap.yaml") . | sha256sum }}
+      {{- end }}
       labels:
         app: {{ .Values.gateway.name }}
         app.kubernetes.io/part-of: doops
@@ -101,6 +105,10 @@ spec:
                   name: {{ .Values.gateway.cos.existingSecret }}
                   key: {{ .Values.gateway.cos.secretAccessKeyKey }}
             {{- end }}
+            {{- if .Values.gateway.ampAuth.enabled }}
+            - name: DOOPS_AMP_AUTH_CONFIG
+              value: /etc/doops/amp-auth/amp-auth.json
+            {{- end }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -140,6 +148,11 @@ spec:
               name: mongodb-tls
               readOnly: true
             {{- end }}
+            {{- if .Values.gateway.ampAuth.enabled }}
+            - mountPath: /etc/doops/amp-auth
+              name: amp-auth-config
+              readOnly: true
+            {{- end }}
             {{- with .Values.gateway.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -176,6 +189,12 @@ spec:
           secret:
             defaultMode: 420
             secretName: {{ .Values.gateway.mongodb.tlsSecretName }}
+        {{- end }}
+        {{- if .Values.gateway.ampAuth.enabled }}
+        - name: amp-auth-config
+          configMap:
+            defaultMode: 420
+            name: {{ .Values.gateway.ampAuth.existingConfigMap | default (printf "%s-amp-auth" .Release.Name) | quote }}
         {{- end }}
         {{- with .Values.gateway.extraVolumes }}
         {{- toYaml . | nindent 8 }}

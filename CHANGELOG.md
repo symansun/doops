@@ -6,11 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.328] — 2027-01-02
+
+### Added
+
+- **控制面 Helm Chart 支持声明式 `gateway.ampAuth` 配置**：`backend/deploy/helm/doops-control-plane` 新增 `gateway.ampAuth` 配置块与 `amp-auth-configmap.yaml` 模板，开启后自动生成只读 ConfigMap 并注入 `DOOPS_AMP_AUTH_CONFIG=/etc/doops/amp-auth/amp-auth.json`，配置变更自动触发 Gateway 滚动更新。
+
+### Fixed
+
+- **清理 `v0.3.327` 发布说明中的私有域名引用并对齐 AMP 生产接口契约**：移除 `v0.3.327` 变更日志中的私有域名以通过 `test_public_repo_does_not_leak_private_deploy_endpoints` 门禁，正式发布生产 AMP 登录与扁平 `grants[]` 契约对齐修复。
+
 ## [0.3.327] — 2027-01-02
 
 ### Fixed
 
-- **对齐 AMP 生产接口契约（`amp_auth_plugin.go`）**：将 `/public/login/apps/{appCode}/sessions` 登录请求体对齐为 AMP 生产字段（`loginMethod: "EMAIL_PASSWORD"`、`account`、`loginVariant: "INNER"`），兼容 `/public/session` 嵌套 `tenant.authzTenantId` 以及 `/public/permissions` 扁平顶层 `grants[].roleKey`/`grants[].permissionCodes` 结构，并已完成对 `https://amp.aiedulab.cn/api/v1` `DOOPS` 应用的端到端登录与权限回读联调。
+- **对齐 AMP 生产接口契约（`amp_auth_plugin.go`）**：将 `/public/login/apps/{appCode}/sessions` 登录请求体对齐为 AMP 生产字段（`loginMethod: "EMAIL_PASSWORD"`、`account`、`loginVariant: "INNER"`），兼容 `/public/session` 嵌套 `tenant.authzTenantId` 以及 `/public/permissions` 扁平顶层 `grants[].roleKey`/`grants[].permissionCodes` 结构，并已完成对真实 AMP 控制面 `DOOPS` 应用的端到端登录与权限回读联调。
 
 ## [0.3.326] — 2027-01-02
 

@@ -1,0 +1,38 @@
+{{- if and .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
+{{- if not .Values.gateway.ampAuth.baseUrl }}
+{{- fail "gateway.ampAuth.baseUrl is required when gateway.ampAuth.enabled is true" }}
+{{- end }}
+{{- if not .Values.gateway.ampAuth.tenantId }}
+{{- fail "gateway.ampAuth.tenantId is required when gateway.ampAuth.enabled is true" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-amp-auth" .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Values.gateway.name }}
+    app.kubernetes.io/part-of: doops
+data:
+  amp-auth.json: |
+    {{- $cfg := dict
+      "base_url" .Values.gateway.ampAuth.baseUrl
+      "app_code" (.Values.gateway.ampAuth.appCode | default "DOOPS")
+      "tenant_id" (.Values.gateway.ampAuth.tenantId | toString)
+      "display_name" (.Values.gateway.ampAuth.displayName | default "AMP 统一登录")
+      "local_login_mode" (.Values.gateway.ampAuth.localLoginMode | default "admin_only")
+      "target_grant_mode" (.Values.gateway.ampAuth.targetGrantMode | default "amp_sync")
+      "user_provisioning_mode" (.Values.gateway.ampAuth.userProvisioningMode | default "jit")
+      "match_existing_username" .Values.gateway.ampAuth.matchExistingUsername
+      "admin_permissions" .Values.gateway.ampAuth.adminPermissions
+      "access_permissions" .Values.gateway.ampAuth.accessPermissions
+      "admin_roles" .Values.gateway.ampAuth.adminRoles
+      "access_roles" .Values.gateway.ampAuth.accessRoles
+      "username_prefix" (.Values.gateway.ampAuth.usernamePrefix | default "amp:")
+      "timeout_seconds" (.Values.gateway.ampAuth.timeoutSeconds | default 10)
+    -}}
+    {{- if .Values.gateway.ampAuth.targetResourceField }}
+    {{- $_ := set $cfg "target_resource_field" .Values.gateway.ampAuth.targetResourceField }}
+    {{- end }}
+    {{ toPrettyJson $cfg | nindent 4 }}
+{{- end }}

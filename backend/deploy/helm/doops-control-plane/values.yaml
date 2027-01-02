@@ -47,6 +47,28 @@ gateway:
     existingSecret: doops-gateway-cos
     accessKeyIdKey: DOOPS_COS_ACCESS_KEY_ID
     secretAccessKeyKey: DOOPS_COS_SECRET_ACCESS_KEY
+  ampAuth:
+    enabled: false
+    existingConfigMap: ""
+    baseUrl: ""
+    appCode: DOOPS
+    tenantId: ""
+    displayName: "AMP 统一登录"
+    localLoginMode: admin_only
+    targetGrantMode: amp_sync
+    userProvisioningMode: jit
+    matchExistingUsername: true
+    adminPermissions:
+      - doops:platform:admin
+    accessPermissions:
+      - doops:console:access
+    adminRoles:
+      - DOOPS/PLATFORM_ADMIN
+    accessRoles:
+      - DOOPS/OPERATOR
+    targetResourceField: ""
+    usernamePrefix: "amp:"
+    timeoutSeconds: 10
   extraEnv: []
   persistence:
     existingClaim: doops-gateway-data
