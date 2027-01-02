@@ -9,8 +9,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy" / "helm" / "doops-agent"
-KUBECONFIG_MODULE = ROOT / "agent" / "configure_kubeconfig.py"
-SANDBOX_ENTRYPOINT = ROOT / "agent" / "sandbox-entrypoint.sh"
+KUBECONFIG_MODULE = ROOT.parent / "agent" / "configure_kubeconfig.py"
+SANDBOX_ENTRYPOINT = ROOT.parent / "agent" / "sandbox-entrypoint.sh"
 IMAGE_DIGEST = "sha256:" + ("b" * 64)
 
 

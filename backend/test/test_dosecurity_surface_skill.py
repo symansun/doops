@@ -10,8 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = (
     REPO_ROOT
-    / "backend"
-    / "agent"
+    / "gateway"
     / "internal"
     / "builtinskills"
     / "skills_builtin"

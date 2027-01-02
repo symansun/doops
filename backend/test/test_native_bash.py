@@ -29,7 +29,7 @@ def is_marker_denial(stderr: str) -> bool:
 @pytest.fixture(scope="module")
 def wrapper(tmp_path_factory):
     binary = tmp_path_factory.mktemp("native-bash") / "doops-shell"
-    subprocess.run(["go", "build", "-o", binary, "./cmd/doops-shell"], cwd=BACKEND / "agent", check=True)
+    subprocess.run(["go", "build", "-o", binary, "./cmd/doops-shell"], cwd=BACKEND.parent / "agent", check=True)
     return binary
 
 

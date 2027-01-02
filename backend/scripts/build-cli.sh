@@ -94,7 +94,7 @@ if [[ "${BUILD_ALL}" == "true" ]]; then
   # The Gateway runs on its own host; it ships as a release asset next to the
   # CLI instead of riding inside every target's Agent image.
   (
-    cd "${REPO_ROOT}/gateway"
+    cd "${PROJECT_ROOT}/gateway"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -buildvcs=false -trimpath \
         -ldflags="-X github.com/user/doops/protocol/release.Version=${CLI_VERSION} -X github.com/user/doops/protocol/release.Commit=${CLI_COMMIT}" \

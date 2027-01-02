@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "scripts" / "deploy-web-console.sh"
 PROXY_DEPLOY = ROOT / "scripts" / "deploy-gateway-tls-proxy.sh"
-NGINX = ROOT / "gateway" / "nginx" / "doops-proxy.conf"
+NGINX = ROOT.parent / "gateway" / "nginx" / "doops-proxy.conf"
 
 
 def test_web_console_host_deploy_is_immutable_and_rollback_capable():

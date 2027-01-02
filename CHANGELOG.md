@@ -8,10 +8,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **六域物理边界拆分（`gateway/`、`agent/`、`client/`、`web/`、`plugins/`、`skill/`）**：
+  - 将原耦合在 `backend/agent/internal/server` 的控制面与执行面彻底物理拆分：`gateway/` 独立持有控制面（`internal/server`、`pkg/gatewaycmd`、`internal/builtinskills`、`tunnel-gateway`、MongoDB 与 COS/S3 依赖），`agent/` 独立持有内网执行面（`cmd/agent`、`cmd/doops-shell`、`pkg/agentserver`、`pkg/dispatcher`、`dosql-engine`、`Dockerfile*`）并从 `agent/go.mod` 与 `doops-agent` 彻底清零 `mongo-driver`、`aws-sdk-go-v2` 与 `builtinskills` 依赖（由 `TestAgentBinaryExcludesGatewayBuiltinSkills` 强制锁死）。
+  - 将 CLI 与零第三方依赖的共享协议层独立为 `client/`（`client/cmd/doops` + `client/protocol`），Next.js 控制台与门户独立为 `web/`（含 `web/Dockerfile`），Skill 资产独立为 `skill/`（`skill/doops/` + `skill/agent/`），外部可安装插件保持 `plugins/`，`backend/` 仅保留运维共享资产（`deploy/`、`docs/`、`scripts/`、`test/`）。
+
 ### Security
 
 - **主机安全软件（EDR / CWPP / WAF）兼容性分层加固（零存量功能回退，完整保留 `sshpass` 与默认 Helm 行为）**：
-  - **剥离 `doops-agent` 中的 Gateway 内置巡检脚本嵌入**：将 `skills_builtin` 拆出至仅由 Gateway 引用的独立包 `backend/agent/internal/builtinskills`，`pkg/gatewaycmd` 启动注册（未注册 fail-closed 并回填编排白名单），`cmd/agent` 依赖图 0 耦合，新增编译产物门禁 `TestAgentBinaryExcludesGatewayBuiltinSkills`。
+  - **剥离 `doops-agent` 中的 Gateway 内置巡检脚本嵌入**：将 `skills_builtin` 拆出至仅由 Gateway 引用的独立包 `gateway/internal/builtinskills`，`pkg/gatewaycmd` 启动注册（未注册 fail-closed 并回填编排白名单），`cmd/agent` 依赖图 0 耦合，新增编译产物门禁 `TestAgentBinaryExcludesGatewayBuiltinSkills`。
   - **受管 SSH 巡检三层自适应传输（SFTP 具名落地首选 + `Stdin` 自动回退）与 RBAC `kubectl apply` 直传**：新增协议能力 `sshSftpExec`（`doops.sh/ssh-sftp-exec/v1`）、`sshStdin`（`doops.sh/ssh-stdin/v1`）与 `shellStdin`（`doops.sh/shell-stdin/v1`）。受管 SSH 巡检默认（`DOOPS_SSH_SCRIPT_TRANSPORT=auto`）优先通过纯 Go SFTP 将整套脚本与规则上传至具名路径（默认 `$HOME/.doops/skills/<slug>/<run_id>`，可通过 `DOOPS_SSH_STAGE_DIR` / `DOOPS_SSH_STAGE_CLEANUP` 定制）并执行 `exec sh <path>`，完成后自动清理；远端禁用 SFTP 或目录只读时自动回退至 `SSHParams.Stdin` 加密信道直传；旧版 Agent 自动协商回退旧编码通道，灰度升级零中断。RBAC `kubectl apply` 同步切换至 `ShellParams.Stdin`，全程消除 `base64 -d | gzip -dc | sh` 与 `base64 -d | kubectl apply`。
   - **内置巡检脚本拆分与无 `grep` 命令行特征暴露**：6 个内置包拆为轻量入口 `scripts/inspect.sh` + 独立 `scripts/collect.py` + `scripts/fallback.sh`（彻底消除 >64 KiB heredoc 落盘 `/tmp/sh-thd.*`），`host-security` 降级路径改用 `scripts/rules/*.txt`（本地）与 POSIX shell 内建 `case`（SSH 无文件降级），进程命令行不再出现检测特征词；受管 SSH 巡检遇无 `python3` 主机（exit 127）自动无缝回退 `fallback.sh`。
   - **规范容器审计历史并补充安全报备文档**：`agent-entrypoint.sh` 不再写 `unset HISTFILE` / `HISTFILE=/dev/null`，改为幂等收敛至 `/root/.doops/audit/.bash_history`；`Dockerfile.base.light` 完整保留 `sshpass`；在 `backend/docs/CLUSTER_INSTALL_GUIDE.md` 补充双档位 Helm 指引与主机安全报备清单。

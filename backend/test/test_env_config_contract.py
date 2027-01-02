@@ -51,8 +51,8 @@ SOURCE_ENV_PATTERNS = (
 )
 
 SOURCE_DIRS = (
-    "backend/agent",
-    "backend/gateway",
+    "agent",
+    "gateway",
     "client",
     "web/app",
     "web/lib",
@@ -254,7 +254,7 @@ def test_gitignore_protects_local_env_files_while_tracking_examples():
         ".env.*.local",
         "!.env.example",
         "!*.env.example",
-        "!backend/runtime-versions.env",
+        "!agent/runtime-versions.env",
     ):
         assert required in entries, f".gitignore missing required rule {required!r}"
 

@@ -18,10 +18,11 @@ EOF
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$(cd "${ROOT}/.." && pwd)"
 HOST=""
 SSH_USER="ubuntu"
 SSH_PORT="22"
-CONFIG="${ROOT}/gateway/nginx/doops-proxy.conf"
+CONFIG="${PROJECT_ROOT}/gateway/nginx/doops-proxy.conf"
 DRY_RUN=false
 REMOTE_CONFIG="/opt/doops/nginx/default.conf"
 CONTAINER="doops-web-proxy"

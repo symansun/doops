@@ -7,7 +7,9 @@ if [[ -z "${DOOPS_IMAGE_TAG:-}" ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-source "${REPO_ROOT}/runtime-versions.env"
+PROJECT_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+AGENT_ROOT="${PROJECT_ROOT}/agent"
+source "${AGENT_ROOT}/runtime-versions.env"
 
 : "${DOOPS_IMAGE_REGISTRY:?DOOPS_IMAGE_REGISTRY is required}"
 : "${DOOPS_IMAGE_REPOSITORY:?DOOPS_IMAGE_REPOSITORY is required}"
@@ -73,9 +75,9 @@ docker build \
   --build-arg DOOPS_SOURCE_COMMIT="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.revision="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.version="${DOOPS_IMAGE_TAG}" \
-  -f "${REPO_ROOT}/Dockerfile" \
+  -f "${AGENT_ROOT}/Dockerfile" \
   -t "${APP_IMAGE}" \
-  "$(cd "${REPO_ROOT}/.." && pwd)"
+  "${PROJECT_ROOT}"
 
 ACTUAL_BASE_IMAGE="$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.base.name" }}' "${APP_IMAGE}")"
 test "${ACTUAL_BASE_IMAGE}" = "${BASE_IMAGE}"

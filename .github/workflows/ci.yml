@@ -36,16 +36,17 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/agent/go.sum
-            backend/gateway/go.sum
+            agent/go.sum
+            gateway/go.sum
             client/go.sum
-            backend/dosql-engine/go.sum
+            agent/dosql-engine/go.sum
+            gateway/tunnel-gateway/go.sum
 
       - name: Check gofmt
         run: |
           set -euo pipefail
           failed=0
-          for mod in backend/agent backend/gateway client client/protocol backend/dosql-engine; do
+          for mod in agent gateway client client/protocol agent/dosql-engine gateway/tunnel-gateway; do
             unformatted=$(cd "${mod}" && gofmt -l .)
             if [ -n "${unformatted}" ]; then
               echo "::error::gofmt found unformatted Go files in ${mod}; run gofmt -w on them"
@@ -60,7 +61,7 @@ jobs:
       - name: Vet Go modules
         run: |
           set -euo pipefail
-          for mod in backend/agent backend/gateway client client/protocol backend/dosql-engine; do
+          for mod in agent gateway client client/protocol agent/dosql-engine gateway/tunnel-gateway; do
             (cd "${mod}" && go vet ./...)
           done
 
@@ -85,11 +86,11 @@ jobs:
         run: go test -timeout 5m ./...
 
       - name: Test agent
-        working-directory: backend/agent
+        working-directory: agent
         run: go test -timeout 20m ./...
 
       - name: Test gateway
-        working-directory: backend/gateway
+        working-directory: gateway
         run: go test -timeout 20m ./...
 
       - name: Test CLI
@@ -97,7 +98,11 @@ jobs:
         run: go test -timeout 20m ./...
 
       - name: Test dosql-engine
-        working-directory: backend/dosql-engine
+        working-directory: agent/dosql-engine
+        run: go test -timeout 10m ./...
+
+      - name: Test tunnel-gateway
+        working-directory: gateway/tunnel-gateway
         run: go test -timeout 10m ./...
 
       - name: Stop test MongoDB replica set
@@ -124,8 +129,8 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/agent/go.sum
-            backend/gateway/go.sum
+            agent/go.sum
+            gateway/go.sum
 
       - name: Enable pnpm
         working-directory: web
@@ -193,10 +198,10 @@ jobs:
         with:
           go-version: "1.26.12"
           cache-dependency-path: |
-            backend/agent/go.sum
-            backend/gateway/go.sum
+            agent/go.sum
+            gateway/go.sum
             client/go.sum
-            backend/dosql-engine/go.sum
+            agent/dosql-engine/go.sum
 
       - name: Set up Helm
         uses: azure/setup-helm@v4
@@ -262,7 +267,7 @@ jobs:
         env:
           SB01_IMG_PYTHON: sb01-inspect-test:ci
           SB01_IMG_SHELL: alpine:3
-        run: sh backend/agent/internal/server/testdata/skills_builtin_verify/verify.sh
+        run: sh gateway/internal/server/testdata/skills_builtin_verify/verify.sh
 
   secret-scan:
     name: Secret scan

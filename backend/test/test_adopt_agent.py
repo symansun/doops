@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "agent" / "adopt_agent.py"
+MODULE = ROOT.parent / "agent" / "adopt_agent.py"
 CHART = ROOT / "deploy" / "helm" / "doops-agent"
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "registry.example.com/doops-agent@" + DIGEST

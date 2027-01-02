@@ -4,14 +4,14 @@ FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c
 ARG DOOPS_RELEASE_TAG=dev
 ARG DOOPS_SOURCE_COMMIT=missing-source-commit
 WORKDIR /src
-COPY backend/agent ./agent
-COPY backend/gateway ./gateway
-COPY backend/tunnel-gateway ./tunnel-gateway
+COPY client/protocol ./client/protocol
+COPY agent ./agent
+COPY gateway ./gateway
 RUN mkdir -p /out \
   && (cd /src/gateway && CGO_ENABLED=0 go build \
-    -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
+    -ldflags "-X github.com/user/doops/protocol/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/protocol/release.Commit=${DOOPS_SOURCE_COMMIT}" \
     -o /out/doops-gateway .) \
-  && (cd /src/tunnel-gateway && CGO_ENABLED=0 go build \
+  && (cd /src/gateway/tunnel-gateway && CGO_ENABLED=0 go build \
     -o /out/tunnel-gateway ./cmd/tunnel-gateway)
 
 FROM node:24-alpine AS deps

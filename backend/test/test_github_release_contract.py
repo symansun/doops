@@ -98,7 +98,7 @@ def test_ci_checks_go_and_web_independently_without_weakening_release_gate():
         assert "if" not in job and "continue-on-error" not in job
     assert {step.get("working-directory") for step in steps_of(go)
             if step.get("run", "").startswith("go test ")} == {
-        "backend/agent", "backend/gateway", "client", "client/protocol", "backend/dosql-engine",
+        "agent", "gateway", "client", "client/protocol", "agent/dosql-engine", "gateway/tunnel-gateway",
     }
     assert "pnpm" not in run_text(go)
     commands = [step["run"] for step in steps_of(web) if "run" in step]
@@ -390,7 +390,7 @@ def test_unpacked_skill_bundle_installs_without_git_or_repo(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (home / ".local" / "bin" / "doops").read_bytes() == artifact.read_bytes()
     assert (project / ".agent" / "skills" / "doops" / "SKILL.md").read_bytes() == (
-        ROOT / "skills" / "doops" / "SKILL.md"
+        ROOT / "skill" / "doops" / "SKILL.md"
     ).read_bytes()
     assert not (project / ".agent" / "skills" / "doops" / "docs").exists()
     receipt = (home / ".local" / "share" / "doops" / "install.txt").read_text(encoding="utf-8")
@@ -454,7 +454,7 @@ def test_unpacked_skill_bundle_installs_without_git_or_repo(tmp_path):
     assert online_res.returncode == 0, online_res.stdout + online_res.stderr
     assert (online_home / ".local" / "bin" / "doops").read_bytes() == artifact.read_bytes()
     assert (online_project / ".agent" / "skills" / "doops" / "SKILL.md").read_bytes() == (
-        ROOT / "skills" / "doops" / "SKILL.md"
+        ROOT / "skill" / "doops" / "SKILL.md"
     ).read_bytes()
     online_receipt = (online_home / ".local" / "share" / "doops" / "install.txt").read_text(encoding="utf-8")
     assert "skill_artifact=doops-skill.tar.gz" in online_receipt

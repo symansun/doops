@@ -14,20 +14,17 @@ DoOps architecture, security, release, and verification boundaries.
 
 | Component | Source | Notes |
 |---|---|---|
-| Gateway + Agent runtime | `backend/agent/internal/server/` | One shared package; see its `README.md` for the file-prefix index |
-| Gateway entrypoint | `backend/gateway/main.go` | 11-line wrapper that calls `backend/agent/pkg/gatewaycmd` |
-| Agent entrypoint | `backend/agent/cmd/agent/` | Imports `internal/server`, which drives `internal/dispatcher` |
-| Edge / Preview tunnel gateway | `backend/tunnel-gateway/` | Builds `tunnel-agent` binary and `/v1/tunnels/` shared tunnel server bridged by `tunnel_gateway_bridge.go` |
-| CLI | `backend/cli/cmd/doops/` | Separate Go module named `doops` |
-| Agent-side skills | `skills/agent/` | Copied into the Agent image (`/app/skills`); includes `k8s/`, `nginx-ops/`, `shell/`, `dosecurity/`, etc. (`dosql` lives in `plugins/dosql/`) |
-| Operator Skill | `skills/doops/` (`SKILL.md` + `references/*.md` + `agents/openai.yaml`) | Self-contained local Operator Skill package installed into projects by `backend/scripts/install.sh` |
-| Helm Charts | `backend/deploy/helm/` | Runtime assets only |
-| Release scripts | `backend/scripts/` | Python contract tests live in `backend/test/` |
-| Web console | `app/`, `components/`, `lib/` (Next.js) | Built from `Dockerfile.web`; UI primitives live in `components/ui/` (`components.json`) |
+| Gateway control plane | `gateway/` (`main.go`, `pkg/gatewaycmd/`, `internal/server/`, `internal/builtinskills/`, `tunnel-gateway/`) | Control plane module (`github.com/user/doops/gateway`); owns MongoDB, COS/S3, RBAC, Audit, Monitor, builtin skills, and Edge/Preview tunnel server; see `gateway/internal/server/README.md` |
+| Agent execution plane | `agent/` (`cmd/agent/`, `cmd/doops-shell/`, `pkg/agentserver/`, `pkg/dispatcher/`, `dosql-engine/`, `Dockerfile*`) | Intranet execution module (`github.com/user/doops/agent`); strictly zero `mongo-driver`, zero `aws-sdk-go-v2`, zero `builtinskills`, zero Gateway code |
+| CLI & shared protocol | `client/` (`cmd/doops/`, `protocol/`) | Separate CLI module (`doops`) + zero-dependency wire protocol module (`github.com/user/doops/protocol`) |
+| Web console | `web/` (`app/`, `components/`, `lib/`, `Dockerfile`) | Next.js portal & console; UI primitives live in `web/components/ui/` (`web/components.json`) |
+| External plugins | `plugins/` | Optional installable ecosystem plugins (`dodns`, `doemail`, `dosql`, `cnb`, `harbor`, `docodesec`, etc.) |
+| Skill assets | `skill/` (`skill/doops/`, `skill/agent/`) | Self-contained Operator Skill (`skill/doops/` installed by `backend/scripts/install.sh`) + Agent image runtime skills (`skill/agent/` -> `/app/skills`) |
+| Shared ops assets | `backend/{deploy,docs,scripts,test}/` | Helm charts, authoritative docs, build/release scripts, and Python contract tests (zero Go business code) |
 | Frontend design & UI standards | `DESIGN.md` | Authoritative UI framework, tokens, component red lines, and frontend working standards |
 | Release notes | `CHANGELOG.md` | Bundled into the Web image; the console's 更新内容 dialog reads it |
 
-`bin/`, `backend/bin/`, `backend/cli/bin/`, `.next/`, `node_modules/`, `.agent/skills/doops/` (the
+`bin/`, `backend/bin/`, `client/bin/`, `web/.next/`, `web/node_modules/`, `.agent/skills/doops/` (the
 installed Skill copy), and the local `/examples/`, `/test/`, `/.local/` scratch areas are ignored
 artifacts. Do not treat them as sources, and do not read or execute stale binaries in them.
 
@@ -171,7 +168,7 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
 ## CLI And Skill Distribution
 
 - The only supported installed CLI path is `~/.local/bin/doops`.
-- Build-tree binaries such as `backend/cli/bin/*` and binaries embedded inside a Skill
+- Build-tree binaries such as `client/bin/*` (`backend/cli/bin/*`) and binaries embedded inside a Skill
   directory are development artifacts, not supported user entrypoints.
 - Users install a checksummed, versioned release asset through
   `backend/scripts/install.sh --version <tag> --project <absolute-project-path>`. GitHub Releases
@@ -179,7 +176,7 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   `DOOPS_RELEASE_ASSET_BASE` may point the same sha256, identity and contract checks at a mirror.
 - Before replacement, the installer must validate an existing config with the downloaded release
   CLI's own Go parser. Do not maintain a second Python, Node, jq, or shell JSON schema.
-- The canonical Operator Skill source is `skills/doops/` (`SKILL.md`, `references/*.md`, and
+- The canonical Operator Skill source is `skill/doops/` (`SKILL.md`, `references/*.md`, and
   `agents/openai.yaml`). It is a self-contained client package; human-oriented manuals live in
   `backend/docs/*.md` (served via the `/docs` portal) and are not duplicated into `references/`.
   The installer installs the verified release Skill bundle from the exact commit embedded in the
@@ -188,8 +185,8 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   replacement; the install receipt records `skill_commit` and every `skill_path`. Preserve
   runtime config/auth when replacing Skill files. Installation scope is documented in
   `backend/docs/CLUSTER_INSTALL_GUIDE.md`. Do not edit installed copies first.
-- Command templates in `skills/doops/SKILL.md` and the operator docs are verified by
-  `backend/cli/cmd/doops/skill_doc_contract_test.go` (compiling the real CLI and checking inline
+- Command templates in `skill/doops/SKILL.md` and the operator docs are verified by
+  `client/cmd/doops/skill_doc_contract_test.go` (compiling the real CLI and checking inline
   `doops ...` spans, flags, `doops sql` modes, and `doops guide` topics) and
   `backend/test/test_doc_links.py` (checking self-contained `SKILL.md` + `references/*.md` links,
   `backend/docs/` links/anchors, and byte budgets). Keep wording and caveats outside `doops ...`
@@ -230,7 +227,7 @@ A behavior change updates, in the same change, the one authoritative document th
 user-visible change also records an entry under `## [Unreleased]` in `CHANGELOG.md`, which the
 console reads as the release log; a release replaces that heading with `## [version] — YYYY-MM-DD`
 and never rewrites the published entries.
-`skills/doops/SKILL.md` keeps only red lines, command selection, and links; update it only when a
+`skill/doops/SKILL.md` keeps only red lines, command selection, and links; update it only when a
 red line or a command entry changes. Other documents link to the owner instead of restating it.
 
 Do not document intended behavior that the current CLI and Gateway do not implement.

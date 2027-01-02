@@ -85,7 +85,7 @@ tmp-openwork/
 .env.*.local
 !.env.example
 !*.env.example
-!backend/runtime-versions.env
+!agent/runtime-versions.env
 
 # ========================================
 # 操作系统 / 编辑器

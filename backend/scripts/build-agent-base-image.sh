@@ -7,7 +7,9 @@ if [[ -z "${DOOPS_BASE_RELEASE_TAG:-}" ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-source "${REPO_ROOT}/runtime-versions.env"
+PROJECT_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+AGENT_ROOT="${PROJECT_ROOT}/agent"
+source "${AGENT_ROOT}/runtime-versions.env"
 
 : "${DOOPS_IMAGE_REGISTRY:?DOOPS_IMAGE_REGISTRY is required}"
 : "${DOOPS_IMAGE_REPOSITORY:?DOOPS_IMAGE_REPOSITORY is required}"
@@ -47,9 +49,9 @@ docker build \
   --build-arg DO_AGENT_PLATFORM_DIGEST="${DO_AGENT_PLATFORM_DIGEST}" \
   --label org.opencontainers.image.revision="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.version="${DOOPS_BASE_RELEASE_TAG}" \
-  -f "${REPO_ROOT}/Dockerfile.base.light" \
+  -f "${AGENT_ROOT}/Dockerfile.base.light" \
   -t "${BASE_IMAGE}" \
-  "${REPO_ROOT}"
+  "${AGENT_ROOT}"
 
 docker run --rm --entrypoint /usr/local/bin/do-agent "${BASE_IMAGE}" --version
 docker run --rm --entrypoint /usr/local/bin/buildctl "${BASE_IMAGE}" --version

@@ -100,7 +100,7 @@ $:
         - name: resolve release agent base
           timeout: 15m
           script: |
-            source backend/runtime-versions.env
+            source agent/runtime-versions.env
             export DO_AGENT_IMAGE="${CNB_DOCKER_REGISTRY}/l8ai/ai/doagent@${DO_AGENT_INDEX_DIGEST}"
             export DOOPS_IMAGE_REGISTRY="${CNB_DOCKER_REGISTRY}"
             export DOOPS_IMAGE_REPOSITORY="${CNB_REPO_SLUG_LOWERCASE}"
@@ -110,7 +110,7 @@ $:
         - name: build release agent image
           timeout: 20m
           script: |
-            source backend/runtime-versions.env
+            source agent/runtime-versions.env
             export DO_AGENT_IMAGE="${CNB_DOCKER_REGISTRY}/l8ai/ai/doagent@${DO_AGENT_INDEX_DIGEST}"
             export DOOPS_AGENT_BASE_IMAGE_OVERRIDE="$(cat backend/.ci-agent-base-image)"
             export DOOPS_IMAGE_REGISTRY="${CNB_DOCKER_REGISTRY}"

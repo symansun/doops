@@ -21,11 +21,11 @@ if [[ ! "${SOURCE_COMMIT}" =~ ^[0-9a-f]{40}(-dirty)?$ ]]; then
 fi
 
 (
-  cd gateway
+  cd "${SOURCE_ROOT}/gateway"
   CGO_ENABLED="${CGO_ENABLED:-0}" GOOS="${GOOS:-linux}" GOARCH="${GOARCH:-amd64}" \
     go build \
       -ldflags "-X github.com/user/doops/protocol/release.Version=${RELEASE_TAG} -X github.com/user/doops/protocol/release.Commit=${SOURCE_COMMIT}" \
-      -o ../bin/doops-gateway .
+      -o "${REPO_ROOT}/bin/doops-gateway" .
 )
 
 echo "Built: $(pwd)/bin/doops-gateway release=${RELEASE_TAG} commit=${SOURCE_COMMIT}"

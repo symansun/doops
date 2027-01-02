@@ -114,7 +114,7 @@ jobs:
           go-version: "1.26.12"
           cache-dependency-path: |
             client/go.sum
-            backend/gateway/go.sum
+            gateway/go.sum
 
       - name: Build immutable release assets
         env:

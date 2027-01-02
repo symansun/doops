@@ -1,0 +1,132 @@
+package agentserver
+
+import "strings"
+
+// capabilityToolSpec declares the Core platform domain-scoped MCP tools and
+// structured attestation policy for a Core built-in capability skill.
+// External/installable plugins (such as dodns, doemail, or future user plugins)
+// are NOT hardcoded here: they ship their own MCP server via platform_mcp_servers
+// and receive scoped tool visibility dynamically from customSyncedMCPToolsForServer.
+type capabilityToolSpec struct {
+	ReadTools                     []string
+	MutationTools                 []string
+	RequiresKubernetes            bool
+	RequiresStructuredMutationMCP bool
+}
+
+var BuiltinCapabilityToolSpecs = map[string]capabilityToolSpec{
+	"": {
+		MutationTools:                 []string{HelmMCPToolName},
+		RequiresKubernetes:            true,
+		RequiresStructuredMutationMCP: true,
+	},
+	"k8s": {
+		MutationTools:                 []string{HelmMCPToolName},
+		RequiresKubernetes:            true,
+		RequiresStructuredMutationMCP: true,
+	},
+	"image-build": {
+		MutationTools:                 []string{HelmMCPToolName},
+		RequiresKubernetes:            true,
+		RequiresStructuredMutationMCP: true,
+	},
+}
+
+// structuredDoopsMutationSpec declares a Core runtime-attested DoOps MCP
+// mutation tool in the "doops" MCP domain.
+type structuredDoopsMutationSpec struct {
+	ModelTool         string
+	RuntimeTool       string
+	Server            string
+	MCPTool           string
+	AllowedOperations func() []string
+}
+
+var structuredDoopsMutationSpecs = []structuredDoopsMutationSpec{
+	{
+		ModelTool:         "doops_helm",
+		RuntimeTool:       "mcp_doops_helm",
+		Server:            McpDomainDoops,
+		MCPTool:           HelmMCPToolName,
+		AllowedOperations: func() []string { return HelmMutationOperations },
+	},
+}
+
+func lookupStructuredDoopsMutationSpec(modelTool string) (structuredDoopsMutationSpec, bool) {
+	for _, spec := range structuredDoopsMutationSpecs {
+		if spec.ModelTool == modelTool {
+			return spec, true
+		}
+	}
+	return structuredDoopsMutationSpec{}, false
+}
+
+func isStructuredDoopsMutationTool(modelTool string) bool {
+	_, ok := lookupStructuredDoopsMutationSpec(modelTool)
+	return ok
+}
+
+// doagentAllowedTools describes the tools that DoOps makes visible to the
+// embedded doagent session. The PermissionEngine remains the authority for
+// whether a visible tool may run; this list selects the execution surface for
+// the current task.
+//
+// Core capabilities (Helm/K8s) resolve strictly from
+// builtinCapabilityToolSpecs. Installed external plugins (exact skill slug
+// matching a synced custom MCP server) expose only their own target-compatible
+// declared MCP tools: read declarations in ordinary sessions, and read plus
+// apply declarations in apply mode alongside audited Bash. They never leak
+// Core mutation MCPs or another plugin's MCP tools. Untrimmed or unknown skills
+// fail closed with zero structured mutation MCP tools.
+func DoagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode string) []string {
+	var tools []string
+	if apply {
+		tools = []string{"Read", "glob", "grep", "Skill", "Bash", "Agent"}
+	} else {
+		tools = []string{"Read", "glob", "grep", "Skill", "Agent"}
+		tools = append(tools, customSyncedMCPReadTools(targetMode)...)
+	}
+	for _, tool := range CoreMCPReadToolsForTarget(McpDomainDoops, kubernetes) {
+		tools = append(tools, CoreMCPRuntimeToolName(McpDomainDoops, tool))
+	}
+	tools = append(tools, CoreMCPRuntimeToolName(McpDomainDoops, skillExecMCPToolName))
+	tools = append(tools, CoreMCPRuntimeToolName(McpDomainDoops, SshExecMCPToolName))
+	if kubernetes {
+		tools = append(tools, k8sExternalMCPRuntimeToolNames()...)
+	}
+	// Exact-match lookup intentionally fails closed for untrimmed skill names.
+	if spec, ok := BuiltinCapabilityToolSpecs[skill]; ok {
+		if len(spec.ReadTools) > 0 {
+			for _, tool := range spec.ReadTools {
+				tools = append(tools, CoreMCPRuntimeToolName(coreMCPDomainForSkill(skill), tool))
+			}
+		}
+		if apply && len(spec.MutationTools) > 0 && (!spec.RequiresKubernetes || kubernetes) {
+			for _, tool := range spec.MutationTools {
+				tools = append(tools, CoreMCPRuntimeToolName(coreMCPDomainForSkill(skill), tool))
+			}
+		}
+		return tools
+	}
+	// External plugin skill: dynamically bind only the synced MCP server whose
+	// slug matches this exact skill name (never leaking Core or sibling MCPs).
+	if apply && skill != "" && skill == strings.TrimSpace(skill) && SkillSlugPattern.MatchString(skill) {
+		tools = append(tools, customSyncedMCPToolsForServer(skill, true, targetMode)...)
+	}
+	return tools
+}
+
+func coreMCPDomainForSkill(_ string) string {
+	return McpDomainDoops
+}
+
+// skillRequiresStructuredMutationMCP reports whether an apply session for the
+// given skill must present Core runtime-attested MCP receipts (mcp_doops_helm /
+// structured Helm MCP) instead of plugin-scoped MCP or audited Bash
+// execution evidence.
+func SkillRequiresStructuredMutationMCP(skill string) bool {
+	if spec, ok := BuiltinCapabilityToolSpecs[strings.TrimSpace(skill)]; ok {
+		return spec.RequiresStructuredMutationMCP
+	}
+	return false
+}

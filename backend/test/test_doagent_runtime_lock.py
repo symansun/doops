@@ -3,12 +3,13 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+AGENT_ROOT = ROOT.parent / "agent"
 WORKFLOWS = ROOT.parent / ".github" / "workflows"
-RUNTIME = ROOT / "runtime-versions.env"
+RUNTIME = AGENT_ROOT / "runtime-versions.env"
 IMAGE_BUILD = ROOT / "scripts" / "build-agent-image.sh"
 BASE_IMAGE_BUILD = ROOT / "scripts" / "build-agent-base-image.sh"
-LIGHT_BASE = ROOT / "Dockerfile.base.light"
-DOCKERFILES = (ROOT / "Dockerfile", LIGHT_BASE)
+LIGHT_BASE = AGENT_ROOT / "Dockerfile.base.light"
+DOCKERFILES = (AGENT_ROOT / "Dockerfile", LIGHT_BASE)
 
 FAIL_CLOSED_INPUTS = (
     ': "${DOOPS_IMAGE_REGISTRY:?DOOPS_IMAGE_REGISTRY is required}"',
@@ -50,7 +51,7 @@ def test_doagent_runtime_lock_includes_exact_source_revision():
         text = dockerfile.read_text()
         assert "ARG DO_AGENT_REVISION" in text
         assert 'LABEL org.l8ai.doagent.revision="${DO_AGENT_REVISION}"' in text
-    server_dockerfile = (ROOT / "Dockerfile").read_text()
+    server_dockerfile = (AGENT_ROOT / "Dockerfile").read_text()
     assert "ARG DOOPS_RELEASE_TAG" in server_dockerfile
     assert "release.Version=${DOOPS_RELEASE_TAG}" in server_dockerfile
 
@@ -100,7 +101,7 @@ def test_agent_runtime_keeps_ssh_client_and_rejects_ssh_server():
 
 def test_only_init_reaps_orphan_processes():
     for name in ("agent-entrypoint.sh", "sandbox-entrypoint.sh"):
-        entrypoint = (ROOT / "agent" / name).read_text()
+        entrypoint = (AGENT_ROOT / name).read_text()
         assert 'tini -s -- /app/doops-agent "$@"' in entrypoint
         assert "tini is required for process cleanup" in entrypoint
         assert "falling back to direct" not in entrypoint

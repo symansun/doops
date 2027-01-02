@@ -11,10 +11,11 @@ CI_GUIDE = ROOT / "web" / "components" / "deploy" / "cicd-guide.tsx"
 
 
 def _server_implementation():
-    server = BACKEND / "agent" / "internal" / "server"
+    dirs = (ROOT / "gateway" / "internal" / "server", ROOT / "agent" / "pkg" / "agentserver")
     return "\n".join(
         path.read_text(encoding="utf-8")
-        for path in sorted(server.glob("*.go"))
+        for d in dirs
+        for path in sorted(d.glob("*.go"))
         if not path.name.endswith("_test.go")
     )
 

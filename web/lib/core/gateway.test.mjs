@@ -1,4 +1,4 @@
-import publicAgentTools from "../../../backend/agent/internal/server/testdata/public-agent-tools.json" with { type: "json" }
+import publicAgentTools from "../../../gateway/internal/server/testdata/public-agent-tools.json" with { type: "json" }
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"

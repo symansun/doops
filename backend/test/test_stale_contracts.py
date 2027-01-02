@@ -158,9 +158,10 @@ def _files(root: Path, suffixes=SOURCE_SUFFIXES):
 
 def _code_and_contract_files():
     yield from _files(ROOT / ".github" / "workflows", {".yml", ".yaml"})
-    for name in ("agent", "gateway", "scripts", "deploy"):
+    for name in ("agent", "gateway", "client", "skill"):
+        yield from _files(ROOT / name)
+    for name in ("scripts", "deploy"):
         yield from _files(BACKEND / name)
-    yield from _files(ROOT / "skill")
     yield from _files(BACKEND / "docs", {".md"})
     yield BACKEND / "README.md"
 
@@ -175,14 +176,14 @@ def _guidance_files():
 
 
 def _active_operator_and_skill_files():
-    yield ROOT / "skills" / "doops" / "SKILL.md"
-    yield from _files(ROOT / "skills" / "doops" / "references", {".md"})
+    yield ROOT / "skill" / "doops" / "SKILL.md"
+    yield from _files(ROOT / "skill" / "doops" / "references", {".md"})
     yield BACKEND / "README.md"
     yield ROOT / "README.md"
     for path in sorted((BACKEND / "docs").glob("*.md")):
         if path.is_file():
             yield path
-    yield from _files(ROOT / "skills" / "agent", {".md"})
+    yield from _files(ROOT / "skill" / "agent", {".md"})
     for path in sorted((ROOT / "plugins").glob("*/SKILL.md")):
         if path.is_file():
             yield path
@@ -201,10 +202,10 @@ def _hits(paths, needles):
 def _public_sanitize_files():
     yield from _files(ROOT / ".github" / "workflows", {".yml", ".yaml"})
     yield ROOT / ".cnb.yml"
-    for name in ("agent", "deploy", "gateway", "scripts", "tunnel-gateway"):
+    for name in ("deploy", "scripts"):
         yield from _files(BACKEND / name, SOURCE_SUFFIXES | {".txt"})
-    for name in ("client", "web", "plugins", "skill"):
-        yield from _files(ROOT / name)
+    for name in ("agent", "gateway", "client", "web", "plugins", "skill"):
+        yield from _files(ROOT / name, SOURCE_SUFFIXES | {".txt"})
     yield from _files(BACKEND / "docs", {".md"})
     yield BACKEND / "README.md"
     yield ROOT / "README.md"

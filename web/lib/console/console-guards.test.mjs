@@ -264,7 +264,7 @@ test("G5 SkillPluginHost freeze extends to lib/plugin-workbench.ts and the evide
 })
 
 test("G5 builtin Skill slugs are not hardcoded in new frontend sources", () => {
-  const skillsRoot = join(repoRoot, "backend/agent/internal/builtinskills/skills_builtin")
+  const skillsRoot = join(repoRoot, "gateway/internal/builtinskills/skills_builtin")
   const slugs = readdirSync(skillsRoot).filter((name) => !name.startsWith("_") && statSync(join(skillsRoot, name)).isDirectory())
   assert.ok(slugs.length >= 5, "builtin skill discovery is broken")
   // ARCHITECTURE_CONVERGENCE_RFC 第 2 批已清零：前端源码统一由 BUILTIN_L2_MANIFESTS 声明式元数据派生，零硬编码内置 Skill slug。
@@ -290,7 +290,7 @@ test("G5 builtin Skill slugs are not hardcoded in new frontend sources", () => {
 })
 
 test("G5 BFF app/api Gateway paths and the assets whitelist match registered Gateway routes", () => {
-  const hub = readFileSync(join(repoRoot, "backend/agent/internal/server/gateway_hub.go"), "utf8")
+  const hub = readFileSync(join(repoRoot, "gateway/internal/server/gateway_hub.go"), "utf8")
   const routes = [...hub.matchAll(/HandleFunc\("([^"]+)"/g)].map((m) => m[1]).filter((r) => r.startsWith("/v1/"))
   assert.ok(routes.length >= 30, "Gateway route discovery is broken")
   const exact = new Set(routes)
@@ -832,7 +832,7 @@ test("backend CLI package layout and internal/server filenames stay free of lega
   assert.ok(!existsSync(join(repoRoot, "backend/cli/cli")), "legacy double-nested backend/cli/cli directory must not reappear")
   assert.ok(existsSync(join(repoRoot, "client/cmd/doops/main.go")), "CLI entrypoint must live at client/cmd/doops/main.go")
 
-  const serverFiles = readdirSync(join(repoRoot, "backend/agent/internal/server"))
+  const serverFiles = readdirSync(join(repoRoot, "gateway/internal/server"))
   const legacyServerFiles = serverFiles.filter(
     (name) =>
       name.startsWith("gateway_mongo_") ||
@@ -844,6 +844,6 @@ test("backend CLI package layout and internal/server filenames stay free of lega
   assert.deepEqual(
     legacyServerFiles,
     [],
-    `backend/agent/internal/server must not contain storage-prefixed or inverted legacy filenames: ${legacyServerFiles.join(", ")}`,
+    `gateway/internal/server must not contain storage-prefixed or inverted legacy filenames: ${legacyServerFiles.join(", ")}`,
   )
 })

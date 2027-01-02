@@ -10,13 +10,15 @@ set -euo pipefail
 : "${DOOPS_IMAGE_REPOSITORY:?DOOPS_IMAGE_REPOSITORY is required}"
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+AGENT_ROOT="${PROJECT_ROOT}/agent"
 BASE_REPOSITORY="${DOOPS_IMAGE_REGISTRY}/${DOOPS_IMAGE_REPOSITORY}/base-light"
 
 # DOOPS_AGENT_BASE_IMAGE is the output of this resolution, not one of its inputs.
 INPUT_HASH="$(
   {
-    cat "${REPO_ROOT}/Dockerfile.base.light"
-    grep -v '^DOOPS_AGENT_BASE_IMAGE=' "${REPO_ROOT}/runtime-versions.env"
+    cat "${AGENT_ROOT}/Dockerfile.base.light"
+    grep -v '^DOOPS_AGENT_BASE_IMAGE=' "${AGENT_ROOT}/runtime-versions.env"
   } | sha256sum | cut -c1-16
 )"
 BASE_TAG="inputs-${INPUT_HASH}"

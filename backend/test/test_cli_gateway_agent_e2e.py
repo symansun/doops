@@ -382,8 +382,8 @@ def built_binaries(tmp_path_factory: pytest.TempPathFactory) -> BuiltBinaries:
     bin_dir = tmp_path_factory.mktemp("doops-e2e-bins")
     env = _go_build_env()
     targets = (
-        ("doops-gateway", ROOT / "backend" / "gateway", "."),
-        ("doops-agent", ROOT / "backend" / "agent", "./cmd/agent"),
+        ("doops-gateway", ROOT / "gateway", "."),
+        ("doops-agent", ROOT / "agent", "./cmd/agent"),
         ("doops", ROOT / "client", "./cmd/doops"),
     )
     outputs: dict[str, Path] = {}

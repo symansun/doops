@@ -9,7 +9,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENT = Path(__file__).resolve().parents[1] / "agent"
+AGENT = ROOT / "agent"
 SCRIPTS = ROOT / "skill/agent/k8s/scripts"
 CANARY = "SYNTHETIC_PRIVATE_CONTENT"
 NS = ["--namespace", "apps", "--output", "json"]
