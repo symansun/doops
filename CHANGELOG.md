@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Changed
+
+- **恢复 Gateway 默认开放注册并新增标准 K8s Agent 一键部署脚本**：
+  - 将 `gateway/pkg/gatewaycmd/gatewaycmd.go` 中的 `-require-agent-enrollment` 默认值恢复为 `false`（`allow-open-agent-registration=true`、`allow-unenrolled-credential-delivery=true`），尚未确认过 enrollment token 的新 target 可免密钥直接接入，已确认绑定过 token 的 target 继续强制校验；严格模式仍可通过 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 显式开启。
+  - 新增 `backend/scripts/install-k8s-agent.sh`，基于官方 Helm Chart（`backend/deploy/helm/doops-agent`）与不可变镜像 digest 提供标准一条命令部署，支持 `--cleanup-legacy` 清理旧非 Helm 资源与卡死 `Terminating` Pod、`--enroll-token-file`（仅严格模式需要）、`--no-privileged` 与 `--dry-run`。
+
 ## [0.3.331] — 2027-01-02
 
 ### Fixed

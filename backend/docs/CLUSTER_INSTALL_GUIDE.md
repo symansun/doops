@@ -19,7 +19,7 @@ Agent 镜像升级当作同一件事。下列脚本都在 `backend/scripts/` 下
 | 空 Ubuntu/Debian 服务器首次 Docker 接入 | `bash scripts/bootstrap-host-agent.sh ...` | root、唯一 cluster/instance、指定发布版本；模型由 Gateway 下发 |
 | 已有标准 Helm / 独立 Docker Agent，支持新控制器和 `upgradeAudit v1` | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <已核验镜像>` | 已登录且获授权 Gateway；K8S 需共享 kubeconfig 或专用 ServiceAccount，独立 Docker 需宿主 Docker socket 或 `hostAccess` |
 | 旧协议 Agent 首升、命令通道损坏或已有对象恢复 | 经 Gateway `doops -session <s> exec --target <管理target>` 提交经审查的独立 Job | 需在线授权管理通道；没有通用自动首升/恢复入口，不能用本机脚本替换自身 |
-| 尚无同身份 Agent、release 或恢复对象的首次安装 | 手工 GitOps 初装，见下文“安装” | 审查仓库 Chart/values，使用集群已有管理流程；当前没有自动 installer |
+| 尚无同身份 Agent、release 或恢复对象的首次安装，或清理旧非 Helm 形态后重装 | `bash backend/scripts/install-k8s-agent.sh --gateway <url> --cluster <c> --instance <i> [--cleanup-legacy]`，见下文“安装” | 开放注册 Gateway 默认免 token；严格模式加 `--enroll-token-file` |
 | 旧版/外网 SSH/离线恢复的独立 Docker Agent | `release-host-agent.sh` | 见下文 DockerHost 流程 |
 
 标准 Helm Agent 的日常镜像升级是一条命令。镜像由操作方以显式 registry/repository/tag 构建并推送，
@@ -227,9 +227,21 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
 
 ### 安装
 
-当前没有 K8S Agent 自动 installer。首次安装支持**手工 GitOps 初装**：
-使用本仓库 `deploy/helm/doops-agent` 的已审查版本和完整 values，
-由集群已经建立的授权管理流程实施，不调用已退役的脚本参数。
+标准 K8s Agent 首次安装与清理旧非 Helm 形态重装统一使用 `backend/scripts/install-k8s-agent.sh`
+（底层调用仓库官方 `backend/deploy/helm/doops-agent` Helm Chart 并固定不可变镜像 digest；
+开放注册模式下无需 enrollment token）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/symansun/doops/main/backend/scripts/install-k8s-agent.sh | \
+  bash -s -- --gateway https://<gateway-url> --cluster <cluster> --instance <instance> [--cleanup-legacy]
+```
+
+也可以在仓库内直接执行 `bash backend/scripts/install-k8s-agent.sh ...`（支持 `--dry-run` 预演、
+`--enroll-token-file` 严格模式密钥文件、`--image-pull-secret`、`--no-privileged --rbac-namespaces`）。
+脚本不接受明文 token 参数，也不会将密钥写入 values 或日志。
+
+需要手工 GitOps 初装时，仍可直接使用 `backend/deploy/helm/doops-agent` 的已审查版本和完整 values，
+由集群已经建立的授权管理流程实施：
 
 1. 先核实目标集群和新 `gateway.cluster/instance`。同身份不能已有在线 Agent，
    也不能存在待升级、收编、恢复的 release、Deployment 或备份。离线不等于从未安装。
@@ -244,11 +256,7 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
    若控制台经服务端代理登录 Gateway，给控制台和 Gateway 配置同一个
    `DOOPS_CONSOLE_FORWARD_SECRET`（Helm/Secret 注入），并按控制台前面的代理层数设置
    `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS`；否则所有控制台用户共享同一个登录限流桶。
-   Gateway 默认开启强制注册校验（`DOOPS_REQUIRE_AGENT_ENROLLMENT=1` / `-require-agent-enrollment` 默认 `true`）：
-   必须先由管理员在 Gateway 签发该 target 专属的 enrollment token，并通过
-   `values.gateway.enrollmentTokenSecret` 注入，否则无 token 的 Agent 会被拒绝（`401`），
-   `doops targets` 也不会出现它（仅当 Gateway 显式以 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0` /
-   `-allow-open-agent-registration=true` 启动过渡迁移模式时，未登记新 target 才可临时免密钥接入）。
+   Gateway 默认开启开放注册（`-require-agent-enrollment=false`，尚未确认过 enrollment token 的新 target 免密钥即可连入并接收凭据；已确认绑定过 token 的 target 继续强制校验）。仅当 Gateway 显式配置 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 时，才须先签发该 target 专属的 enrollment token，并通过 `--enroll-token-file` / `values.gateway.enrollmentTokenSecret` 注入。
    未完成 Gateway 注册与验收前，不宣称 target 已可用。
 
 初装完成后，Agent 生命周期切换统一通过授权、受审计的 Gateway：

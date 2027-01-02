@@ -31,13 +31,13 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 		return func(k string) string { return values[k] }
 	}
 
-	t.Run("default requires enrollment and blocks unenrolled credentials", func(t *testing.T) {
-		p, err := resolveGatewayEnrollmentPolicy(envMap(nil), nil, true, false, false, false)
+	t.Run("default enables open registration and unenrolled credential delivery", func(t *testing.T) {
+		p, err := resolveGatewayEnrollmentPolicy(envMap(nil), nil, false, true, true, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !p.RequireAgentEnrollment || p.AllowOpenAgentRegistration || p.AllowUnenrolledCredentialDelivery {
-			t.Fatalf("default policy = %+v, want strict enrollment", p)
+		if p.RequireAgentEnrollment || !p.AllowOpenAgentRegistration || !p.AllowUnenrolledCredentialDelivery {
+			t.Fatalf("default policy = %+v, want open registration with credential delivery", p)
 		}
 	})
 
@@ -204,7 +204,7 @@ func assertAgentEnrollmentRefused(t *testing.T, url string, header http.Header) 
 }
 
 func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
-	t.Run("default rejects unenrolled new target and protects confirmed target", func(t *testing.T) {
+	t.Run("default accepts unenrolled new target and protects confirmed target", func(t *testing.T) {
 		t.Setenv("DOOPS_REQUIRE_AGENT_ENROLLMENT", "")
 		t.Setenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION", "")
 		t.Setenv("DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY", "")
@@ -227,9 +227,13 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		child := startGatewayLockHelper(t, env, gatewayServeTestArgs(port)...)
 		waitGatewayLockTestHealth(t, child, port)
 
-		// Unenrolled Agent on a fresh target is rejected by default.
+		// Unenrolled Agent on a fresh target is accepted by default.
 		openURL := fmt.Sprintf("ws://127.0.0.1:%d/v1/agent/connect?cluster=dev&instance=open", port)
-		assertAgentEnrollmentRefused(t, openURL, nil)
+		openConn, _, err := websocket.DefaultDialer.Dial(openURL, nil)
+		if err != nil {
+			t.Fatalf("default open registration refused new target: %v\n%s", err, child.output.String())
+		}
+		_ = openConn.Close()
 
 		// Presenting an invalid Bearer token never falls back to open registration.
 		assertAgentEnrollmentRefused(t, openURL, http.Header{"Authorization": []string{"Bearer invalid-canary-token"}})
