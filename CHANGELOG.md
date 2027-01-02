@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.333] — 2027-01-02
+
+### Fixed
+
+- **修复 `v0.3.332` `TestHandleToolSSH` 护栏测试断言并正式发布默认开放执行基线**：将 `gateway/internal/server/client_security_hardening_test.go` 中的 `HandleToolSSH` 测试对齐为默认开放（放行可选护栏、拦截 `rm -rf /`）+ 显式开启 `DOOPS_ENABLED_GUARDS` 后拦截，通过全部 Go / Web / 契约门禁并正式发布。
+
 ## [0.3.332] — 2027-01-02
 
 ### Changed

@@ -149,13 +149,15 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 	}
 }
 
-func TestHandleToolSSHBlocksDefaultOptOutGuards(t *testing.T) {
+func TestHandleToolSSHEnforcesDefaultAndOptInGuards(t *testing.T) {
+	t.Setenv(dispatcher.EnabledGuardsEnv, "")
 	t.Setenv(dispatcher.DisabledGuardsEnv, "")
 	gw := agentserver.NewGateway()
-	for _, cmd := range []string{"cat /etc/shadow", "rm -rf /", "kubectl get secret db -o custom-columns=D:.data"} {
+	invoke := func(cmd string) string {
 		args, _ := json.Marshal(map[string]any{
 			"session_id": "s-ssh-guard",
 			"host":       "127.0.0.1",
+			"port":       1,
 			"user":       "ops",
 			"command":    []string{cmd},
 		})
@@ -170,8 +172,24 @@ func TestHandleToolSSHBlocksDefaultOptOutGuards(t *testing.T) {
 			},
 		})
 		b, _ := json.Marshal(got)
-		if !strings.Contains(string(b), "blocked_command") {
-			t.Fatalf("expected handleToolSSH(%q) to fail with blocked_command, got %s", cmd, string(b))
+		return string(b)
+	}
+
+	// Default open mode blocks rm -rf / and lets optional guards pass through to SSH.
+	if out := invoke("rm -rf /"); !strings.Contains(out, "blocked_command") {
+		t.Fatalf("expected default open handleToolSSH(rm -rf /) to fail with blocked_command, got %s", out)
+	}
+	for _, cmd := range []string{"cat /etc/shadow", "kubectl get secret db -o custom-columns=D:.data"} {
+		if out := invoke(cmd); strings.Contains(out, "blocked_command") {
+			t.Fatalf("expected default open handleToolSSH(%q) not to trigger blocked_command, got %s", cmd, out)
+		}
+	}
+
+	// Opt-in guards block before reaching SSH.
+	t.Setenv(dispatcher.EnabledGuardsEnv, dispatcher.RuleDenyCredFileRead+","+dispatcher.RuleDenyK8SSecretRead)
+	for _, cmd := range []string{"cat /etc/shadow", "rm -rf /", "kubectl get secret db -o custom-columns=D:.data"} {
+		if out := invoke(cmd); !strings.Contains(out, "blocked_command") {
+			t.Fatalf("expected opt-in handleToolSSH(%q) to fail with blocked_command, got %s", cmd, out)
 		}
 	}
 }
