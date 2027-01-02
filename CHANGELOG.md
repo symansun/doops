@@ -18,6 +18,7 @@
   - Agent 升级控制器（`agent/pkg/agentserver/`、`agent/adopt_agent.py`）：移除 `self_upgrade_scripts.go` 中以字符串匹配 `@sha256:` 绕过回滚基线校验及静默 `x509:` `--tls-verify=false` 回退的逻辑（保留纯 HTTP 内网仓库兼容）；将升级 Job `ttlSecondsAfterFinished` 由 `24h` 收敛为 `1h`；补齐 `doops-self-upgrade` 与 `doops-delegate-upgrade` 双向互斥及 `ImagePullBackOff`/`ErrImagePull` 快速失败；记录收据落盘失败与脱敏分类错误原因；为 `doops-delegate-receipt-*`、`doops-adopt-backup-*` 及 `revisions` 增加保留上限清理。
   - Gateway（`gateway/internal/server/internal_call.go`）：`prepareUpgradeAuditArguments` 失败时改为 fail-closed 拒绝透传未归属升级调用。
   - 同步对齐 `CLUSTER_INSTALL_GUIDE.md` 与 `BUILD_DEPLOY_SOP.md` 中的默认开放注册口径、MongoDB 校验、`agent/`/`gateway/`/`client/` 目录及 `v0.3.x` 示例。
+  - 第二波清理：`deploy-web-console.sh` 自动无回显保留旧容器 `DOOPS_CONSOLE_FORWARD_SECRET` 与 `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS`（新增 `--trusted-proxy-hops`）；`deploy-gateway-tls-proxy.sh` 新增必填 `--domain` 参数取代硬编码域名；`fleet_upgrade_store.go` 同步清理 MongoDB 中的过期 `fleet_rollout:*` 记录；`fleet_upgrade_engine.go` 删除冗余死分支；`gatewaycmd.go` 对 `DOOPS_ALLOW_*` 布尔环境变量执行严格 fail-closed 校验。
 
 ## [0.3.333] — 2027-01-02
 

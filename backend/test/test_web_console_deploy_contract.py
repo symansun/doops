@@ -17,7 +17,7 @@ def test_web_console_host_deploy_is_immutable_and_rollback_capable():
     nginx = NGINX.read_text()
 
     assert '--image must use an immutable sha256 registry digest' in deploy
-    assert 'DOOPS_CONSOLE_ALLOWED_GATEWAYS=$gateway' in deploy
+    assert "DOOPS_CONSOLE_ALLOWED_GATEWAYS=%s" in deploy
     assert "127.0.0.1:3001:3000" in deploy
     assert "127.0.0.1:3000:3000" in deploy
     assert "doops-web-rollback-" in deploy
@@ -31,9 +31,10 @@ def test_web_console_host_deploy_is_immutable_and_rollback_capable():
     assert nginx.count("proxy_pass http://127.0.0.1:42222;") == 4
     assert "proxy_pass http://127.0.0.1:3000;" in nginx
 
-    probe_urls = [urlparse(u) for u in re.findall(r"https://[^\s\"')]+", proxy_deploy)]
-    assert any(u.scheme == "https" and u.hostname == "doops.l8ai.cn" and u.path == "/v1/targets" for u in probe_urls)
-    assert any(u.scheme == "https" and u.hostname == "doops.l8ai.cn" and u.path == "/" for u in probe_urls)
+    assert '--domain' in proxy_deploy
+    assert 'server_name ${domain};' in proxy_deploy
+    assert 'https://${domain}/v1/targets' in proxy_deploy
+    assert 'https://${domain}/' in proxy_deploy
     assert 'test "$web_code" = "200"' in proxy_deploy
     assert 'SSH=(ssh -p "$SSH_PORT" "${SSH_USER}@${HOST}")' in proxy_deploy
     assert 'SCP=(scp -P "$SSH_PORT")' in proxy_deploy
@@ -53,7 +54,9 @@ if [[ "$*" == *"bash -s"* ]]; then cat >> "$SSH_TRACE"; fi
     subprocess.run([*args, "--console-origin", "https://console.example.test"], env=env, check=True, capture_output=True)
     log = trace.read_text()
     assert "https://console.example.test\n" in log
-    assert log.count('DOOPS_CONSOLE_ORIGIN=$console_origin') == 2
+    assert log.count('--env-file "$env_file"') == 2
+    assert 'DOOPS_CONSOLE_ORIGIN=%s' in log
+    assert 'DOOPS_CONSOLE_FORWARD_SECRET' in log
     for port in (3000, 3001):
         assert f"check_console_origin {port}" in log
 

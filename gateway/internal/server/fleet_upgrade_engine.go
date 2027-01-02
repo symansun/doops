@@ -1165,13 +1165,7 @@ func (s *fleetUpgradeService) waitForTargetReconnect(ctx context.Context, cluste
 			return false
 		}
 		if expectedCommit != "" {
-			if a.ReleaseCommit != expectedCommit {
-				return false
-			}
-			if previousBootID != "" && a.BootID == previousBootID && a.ReleaseCommit != expectedCommit {
-				return false
-			}
-			return true
+			return a.ReleaseCommit == expectedCommit
 		}
 		if previousBootID != "" && a.BootID != "" {
 			return a.BootID != previousBootID

@@ -149,6 +149,18 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 		); err == nil {
 			t.Fatal("expected error for invalid DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY")
 		}
+		if _, err := resolveGatewayEnrollmentPolicy(
+			envMap(map[string]string{"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION": "maybe"}),
+			nil, false, true, true, false,
+		); err == nil {
+			t.Fatal("expected error for invalid DOOPS_ALLOW_OPEN_AGENT_REGISTRATION")
+		}
+		if _, err := resolveGatewayEnrollmentPolicy(
+			envMap(map[string]string{"DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY": "maybe"}),
+			nil, false, true, true, false,
+		); err == nil {
+			t.Fatal("expected error for invalid DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY")
+		}
 	})
 
 	t.Run("conflicting CLI flags fail closed", func(t *testing.T) {

@@ -18,6 +18,7 @@ Options:
   --gateway URL       Allowed Gateway origin. Default: https://doops.l8ai.cn.
   --console-origin URL Public HTTPS console origin for TLS-terminating proxies.
   --show-github-links BOOL Toggle GitHub links on portal/docs (true|false). Default: true.
+  --trusted-proxy-hops N   Override DOOPS_CONSOLE_TRUSTED_PROXY_HOPS (0..16); omitted preserves existing container env.
   --dry-run           Verify host, Docker, current container, and image only.
 EOF
 }
@@ -29,6 +30,7 @@ IMAGE=""
 GATEWAY="https://doops.l8ai.cn"
 CONSOLE_ORIGIN=""
 SHOW_GITHUB_LINKS="true"
+TRUSTED_PROXY_HOPS=""
 DRY_RUN=false
 
 while [[ $# -gt 0 ]]; do
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --gateway) GATEWAY="${2:-}"; shift 2 ;;
     --console-origin) CONSOLE_ORIGIN="${2:?--console-origin requires a URL}"; shift 2 ;;
     --show-github-links) SHOW_GITHUB_LINKS="${2:?--show-github-links requires true or false}"; shift 2 ;;
+    --trusted-proxy-hops) TRUSTED_PROXY_HOPS="${2:?--trusted-proxy-hops requires 0..16}"; shift 2 ;;
     --dry-run) DRY_RUN=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -72,6 +75,10 @@ if [[ "${SHOW_GITHUB_LINKS}" != "true" && "${SHOW_GITHUB_LINKS}" != "false" ]]; 
   echo "--show-github-links must be true or false" >&2
   exit 2
 fi
+if [[ -n "${TRUSTED_PROXY_HOPS}" ]] && [[ ! "${TRUSTED_PROXY_HOPS}" =~ ^([0-9]|1[0-6])$ ]]; then
+  echo "--trusted-proxy-hops must be an integer from 0 to 16" >&2
+  exit 2
+fi
 
 deploy_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 candidate="doops-web-candidate-${deploy_id}"
@@ -97,7 +104,7 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-"${SSH[@]}" bash -s -- "${IMAGE}" "${GATEWAY}" "${candidate}" "${backup}" "${CONSOLE_ORIGIN}" "${SHOW_GITHUB_LINKS}" <<'REMOTE'
+"${SSH[@]}" bash -s -- "${IMAGE}" "${GATEWAY}" "${candidate}" "${backup}" "${CONSOLE_ORIGIN}" "${SHOW_GITHUB_LINKS}" "${TRUSTED_PROXY_HOPS}" <<'REMOTE'
 set -euo pipefail
 image="$1"
 gateway="$2"
@@ -105,9 +112,34 @@ candidate="$3"
 backup="$4"
 console_origin="${5:-}"
 show_github_links="${6:-true}"
+trusted_proxy_hops="${7:-}"
 committed=false
 
+# Preserve DOOPS_CONSOLE_FORWARD_SECRET (and DOOPS_CONSOLE_TRUSTED_PROXY_HOPS when
+# not overridden) from the existing doops-web container without printing secrets.
+env_file="$(mktemp)"
+chmod 600 "$env_file"
+existing_env="$(sudo -n docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' doops-web 2>/dev/null || true)"
+{
+  printf 'DOOPS_CONSOLE_ALLOWED_GATEWAYS=%s\n' "$gateway"
+  printf 'DOOPS_CONSOLE_ORIGIN=%s\n' "$console_origin"
+  printf 'DOOPS_SHOW_GITHUB_LINKS=%s\n' "$show_github_links"
+  fwd_secret="$(printf '%s\n' "$existing_env" | awk -F= '$1=="DOOPS_CONSOLE_FORWARD_SECRET"{print substr($0,index($0,"=")+1); exit}')"
+  if [[ -n "$fwd_secret" ]]; then
+    printf 'DOOPS_CONSOLE_FORWARD_SECRET=%s\n' "$fwd_secret"
+  fi
+  if [[ -n "$trusted_proxy_hops" ]]; then
+    printf 'DOOPS_CONSOLE_TRUSTED_PROXY_HOPS=%s\n' "$trusted_proxy_hops"
+  else
+    prev_hops="$(printf '%s\n' "$existing_env" | awk -F= '$1=="DOOPS_CONSOLE_TRUSTED_PROXY_HOPS"{print substr($0,index($0,"=")+1); exit}')"
+    if [[ -n "$prev_hops" ]]; then
+      printf 'DOOPS_CONSOLE_TRUSTED_PROXY_HOPS=%s\n' "$prev_hops"
+    fi
+  fi
+} > "$env_file"
+
 cleanup() {
+  rm -f "$env_file"
   sudo -n docker rm -f "$candidate" >/dev/null 2>&1 || true
   if [[ "$committed" != "true" ]] && sudo -n docker inspect "$backup" >/dev/null 2>&1; then
     sudo -n docker rm -f doops-web >/dev/null 2>&1 || true
@@ -127,9 +159,7 @@ check_console_origin() {
 }
 
 sudo -n docker run -d --name "$candidate" \
-  -e "DOOPS_CONSOLE_ALLOWED_GATEWAYS=$gateway" \
-  -e "DOOPS_CONSOLE_ORIGIN=$console_origin" \
-  -e "DOOPS_SHOW_GITHUB_LINKS=$show_github_links" \
+  --env-file "$env_file" \
   -p 127.0.0.1:3001:3000 \
   "$image" >/dev/null
 for _ in $(seq 1 30); do
@@ -144,9 +174,7 @@ sudo -n docker rm -f "$candidate" >/dev/null
 sudo -n docker stop doops-web >/dev/null
 sudo -n docker rename doops-web "$backup"
 sudo -n docker run -d --name doops-web --restart unless-stopped \
-  -e "DOOPS_CONSOLE_ALLOWED_GATEWAYS=$gateway" \
-  -e "DOOPS_CONSOLE_ORIGIN=$console_origin" \
-  -e "DOOPS_SHOW_GITHUB_LINKS=$show_github_links" \
+  --env-file "$env_file" \
   -p 127.0.0.1:3000:3000 \
   "$image" >/dev/null
 for _ in $(seq 1 30); do

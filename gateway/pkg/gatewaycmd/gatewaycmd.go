@@ -770,17 +770,40 @@ func resolveGatewayEnrollmentPolicy(
 		return gatewayEnrollmentPolicy{}, errors.New("conflicting flags: -require-enrolled-credential-delivery and -allow-unenrolled-credential-delivery disagree")
 	}
 
-	requireEnrollment := false
-	if raw := strings.TrimSpace(getenv("DOOPS_REQUIRE_AGENT_ENROLLMENT")); raw != "" {
-		val, ok := parseEnvBoolFlag(raw)
+	parseOptionalBoolEnv := func(name string) (val bool, set bool, err error) {
+		raw := strings.TrimSpace(getenv(name))
+		if raw == "" {
+			return false, false, nil
+		}
+		v, ok := parseEnvBoolFlag(raw)
 		if !ok {
-			return gatewayEnrollmentPolicy{}, fmt.Errorf("invalid DOOPS_REQUIRE_AGENT_ENROLLMENT value %q: use 1/true/yes/on or 0/false/no/off", raw)
+			return false, false, fmt.Errorf("invalid %s value %q: use 1/true/yes/on or 0/false/no/off", name, raw)
 		}
-		requireEnrollment = val
-	} else if raw := strings.TrimSpace(getenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION")); raw != "" {
-		if val, ok := parseEnvBoolFlag(raw); ok {
-			requireEnrollment = !val
-		}
+		return v, true, nil
+	}
+
+	reqEnrollEnv, reqEnrollSet, err := parseOptionalBoolEnv("DOOPS_REQUIRE_AGENT_ENROLLMENT")
+	if err != nil {
+		return gatewayEnrollmentPolicy{}, err
+	}
+	allowOpenEnv, allowOpenSet, err := parseOptionalBoolEnv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION")
+	if err != nil {
+		return gatewayEnrollmentPolicy{}, err
+	}
+	reqCredEnv, reqCredSet, err := parseOptionalBoolEnv("DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY")
+	if err != nil {
+		return gatewayEnrollmentPolicy{}, err
+	}
+	allowCredEnv, allowCredSet, err := parseOptionalBoolEnv("DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY")
+	if err != nil {
+		return gatewayEnrollmentPolicy{}, err
+	}
+
+	requireEnrollment := false
+	if reqEnrollSet {
+		requireEnrollment = reqEnrollEnv
+	} else if allowOpenSet {
+		requireEnrollment = !allowOpenEnv
 	}
 	if explicitFlags["require-agent-enrollment"] {
 		requireEnrollment = requireEnrollmentFlag
@@ -793,7 +816,7 @@ func resolveGatewayEnrollmentPolicy(
 			return gatewayEnrollmentPolicy{}, errors.New("-allow-unenrolled-credential-delivery cannot be combined with -require-agent-enrollment")
 		}
 		warning := ""
-		if val, ok := parseEnvBoolFlag(getenv("DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY")); ok && val {
+		if allowCredSet && allowCredEnv {
 			warning = "DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY is ignored because agent enrollment is required"
 		}
 		return gatewayEnrollmentPolicy{
@@ -805,16 +828,10 @@ func resolveGatewayEnrollmentPolicy(
 	}
 
 	allowUnenrolledCreds := true
-	if raw := strings.TrimSpace(getenv("DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY")); raw != "" {
-		val, ok := parseEnvBoolFlag(raw)
-		if !ok {
-			return gatewayEnrollmentPolicy{}, fmt.Errorf("invalid DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY value %q: use 1/true/yes/on or 0/false/no/off", raw)
-		}
-		allowUnenrolledCreds = !val
-	} else if raw := strings.TrimSpace(getenv("DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY")); raw != "" {
-		if val, ok := parseEnvBoolFlag(raw); ok {
-			allowUnenrolledCreds = val
-		}
+	if reqCredSet {
+		allowUnenrolledCreds = !reqCredEnv
+	} else if allowCredSet {
+		allowUnenrolledCreds = allowCredEnv
 	}
 	if explicitFlags["require-enrolled-credential-delivery"] {
 		allowUnenrolledCreds = !requireEnrolledCredFlag

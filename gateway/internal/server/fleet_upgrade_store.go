@@ -319,9 +319,13 @@ func (s *fleetUpgradeStore) SaveRollout(ctx context.Context, r FleetRollout) err
 	cloned := cloneFleetRollout(r)
 	s.mu.Lock()
 	s.rollouts[r.ID] = cloned
-	s.pruneMemoryRolloutsLocked()
+	prunedIDs := s.pruneMemoryRolloutsLocked()
 	s.mu.Unlock()
-	return s.persistRolloutDoc(ctx, cloned)
+	if err := s.persistRolloutDoc(ctx, cloned); err != nil {
+		return err
+	}
+	s.deleteRolloutDocs(ctx, prunedIDs)
+	return nil
 }
 
 func (s *fleetUpgradeStore) GetRollout(id string) (FleetRollout, bool) {
@@ -377,9 +381,30 @@ func (s *fleetUpgradeStore) persistRolloutDoc(ctx context.Context, r FleetRollou
 	return nil
 }
 
-func (s *fleetUpgradeStore) pruneMemoryRolloutsLocked() {
-	if len(s.rollouts) <= fleetRolloutRetentionMax {
+func (s *fleetUpgradeStore) deleteRolloutDocs(ctx context.Context, ids []string) {
+	if len(ids) == 0 || s.mongo == nil || s.mongo.database == nil {
 		return
+	}
+	docIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			docIDs = append(docIDs, fleetRolloutDocIDPrefix+id)
+		}
+	}
+	if len(docIDs) == 0 {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, _ = s.mongo.Collection("system_state").DeleteMany(
+		cctx,
+		bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: docIDs}}}},
+	)
+}
+
+func (s *fleetUpgradeStore) pruneMemoryRolloutsLocked() []string {
+	if len(s.rollouts) <= fleetRolloutRetentionMax {
+		return nil
 	}
 	type pair struct {
 		id        string
@@ -390,9 +415,12 @@ func (s *fleetUpgradeStore) pruneMemoryRolloutsLocked() {
 		all = append(all, pair{id: id, createdAt: r.CreatedAt})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].createdAt > all[j].createdAt })
+	pruned := make([]string, 0, len(all)-fleetRolloutRetentionMax)
 	for _, drop := range all[fleetRolloutRetentionMax:] {
 		delete(s.rollouts, drop.id)
+		pruned = append(pruned, drop.id)
 	}
+	return pruned
 }
 
 func cloneFleetClusterPolicy(p FleetClusterPolicy) FleetClusterPolicy {
