@@ -103,8 +103,8 @@ test("audit query params match each scope and filter", () => {
     { name: "global", input: { scope: "global", status: "blocked" }, want: { ok: true, params: { limit: "50", view: "global", status: "blocked" } } },
     {
       name: "global with forensics subject filters trimmed",
-      input: { scope: "global", action: "auth:login_failed", username: " alice ", tokenId: " tok_123 ", clientIp: " 198.51.100.7 " },
-      want: { ok: true, params: { limit: "50", view: "global", action: "auth:login_failed", username: "alice", token_id: "tok_123", client_ip: "198.51.100.7" } },
+      input: { scope: "global", action: "auth:login_failed", username: " alice ", tokenId: " tok_123 ", clientIp: " 198.51.100.7 ", query: " nsenter " },
+      want: { ok: true, params: { limit: "50", view: "global", action: "auth:login_failed", username: "alice", token_id: "tok_123", client_ip: "198.51.100.7", q: "nsenter" } },
     },
     {
       name: "credential sends only the session, never the target",

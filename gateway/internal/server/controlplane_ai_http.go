@@ -83,7 +83,23 @@ func (c *controlPlaneAIHandler) HandlePlan(w http.ResponseWriter, r *http.Reques
 		instance = strings.TrimSpace(req.Finding.Instance)
 	}
 	if c.hub.runtimeStore != nil {
-		if _, blocked := c.hub.runtimeStore.MatchSensitiveText(auth.UserID, cluster, instance, req.Message, sensitiveScopePrompt); blocked {
+		decision := evaluateGatewayPolicy(c.hub, c.hub.runtimeStore, auth.UserID, cluster, instance, req.Message, sensitiveScopePrompt)
+		if decision.Blocked {
+			now := time.Now().UTC()
+			if blockedAuditID, auditErr := c.hub.runtimeStore.StartAudit(AuditEvent{
+				Cluster:        cluster,
+				Instance:       instance,
+				Action:         ActionAsk,
+				Session:        "control-plane-ai",
+				CommandSummary: "control_plane_ai: sensitive_prompt_blocked",
+				StartedAt:      now,
+			}.withAuth(auth)); auditErr == nil {
+				_ = c.hub.runtimeStore.FinishAudit(blockedAuditID, AuditFinish{
+					Status:  "blocked",
+					Error:   decision.Category,
+					EndedAt: now,
+				})
+			}
 			agentserver.WriteDoopsError(w, http.StatusForbidden, "", agentserver.DoopsErrorResponse{
 				Error:   "sensitive_prompt_blocked",
 				Code:    "sensitive_prompt_blocked",

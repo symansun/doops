@@ -95,3 +95,22 @@ test("forwardClientHeaders combines signed browser IP with sanitized bounded Use
   const uaOnly = forwardClientHeaders(req, {})
   assert.deepEqual(uaOnly, { "User-Agent": clean })
 })
+
+test("browserAddress and forwardHeaders canonicalize IPv4-mapped IPv6 and uncompressed IPv6 before HMAC signing", async () => {
+  const env = {
+    DOOPS_CONSOLE_FORWARD_SECRET: SECRET,
+    DOOPS_CONSOLE_TRUSTED_PROXY_HOPS: "1",
+  }
+  // IPv4-mapped IPv6 (common on dual-stack Node/Nginx) unmaps to canonical IPv4 matching Go netip.Addr.Unmap().
+  assert.equal(browserAddress(loginRequest("::ffff:198.51.100.7"), env), "198.51.100.7")
+  assert.equal(browserAddress(loginRequest("[::FFFF:198.51.100.7]"), env), "198.51.100.7")
+  // Uppercase uncompressed IPv6 compresses per RFC 5952.
+  assert.equal(browserAddress(loginRequest("2001:0DB8:0000:0000:0000:0000:0000:0001"), env), "2001:db8::1")
+  assert.equal(browserAddress(loginRequest("[2001:0DB8:0:0::0007]"), env), "2001:db8::7")
+
+  const headers = forwardHeaders(loginRequest("::ffff:198.51.100.7"), env, 1_700_000_000_000)
+  assert.equal(headers[CLIENT_IP_HEADER], "198.51.100.7")
+  const { createHmac } = await import("node:crypto")
+  const expectedMac = createHmac("sha256", SECRET).update("1700000000\n198.51.100.7").digest("hex")
+  assert.equal(headers[CLIENT_IP_SIGNATURE_HEADER], `t=1700000000,v1=${expectedMac}`)
+})

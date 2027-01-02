@@ -10,6 +10,7 @@ import (
 
 	"github.com/user/doops/agent/pkg/agentserver"
 	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 )
 
 type internalCredentialLockKey struct{}
@@ -253,9 +254,12 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 				searchTTL = rem
 			}
 		}
-		searchToken := registerInventorySearchSession(auth, agent.Key, searchTTL)
+		searchToken := registerInventorySearchSessionWithAudit(
+			auth, agent.Key, agentserver.ExtractSession(rawArgs), auditID, "", "ai_turn", searchTTL,
+		)
 		defer unregisterInventorySearchSession(searchToken)
 		params.SearchToken = searchToken
+		params.AuditUserID = auth.UserID
 	}
 	guarded := requiresExecutionOutcomeGuard(action, tool, rawArgs, resourceKey)
 	h.markOperationRunning(opID)
@@ -339,6 +343,11 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 
 func internalCallCommandSummary(tool string, rawArgs json.RawMessage, args map[string]interface{}) string {
 	summary := "internal " + tool
+	if tool == "doops_terminal" {
+		if detailed := terminalToolSummary(args, rawArgs); detailed != "" {
+			return detailed
+		}
+	}
 	if tool == agentserver.SkillExecInternalTool {
 		skill := strings.TrimSpace(agentserver.ExtractStringArg(rawArgs, "skill"))
 		script := strings.TrimSpace(agentserver.ExtractStringArg(rawArgs, "script"))
@@ -350,7 +359,7 @@ func internalCallCommandSummary(tool string, rawArgs json.RawMessage, args map[s
 			argCount = len(rawAny)
 		}
 		if skill != "" || script != "" {
-			return agentserver.TrimTail(fmt.Sprintf("internal doops_skill_exec skill=%s script=%s apply=%t args=%d", skill, script, applyFlag, argCount), 512)
+			return protocol.UTF8HeadTail(fmt.Sprintf("internal doops_skill_exec skill=%s script=%s apply=%t args=%d", skill, script, applyFlag, argCount), 512, 320, 160, auditSummaryTruncSep)
 		}
 	}
 	if tool == "doops_ssh" {
@@ -359,10 +368,25 @@ func internalCallCommandSummary(tool string, rawArgs json.RawMessage, args map[s
 			if len(host) > 128 {
 				host = host[:128]
 			}
+			base := "internal doops_ssh host=" + host
 			if port, ok := agentserver.NumericID(args["port"]); ok && port > 0 && port <= 65535 {
-				return fmt.Sprintf("internal doops_ssh host=%s:%d", host, port)
+				base = fmt.Sprintf("internal doops_ssh host=%s:%d", host, port)
 			}
-			return "internal doops_ssh host=" + host
+			var cmdTokens []string
+			if rawList, ok := args["command"].([]string); ok {
+				cmdTokens = rawList
+			} else if rawAny, ok := args["command"].([]interface{}); ok {
+				for _, item := range rawAny {
+					if s, ok := item.(string); ok {
+						cmdTokens = append(cmdTokens, s)
+					}
+				}
+			}
+			if len(cmdTokens) > 0 {
+				redacted := agentserver.RedactSecretText(agentserver.RedactShellCommandSecrets(strings.Join(cmdTokens, " ")))
+				return protocol.UTF8HeadTail(base+" cmd="+redacted, 512, 320, 160, auditSummaryTruncSep)
+			}
+			return base
 		}
 	}
 	return summary

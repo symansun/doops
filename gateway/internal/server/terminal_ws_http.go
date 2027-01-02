@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/protocol/api"
 )
 
 const (
@@ -154,6 +156,9 @@ func (h *terminalWSHandler) consumeTicket(token string) (terminalWSTicket, bool)
 }
 
 func validateTerminalWSOrigin(r *http.Request) bool {
+	if agentserver.CheckWebSocketOrigin(r) {
+		return true
+	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
@@ -162,9 +167,15 @@ func validateTerminalWSOrigin(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if r.TLS != nil && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
 	reqHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
 	if reqHost == "" {
-		reqHost = strings.TrimSpace(r.Host)
+		return false
 	}
 	if idx := strings.Index(reqHost, ","); idx >= 0 {
 		reqHost = strings.TrimSpace(reqHost[:idx])
@@ -301,6 +312,35 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// Resolve the WS upgrade's real client IP. Promote it when the ticket IP
+	// was empty or an internal BFF/loopback address; audit mismatches across
+	// distinct public IPs while remaining dual-stack compatible.
+	wsClientIP := requestClientIP(r, h.hub.opts.ConsoleForwardSecret, time.Now().UTC())
+	if wsClientIP != "" {
+		if ticket.auth.ClientIP == "" || isPrivateOrLoopbackIP(ticket.auth.ClientIP) {
+			ticket.auth.ClientIP = wsClientIP
+		} else if !isPrivateOrLoopbackIP(wsClientIP) && wsClientIP != ticket.auth.ClientIP {
+			log.Printf("[gateway] terminal_ws_ip_mismatch: user=%s target=%s/%s ticket_ip=%s ws_ip=%s",
+				ticket.auth.UserID, ticket.cluster, ticket.instance, ticket.auth.ClientIP, wsClientIP)
+			if h.hub.runtimeStore != nil {
+				now := time.Now().UTC()
+				if warnID, auditErr := h.hub.runtimeStore.StartAudit(AuditEvent{
+					Cluster:        ticket.cluster,
+					Instance:       ticket.instance,
+					Action:         GatewayAction("terminal:ip_mismatch"),
+					Session:        ticket.sessionID,
+					CommandSummary: fmt.Sprintf("terminal:ip_mismatch ticket_ip=%s ws_ip=%s", ticket.auth.ClientIP, wsClientIP),
+					StartedAt:      now,
+				}.withAuth(ticket.auth)); auditErr == nil {
+					_ = h.hub.runtimeStore.FinishAudit(warnID, AuditFinish{
+						Status:  "warning",
+						Error:   "ticket_ip_mismatch",
+						EndedAt: now,
+					})
+				}
+			}
+		}
+	}
 
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  32 * 1024,
@@ -335,24 +375,39 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(contextWithInternalAuditAuth(r.Context(), ticket.auth))
 	defer cancel()
 
-	callTerminal := func(args map[string]interface{}) (terminalToolResultPayload, error) {
+	// Register an authenticated terminal audit token stamped with Gateway's
+	// immutable TokenAuth so the Agent can emit terminal:exec child audits via
+	// gateway/audit/subcommand without ever trusting Agent-supplied user/IP.
+	termAuditToken := registerInventorySearchSessionWithAudit(
+		ticket.auth, tunnelKey(ticket.cluster, ticket.instance), ticket.sessionID, 0, ticket.term, "terminal", 24*time.Hour,
+	)
+	defer unregisterInventorySearchSession(termAuditToken)
+
+	// relayAgentTerminalFrame dispatches doops_terminal I/O frames directly over
+	// the live Agent tunnel without writing a per-frame audit_events row (avoiding
+	// the 8s op=read poll flood and per-keystroke audit_event_seq contention).
+	// Session lifecycle (terminal:open / terminal:close) and semantic executed
+	// commands (terminal:exec via gateway/audit/subcommand) are audited cleanly.
+	callTerminal := func(args map[string]interface{}, auditToken string) (terminalToolResultPayload, error) {
 		args["session_id"] = ticket.sessionID
 		callCtx, callCancel := context.WithTimeout(ctx, terminalWSCallTimeout)
 		defer callCancel()
-		raw, callErr := h.hub.RunInternalToolCall(callCtx, ticket.cluster, ticket.instance, "doops_terminal", args)
-		if callErr != nil {
-			return terminalToolResultPayload{}, callErr
-		}
-		return decodeTerminalWSToolResult(raw)
+		return relayAgentTerminalFrame(callCtx, h.hub, ticket.cluster, ticket.instance, args, auditToken, ticket.auth.UserID)
 	}
 
 	// 1. Open or resume the PTY session on the target Agent.
 	var (
-		termID   = ticket.term
-		cursor   = ticket.cursor
-		cwd      string
-		features map[string]interface{}
-		initData []byte
+		termID     = ticket.term
+		resumed    = ticket.term != ""
+		cursor     = ticket.cursor
+		cwd        string
+		features   map[string]interface{}
+		initData   []byte
+		openedAt   = time.Now().UTC()
+		bytesIn    int64
+		bytesOut   int64
+		exitCode   *int
+		closeAudit = false
 	)
 	if termID != "" {
 		readCursor := cursor
@@ -363,7 +418,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			"op":     "read",
 			"term":   termID,
 			"cursor": readCursor,
-		})
+		}, termAuditToken)
 		if probeErr != nil {
 			_ = writeControl(map[string]interface{}{"type": "error", "error": probeErr.Error()})
 			return
@@ -388,7 +443,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			"op":   "open",
 			"cols": ticket.cols,
 			"rows": ticket.rows,
-		})
+		}, termAuditToken)
 		if openErr != nil {
 			_ = writeControl(map[string]interface{}{"type": "error", "error": openErr.Error()})
 			return
@@ -402,6 +457,72 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		cwd = opened.Cwd
 		features = opened.Features
 	}
+
+	targetHost := ""
+	if h.hub != nil && h.hub.registry != nil {
+		if liveAgent := h.hub.registry.Get(ticket.cluster, ticket.instance); liveAgent != nil {
+			targetHost = liveAgent.Hostname
+		}
+	}
+	if h.hub != nil && h.hub.runtimeStore != nil {
+		openSummary := fmt.Sprintf("terminal:open term=%s", termID)
+		if resumed {
+			openSummary += " resume=true"
+		}
+		if targetHost != "" {
+			openSummary += " host=" + targetHost
+		}
+		if openAuditID, auditErr := h.hub.runtimeStore.StartAudit(AuditEvent{
+			Cluster:        ticket.cluster,
+			Instance:       ticket.instance,
+			Action:         GatewayAction("terminal:open"),
+			Session:        ticket.sessionID,
+			CorrelationID:  termID,
+			CommandSummary: openSummary,
+			StartedAt:      openedAt,
+		}.withAuth(ticket.auth)); auditErr == nil {
+			_ = h.hub.runtimeStore.FinishAudit(openAuditID, AuditFinish{
+				Status:  "success",
+				EndedAt: time.Now().UTC(),
+			})
+			closeAudit = true
+		}
+	}
+	var bytesMu sync.Mutex
+	defer func() {
+		if !closeAudit || h.hub == nil || h.hub.runtimeStore == nil {
+			return
+		}
+		closedAt := time.Now().UTC()
+		bytesMu.Lock()
+		inTotal, outTotal := bytesIn, bytesOut
+		codePtr := exitCode
+		bytesMu.Unlock()
+		dur := closedAt.Sub(openedAt).Round(time.Millisecond)
+		closeSummary := fmt.Sprintf("terminal:close term=%s duration=%s", termID, dur)
+		if targetHost != "" {
+			closeSummary += " host=" + targetHost
+		}
+		if codePtr != nil {
+			closeSummary += fmt.Sprintf(" exit=%d", *codePtr)
+		}
+		if closeAuditID, auditErr := h.hub.runtimeStore.StartAudit(AuditEvent{
+			Cluster:        ticket.cluster,
+			Instance:       ticket.instance,
+			Action:         GatewayAction("terminal:close"),
+			Session:        ticket.sessionID,
+			CorrelationID:  termID,
+			CommandSummary: closeSummary,
+			StartedAt:      closedAt,
+		}.withAuth(ticket.auth)); auditErr == nil {
+			_ = h.hub.runtimeStore.FinishAudit(closeAuditID, AuditFinish{
+				Status:   "success",
+				BytesIn:  inTotal,
+				BytesOut: outTotal,
+				EndedAt:  closedAt,
+			})
+		}
+	}()
 
 	if err := writeControl(map[string]interface{}{
 		"type":     "ready",
@@ -467,7 +588,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				"term":    termID,
 				"cursor":  cursor,
 				"wait_ms": terminalWSReadWaitMS,
-			})
+			}, "")
 			if readErr != nil {
 				if ctx.Err() == nil {
 					_ = writeControl(map[string]interface{}{"type": "error", "error": readErr.Error()})
@@ -496,6 +617,9 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 						cancel()
 						return
 					}
+					bytesMu.Lock()
+					bytesOut += int64(len(decoded))
+					bytesMu.Unlock()
 					flowMu.Lock()
 					unackedBytes += int64(len(decoded))
 					flowMu.Unlock()
@@ -505,6 +629,10 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if payload.Alive != nil && !*payload.Alive {
+				code := payload.Exit
+				bytesMu.Lock()
+				exitCode = &code
+				bytesMu.Unlock()
 				_ = writeControl(map[string]interface{}{"type": "exit", "exit": payload.Exit, "cursor": cursor})
 				cancel()
 				return
@@ -542,6 +670,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// 4. Browser -> Agent input & control loop.
+	lastAuthCheck := time.Now()
 	for {
 		msgType, msg, readErr := conn.ReadMessage()
 		if readErr != nil {
@@ -561,6 +690,18 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if len(body) == 0 {
 				continue
 			}
+			if time.Since(lastAuthCheck) >= 10*time.Second {
+				lastAuthCheck = time.Now()
+				if (h.hub.credentialStore != nil && h.hub.credentialStore.validateUserTokenAuth(ticket.auth) != nil) ||
+					(h.hub.targetStore != nil && !h.hub.targetStore.UserCanUseTarget(ticket.auth.UserID, ticket.cluster, ticket.instance)) {
+					_ = writeControl(map[string]interface{}{"type": "error", "error": "session_revoked"})
+					cancel()
+					break
+				}
+			}
+			bytesMu.Lock()
+			bytesIn += int64(len(body))
+			bytesMu.Unlock()
 			for offset := 0; offset < len(body); offset += terminalWSInputChunkBytes {
 				end := offset + terminalWSInputChunkBytes
 				if end > len(body) {
@@ -571,7 +712,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 					"op":   "input",
 					"term": termID,
 					"data": encoded,
-				}); err != nil {
+				}, ""); err != nil {
 					_ = writeControl(map[string]interface{}{"type": "error", "error": err.Error()})
 					cancel()
 					break
@@ -589,7 +730,7 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 					"term": termID,
 					"cols": c,
 					"rows": rw,
-				})
+				}, "")
 			}
 		case terminalWSFramePing:
 			_ = writeFrame(terminalWSFramePing, body)
@@ -611,4 +752,68 @@ func (h *terminalWSHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	<-readerDone
 	<-heartbeatDone
+}
+
+// relayAgentTerminalFrame sends one doops_terminal tools/call directly over the
+// live Agent WebSocket without generating an audit_events row per poll/keystroke.
+func relayAgentTerminalFrame(
+	ctx context.Context,
+	hub *GatewayHub,
+	cluster, instance string,
+	args map[string]interface{},
+	auditToken, auditUserID string,
+) (terminalToolResultPayload, error) {
+	if hub == nil || hub.registry == nil {
+		return terminalToolResultPayload{}, fmt.Errorf("target offline: %s/%s", cluster, instance)
+	}
+	if hub.IsDraining() {
+		return terminalToolResultPayload{}, fmt.Errorf("gateway_draining: the Gateway is restarting")
+	}
+	agent := hub.registry.Wait(ctx, cluster, instance, hub.opts.TargetReconnectGrace)
+	if agent == nil || agent.Cluster != cluster || agent.Instance != instance {
+		return terminalToolResultPayload{}, fmt.Errorf("target offline: %s/%s", cluster, instance)
+	}
+	rawArgs, err := json.Marshal(args)
+	if err != nil {
+		return terminalToolResultPayload{}, fmt.Errorf("invalid terminal args: %w", err)
+	}
+	var out strings.Builder
+	relayErr := agent.relayToolCall(ctx, api.ToolCallParams{
+		Name:        "doops_terminal",
+		Arguments:   rawArgs,
+		SearchToken: auditToken,
+		AuditUserID: auditUserID,
+	}, terminalWSCallTimeout, func(msg gatewayWSMessage) error {
+		if _, ok := msg.Parsed["id"]; !ok {
+			return nil
+		}
+		if result, ok := msg.Parsed["result"].(map[string]interface{}); ok {
+			text := resultContentText(result)
+			isErr := false
+			if rawErr, exists := result["isError"]; exists && fmt.Sprintf("%v", rawErr) == "true" {
+				isErr = true
+			}
+			if text != "" {
+				out.WriteString(text)
+			}
+			if isErr {
+				if text != "" {
+					return errors.New(agentserver.SanitizeSecretText(text))
+				}
+				return errors.New("terminal_tool_error")
+			}
+		} else if rpcErr, ok := msg.Parsed["error"]; ok && rpcErr != nil {
+			if detail, ok := rpcErr.(map[string]interface{}); ok {
+				if msgText := agentserver.StringField(detail, "message"); msgText != "" {
+					return errors.New(agentserver.SanitizeSecretText(msgText))
+				}
+			}
+			return fmt.Errorf("%v", rpcErr)
+		}
+		return nil
+	})
+	if relayErr != nil {
+		return terminalToolResultPayload{}, relayErr
+	}
+	return decodeTerminalWSToolResult(out.String())
 }

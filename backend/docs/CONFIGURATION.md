@@ -78,8 +78,10 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_CONSOLE_FORWARD_SECRET` | Web 反代登录限流时必填 | 空 | 高熵共享随机串（须与 Web 控制台侧完全一致，不可作为 CLI flag 传入） | 校验 Web 控制台登录代理附带的 `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` HMAC 签名，避免所有浏览器登录共享同一个反代 IP 限流桶。未配置时忽略转发头、按直接对端 IP 限流。 |
-| `DOOPS_ALLOWED_WS_ORIGINS` | 反向代理跨端口/多域名时配置 | 空（仅允许与请求 `Host` 同主机同端口） | 逗号分隔的来源列表，如 `https://console.example.com,https://doops.example.com:8443` | 浏览器访问 Gateway WebSocket 时的 `Origin` 白名单（非浏览器客户端不带 `Origin` 默认放行；直连 TLS 拒绝明文 `http://` 降级来源）。 |
+| `DOOPS_CONSOLE_FORWARD_SECRET` | Web 反代登录限流时必填 | 空 | 高熵共享随机串（须与 Web 控制台侧完全一致，不可作为 CLI flag 传入） | 校验 Web 控制台代理附带的 `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` HMAC 签名（Web 侧在签名前会将 IPv4 映射 IPv6 `::ffff:` 与完整 IPv6 规范化为 RFC 5952 形式），确保审计与限流记录真实浏览器来源 IP。未配置时忽略转发头、回退代理头或直接对端 IP。 |
+| `DOOPS_GATEWAY_TRUSTED_PROXY_CIDRS` | 否（生产建议显式收敛） | 空（默认信任回环与 RFC1918/ULA 私网对端） | 逗号分隔的 CIDR 或精确 IP，如 `10.42.0.0/16,127.0.0.1/32` | 读自 `gateway/internal/server/login_limit.go`。限定哪些上游反向代理/Ingress 对端 IP 允许提供 `X-Forwarded-For` / `X-Real-IP`。显式配置后，不在白名单内的同网段 Pod 或私网主机无法伪造来源 IP。 |
+| `DOOPS_GATEWAY_TRUSTED_PROXY_HOPS` | 否 | `1`（配合可信代理使用） | 整数 `0..16`（`0` 忽略代理头，`1` 单层 Nginx/Ingress，`2` CDN + Ingress） | 读自 `gateway/internal/server/login_limit.go`。指定 Gateway 前方的可信代理层数，从 `X-Forwarded-For` 右侧剥离第 N 跳作为真实客户端 IP（仅当 `X-Forwarded-For` 缺失且为 `1` 跳时回退 `X-Real-IP`）。设为 `0` 时始终使用直接对端 `RemoteAddr`。 |
+| `DOOPS_ALLOWED_WS_ORIGINS` | 反向代理跨端口/多域名时配置 | 空（仅允许与请求 `Host` 同主机同端口） | 逗号分隔的来源列表，如 `https://console.example.com,https://doops.example.com:8443` | 浏览器访问 Gateway WebSocket（含 `/v1/rpc` 与 `/v1/terminal/ws`）时的 `Origin` 白名单（非浏览器客户端不带 `Origin` 默认放行；直连 TLS 拒绝明文 `http://` 降级来源）。 |
 | `DOOPS_ALLOW_ALL_WS_ORIGINS` | 仅本地开发 | `0` | `1`（放开所有 `Origin`） | **仅限本地调试**，生产环境禁止开启。 |
 | `DOOPS_TERMINAL_AI_REDACTION` | 否 | `redact` | `redact` \| `audit` \| `off` | 控制 `POST /v1/terminal/ai` 发往上游模型的终端上下文与提问正文自动脱敏策略。默认 `redact`（对 PEM 私钥、Authorization/Bearer、JWT、云厂商密钥、凭据 URL 等替换为 `[REDACTED]`，绝不阻断正常 AI 使用）；设为 `audit` 或 `off` 时跳过出站正文替换（受管 `modelProvider` 凭据本身始终严格隔离不回传）。 |
 | `DOOPS_PROMPT_REDACTION` | 否 | 空（回退 `DOOPS_TERMINAL_AI_REDACTION`，再默认 `redact`） | `redact` \| `audit` \| `off` | 读自 `backend/agent/internal/server/redaction.go`。优先于 `DOOPS_TERMINAL_AI_REDACTION`，决定发往 doagent 的用户提示词是否做同样的秘密替换。未设置时沿用终端 AI 脱敏变量；两者都空则为 `redact`。`audit` 与 `off` 都不改写正文。 |
@@ -216,10 +218,11 @@ Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时�
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
 | `DOOPS_PROXY_ALLOW_HOSTS` | 使用公网代理时必填 | 空（拒绝所有上游） | 逗号分隔的精确上游主机名，如 `127.0.0.1,internal.example.com` | Agent 侧公网网站代理出站主机名白名单（对应 Helm `proxy.allowedHosts`）；默认空值拒绝全部代理出站，且不跟随重定向。 |
-| `DOOPS_COMMAND_POLICY_FILE` | 否 | 空（仅内置结构化规则） | YAML 策略文件绝对路径（上限 256 KiB） | 加载额外的结构化 argv AST 拒绝策略，详见 [双层命令过滤](design/COMMAND_FILTER.md)。**Fail-closed**：文件不存在、超大、语法错误或规则名冲突时拒绝执行命令，绝不静默降级。 |
-| `DOOPS_K8S_READONLY` | 否 | 空（关闭） | `1` 启用 | 显式启用 `dispatcher` 层的 `kubectl`/`helm` 严格只读动词白名单（供只读自动化巡检任务按需启用；普通交互式运维默认关闭）。 |
-| `DOOPS_ENABLED_GUARDS` | 否 | 空（默认开放，仅开启 `deny_rm_root_filesystem`） | 逗号分隔的内置规则 ID：`deny_rm_root_filesystem`、`deny_k8s_secret_read`、`deny_credential_file_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` | 读自 `agent/pkg/dispatcher/guard_policy.go`。在默认开放基线（仅默认拦截 `rm -rf /`）之上，按需于部署时开启可选内置护栏（如 `deny_k8s_secret_read`、`deny_credential_file_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly`）；同一组规则也可在控制台「内置安全拦截策略」系统开关中随时切换。 |
-| `DOOPS_DISABLED_GUARDS` | 否 | 空 | 逗号分隔的内置规则 ID（同上，或 `all`） | 读自 `agent/pkg/dispatcher/guard_policy.go`。显式关闭内置命令拦截规则（优先级高于默认基线与 `DOOPS_ENABLED_GUARDS`）。 |
+| `DOOPS_COMMAND_POLICY_FILE` | 否 | 空（仅内置结构化规则） | JSON 策略文件绝对路径（上限 1 MiB） | 加载额外的结构化 argv AST 拒绝策略，详见 [双层命令过滤](design/COMMAND_FILTER.md)。**Fail-closed**：文件不存在、超大、语法错误或规则名冲突时拒绝执行命令，绝不静默降级。 |
+| `DOOPS_K8S_READONLY` | 否 | 空（关闭） | `1` 启用 | 显式启用 `dispatcher` 层的 `kubectl`/`helm` 严格只读动词白名单（接入 Gateway 并完成 `guardPolicySync` 同步后以 Gateway 统一策略为准；离线/单机模式生效）。 |
+| `DOOPS_ENABLED_GUARDS` | 否（连入 Gateway 后已弃用，由 Gateway 统一策略接管） | 空（默认开放，仅开启 `deny_rm_root_filesystem`） | 逗号分隔的内置规则 ID：`deny_rm_root_filesystem`、`deny_k8s_secret_read`、`deny_credential_file_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` | 读自 `agent/pkg/dispatcher/guard_policy.go`。未接入 Gateway 或单机测试时的默认基线覆盖；一旦 Agent 连入 Gateway 并收到 `agent/guard_policy/apply` 策略快照，统一由 Gateway 控制台「内置安全拦截策略」作为唯一配置源接管（同时打印一次弃用提示）。 |
+| `DOOPS_DISABLED_GUARDS` | 否（连入 Gateway 后已弃用，由 Gateway 统一策略接管） | 空 | 逗号分隔的内置规则 ID（同上，或 `all`） | 读自 `agent/pkg/dispatcher/guard_policy.go`。未接入 Gateway 时显式关闭内置命令拦截规则；接入 Gateway 后以 Gateway 下发的统一策略快照为准。 |
+| `DOOPS_GUARD_SOCKET_REQUIRED` | 否（受管 `do-agent` 自动注入 `1`） | `0`（单机兼容） | `1` 强制经由 `guard.sock` 校验 | 读自 `agent/pkg/dispatcher/policy_sync.go`。设为 `1` 时，`/app/doops-shell` 必须通过 `doops-agent` 内存中的 `0600` `guard.sock` 完成统一策略校验，socket 不可达时 fail-closed 拒绝执行，避免回退至未同步的环境变量策略。 |
 | `DOOPS_REQUIRE_READONLY_ASK_GUARD` | 否 | `0`（向后兼容旧 Agent） | `1` 强制要求 | 读自 `agent/pkg/agentserver/readonly_exec_broker.go`。Gateway 侧设为 `1` 时，若目标 Agent 未上报 `readonlyAskGuard v1` 能力则 fail-closed 拒绝只读 `doops ask` 会话，避免降级到不支持服务端只读门禁的旧版 Agent。 |
 | `DOOPS_REQUIRE_SKILL_APPLY_FLAG` | 否 | `0`（向后兼容旧客户端） | `1` 强制要求 | 读自 `agent/pkg/agentserver/skill_exec_broker.go`。设为 `1` 时，调用声明为 apply-only 的云上 Skill 脚本必须显式携带 `--apply`（`apply=true`），缺省调用以 `403 skill_exec_apply_required` 拒绝。 |
 | `DOOPS_SSH_HOSTKEY_DEFAULT` | 否 | 空（`legacy_unset`，仅记录指纹诊断日志不阻断） | `tofu-warn` \| `accept-new` | 读自 `agent/pkg/agentserver/ssh_hostkey.go`。控制未显式指定 SSH `StrictHostKeyChecking` 时的默认主机密钥策略：`tofu-warn` 首次信任并在指纹变更时告警，`accept-new` 首次信任并在变更时严格拒绝。 |

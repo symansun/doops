@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/user/doops/agent/pkg/agentserver"
 	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 	"net/http"
 	"reflect"
 	"sort"
@@ -33,9 +34,13 @@ var inventorySearchAllowedKinds = map[string]bool{
 }
 
 type inventorySearchSessionEntry struct {
-	Auth      TokenAuth
-	AgentKey  string
-	ExpiresAt time.Time
+	Auth          TokenAuth
+	AgentKey      string
+	ParentAuditID int64
+	SessionID     string
+	TermID        string
+	Channel       string
+	ExpiresAt     time.Time
 }
 
 var inventorySearchSessions = struct {
@@ -44,6 +49,16 @@ var inventorySearchSessions = struct {
 }{byToken: make(map[string]inventorySearchSessionEntry)}
 
 func registerInventorySearchSession(auth TokenAuth, agentKey string, ttl time.Duration) string {
+	return registerInventorySearchSessionWithAudit(auth, agentKey, "", 0, "", "", ttl)
+}
+
+func registerInventorySearchSessionWithAudit(
+	auth TokenAuth,
+	agentKey, sessionID string,
+	parentAuditID int64,
+	termID, channel string,
+	ttl time.Duration,
+) string {
 	if ttl <= 0 {
 		ttl = agentserver.DoagentPromptExecutionTimeout + 5*time.Minute
 	}
@@ -57,9 +72,13 @@ func registerInventorySearchSession(auth TokenAuth, agentKey string, ttl time.Du
 		}
 	}
 	inventorySearchSessions.byToken[token] = inventorySearchSessionEntry{
-		Auth:      auth,
-		AgentKey:  strings.TrimSpace(agentKey),
-		ExpiresAt: now.Add(ttl),
+		Auth:          auth,
+		AgentKey:      strings.TrimSpace(agentKey),
+		ParentAuditID: parentAuditID,
+		SessionID:     strings.TrimSpace(sessionID),
+		TermID:        strings.TrimSpace(termID),
+		Channel:       strings.TrimSpace(channel),
+		ExpiresAt:     now.Add(ttl),
 	}
 	inventorySearchSessions.Unlock()
 	return token
@@ -75,23 +94,31 @@ func unregisterInventorySearchSession(token string) {
 	inventorySearchSessions.Unlock()
 }
 
-func lookupInventorySearchSession(token, agentKey string) (TokenAuth, bool) {
+func lookupInventorySearchSessionEntry(token, agentKey string) (inventorySearchSessionEntry, bool) {
 	token = strings.TrimSpace(token)
 	agentKey = strings.TrimSpace(agentKey)
 	if token == "" || agentKey == "" {
-		return TokenAuth{}, false
+		return inventorySearchSessionEntry{}, false
 	}
 	inventorySearchSessions.RLock()
 	entry, ok := inventorySearchSessions.byToken[token]
 	inventorySearchSessions.RUnlock()
 	if !ok {
-		return TokenAuth{}, false
+		return inventorySearchSessionEntry{}, false
 	}
 	if time.Now().UTC().After(entry.ExpiresAt) {
 		unregisterInventorySearchSession(token)
-		return TokenAuth{}, false
+		return inventorySearchSessionEntry{}, false
 	}
 	if entry.AgentKey != agentKey {
+		return inventorySearchSessionEntry{}, false
+	}
+	return entry, true
+}
+
+func lookupInventorySearchSession(token, agentKey string) (TokenAuth, bool) {
+	entry, ok := lookupInventorySearchSessionEntry(token, agentKey)
+	if !ok {
 		return TokenAuth{}, false
 	}
 	return entry.Auth, true
@@ -116,6 +143,10 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 		}
 		if method == agentserver.GatewayOpaqueReleaseMethod {
 			handleGatewayOpaqueReleaseReverseRPC(h, agent, id, rawParams)
+			return
+		}
+		if method == protocol.GatewayAuditSubcommandMethod {
+			handleGatewayAuditSubcommandReverseRPC(h, agent, id, rawParams)
 			return
 		}
 		if method != agentserver.GatewayInventorySearchMethod {

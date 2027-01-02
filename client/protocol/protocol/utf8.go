@@ -32,3 +32,33 @@ func UTF8Tail(s string, max int) string {
 	}
 	return s[start:]
 }
+
+// UTF8HeadTail preserves both the beginning and end of s when len(s) exceeds
+// maxBytes, inserting sep between the two UTF-8-safe slices. Callers must
+// redact secrets BEFORE calling UTF8HeadTail so truncation never splits a
+// credential pattern across the omitted middle.
+func UTF8HeadTail(s string, maxBytes, headBytes, tailBytes int, sep string) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	if sep == "" {
+		sep = " ... [truncated] ... "
+	}
+	avail := maxBytes - len(sep)
+	if avail <= 0 {
+		return UTF8Head(s, maxBytes)
+	}
+	if headBytes <= 0 && tailBytes <= 0 {
+		headBytes = (avail * 2) / 3
+		tailBytes = avail - headBytes
+	} else if headBytes+tailBytes > avail {
+		headBytes = (avail * headBytes) / (headBytes + tailBytes)
+		tailBytes = avail - headBytes
+	}
+	head := UTF8Head(s, headBytes)
+	tail := UTF8Tail(s, tailBytes)
+	if len(head)+len(tail) >= len(s) {
+		return s
+	}
+	return head + sep + tail
+}

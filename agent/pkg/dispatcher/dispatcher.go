@@ -141,16 +141,19 @@ func ValidateConfig() error {
 	return err
 }
 
-// Check applies explicitly configured operator rules and any built-in guard
-// rules enabled via DOOPS_ENABLED_GUARDS / DOOPS_K8S_READONLY. By default all
-// built-in guard rules are OFF (allow).
+// Check applies explicitly configured operator rules and any active guard
+// rules (Gateway-synced policy when connected, or local env fallback).
 func Check(command string) error {
-	return CheckWithPolicy(command, GuardPolicyFromEnv())
+	return CheckCommandWithContext(command, "", "", "", false)
 }
 
 // CheckWithPolicy checks command against custom operator rules plus only the
 // built-in guard rules enabled in policy.
 func CheckWithPolicy(command string, policy GuardPolicy) error {
+	return checkWithPolicyOpts(command, policy, false)
+}
+
+func checkWithPolicyOpts(command string, policy GuardPolicy, skipSelfInstallConfirm bool) error {
 	structured, err := structuredRules()
 	if err != nil {
 		return err
@@ -196,7 +199,7 @@ func CheckWithPolicy(command string, policy GuardPolicy) error {
 			}
 		}
 	}
-	if policy.Enabled(RuleAgentSelfInstallConfirm) {
+	if policy.Enabled(RuleAgentSelfInstallConfirm) && !skipSelfInstallConfirm {
 		if denied := checkSelfInstallShellAST(command, 0); denied != nil {
 			return denied
 		}
@@ -334,17 +337,7 @@ func ShellCommand(command string, login bool) (*exec.Cmd, error) {
 // sees the real argv (the authoritative path, no shell quoting involved) and the
 // regex layer still sees the same quoted command text as before.
 func CommandContext(ctx context.Context, name string, args ...string) (*exec.Cmd, error) {
-	if err := checkArgv(name, args...); err != nil {
-		return nil, err
-	}
-	words := []string{name}
-	for _, arg := range args {
-		if !plainArgument.MatchString(arg) {
-			arg = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
-		}
-		words = append(words, arg)
-	}
-	if err := Check(strings.Join(words, " ")); err != nil {
+	if err := CheckArgvWithContext(name, args, "", "", "", false); err != nil {
 		return nil, err
 	}
 	return exec.CommandContext(ctx, name, args...), nil

@@ -5,15 +5,74 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/protocol/protocol"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-const gatewayMongoAuditSeqDocID = "audit_event_seq"
+const (
+	gatewayMongoAuditSeqDocID = "audit_event_seq"
+	auditSeqBatchSize         = int64(1000)
+)
+
+// auditSeqAllocator leases contiguous ID blocks from system_state.audit_event_seq
+// in batches of 1000 to eliminate per-event WriteConflict hotspots under high
+// concurrency while preserving strictly increasing unique audit IDs across
+// Gateway restarts and replicas.
+type auditSeqAllocator struct {
+	mu      sync.Mutex
+	current int64
+	limit   int64
+}
+
+func newAuditSeqAllocator() *auditSeqAllocator {
+	return &auditSeqAllocator{}
+}
+
+func (a *auditSeqAllocator) Next(ctx context.Context, db *mongo.Database) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.current < a.limit {
+		a.current++
+		return a.current, nil
+	}
+	var seq struct {
+		Seq int64 `bson:"seq"`
+	}
+	opts := options.FindOneAndUpdate().
+		SetUpsert(true).
+		SetReturnDocument(options.After)
+	err := db.Collection(gatewayMongoSchemaCollection).FindOneAndUpdate(
+		ctx,
+		bson.D{{Key: "_id", Value: gatewayMongoAuditSeqDocID}},
+		bson.D{
+			{Key: "$inc", Value: bson.D{{Key: "seq", Value: auditSeqBatchSize}}},
+			{Key: "$set", Value: bson.D{
+				{Key: "kind", Value: "audit_seq"},
+				{Key: "updated_at", Value: formatTime(time.Now().UTC())},
+			}},
+		},
+		opts,
+	).Decode(&seq)
+	if err != nil {
+		return 0, fmt.Errorf("gateway_mongodb_audit_seq_failed: %w", err)
+	}
+	if seq.Seq <= 0 {
+		return 0, errors.New("gateway_mongodb_audit_seq_invalid")
+	}
+	start := seq.Seq - auditSeqBatchSize + 1
+	if start <= 0 {
+		start = 1
+	}
+	a.current = start
+	a.limit = seq.Seq
+	return a.current, nil
+}
 
 type mongoAuditStartDoc struct {
 	ID         int64
@@ -95,7 +154,7 @@ func prepareMongoAuditFinishUpdate(finish AuditFinish) (AuditFinish, bson.D, err
 		return AuditFinish{}, nil, err
 	}
 	cleanError := strings.ToValidUTF8(agentserver.Utf8Tail(agentserver.RedactSecretText(finish.Error), 1200), "\uFFFD")
-	cleanTail := strings.ToValidUTF8(agentserver.TrimTail(finish.Tail, 8192), "\uFFFD")
+	cleanTail := strings.ToValidUTF8(protocol.UTF8HeadTail(finish.Tail, 8192, 3072, 5120, "\n... [truncated] ...\n"), "\uFFFD")
 	model := strings.TrimSpace(finish.Model)
 	totalTokens := finish.TotalTokens
 	if totalTokens == 0 && (finish.InputTokens > 0 || finish.OutputTokens > 0) {
@@ -159,6 +218,9 @@ func (s *MongoGatewayStore) nextAuditEventID(ctx context.Context) (int64, error)
 	db := s.database
 	if db == nil {
 		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if s.auditSeq != nil {
+		return s.auditSeq.Next(ctx, db)
 	}
 	var seq struct {
 		Seq int64 `bson:"seq"`

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/pkg/agentserver"
-	"github.com/user/doops/agent/pkg/dispatcher"
 )
 
 type skillExecHTTPHandler struct {
@@ -118,30 +117,31 @@ func (s *skillExecHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enforce Gateway sensitive-filter rules and default opt-out guard policy on
-	// HTTP skill_exec invocations (matching the RPC command execution boundary).
+	// Enforce Gateway unified interception policy (cached guard toggles +
+	// sensitive rules) and record a durable status="blocked" audit row on denial.
 	if s.hub.runtimeStore != nil {
 		checkText := strings.TrimSpace(normalized.Skill + " " + normalized.Script + " " + strings.Join(normalized.Args, " "))
-		var guardToggles map[string]bool
-		if view, ferr := s.hub.runtimeStore.ListSensitiveFilter(); ferr == nil {
-			guardToggles = view.GuardToggles
-		}
-		guardPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(guardToggles))
-		if len(guardPolicy.EnabledIDs()) > 0 {
-			if gerr := dispatcher.CheckWithPolicy(checkText, guardPolicy); gerr != nil {
-				agentserver.WriteDoopsError(w, http.StatusForbidden, "", agentserver.DoopsErrorResponse{
-					Error:   "blocked_command",
-					Code:    "blocked_command",
-					Message: gerr.Error(),
+		decision := evaluateGatewayPolicy(s.hub, s.hub.runtimeStore, auth.UserID, cluster, instance, checkText, sensitiveScopeCommand)
+		if decision.Blocked {
+			now := time.Now().UTC()
+			if blockedAuditID, auditErr := s.hub.runtimeStore.StartAudit(AuditEvent{
+				Cluster:        cluster,
+				Instance:       instance,
+				Action:         ActionExec,
+				Session:        sessionID,
+				CommandSummary: fmt.Sprintf("skill_run %s/%s", normalized.Skill, normalized.Script),
+				StartedAt:      now,
+			}.withAuth(auth)); auditErr == nil {
+				_ = s.hub.runtimeStore.FinishAudit(blockedAuditID, AuditFinish{
+					Status:  "blocked",
+					Error:   scrubAuditError(decision.Message),
+					EndedAt: now,
 				})
-				return
 			}
-		}
-		if _, blocked := s.hub.runtimeStore.MatchSensitiveText(auth.UserID, cluster, instance, checkText, sensitiveScopeCommand); blocked {
 			agentserver.WriteDoopsError(w, http.StatusForbidden, "", agentserver.DoopsErrorResponse{
-				Error:   "sensitive_command_blocked",
-				Code:    "sensitive_command_blocked",
-				Message: "sensitive_command_blocked",
+				Error:   decision.Category,
+				Code:    decision.Category,
+				Message: decision.Message,
 			})
 			return
 		}

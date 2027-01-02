@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/protocol/protocol"
 	"github.com/user/doops/protocol/release"
 	"io"
 	"log"
@@ -39,6 +40,7 @@ type GatewayAgent struct {
 	BootID                 string    `json:"boot_id,omitempty"`
 	ReleaseVersion         string    `json:"release_version,omitempty"`
 	ReleaseCommit          string    `json:"release_commit,omitempty"`
+	Hostname               string    `json:"hostname,omitempty"`
 	PodNamespace           string    `json:"pod_namespace,omitempty"`
 	Mode                   string    `json:"mode,omitempty"`
 	KubernetesAvailable    *bool     `json:"kubernetes_available,omitempty"`
@@ -56,6 +58,8 @@ type GatewayAgent struct {
 	COSSnapshotExecutable  bool      `json:"cos_snapshot_executable,omitempty"`
 	ToolDeadline           bool      `json:"tool_deadline,omitempty"`
 	AgentResourceSync      bool      `json:"target_manifest_supported,omitempty"`
+	GuardPolicySync        bool      `json:"guard_policy_sync,omitempty"`
+	AppliedPolicyRevision  uint64    `json:"applied_policy_revision,omitempty"`
 	ConnectedAt            time.Time `json:"connected_at"`
 	LastSeen               time.Time `json:"last_seen"`
 	HeartbeatAt            time.Time `json:"heartbeat_at,omitempty"`
@@ -107,6 +111,7 @@ type GatewayTarget struct {
 	TokenID        string    `json:"token_id,omitempty"`
 	ReleaseVersion string    `json:"release_version,omitempty"`
 	ReleaseCommit  string    `json:"release_commit,omitempty"`
+	Hostname       string    `json:"hostname,omitempty"`
 	PodNamespace   string    `json:"pod_namespace,omitempty"`
 	ConnectedAt    time.Time `json:"connected_at"`
 	LastSeen       time.Time `json:"last_seen"`
@@ -125,6 +130,7 @@ type GatewayTarget struct {
 	ManifestRevision         uint64   `json:"manifest_revision,omitempty"`
 	ManifestClusterAvailable *bool    `json:"manifest_cluster_available,omitempty"`
 	UsePlatformModel         *bool    `json:"use_platform_model,omitempty"`
+	AppliedPolicyRevision    uint64   `json:"applied_policy_revision,omitempty"`
 }
 
 type deliveredModelSlot struct {
@@ -216,6 +222,19 @@ func sanitizeReportedReleaseVersion(raw string) string {
 	return v
 }
 
+func sanitizeReportedHostname(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || len(v) > 128 {
+		return ""
+	}
+	for _, r := range v {
+		if r < 0x21 || r > 0x7e {
+			return ""
+		}
+	}
+	return v
+}
+
 func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	runtimeID, _ := result["runtimeId"].(string)
 	a.RuntimeID = strings.TrimSpace(runtimeID)
@@ -236,6 +255,11 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 		releaseCommit = ""
 	}
 	a.ReleaseCommit = releaseCommit
+	if rawHost, ok := result["hostname"].(string); ok {
+		a.Hostname = sanitizeReportedHostname(rawHost)
+	} else {
+		a.Hostname = ""
+	}
 	if podNS, ok := result["podNamespace"].(string); ok {
 		podNS = strings.TrimSpace(podNS)
 		if agentserver.ValidateK8sName("namespace", podNS, 63) == nil {
@@ -269,6 +293,7 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	// field and replies with agent_tool_timeout when its own deadline fires.
 	a.ToolDeadline = toolDeadlineCapabilityCompatible(protocols[agentserver.ToolDeadlineProtocol])
 	a.AgentResourceSync, _ = protocols[agentserver.AgentResourceSyncProtocol].(bool)
+	a.GuardPolicySync = protocol.GuardPolicySyncCapabilityCompatible(protocols[protocol.GuardPolicySyncProtocol])
 	if !ok {
 		return
 	}
@@ -360,7 +385,8 @@ func isGatewayReverseRPCMethod(method string) bool {
 		agentserver.GatewayMonitorReadMethod,
 		agentserver.GatewaySSHExecMethod,
 		agentserver.GatewayOpaqueAcquireMethod,
-		agentserver.GatewayOpaqueReleaseMethod:
+		agentserver.GatewayOpaqueReleaseMethod,
+		protocol.GatewayAuditSubcommandMethod:
 		return true
 	default:
 		return false
@@ -556,19 +582,21 @@ func (a *GatewayAgent) runtimeState() targetRuntimeState {
 func (a *GatewayAgent) snapshot() GatewayTarget {
 	a.stateMu.RLock()
 	target := GatewayTarget{
-		Cluster:             a.Cluster,
-		Instance:            a.Instance,
-		Key:                 a.Key,
-		Remote:              a.Remote,
-		TokenID:             a.TokenID,
-		Enrolled:            a.TokenID != "",
-		ReleaseVersion:      a.ReleaseVersion,
-		ReleaseCommit:       a.ReleaseCommit,
-		PodNamespace:        a.PodNamespace,
-		Mode:                a.Mode,
-		KubernetesAvailable: a.KubernetesAvailable,
-		ConnectedAt:         a.ConnectedAt,
-		LastSeen:            a.LastSeen,
+		Cluster:               a.Cluster,
+		Instance:              a.Instance,
+		Key:                   a.Key,
+		Remote:                a.Remote,
+		TokenID:               a.TokenID,
+		Enrolled:              a.TokenID != "",
+		ReleaseVersion:        a.ReleaseVersion,
+		ReleaseCommit:         a.ReleaseCommit,
+		Hostname:              a.Hostname,
+		PodNamespace:          a.PodNamespace,
+		Mode:                  a.Mode,
+		KubernetesAvailable:   a.KubernetesAvailable,
+		AppliedPolicyRevision: a.AppliedPolicyRevision,
+		ConnectedAt:           a.ConnectedAt,
+		LastSeen:              a.LastSeen,
 	}
 	if manifest := a.resourceSync.manifest; manifest.Revision != 0 {
 		target.ManifestRevision = manifest.Revision

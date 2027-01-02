@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,25 +234,109 @@ func canonicalIPString(raw string) string {
 	return netip.AddrFrom16(addr.As16()).String()
 }
 
+const (
+	// GatewayTrustedProxyCIDRsEnv lists comma-separated proxy CIDRs or IPs
+	// allowed to supply X-Forwarded-For / X-Real-IP headers. When unset,
+	// loopback and RFC1918/ULA private peers remain trusted for backward
+	// compatibility; setting explicit CIDRs blocks spoofing from untrusted LAN pods.
+	GatewayTrustedProxyCIDRsEnv = "DOOPS_GATEWAY_TRUSTED_PROXY_CIDRS"
+	// GatewayTrustedProxyHopsEnv configures how many trusted proxy hops sit in
+	// front of the Gateway (0 = ignore proxy headers, 1..16 = peel N hops from
+	// the right of X-Forwarded-For; empty defaults to 1 when peer is trusted).
+	GatewayTrustedProxyHopsEnv = "DOOPS_GATEWAY_TRUSTED_PROXY_HOPS"
+)
+
+func isPrivateOrLoopbackIP(raw string) bool {
+	canon := canonicalIPString(raw)
+	if canon == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(canon)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+}
+
+func gatewayTrustedProxyHops() int {
+	raw := strings.TrimSpace(os.Getenv(GatewayTrustedProxyHopsEnv))
+	if raw == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0
+	}
+	if n > 16 {
+		return 16
+	}
+	return n
+}
+
+func isTrustedProxyPeer(host string) bool {
+	canon := canonicalIPString(host)
+	if canon == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(canon)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	rawCIDRs := strings.TrimSpace(os.Getenv(GatewayTrustedProxyCIDRsEnv))
+	if rawCIDRs == "" {
+		return addr.IsLoopback() || addr.IsPrivate()
+	}
+	for _, entry := range strings.Split(rawCIDRs, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if prefix, err := netip.ParsePrefix(entry); err == nil && prefix.Contains(addr) {
+				return true
+			}
+			continue
+		}
+		if exact, err := netip.ParseAddr(entry); err == nil && exact.Unmap() == addr {
+			return true
+		}
+	}
+	return false
+}
+
 func loginClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil || host == "" {
 		host = strings.TrimSpace(r.RemoteAddr)
 	}
-	peer := net.ParseIP(host)
-	if peer == nil || !(peer.IsLoopback() || peer.IsPrivate()) {
-		return canonicalIPString(host)
+	peerCanon := canonicalIPString(host)
+	hops := gatewayTrustedProxyHops()
+	if hops == 0 || !isTrustedProxyPeer(host) {
+		return peerCanon
 	}
-	if real := canonicalIPString(r.Header.Get("X-Real-IP")); real != "" {
-		return real
-	}
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
 		parts := strings.Split(forwarded, ",")
-		if last := canonicalIPString(parts[len(parts)-1]); last != "" {
-			return last
+		cleaned := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if c := canonicalIPString(p); c != "" {
+				cleaned = append(cleaned, c)
+			}
+		}
+		if len(cleaned) >= hops {
+			return cleaned[len(cleaned)-hops]
+		}
+		if len(cleaned) > 0 {
+			return cleaned[0]
 		}
 	}
-	return canonicalIPString(host)
+	if hops == 1 {
+		if real := canonicalIPString(r.Header.Get("X-Real-IP")); real != "" {
+			return real
+		}
+	}
+	return peerCanon
 }
 
 // Headers the Web console sends with a signed browser address on

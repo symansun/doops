@@ -224,7 +224,7 @@ func NormalizeSSHExecRequest(req SshExecRequest) (SshExecRequest, []string, erro
 	if req.TimeoutSeconds > SshExecMaxTimeoutSec {
 		req.TimeoutSeconds = SshExecMaxTimeoutSec
 	}
-	if dispatcher.GuardPolicyFromEnv().Enabled(dispatcher.RuleDenyCredFileRead) {
+	if dispatcher.EffectiveGuardPolicy().Enabled(dispatcher.RuleDenyCredFileRead) {
 		if blockedFile, blocked := InspectShellCredentialFileRead(req.Command, req.Argv); blocked {
 			return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials instead", blockedFile)
 		}

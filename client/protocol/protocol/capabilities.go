@@ -31,6 +31,8 @@ const (
 	DelegateUpgradeSchema         = "doops.sh/delegate-upgrade/v1"
 	DetachedBackgroundProtocol    = "detachedBackground"
 	DetachedBackgroundSchema      = "doops.sh/detached-background/v1"
+	GuardPolicySyncProtocol       = "guardPolicySync"
+	GuardPolicySyncSchema         = "doops.sh/guard-policy-sync/v1"
 	UpgradeAuditProtocol          = "upgradeAudit"
 	CredentialPlanProtocolV2      = "doops.sh/credential-plan/v2"
 	CredentialPlanDeclarationV3   = "doops.sh/v3"
@@ -73,6 +75,18 @@ func ToolDeadlineCapability() map[string]interface{} {
 
 func ToolDeadlineCapabilityCompatible(value interface{}) bool {
 	return CapabilityMatches(value, ToolDeadlineCapability())
+}
+
+func GuardPolicySyncCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": GuardPolicySyncSchema,
+		"livePush":      true,
+		"subcommandAudit": true,
+	}
+}
+
+func GuardPolicySyncCapabilityCompatible(value interface{}) bool {
+	return CapabilityMatches(value, GuardPolicySyncCapability())
 }
 
 func COSSnapshotExecutableCapability() map[string]interface{} {

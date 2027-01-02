@@ -321,9 +321,22 @@ func pathUnder(path, prefix string) bool {
 // with no shell in between. It is the authoritative path: nothing here depends
 // on shell quoting.
 func checkArgv(name string, args ...string) error {
+	return checkArgvWithPolicy(EffectiveGuardPolicy(), name, args...)
+}
+
+func checkArgvWithPolicy(policy GuardPolicy, name string, args ...string) error {
 	rules, err := structuredRules()
 	if err != nil {
 		return err
+	}
+	if !policy.Enabled(RuleDenyRmRootFilesystem) {
+		filtered := make([]structuredRule, 0, len(rules))
+		for _, r := range rules {
+			if r.name != RuleDenyRmRootFilesystem {
+				filtered = append(filtered, r)
+			}
+		}
+		rules = filtered
 	}
 	argv := []string{name}
 	argv = append(argv, args...)

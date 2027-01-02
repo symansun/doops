@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,4 +102,88 @@ func (b *auditTailBuffer) String() string {
 		start++
 	}
 	return strings.ToValidUTF8(string(b.buf[start:]), "\uFFFD")
+}
+
+// auditHeadTailBuffer keeps both the initial head bytes (e.g. startup errors
+// and first failure lines) and the trailing tail bytes (final exit status)
+// within a fixed memory budget without losing either end on long outputs.
+type auditHeadTailBuffer struct {
+	headMax  int
+	tailMax  int
+	head     []byte
+	tail     []byte
+	overflow bool
+	omitted  int64
+}
+
+func newAuditHeadTailBuffer(headMax, tailMax int) *auditHeadTailBuffer {
+	if headMax < 0 {
+		headMax = 0
+	}
+	if tailMax < 0 {
+		tailMax = 0
+	}
+	return &auditHeadTailBuffer{
+		headMax: headMax,
+		tailMax: tailMax,
+	}
+}
+
+func (b *auditHeadTailBuffer) WriteString(s string) {
+	if s == "" || (b.headMax == 0 && b.tailMax == 0) {
+		return
+	}
+	rem := s
+	if len(b.head) < b.headMax {
+		need := b.headMax - len(b.head)
+		if len(rem) <= need {
+			b.head = append(b.head, rem...)
+			return
+		}
+		b.head = append(b.head, rem[:need]...)
+		rem = rem[need:]
+	}
+	if b.tailMax == 0 {
+		b.overflow = true
+		b.omitted += int64(len(rem))
+		return
+	}
+	if len(rem) >= b.tailMax {
+		b.overflow = true
+		b.omitted += int64(len(b.tail) + len(rem) - b.tailMax)
+		b.tail = append(b.tail[:0], rem[len(rem)-b.tailMax:]...)
+		return
+	}
+	b.tail = append(b.tail, rem...)
+	if excess := len(b.tail) - b.tailMax; excess > 0 {
+		b.overflow = true
+		b.omitted += int64(excess)
+		copy(b.tail, b.tail[excess:])
+		b.tail = b.tail[:b.tailMax]
+	}
+}
+
+func (b *auditHeadTailBuffer) Len() int {
+	return len(b.head) + len(b.tail)
+}
+
+func (b *auditHeadTailBuffer) String() string {
+	if !b.overflow {
+		combined := make([]byte, 0, len(b.head)+len(b.tail))
+		combined = append(combined, b.head...)
+		combined = append(combined, b.tail...)
+		return strings.ToValidUTF8(string(combined), "\uFFFD")
+	}
+	headEnd := len(b.head)
+	for headEnd > 0 && !utf8.Valid(b.head[:headEnd]) {
+		headEnd--
+	}
+	tailStart := 0
+	for tailStart < len(b.tail) && tailStart < utf8.UTFMax && !utf8.RuneStart(b.tail[tailStart]) {
+		tailStart++
+	}
+	headStr := strings.ToValidUTF8(string(b.head[:headEnd]), "\uFFFD")
+	tailStr := strings.ToValidUTF8(string(b.tail[tailStart:]), "\uFFFD")
+	sep := fmt.Sprintf("\n... [omitted %d bytes] ...\n", b.omitted)
+	return headStr + sep + tailStr
 }

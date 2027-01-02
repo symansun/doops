@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 )
 
-var errInvalidAuditFilter = errors.New("invalid audit filter")
+var (
+	errInvalidAuditFilter      = errors.New("invalid audit filter")
+	auditCorrelationIDPattern  = regexp.MustCompile(`^(?:audit-[1-9][0-9]{0,18}|term_[A-Za-z0-9_-]{4,64})$`)
+)
 
 // Platform admins see every event. Other users see their own events and the
 // events that reference a credential they own. The scope is applied in SQL
@@ -46,6 +50,14 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 		return nil, err
 	}
 	clientIP := strings.TrimSpace(rawClientIP)
+	if canon := canonicalIPString(clientIP); canon != "" {
+		clientIP = canon
+	}
+	rawQuery := query.Get("q")
+	if err := validateAuditFilterValue("q", rawQuery, 128); err != nil {
+		return nil, err
+	}
+	searchQuery := strings.TrimSpace(rawQuery)
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -54,7 +66,7 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 		UserID: userID, Username: username, TokenID: tokenID, ClientIP: clientIP,
 		Cluster: query.Get("cluster"), Instance: query.Get("instance"),
 		Session: query.Get("session"), Action: GatewayAction(query.Get("action")),
-		Status: query.Get("status"), Limit: limit,
+		Status: query.Get("status"), Query: searchQuery, Limit: limit,
 		CorrelationID: strings.TrimSpace(query.Get("correlation_id")),
 	}
 	if value := query.Get("before_id"); value != "" {
@@ -64,7 +76,9 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 		}
 		filter.BeforeID = before
 	}
-	if filter.CorrelationID != "" && !upgradeAuditIDPattern.MatchString(filter.CorrelationID) {
+	if filter.CorrelationID != "" &&
+		!upgradeAuditIDPattern.MatchString(filter.CorrelationID) &&
+		!auditCorrelationIDPattern.MatchString(filter.CorrelationID) {
 		return nil, fmt.Errorf("%w: invalid correlation_id", errInvalidAuditFilter)
 	}
 	for _, entry := range []struct {

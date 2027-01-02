@@ -142,6 +142,9 @@ func (gw *Gateway) HandleToolTerminal(call ToolInvocation) {
 			writeJSON(BuildErrorResponse(reqID, -32603, err.Error()))
 			return
 		}
+		if binding, ok := terminalAuditBindingFromContext(call.Ctx); ok && session.auditor != nil {
+			session.auditor.BindAudit(binding.AuditToken, binding.CallGateway)
+		}
 		writeJSON(BuildSuccessResponse(reqID, terminalJSON(map[string]interface{}{
 			"ok":       true,
 			"term":     session.Id,
@@ -181,16 +184,16 @@ func (gw *Gateway) HandleToolTerminal(call ToolInvocation) {
 			}
 			return
 		}
-		if summary := terminalAuditSummary(payload); summary != "" {
-			prefix := "terminal input: "
-			if source == TerminalInputSourceAISuggestion {
+		// Never write raw keystrokes (which may include sudo/ssh passwords) to
+		// local disk; semantic PTY commands are audited safely by ptyCommandAuditor.
+		if source == TerminalInputSourceAISuggestion {
+			if summary := RedactSecretText(RedactShellCommandSecrets(terminalAuditSummary(payload))); summary != "" {
+				prefix := "terminal input[ai_suggestion]: "
 				if suggestionID != "" {
 					prefix = "terminal input[ai_suggestion:" + suggestionID + "]: "
-				} else {
-					prefix = "terminal input[ai_suggestion]: "
 				}
+				writeSessionCommandAudit(sessionID, prefix+summary, nil)
 			}
-			writeSessionCommandAudit(sessionID, prefix+summary, nil)
 		}
 		writeJSON(BuildSuccessResponse(reqID, terminalJSON(map[string]interface{}{
 			"ok":   true,
@@ -206,6 +209,9 @@ func (gw *Gateway) HandleToolTerminal(call ToolInvocation) {
 		if lookupErr != nil {
 			writeJSON(BuildErrorResponse(reqID, -32603, lookupErr.Error()))
 			return
+		}
+		if binding, ok := terminalAuditBindingFromContext(call.Ctx); ok && session.auditor != nil {
+			session.auditor.BindAudit(binding.AuditToken, binding.CallGateway)
 		}
 		wait := ClampTerminalReadWait(args.WaitMS)
 		var (

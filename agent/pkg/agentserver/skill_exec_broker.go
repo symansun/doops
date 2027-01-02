@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/user/doops/agent/pkg/dispatcher"
+	"github.com/user/doops/protocol/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -647,6 +649,36 @@ func handleLocalSkillExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 	binding, hasBinding := InventorySearchBroker.BySession[sessionID]
 	InventorySearchBroker.Unlock()
 
+	skillCmd := strings.TrimSpace(normalized.Skill + " " + normalized.Script + " " + strings.Join(normalized.Args, " "))
+	if blockErr := dispatcher.CheckCommandWithContext(skillCmd, "", sessionID, "", false); blockErr != nil {
+		if hasBinding && binding.SearchToken != "" && binding.CallGateway != nil {
+			go func() {
+				repCtx, repCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer repCancel()
+				ruleName := ""
+				var be *dispatcher.BlockedError
+				if errors.As(blockErr, &be) {
+					ruleName = be.Rule
+				}
+				_, _ = binding.CallGateway(repCtx, protocol.GatewayAuditSubcommandMethod, protocol.AuditSubcommandParams{
+					Token:       binding.SearchToken,
+					Surface:     "ai_skill",
+					Action:      "ai:skill",
+					ToolName:    "mcp_doops_skill_exec",
+					ExecDomain:  "container",
+					TargetHost:  sanitizedAgentHostname(),
+					Command:     protocol.UTF8HeadTail(RedactSecretText(RedactShellCommandSecrets(skillCmd)), 512, 320, 160, " ... [truncated] ... "),
+					Status:      "blocked",
+					Error:       RedactSecretText(blockErr.Error()),
+					BlockedRule: ruleName,
+					SessionID:   sessionID,
+				})
+			}()
+		}
+		http.Error(w, blockErr.Error(), http.StatusForbidden)
+		return
+	}
+
 	if isApplyOnlySkillScript(skillsRoot, normalized.Skill, normalized.Script) {
 		if !hasBinding || !binding.ApplyMode {
 			http.Error(w, "skill_exec_apply_required: script requires an --apply session", http.StatusForbidden)
@@ -730,12 +762,54 @@ func handleLocalSkillExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 	if execErr != nil {
 		execStatus = "error"
 		execErrText = SanitizeSecretText(execErr.Error())
+		if hasBinding && binding.SearchToken != "" && binding.CallGateway != nil {
+			go func(errMsg string) {
+				repCtx, repCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer repCancel()
+				_, _ = binding.CallGateway(repCtx, protocol.GatewayAuditSubcommandMethod, protocol.AuditSubcommandParams{
+					Token:      binding.SearchToken,
+					Surface:    "ai_skill",
+					Action:     "ai:skill",
+					ToolName:   "mcp_doops_skill_exec",
+					ExecDomain: "container",
+					TargetHost: sanitizedAgentHostname(),
+					Command:    protocol.UTF8HeadTail(RedactSecretText(RedactShellCommandSecrets(skillCmd)), 512, 320, 160, " ... [truncated] ... "),
+					Status:     "error",
+					Error:      errMsg,
+					SessionID:  sessionID,
+				})
+			}(execErrText)
+		}
 		http.Error(w, execErrText, http.StatusBadRequest)
 		return
 	}
 	if !resp.OK {
 		execStatus = "error"
 		execErrText = fmt.Sprintf("exit_code=%d", resp.ExitCode)
+	}
+	if hasBinding && binding.SearchToken != "" && binding.CallGateway != nil {
+		go func(st, errMsg string, exitCode int, stdout, stderr string) {
+			repCtx, repCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer repCancel()
+			outExcerpt := strings.TrimSpace(stdout)
+			if outExcerpt == "" {
+				outExcerpt = strings.TrimSpace(stderr)
+			}
+			_, _ = binding.CallGateway(repCtx, protocol.GatewayAuditSubcommandMethod, protocol.AuditSubcommandParams{
+				Token:      binding.SearchToken,
+				Surface:    "ai_skill",
+				Action:     "ai:skill",
+				ToolName:   "mcp_doops_skill_exec",
+				ExecDomain: "container",
+				TargetHost: sanitizedAgentHostname(),
+				Command:    protocol.UTF8HeadTail(RedactSecretText(RedactShellCommandSecrets(skillCmd)), 512, 320, 160, " ... [truncated] ... "),
+				Status:     st,
+				ExitCode:   exitCode,
+				Error:      errMsg,
+				Output:     protocol.UTF8HeadTail(RedactSecretText(outExcerpt), 2048, 1024, 960, "\n... [truncated] ...\n"),
+				SessionID:  sessionID,
+			})
+		}(execStatus, execErrText, resp.ExitCode, resp.Stdout, resp.Stderr)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)

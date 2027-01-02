@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/pkg/agentserver"
-	"github.com/user/doops/agent/pkg/dispatcher"
 	"github.com/user/doops/protocol/api"
 	"log"
 	"strconv"
@@ -33,6 +32,10 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	if len(params.TargetManifest) != 0 {
 		writeJSON(agentserver.BuildErrorResponse(req.ID, -32602, "target_manifest_is_gateway_managed"))
+		return nil
+	}
+	if strings.TrimSpace(params.SearchToken) != "" || strings.TrimSpace(params.AuditUserID) != "" {
+		writeJSON(agentserver.BuildErrorResponse(req.ID, -32602, "audit_context_is_gateway_managed"))
 		return nil
 	}
 	// 断线续接: a client execution_id makes this call idempotent and lets it
@@ -285,35 +288,21 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	segments := sensitiveFilterSegmentsForTool(params.Name, params.Arguments)
 	if len(segments) > 0 {
-		var guardToggles map[string]bool
-		if filterView, ferr := h.store.ListSensitiveFilter(); ferr == nil {
-			guardToggles = filterView.GuardToggles
-		}
-		guardPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(guardToggles))
 		for _, segment := range segments {
-			if segment.scope == sensitiveScopeCommand && len(guardPolicy.EnabledIDs()) > 0 {
-				if gerr := dispatcher.CheckWithPolicy(segment.text, guardPolicy); gerr != nil {
-					errMsg := gerr.Error()
-					log.Printf("[gateway] guard_policy_blocked: user=%s target=%s/%s err=%s",
-						auth.UserID, cluster, instance, errMsg)
-					finishAudit("blocked", errMsg, "", 0)
-					writeJSON(agentserver.BuildErrorResponse(req.ID, -32003, errMsg))
-					return nil
-				}
-			}
-			ruleID, blocked := h.store.MatchSensitiveText(auth.UserID, cluster, instance, segment.text, segment.scope)
-			if !blocked {
+			decision := evaluateGatewayPolicy(h.hub, h.store, auth.UserID, cluster, instance, segment.text, segment.scope)
+			if !decision.Blocked {
 				continue
 			}
-			category := "sensitive_command_blocked"
-			if segment.scope == sensitiveScopePrompt {
-				category = "sensitive_prompt_blocked"
+			if decision.RuleID != "" {
+				// The rule text stays private; the caller only learns the category.
+				log.Printf("[gateway] sensitive_filter_blocked: category=%s rule=%s user=%s target=%s/%s",
+					decision.Category, decision.RuleID, auth.UserID, cluster, instance)
+			} else {
+				log.Printf("[gateway] guard_policy_blocked: user=%s target=%s/%s err=%s",
+					auth.UserID, cluster, instance, decision.Message)
 			}
-			// The rule text stays private; the caller only learns the category.
-			log.Printf("[gateway] sensitive_filter_blocked: category=%s rule=%s user=%s target=%s/%s",
-				category, ruleID, auth.UserID, cluster, instance)
-			finishAudit("blocked", category, "", 0)
-			writeJSON(agentserver.BuildErrorResponse(req.ID, -32003, category))
+			finishAudit("blocked", decision.Message, "", 0)
+			writeJSON(agentserver.BuildErrorResponse(req.ID, -32003, decision.Message))
 			return nil
 		}
 	}
@@ -748,7 +737,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(agentserver.BuildErrorResponse(req.ID, -32603, err.Error()))
 		return nil
 	}
-	tail := newAuditTailBuffer(8192)
+	tail := newAuditHeadTailBuffer(3072, 5120)
 	var bytesOut int64
 	finalStatus := "success"
 	finalErr := ""
@@ -929,9 +918,20 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		return nil
 	}
 	if params.Name == "doops_agent_prompt" && h.hub != nil {
-		searchToken := registerInventorySearchSession(auth, agent.Key, relayTimeout+5*time.Minute)
+		searchToken := registerInventorySearchSessionWithAudit(
+			auth, agent.Key, agentserver.ExtractSession(params.Arguments), auditID, "", "ai_turn", relayTimeout+5*time.Minute,
+		)
 		defer unregisterInventorySearchSession(searchToken)
 		params.SearchToken = searchToken
+		params.AuditUserID = auth.UserID
+	} else if params.Name == "doops_terminal" && h.hub != nil {
+		if strings.EqualFold(strings.TrimSpace(agentserver.ExtractStringArg(params.Arguments, "op")), "open") {
+			termToken := registerInventorySearchSessionWithAudit(
+				auth, agent.Key, agentserver.ExtractSession(params.Arguments), 0, "", "terminal", 24*time.Hour,
+			)
+			params.SearchToken = termToken
+			params.AuditUserID = auth.UserID
+		}
 	}
 	// 断线续接: with a client execution_id the relay survives a tunnel drop and
 	// is re-sent to the reconnected Agent under the same execution ID, so the

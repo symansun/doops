@@ -551,6 +551,11 @@ func (gw *Gateway) HandleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	toolTraces.ordinaryAsk = !execution.RequireToolEvidence
 	toolTraces.AllowBashApplyEvidence = execution.RequireToolEvidence && !SkillRequiresStructuredMutationMCP(execution.Skill)
 	toolTraces.BindSession(doopsSessionID)
+	toolTraces.OnToolTerminal = func(trace DoagentToolTrace) {
+		if payload, ok := buildDoagentToolSubcommandAudit(doopsSessionID, trace); ok {
+			emitSessionSubcommandAuditAsync(doopsSessionID, payload)
+		}
+	}
 	effectiveModel := strings.TrimSpace(model)
 	if effectiveModel != "" && !strings.Contains(effectiveModel, "/") {
 		effectiveModel = "openai/" + effectiveModel

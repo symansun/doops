@@ -15,8 +15,8 @@ import (
 
 const auditUsage = `Usage:
   doops audit list --target <t> [--bound-target <c/i>] [--session <s>] [--action <a>] \
-    [--status <s>] [--user <u>] [--correlation-id <id>] [--since <RFC3339>] \
-    [--until <RFC3339>] [--before-id <n>] [--limit 1..500] [--global] [--json]
+    [--status <s>] [--user <u>] [--client-ip <ip>] [--q <keyword>] [--correlation-id <id>] \
+    [--since <RFC3339>] [--until <RFC3339>] [--before-id <n>] [--limit 1..500] [--global] [--json]
 
 Query Gateway audit events visible to the current login (platform admins may pass
 --global for view=global). Control-plane HTTP calls reuse your Gateway login and
@@ -29,6 +29,8 @@ type cliAuditRecord struct {
 	Username       string `json:"username,omitempty"`
 	TokenID        string `json:"token_id"`
 	TokenName      string `json:"token_name,omitempty"`
+	ClientIP       string `json:"client_ip,omitempty"`
+	UserAgent      string `json:"user_agent,omitempty"`
 	Cluster        string `json:"cluster"`
 	Instance       string `json:"instance"`
 	CredentialID   string `json:"credential_id,omitempty"`
@@ -67,6 +69,8 @@ func runAuditList(args []string, servers []Server, configErr error, out io.Write
 	action := f.String("action", "", "Filter by audit action")
 	status := f.String("status", "", "Filter by status (success, error, running, ...)")
 	user := f.String("user", "", "Filter by username (or 'self')")
+	clientIP := f.String("client-ip", "", "Filter by originating client IP")
+	query := f.String("q", "", "Filter by keyword in command summary")
 	correlationID := f.String("correlation-id", "", "Filter by correlation ID")
 	since := f.String("since", "", "Filter events at or after RFC3339 timestamp")
 	until := f.String("until", "", "Filter events before RFC3339 timestamp")
@@ -143,6 +147,12 @@ func runAuditList(args []string, servers []Server, configErr error, out io.Write
 			q.Set("username", v)
 		}
 	}
+	if v := strings.TrimSpace(*clientIP); v != "" {
+		q.Set("client_ip", v)
+	}
+	if v := strings.TrimSpace(*query); v != "" {
+		q.Set("q", v)
+	}
 	if v := strings.TrimSpace(*correlationID); v != "" {
 		q.Set("correlation_id", v)
 	}
@@ -178,22 +188,36 @@ func runAuditList(args []string, servers []Server, configErr error, out io.Write
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tSTARTED_AT\tUSER\tTARGET\tACTION\tSTATUS\tSESSION\tSUMMARY")
+	_, _ = fmt.Fprintln(tw, "ID\tSTARTED_AT\tUSER\tCLIENT_IP\tTARGET\tACTION\tSTATUS\tSESSION\tSUMMARY")
 	for _, ev := range resp.Events {
 		actor := ev.Username
 		if actor == "" {
 			actor = ev.UserID
 		}
+		ip := strings.TrimSpace(ev.ClientIP)
+		if ip == "" {
+			ip = "-"
+		}
 		tgt := strings.Trim(ev.Cluster+"/"+ev.Instance, "/")
 		if tgt == "" {
 			tgt = "-"
 		}
-		summary := strings.ReplaceAll(strings.TrimSpace(ev.CommandSummary), "\n", " ")
-		if len(summary) > 80 {
-			summary = summary[:77] + "..."
-		}
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			ev.ID, ev.StartedAt, actor, tgt, ev.Action, ev.Status, ev.Session, summary)
+		summary := truncateAuditSummaryRunes(strings.ReplaceAll(strings.TrimSpace(ev.CommandSummary), "\n", " "), 80)
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			ev.ID, ev.StartedAt, actor, ip, tgt, ev.Action, ev.Status, ev.Session, summary)
 	}
 	return tw.Flush()
+}
+
+func truncateAuditSummaryRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes || maxRunes <= 10 {
+		return s
+	}
+	head := (maxRunes * 2) / 3
+	tail := maxRunes - head - 3
+	if tail < 1 {
+		return string(runes[:maxRunes-3]) + "..."
+	}
+	return string(runes[:head]) + "..." + string(runes[len(runes)-tail:])
 }

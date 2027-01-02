@@ -63,6 +63,7 @@ type DoagentToolTraceCollector struct {
 	defaultModel                    string
 	observedModel                   string
 	inputTokens                     uint64
+	OnToolTerminal                  func(DoagentToolTrace) `json:"-" yaml:"-"`
 	outputTokens                    uint64
 	totalTokens                     uint64
 }
@@ -244,9 +245,9 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	trace, exists := c.Calls[toolCallID]
+	wasTerminal := exists && (trace.Status == "completed" || trace.Status == "failed")
 	c.sequence++
 	if !exists {
 		trace.ToolCallID = toolCallID
@@ -254,24 +255,29 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 	}
 	if toolName := doagentToolName(update); toolName != "" {
 		if trace.ToolName != "" && trace.ToolName != toolName {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting duplicate toolCallId %q tool name", toolCallID)
 		}
 		trace.ToolName = toolName
 	}
 	if input, ok, err := doagentToolInput(update); err != nil {
+		c.mu.Unlock()
 		return fmt.Errorf("read tool call %q input: %w", toolCallID, err)
 	} else if ok {
 		encoded, err := stableDoagentJSON(input)
 		if err != nil {
+			c.mu.Unlock()
 			return fmt.Errorf("encode tool call %q input: %w", toolCallID, err)
 		}
 		if len(trace.InputJSON) != 0 && !bytes.Equal(trace.InputJSON, encoded) {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting duplicate toolCallId %q input", toolCallID)
 		}
 		trace.InputJSON = encoded
 	}
 	if status, _ := update["status"].(string); strings.TrimSpace(status) != "" {
 		if (trace.Status == "completed" || trace.Status == "failed") && status != trace.Status {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting duplicate toolCallId %q status", toolCallID)
 		}
 		trace.Status = status
@@ -284,13 +290,16 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 	}
 	if result, ok := update["rawOutput"]; ok {
 		if err := mergeDoagentToolAttestationUpdate(update, result); err != nil {
+			c.mu.Unlock()
 			return fmt.Errorf("read tool call %q attestation: %w", toolCallID, err)
 		}
 		encoded, err := stableDoagentJSON(result)
 		if err != nil {
+			c.mu.Unlock()
 			return fmt.Errorf("encode tool call %q result: %w", toolCallID, err)
 		}
 		if len(trace.ResultJSON) != 0 && !bytes.Equal(trace.ResultJSON, encoded) {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting duplicate toolCallId %q result", toolCallID)
 		}
 		trace.ResultJSON = encoded
@@ -320,16 +329,19 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 		if number, ok := update["exitCode"].(json.Number); ok {
 			value, err := number.Int64()
 			if err != nil || value != int64(int32(value)) {
+				c.mu.Unlock()
 				return fmt.Errorf("invalid tool exitCode")
 			}
 			exit := int32(value)
 			if trace.ExitCode != nil && *trace.ExitCode != exit {
+				c.mu.Unlock()
 				return fmt.Errorf("conflicting tool exitCode")
 			}
 			trace.ExitCode = &exit
 		}
 		if code := StringField(update, "errorCode"); code != "" {
 			if trace.ErrorCode != "" && trace.ErrorCode != code {
+				c.mu.Unlock()
 				return fmt.Errorf("conflicting tool errorCode")
 			}
 			trace.ErrorCode = code
@@ -342,9 +354,11 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 		}
 		text, ok := value.(string)
 		if !ok {
+			c.mu.Unlock()
 			return fmt.Errorf("%s must be a string", field.source)
 		}
 		if *field.target != "" && *field.target != text {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting %s", field.source)
 		}
 		*field.target = text
@@ -358,9 +372,11 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 	if value, exists := update["mutationAuthorized"]; exists {
 		authorized, ok := value.(bool)
 		if !ok {
+			c.mu.Unlock()
 			return fmt.Errorf("mutationAuthorized must be a boolean")
 		}
 		if trace.MutationAuthorized != nil && *trace.MutationAuthorized != authorized {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting mutationAuthorized")
 		}
 		trace.MutationAuthorized = &authorized
@@ -368,14 +384,27 @@ func (c *DoagentToolTraceCollector) Collect(update map[string]interface{}) error
 	if value, exists := update["canonicalScope"]; exists {
 		scope, ok := value.(map[string]interface{})
 		if !ok {
+			c.mu.Unlock()
 			return fmt.Errorf("canonicalScope must be an object")
 		}
 		if trace.CanonicalScope != nil && !reflect.DeepEqual(trace.CanonicalScope, scope) {
+			c.mu.Unlock()
 			return fmt.Errorf("conflicting canonicalScope")
 		}
 		trace.CanonicalScope = scope
 	}
 	c.Calls[toolCallID] = trace
+	var emitCopy *DoagentToolTrace
+	var emitCB func(DoagentToolTrace)
+	if !wasTerminal && (trace.Status == "completed" || trace.Status == "failed") && c.OnToolTerminal != nil {
+		copied := trace
+		emitCopy = &copied
+		emitCB = c.OnToolTerminal
+	}
+	c.mu.Unlock()
+	if emitCB != nil && emitCopy != nil {
+		emitCB(*emitCopy)
+	}
 	return nil
 }
 

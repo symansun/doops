@@ -8,6 +8,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- **统一拦截策略单一配置源（Gateway SSOT + 内存 `guard.sock` 实时同步）**：
+  - Gateway 将 `system_state/_id="sensitive_filter"` 升级为带单调 `revision` 与 SHA-256 `digest` 的内存编译缓存策略源，在 Agent 注册前通过 `agent/guard_policy/apply` 零竞态同步下发，并在策略变更时以有界并发即时广播至全部在线 Agent（仅投影该目标相关白名单，不泄露其它集群名）。
+  - Agent 内存态保存编译策略并升级 `0600` `guard.sock` JSON 校验协议，受管 `do-agent` 默认注入 `DOOPS_GUARD_SOCKET_REQUIRED=1` fail-closed，统一拦截 `doops_shell`/`doops_bg`/`doops_ssh`/`doops_k8s`/`doops_agent_prompt`/`skill_exec`/终端 `ai_suggestion`，并确保所有拒绝路径均落盘 `status="blocked"` 审计且永不回显敏感词原文。
+- **全通道操作审计与安全 PTY/AI 子命令追溯**：
+  - 新增认证反向 RPC `gateway/audit/subcommand`（仅以 Gateway 不可变 `TokenAuth` 盖章 `user_id`/`username`/`token_id`/`client_ip`，单次 `InsertOne` 写入 + `tool_call_id` 幂等去重 + `audit_event_seq` 千号批量分配消除写冲突热点）。
+  - 交互终端 `/v1/terminal/ws` 停止对 8s `op=read` 轮询与单键帧刷写 `internal doops_terminal` 噪声审计，改为记录 `terminal:open` / `terminal:exec` / `terminal:close`（关联 `term_<id>`）；本地 Bash >= 4.4 采用 `OSC 133` + `PS0` 私有 `633;E`（自动剥离不泄露给前端）与 Linux `/proc/<fg_pid>/ns/mnt` 宿主机命名空间检测，SSH 与非 OSC133 PTY 采用内核 `ECHO`/回显校验 + `alt-screen` + 密码提示抑制，确保密码永不落盘。
+  - 覆盖 CLI 与 Web 两侧 AI 回合子命令（`ai:exec` / `skill:exec` / `guard:blocked`，关联父 `audit-<id>`），并将 `shellCommandSummary`、`sshCommandSummary`、`k8sCommandSummary` 与输出尾缓冲升级为 UTF-8 安全 Head+Tail 摘要与 `[host:nsenter]`/`[host:chroot_host]`/`[host:host_mount]` 宿主机行为标签。
+- **端到端真实 `client_ip` 链路加固与多端取证检索**：
+  - Gateway 新增 `DOOPS_GATEWAY_TRUSTED_PROXY_CIDRS` 与 `DOOPS_GATEWAY_TRUSTED_PROXY_HOPS` 防止非信任私网对端伪造代理头并支持多层反代右侧剥离；修复 Web BFF `console-forward.ts` 在 HMAC 签名前未对 `::ffff:` IPv4 映射地址与完整 IPv6 做 RFC 5952 规范化导致签名被拒的问题。
+  - `/v1/terminal/ws` 对齐 `DOOPS_ALLOWED_WS_ORIGINS` 白名单、在票据 IP 为空或内网地址时自动提升真实 WS 客户端 IP 并对异源公网 IP 落盘告警审计、并在长连接输入期间定期复核令牌与目标授权撤销。
+  - 为 `audit_events` 增加 `client_ip`/`user_id`/`action`/`correlation_id` 复合索引，扩展 `GET /v1/audit` 支持 `q` 关键词检索、规范化 `client_ip` 筛选与 `audit-<id>`/`term_<id>` 关联查询；同步更新 `doops audit list`（新增 `--client-ip`/`--q`、`CLIENT_IP` 列、JSON 保留 `client_ip`/`user_agent` 及 UTF-8 安全截断）、`doops-gateway audit list`（新增 `-client-ip`/`-q` 与 `ip=` 输出）及 Web 控制台审计面板服务端历史搜索与新动作标签。
+
 ### Fixed
 
 - **消除 `hostAccess.enabled`、K8s RBAC、宿主机 `nsenter` 与受管 SSH 文档/Skill/控制台口径脑裂**：

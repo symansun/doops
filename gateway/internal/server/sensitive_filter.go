@@ -62,6 +62,8 @@ type SensitiveWhitelistEntry struct {
 }
 
 type SensitiveFilterView struct {
+	Revision     uint64                     `json:"revision,omitempty" bson:"revision,omitempty"`
+	Digest       string                     `json:"digest,omitempty" bson:"digest,omitempty"`
 	Enabled      bool                       `json:"enabled" bson:"enabled"`
 	Rules        []SensitiveRule            `json:"rules" bson:"rules"`
 	Whitelist    []SensitiveWhitelistEntry  `json:"whitelist" bson:"whitelist"`
@@ -132,6 +134,16 @@ func sensitiveFilterSegmentsForTool(tool string, arguments json.RawMessage) []se
 			return nil
 		}
 		return []sensitiveFilterSegment{{text: strings.Join(params.Command, " "), scope: sensitiveScopeCommand}}
+	case "doops_k8s":
+		var params api.K8SParams
+		if json.Unmarshal(arguments, &params) != nil {
+			return nil
+		}
+		cmdText := syntheticK8SCommandForPolicy(params)
+		if cmdText == "" {
+			return nil
+		}
+		return []sensitiveFilterSegment{{text: cmdText, scope: sensitiveScopeCommand}}
 	case "doops_terminal":
 		var params agentserver.TerminalToolParams
 		if json.Unmarshal(arguments, &params) != nil {
@@ -239,4 +251,68 @@ func sensitiveScopeMatches(ruleScope, wanted string) bool {
 
 func normalizeSensitiveMatchText(text string) string {
 	return strings.ToLower(strings.Join(strings.Fields(text), " "))
+}
+
+// syntheticK8SCommandForPolicy turns structured doops_k8s parameters into a
+// canonical kubectl/helm command string so Gateway guard toggles (such as
+// deny_k8s_secret_read / deny_k8s_mutation_in_readonly) and command-scope
+// sensitive rules apply consistently without touching malformed/non-structured args.
+func syntheticK8SCommandForPolicy(params api.K8SParams) string {
+	op := strings.ToLower(strings.TrimSpace(params.Operation))
+	if op == "" {
+		return ""
+	}
+	kind := strings.ToLower(strings.TrimSpace(params.Kind))
+	name := strings.TrimSpace(params.Name)
+	resource := strings.TrimSpace(params.Resource)
+	ns := strings.TrimSpace(params.Namespace)
+
+	var parts []string
+	switch op {
+	case "helm-list":
+		parts = []string{"helm", "list"}
+	case "helm-history":
+		parts = []string{"helm", "history", name}
+	case "helm-status":
+		parts = []string{"helm", "status", name}
+	case "helm-values":
+		parts = []string{"helm", "get", "values", name}
+	case "delete-pod":
+		parts = []string{"kubectl", "delete", "pod", name}
+	case "rollout-restart":
+		parts = []string{"kubectl", "rollout", "restart", resource}
+	case "rollout-status":
+		parts = []string{"kubectl", "rollout", "status", resource}
+	case "configmap-keys":
+		parts = []string{"kubectl", "get", "configmaps", name}
+	default:
+		parts = []string{"kubectl", op}
+		if kind != "" {
+			parts = append(parts, kind)
+		}
+		if resource != "" {
+			parts = append(parts, resource)
+		}
+		if name != "" {
+			parts = append(parts, name)
+		}
+	}
+	if ns != "" {
+		parts = append(parts, "--namespace", ns)
+	} else if params.AllNamespaces {
+		parts = append(parts, "--all-namespaces")
+	}
+	if container := strings.TrimSpace(params.Container); container != "" {
+		parts = append(parts, "--container", container)
+	}
+	if out := strings.TrimSpace(params.Output); out != "" {
+		parts = append(parts, "--output", out)
+	}
+	cleaned := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			cleaned = append(cleaned, strings.TrimSpace(p))
+		}
+	}
+	return strings.Join(cleaned, " ")
 }

@@ -633,7 +633,7 @@ func grant(args []string) {
 
 func audit(args []string) {
 	if len(args) == 0 || (args[0] != "list" && args[0] != "purge" && args[0] != "export") {
-		fmt.Fprintln(os.Stderr, "usage: doops-gateway audit list [-db path] [-limit N] [-user-id ID] [-cluster C] [-instance I] [-session S] [-action A] [-status X]")
+		fmt.Fprintln(os.Stderr, "usage: doops-gateway audit list [-db path] [-limit N] [-user-id ID] [-client-ip IP] [-q KEYWORD] [-cluster C] [-instance I] [-session S] [-action A] [-status X]")
 		fmt.Fprintln(os.Stderr, "       doops-gateway audit purge -before <RFC3339> [-reclaim] [-db path]")
 		fmt.Fprintln(os.Stderr, "       doops-gateway audit export (-output-dir <dir> | -output <file.jsonl.gz>) [-before <RFC3339> | -older-than <dur> | -all] [-cos-prefix <prefix>] [-purge -confirm-database <name>] [-reclaim]")
 		os.Exit(2)
@@ -653,6 +653,8 @@ func auditList(args []string) {
 	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	limit := fs.Int("limit", 50, "Rows to show")
 	userID := fs.String("user-id", "", "Filter by user id")
+	clientIP := fs.String("client-ip", "", "Filter by originating client IP")
+	query := fs.String("q", "", "Filter by keyword in command summary")
 	cluster := fs.String("cluster", "", "Filter by cluster")
 	instance := fs.String("instance", "", "Filter by instance")
 	session := fs.String("session", "", "Filter by session")
@@ -663,6 +665,8 @@ func auditList(args []string) {
 	defer store.CloseStore()
 	events, err := store.ListAuditFiltered(server.AuditFilter{
 		UserID:   *userID,
+		ClientIP: strings.TrimSpace(*clientIP),
+		Query:    strings.TrimSpace(*query),
 		Cluster:  *cluster,
 		Instance: *instance,
 		Session:  *session,
@@ -674,8 +678,12 @@ func auditList(args []string) {
 		log.Fatal(err)
 	}
 	for _, ev := range events {
-		fmt.Printf("%d %s user=%s token=%s %s/%s action=%s session=%s status=%s error=%s cmd=%q\n",
-			ev.ID, ev.StartedAt.Format(time.RFC3339), ev.UserID, ev.TokenID, ev.Cluster, ev.Instance,
+		actor := ev.UserID
+		if ev.Username != "" {
+			actor = ev.Username + "(" + ev.UserID + ")"
+		}
+		fmt.Printf("%d %s user=%s ip=%s token=%s %s/%s action=%s session=%s status=%s error=%s cmd=%q\n",
+			ev.ID, ev.StartedAt.Format(time.RFC3339), actor, ev.ClientIP, ev.TokenID, ev.Cluster, ev.Instance,
 			ev.Action, ev.Session, ev.Status, ev.Error, ev.CommandSummary)
 	}
 }

@@ -87,6 +87,7 @@ export function AuditPanel({
   const [action, setAction] = useState("")
   const [status, setStatus] = useState("")
   const [quickQuery, setQuickQuery] = useState("")
+  const [serverQuery, setServerQuery] = useState("")
   const [onlyErrors, setOnlyErrors] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null)
@@ -130,6 +131,7 @@ export function AuditPanel({
       username: usernameFilter,
       tokenId: tokenIdFilter,
       clientIp: clientIpFilter,
+      query: serverQuery,
       beforeId,
       since,
       until,
@@ -167,7 +169,7 @@ export function AuditPanel({
     // The target poll replaces the object on every heartbeat; reload only when
     // the target itself changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, target?.cluster, target?.instance, sessionId, scope, action, status, credentialId, correlationId, usernameFilter, tokenIdFilter, clientIpFilter, since, until, hideObserve])
+  }, [session, target?.cluster, target?.instance, sessionId, scope, action, status, credentialId, correlationId, usernameFilter, tokenIdFilter, clientIpFilter, serverQuery, since, until, hideObserve])
 
   function submitCredential() {
     const next = credentialInput.trim()
@@ -370,15 +372,32 @@ export function AuditPanel({
                 </option>
               ))}
             </Select>
-            <Input
-              type="search"
-              scale="sm"
-              value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
-              placeholder="快速过滤摘要、主体、IP、错误…"
-              aria-label="快速过滤当前页审计记录"
-              className="w-52 sm:w-60"
-            />
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const next = quickQuery.trim()
+                if (next === serverQuery) void load()
+                else setServerQuery(next)
+              }}
+            >
+              <Input
+                type="search"
+                scale="sm"
+                value={quickQuery}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setQuickQuery(next)
+                  if (!next.trim() && serverQuery) setServerQuery("")
+                }}
+                placeholder="搜索摘要/命令（回车查历史）…"
+                aria-label="搜索审计记录"
+                className="w-52 sm:w-64"
+              />
+              <Button type="submit" size="sm" variant="outline" disabled={loading}>
+                搜索
+              </Button>
+            </form>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {scope === "session" && (
@@ -680,8 +699,8 @@ export function AuditPanel({
                   accessorFn: (e) => humanizeAuditActor(e.user_id, e.username),
                   header: "执行主体 / IP",
                   meta: {
-                    headerClassName: "hidden w-36 md:table-cell",
-                    cellClassName: "hidden max-w-36 align-top text-xs md:table-cell",
+                    headerClassName: "hidden w-36 sm:table-cell",
+                    cellClassName: "hidden max-w-36 align-top text-xs sm:table-cell",
                   },
                   cell: ({ row }) => {
                     const e = row.original

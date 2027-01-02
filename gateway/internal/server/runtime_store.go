@@ -217,6 +217,9 @@ func (s *MongoGatewayStore) ListAuditFiltered(filter AuditFilter) ([]AuditEvent,
 	if v := strings.TrimSpace(filter.Status); v != "" {
 		conds = append(conds, bson.D{{Key: "audit.status", Value: v}})
 	}
+	if v := strings.TrimSpace(filter.Query); v != "" {
+		conds = append(conds, bson.D{{Key: "audit.command_summary", Value: bson.Regex{Pattern: regexp.QuoteMeta(v), Options: "i"}}})
+	}
 	if v := strings.TrimSpace(filter.VisibleToUser); v != "" {
 		ownedCursor, err := s.Collection("credentials").Find(ctx, bson.D{
 			{Key: "kind", Value: "credential"},
@@ -652,13 +655,16 @@ func (s *MongoGatewayStore) loadSensitiveFilterInCtx(ctx context.Context) (Sensi
 		{Key: "_id", Value: gatewayMongoSensitiveFilterDocID},
 	}).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return SensitiveFilterView{
+		view := SensitiveFilterView{
+			Revision:     1,
 			Enabled:      false,
 			Rules:        []SensitiveRule{},
 			Whitelist:    []SensitiveWhitelistEntry{},
 			GuardToggles: dispatcher.NormalizedGuardPolicy(nil),
 			GuardRules:   dispatcher.GuardCatalog(),
-		}, nil
+		}
+		view.Digest = computeSensitiveFilterDigest(view)
+		return view, nil
 	}
 	if err != nil {
 		return SensitiveFilterView{}, err
@@ -672,14 +678,26 @@ func (s *MongoGatewayStore) loadSensitiveFilterInCtx(ctx context.Context) (Sensi
 	}
 	view.GuardToggles = dispatcher.NormalizedGuardPolicy(view.GuardToggles)
 	view.GuardRules = dispatcher.GuardCatalog()
+	if view.Revision == 0 {
+		view.Revision = 1
+	}
+	if strings.TrimSpace(view.Digest) == "" {
+		view.Digest = computeSensitiveFilterDigest(view)
+	}
 	return view, nil
 }
 
-func (s *MongoGatewayStore) saveSensitiveFilterInCtx(ctx context.Context, view SensitiveFilterView) error {
+func (s *MongoGatewayStore) saveSensitiveFilterInCtx(ctx context.Context, view *SensitiveFilterView) error {
+	if view.Revision == 0 {
+		view.Revision = 1
+	}
+	view.Revision++
+	view.GuardToggles = dispatcher.NormalizedGuardPolicy(view.GuardToggles)
+	view.Digest = computeSensitiveFilterDigest(*view)
 	_, err := s.Collection(gatewayMongoSchemaCollection).ReplaceOne(
 		ctx,
 		bson.D{{Key: "_id", Value: gatewayMongoSensitiveFilterDocID}},
-		buildMongoSensitiveFilterDoc(view, time.Now().UTC()),
+		buildMongoSensitiveFilterDoc(*view, time.Now().UTC()),
 		options.Replace().SetUpsert(true),
 	)
 	return err
@@ -692,7 +710,11 @@ func (s *MongoGatewayStore) ListSensitiveFilter() (SensitiveFilterView, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return s.loadSensitiveFilterInCtx(ctx)
+	view, err := s.loadSensitiveFilterInCtx(ctx)
+	if err == nil && s.policyCache != nil {
+		s.policyCache.Store(view)
+	}
+	return view, err
 }
 
 // UpdateSensitiveFilter applies both settings from one administrative PATCH atomically.
@@ -709,6 +731,7 @@ func (s *MongoGatewayStore) UpdateSensitiveFilter(enabled *bool, patch map[strin
 	defer cancel()
 
 	var updated map[string]bool
+	var saved SensitiveFilterView
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
@@ -723,11 +746,16 @@ func (s *MongoGatewayStore) UpdateSensitiveFilter(enabled *bool, patch map[strin
 		}
 		view.GuardToggles = next
 		updated = next
-		return s.saveSensitiveFilterInCtx(txCtx, view)
+		if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+			return err
+		}
+		saved = view
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	publishStoreSensitiveFilter(s, saved)
 	return updated, nil
 }
 
@@ -744,7 +772,10 @@ func (s *MongoGatewayStore) AddSensitiveRules(inputs []SensitiveRuleInput) ([]Se
 
 	var created []SensitiveRule
 	var skipped []string
+	var saved SensitiveFilterView
+	var didSave bool
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		didSave = false
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
 			return err
@@ -785,10 +816,18 @@ func (s *MongoGatewayStore) AddSensitiveRules(inputs []SensitiveRuleInput) ([]Se
 			return nil
 		}
 		view.Rules = append(view.Rules, created...)
-		return s.saveSensitiveFilterInCtx(txCtx, view)
+		if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+			return err
+		}
+		saved = view
+		didSave = true
+		return nil
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if didSave {
+		publishStoreSensitiveFilter(s, saved)
 	}
 	return created, skipped, nil
 }
@@ -806,6 +845,7 @@ func (s *MongoGatewayStore) SetSensitiveRuleEnabled(id string, enabled bool) (Se
 	defer cancel()
 
 	var updated SensitiveRule
+	var saved SensitiveFilterView
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
@@ -816,7 +856,11 @@ func (s *MongoGatewayStore) SetSensitiveRuleEnabled(id string, enabled bool) (Se
 				view.Rules[i].Enabled = enabled
 				view.Rules[i].UpdatedAt = time.Now().UTC()
 				updated = view.Rules[i]
-				return s.saveSensitiveFilterInCtx(txCtx, view)
+				if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+					return err
+				}
+				saved = view
+				return nil
 			}
 		}
 		return errSensitiveRuleNotFound
@@ -824,6 +868,7 @@ func (s *MongoGatewayStore) SetSensitiveRuleEnabled(id string, enabled bool) (Se
 	if err != nil {
 		return SensitiveRule{}, err
 	}
+	publishStoreSensitiveFilter(s, saved)
 	return updated, nil
 }
 
@@ -839,7 +884,8 @@ func (s *MongoGatewayStore) DeleteSensitiveRule(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	return s.WithTransaction(ctx, func(txCtx context.Context) error {
+	var saved SensitiveFilterView
+	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
 			return err
@@ -850,11 +896,20 @@ func (s *MongoGatewayStore) DeleteSensitiveRule(id string) error {
 				next = append(next, view.Rules[:i]...)
 				next = append(next, view.Rules[i+1:]...)
 				view.Rules = next
-				return s.saveSensitiveFilterInCtx(txCtx, view)
+				if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+					return err
+				}
+				saved = view
+				return nil
 			}
 		}
 		return errSensitiveRuleNotFound
 	})
+	if err != nil {
+		return err
+	}
+	publishStoreSensitiveFilter(s, saved)
+	return nil
 }
 
 // AddSensitiveWhitelist validates and appends a sensitive filter whitelist entry.
@@ -874,6 +929,7 @@ func (s *MongoGatewayStore) AddSensitiveWhitelist(input SensitiveWhitelistInput)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	var saved SensitiveFilterView
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
@@ -890,11 +946,16 @@ func (s *MongoGatewayStore) AddSensitiveWhitelist(input SensitiveWhitelistInput)
 		}
 		entry.CreatedAt = time.Now().UTC()
 		view.Whitelist = append(view.Whitelist, entry)
-		return s.saveSensitiveFilterInCtx(txCtx, view)
+		if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+			return err
+		}
+		saved = view
+		return nil
 	})
 	if err != nil {
 		return SensitiveWhitelistEntry{}, err
 	}
+	publishStoreSensitiveFilter(s, saved)
 	return entry, nil
 }
 
@@ -913,7 +974,8 @@ func (s *MongoGatewayStore) DeleteSensitiveWhitelist(input SensitiveWhitelistInp
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	return s.WithTransaction(ctx, func(txCtx context.Context) error {
+	var saved SensitiveFilterView
+	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		view, err := s.loadSensitiveFilterInCtx(txCtx)
 		if err != nil {
 			return err
@@ -924,11 +986,20 @@ func (s *MongoGatewayStore) DeleteSensitiveWhitelist(input SensitiveWhitelistInp
 				next = append(next, view.Whitelist[:i]...)
 				next = append(next, view.Whitelist[i+1:]...)
 				view.Whitelist = next
-				return s.saveSensitiveFilterInCtx(txCtx, view)
+				if err := s.saveSensitiveFilterInCtx(txCtx, &view); err != nil {
+					return err
+				}
+				saved = view
+				return nil
 			}
 		}
 		return errSensitiveWhitelistNotFound
 	})
+	if err != nil {
+		return err
+	}
+	publishStoreSensitiveFilter(s, saved)
+	return nil
 }
 
 var _ runtimePersistence = (*MongoGatewayStore)(nil)

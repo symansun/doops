@@ -38,6 +38,8 @@ type MongoGatewayStore struct {
 	tokenUsageLast     map[string]tokenUsageStamp
 	tokenUsageInterval time.Duration
 	webhookWake        func()
+	policyCache        *gatewayGuardPolicyCache
+	auditSeq           *auditSeqAllocator
 }
 
 type GatewayMongoOpenOptions struct {
@@ -114,9 +116,11 @@ func OpenGatewayMongoStore(ctx context.Context, opts GatewayMongoOpenOptions) (*
 		return nil, fmt.Errorf("gateway_mongodb_connect_failed: %w", err)
 	}
 	store := &MongoGatewayStore{
-		client:   client,
-		database: client.Database(databaseName),
-		name:     databaseName,
+		client:      client,
+		database:    client.Database(databaseName),
+		name:        databaseName,
+		policyCache: newGatewayGuardPolicyCache(),
+		auditSeq:    newAuditSeqAllocator(),
 	}
 	if err := store.bootstrap(ctx); err != nil {
 		_ = store.Close(context.Background())
@@ -231,6 +235,11 @@ func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
 }
 
 func createMongoIndexes(ctx context.Context, coll *mongo.Collection, collection string, indexes []mongo.IndexModel) error {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
 	view := coll.Indexes()
 	_, err := view.CreateMany(ctx, indexes)
 	if err == nil {
@@ -728,6 +737,22 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.started_at_ms", Value: -1}},
 				Options: options.Index().SetName("audit_started_ms_idx"),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.client_ip", Value: 1}, {Key: "audit.id", Value: -1}},
+				Options: options.Index().SetName("audit_client_ip_id_desc"),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.user_id", Value: 1}, {Key: "audit.id", Value: -1}},
+				Options: options.Index().SetName("audit_user_id_desc"),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.action", Value: 1}, {Key: "audit.id", Value: -1}},
+				Options: options.Index().SetName("audit_action_id_desc"),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.correlation_id", Value: 1}, {Key: "audit.id", Value: -1}},
+				Options: options.Index().SetName("audit_correlation_id_desc"),
 			},
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "manifest.audit_id", Value: 1}},

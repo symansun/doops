@@ -14,18 +14,53 @@ func main() {
 	cwd, _ := os.Getwd()
 	var cmd *exec.Cmd
 	var err error
+	requireSocket := os.Getenv(dispatcher.GuardSocketRequiredEnv) == "1"
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "-c":
-		if blocked := dispatcher.CheckAgentSelfInstallCommand(os.Args[2], cwd); blocked != nil {
+		if resp, ok := dispatcher.QueryGuardSocketCheck(dispatcher.GuardSocketRequest{
+			Kind:    "shell",
+			Command: os.Args[2],
+			CWD:     cwd,
+		}); ok {
+			if !resp.Allowed {
+				err = fmt.Errorf("%s", resp.Error)
+			} else {
+				cmd = exec.Command("/bin/bash", "-lc", os.Args[2])
+			}
+		} else if requireSocket {
+			err = fmt.Errorf("blocked_command(guard_policy_unavailable): next: retry once doops-agent guard socket is ready")
+		} else if blocked := dispatcher.CheckAgentSelfInstallCommand(os.Args[2], cwd); blocked != nil {
 			err = blocked
 		} else {
-			cmd, err = dispatcher.ShellCommand(os.Args[2], true)
+			confirmed := dispatcher.IsAgentSelfInstallConfirmedForCWD(cwd)
+			if checkErr := dispatcher.CheckCommandWithContext(os.Args[2], cwd, "", "", confirmed); checkErr != nil {
+				err = checkErr
+			} else {
+				cmd = exec.Command("/bin/bash", "-lc", os.Args[2])
+			}
 		}
 	case len(os.Args) >= 3 && os.Args[1] == "--argv":
-		if blocked := dispatcher.CheckAgentSelfInstallArgv(cwd, os.Args[2], os.Args[3:]...); blocked != nil {
+		if resp, ok := dispatcher.QueryGuardSocketCheck(dispatcher.GuardSocketRequest{
+			Kind: "argv",
+			Argv: os.Args[2:],
+			CWD:  cwd,
+		}); ok {
+			if !resp.Allowed {
+				err = fmt.Errorf("%s", resp.Error)
+			} else {
+				cmd = exec.CommandContext(context.Background(), os.Args[2], os.Args[3:]...)
+			}
+		} else if requireSocket {
+			err = fmt.Errorf("blocked_command(guard_policy_unavailable): next: retry once doops-agent guard socket is ready")
+		} else if blocked := dispatcher.CheckAgentSelfInstallArgv(cwd, os.Args[2], os.Args[3:]...); blocked != nil {
 			err = blocked
 		} else {
-			cmd, err = dispatcher.CommandContext(context.Background(), os.Args[2], os.Args[3:]...)
+			confirmed := dispatcher.IsAgentSelfInstallConfirmedForCWD(cwd)
+			if checkErr := dispatcher.CheckArgvWithContext(os.Args[2], os.Args[3:], cwd, "", "", confirmed); checkErr != nil {
+				err = checkErr
+			} else {
+				cmd = exec.CommandContext(context.Background(), os.Args[2], os.Args[3:]...)
+			}
 		}
 	default:
 		fmt.Fprintln(os.Stderr, "usage: doops-shell -c command | --argv program [arg ...]")

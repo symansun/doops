@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/protocol/protocol"
 	"sort"
 	"strings"
 )
@@ -172,24 +173,40 @@ func terminalToolSummary(m map[string]interface{}, _ json.RawMessage) string {
 	return summary
 }
 
+const auditSummaryTruncSep = " ... [truncated] ... "
+
 func shellCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 	cmd, _ := m["command"].(string)
 	if cmd == "" {
 		return ""
 	}
-	cmd = agentserver.RedactSecretText(agentserver.RedactShellCommandSecrets(cmd))
-	sudoFlag, _ := m["sudo"].(bool)
-	if !sudoFlag {
-		return agentserver.TrimTail(cmd, 512)
+	redacted := agentserver.RedactSecretText(agentserver.RedactShellCommandSecrets(cmd))
+	prefix := ""
+	if ok, hostKind := protocol.ClassifyHostAccess(redacted); ok {
+		prefix = "[host:" + hostKind + "] "
 	}
-	parts := []string{cmd, "sudo=true"}
-	if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
-		parts = append(parts, "sudo_user="+strings.TrimSpace(u))
+	suffix := ""
+	if sudoFlag, _ := m["sudo"].(bool); sudoFlag {
+		var sp []string
+		sp = append(sp, "sudo=true")
+		if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
+			sp = append(sp, "sudo_user="+strings.TrimSpace(u))
+		}
+		if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
+			sp = append(sp, "sudo_credential_ref="+strings.TrimSpace(ref))
+		}
+		suffix = " " + strings.Join(sp, " ")
 	}
-	if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
-		parts = append(parts, "sudo_credential_ref="+strings.TrimSpace(ref))
+	budget := 512 - len(prefix) - len(suffix)
+	if budget < 64 {
+		budget = 64
 	}
-	return agentserver.TrimTail(strings.Join(parts, " "), 512)
+	headBytes := (budget * 2) / 3
+	tailBytes := budget - headBytes - len(auditSummaryTruncSep)
+	if tailBytes < 16 {
+		tailBytes = 16
+	}
+	return prefix + protocol.UTF8HeadTail(redacted, budget, headBytes, tailBytes, auditSummaryTruncSep) + suffix
 }
 
 func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
@@ -208,16 +225,46 @@ func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 		parts = append(parts, "credential_ref="+strings.TrimSpace(credRef))
 	}
 	parts = append(parts, fmt.Sprintf("remote_args=%d", len(command)))
-	if sudoFlag, _ := m["sudo"].(bool); sudoFlag {
-		parts = append(parts, "sudo=true")
-		if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
-			parts = append(parts, "sudo_user="+strings.TrimSpace(u))
-		}
-		if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
-			parts = append(parts, "sudo_credential_ref="+strings.TrimSpace(ref))
+	var cmdTokens []string
+	for _, rawTok := range command {
+		if tok, ok := rawTok.(string); ok {
+			cmdTokens = append(cmdTokens, tok)
 		}
 	}
-	return "doops_ssh " + strings.Join(parts, " ")
+	var suffixParts []string
+	if sudoFlag, _ := m["sudo"].(bool); sudoFlag {
+		suffixParts = append(suffixParts, "sudo=true")
+		if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
+			suffixParts = append(suffixParts, "sudo_user="+strings.TrimSpace(u))
+		}
+		if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
+			suffixParts = append(suffixParts, "sudo_credential_ref="+strings.TrimSpace(ref))
+		}
+	}
+	header := "doops_ssh " + strings.Join(parts, " ")
+	suffix := ""
+	if len(suffixParts) > 0 {
+		suffix = " " + strings.Join(suffixParts, " ")
+	}
+	if len(cmdTokens) == 0 {
+		return header + suffix
+	}
+	redactedCmd := agentserver.RedactSecretText(agentserver.RedactShellCommandSecrets(strings.Join(cmdTokens, " ")))
+	hostPrefix := ""
+	if ok, hostKind := protocol.ClassifyHostAccess(redactedCmd); ok {
+		hostPrefix = "[host:" + hostKind + "] "
+	}
+	cmdPrefix := " cmd="
+	budget := 512 - len(header) - len(suffix) - len(hostPrefix) - len(cmdPrefix)
+	if budget < 48 {
+		budget = 48
+	}
+	headBytes := (budget * 2) / 3
+	tailBytes := budget - headBytes - len(auditSummaryTruncSep)
+	if tailBytes < 16 {
+		tailBytes = 16
+	}
+	return hostPrefix + header + cmdPrefix + protocol.UTF8HeadTail(redactedCmd, budget, headBytes, tailBytes, auditSummaryTruncSep) + suffix
 }
 
 func sshSFTPSummary(m map[string]interface{}, _ json.RawMessage) string {
@@ -293,5 +340,5 @@ func k8sCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if image, _ := m["image"].(string); image != "" {
 		summary += " image=" + image
 	}
-	return agentserver.TrimTail(summary, 512)
+	return protocol.UTF8HeadTail(summary, 512, 320, 160, auditSummaryTruncSep)
 }

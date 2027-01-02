@@ -183,7 +183,7 @@ func BuildK8SCommands(params api.K8SParams) ([]k8sCommand, error) {
 	if params.AllNamespaces && params.Namespace != "" {
 		return nil, fmt.Errorf("all_namespaces and namespace are mutually exclusive")
 	}
-	if dispatcher.GuardPolicyFromEnv().Enabled(dispatcher.RuleDenyK8SSecretRead) {
+	if dispatcher.EffectiveGuardPolicy().Enabled(dispatcher.RuleDenyK8SSecretRead) {
 		for _, kind := range []string{params.Kind, k8sResourceKind(params.Resource)} {
 			if k8sCredentialKinds[kind] {
 				return nil, fmt.Errorf("kubernetes kind %q is not available through the read tool: it carries credentials", kind)

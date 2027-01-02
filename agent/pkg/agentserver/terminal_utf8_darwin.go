@@ -23,3 +23,16 @@ func enablePTYUTF8(ptmx *os.File) {
 	termios.Iflag |= unix.IUTF8
 	_ = unix.IoctlSetTermios(int(ptmx.Fd()), unix.TIOCSETA, termios)
 }
+
+func ptyKernelCanonicalNoEcho(ptmx *os.File) bool {
+	if ptmx == nil {
+		return false
+	}
+	termios, err := unix.IoctlGetTermios(int(ptmx.Fd()), unix.TIOCGETA)
+	if err != nil {
+		return false
+	}
+	return (termios.Lflag&unix.ICANON) != 0 && (termios.Lflag&unix.ECHO) == 0
+}
+
+func ptyForegroundInHostNamespace(_ *os.File) bool { return false }

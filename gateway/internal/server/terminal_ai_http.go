@@ -225,13 +225,13 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		ruleID, blocked := h.runtimeStore.MatchSensitiveText(auth.UserID, req.Cluster, req.Instance, text, sensitiveScopePrompt)
-		if !blocked {
+		decision := evaluateGatewayPolicy(h, h.runtimeStore, auth.UserID, req.Cluster, req.Instance, text, sensitiveScopePrompt)
+		if !decision.Blocked {
 			continue
 		}
 		// Keep rule text and matched sensitive phrase private; never write them to logs or audit.
 		log.Printf("[gateway] sensitive_filter_blocked: category=sensitive_prompt_blocked rule=%s user=%s target=%s/%s",
-			ruleID, auth.UserID, req.Cluster, req.Instance)
+			decision.RuleID, auth.UserID, req.Cluster, req.Instance)
 		if blockedAuditID, auditErr := h.runtimeStore.StartAudit(AuditEvent{
 			Cluster:        req.Cluster,
 			Instance:       req.Instance,

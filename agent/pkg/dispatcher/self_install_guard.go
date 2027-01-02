@@ -131,13 +131,18 @@ func ensureSelfInstallGuardSocket() error {
 
 func handleSelfInstallGuardConn(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(1 * time.Second))
-	reader := bufio.NewReaderSize(conn, 256)
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	reader := bufio.NewReaderSize(conn, 256*1024)
 	line, err := reader.ReadString('\n')
 	if err != nil && strings.TrimSpace(line) == "" {
 		return
 	}
-	sessionID := strings.TrimSpace(line)
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "{") {
+		handleGuardSocketJSON(conn, trimmed)
+		return
+	}
+	sessionID := trimmed
 	confirmed := false
 	if sessionID != "" && len(sessionID) <= 256 {
 		selfInstallGuardMu.RLock()

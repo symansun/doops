@@ -95,6 +95,7 @@ type AuditFilter struct {
 	Session            string
 	Action             GatewayAction
 	Status             string
+	Query              string
 	Limit              int
 	BeforeID           int64
 	CorrelationID      string

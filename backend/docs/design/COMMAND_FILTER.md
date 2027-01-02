@@ -1,15 +1,18 @@
-# Agent 命令过滤
+# Agent 命令过滤与统一拦截策略
 
-Gateway 先按用户和 target 授权并记录操作。对已获授权的执行请求，目标 Agent 在启动命令前判断是否命中拒绝规则。CLI 和模型都不能通过请求自带规则，也不能在拒绝后自动改走其它入口。
+Gateway 作为唯一策略配置源（`system_state/_id="sensitive_filter"`，内存编译缓存 + 单调版本号 `revision` 与 SHA-256 `digest`），在 Agent 注册前通过控制面 `agent/guard_policy/apply` 同步下发策略快照，并在管理员变更规则或内置护栏开关后即时广播至全部在线 Agent。已连接并同步策略的 Agent 以内存快照作为唯一权威规则源（不再以分散的 Agent 环境变量开关为准），并通过 `0600` 本地 Unix Domain Socket（`guard.sock`）向受管 `/app/doops-shell` 提供内存态校验与拒绝上报（策略原文永不落盘，拒绝返回不回显敏感词原文）。
+
+Gateway 与 Agent 对已获授权的执行请求统一执行同一份拦截策略（覆盖 `exec`/`bg`/`ssh`/`k8s`/`ask` 原生 Bash/`skill_exec`/终端 `ai_suggestion`），且任何被拦截请求都会落盘不可抵赖的 `status="blocked"` 审计记录。CLI 和模型都不能通过请求自带规则，也不能在拒绝后自动改走其它入口。
 
 | 入口 | 交给过滤器的输入 | 放行后的执行方式 |
 | --- | --- | --- |
-| `exec`、`exec --bg` | 用户的原始命令文本 | 现有 Bash 前台或后台执行器 |
-| 普通 `ask` 的原生 Bash | doagent 权限引擎批准的命令文本 | 受管 shell 入口执行 Bash |
+| `exec`、`exec --bg` | 用户的原始命令文本（Gateway 缓存 + Agent 内存策略双端一致） | 现有 Bash 前台或后台执行器 |
+| 普通 `ask` / `ask --apply` 的原生 Bash | doagent 权限引擎批准的命令文本 | `/app/doops-shell` 经 `0600` `guard.sock` 校验（受管 `do-agent` 默认 `DOOPS_GUARD_SOCKET_REQUIRED=1` fail-closed）后执行，同时将子命令与拦截事件经 `gateway/audit/subcommand` 关联父 `audit-<id>` 落盘 |
+| `skill_exec`（HTTP 与本地 MCP Broker） | 技能脚本路径与参数文本 | Gateway 校验失败直接写 `status="blocked"` 审计并返回 `403`；Agent MCP 侧同步执行内存策略校验并上报 `skill:exec` 审计 |
 | 内置 K8s 诊断脚本 | 每一步 `kubectl` 或 `helm` 的原始参数 | `/app/doops-shell --argv` 检查后直接启动程序，保留退出状态 |
-| `k8s`、`ask` 的 `k8s_read` | `buildK8SCommands` 生成的 kubectl 或 Helm 命令及参数 | 原始 argv 直接启动进程，保留输出裁剪和脱敏 |
+| `k8s`、`ask` 的 `k8s_read` | Gateway 侧由 `K8SParams` 合成规范命令校验 + Agent `buildK8SCommands` 生成的原始 argv | 原始 argv 直接启动进程，保留输出裁剪和脱敏 |
 | `ask --apply` 的结构化 Helm 工具 | 实际执行的 Helm 命令及参数 | 保留阶段回执、校验及已有的补偿语义 |
-| 交互终端 AI 建议输入（`doops_terminal op=input source=ai_suggestion`） | 剥离 bracketed paste 包裹与控制前缀后的命令文本 | 命中规则时直接拒绝且不向 PTY 写入任何字节；普通用户手动键入（无 `source=ai_suggestion`）不经过本过滤器。`source` 为客户端声明的防绕过与审计来源标记，不替代 target 授权 |
+| 交互终端（`doops_terminal` / `/v1/terminal/ws`） | `source=ai_suggestion` 经剥离 bracketed paste 与控制前缀后做执行前拦截；交互手敲命令走无回显密码保护语义审计（本地 Bash >= 4.4 `OSC 133` + `PS0` 私有 `633;E` 剥离与宿主机 namespace 识别；SSH/非 OSC133 走内核 `ECHO` / 回显校验 + `alt-screen` + 密码提示抑制） | AI 建议命中规则直接拒绝；交互终端按 `terminal:open` / `terminal:exec` / `terminal:close` 关联 `term_<id>` 写入审计，不再为 8s 轮询与单键帧刷屏 |
 
 命令形状检查只观察交给执行器的文本或 argv，不解释脚本内容，不监控任意子进程，也不承诺识别所有语义等价的 shell 程序。它不替代 target 授权、Kubernetes RBAC 或凭据管理。数据库、文件传输、SSH 等专用协议和工具保留各自的输入契约。普通 `ask` 只读工具不因规则放行而获得写权限；`helm values` 仍只返回键路径。
 

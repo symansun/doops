@@ -24,7 +24,10 @@ type AgentRegistrationHandler struct {
 	consoleForwardSecret  []byte
 	securityAudit         *securityAuditLimiter
 	draining              atomic.Bool
-	acknowledge           func(*GatewayAgent) error
+	acknowledge func(*GatewayAgent) error
+	// beforeRegister runs synchronously after acknowledge and before making the
+	// Agent addressable in AgentRegistry (used for zero-race guard policy push).
+	beforeRegister func(*GatewayAgent) error
 	// onRegistered runs after an Agent is registered, outside the read loop.
 	onRegistered func(*GatewayAgent)
 	// onReverseRPC handles Agent-initiated read-only control-plane callbacks.
@@ -136,6 +139,14 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		_ = conn.Close()
 		<-session.closed
 		return
+	}
+	if h.beforeRegister != nil {
+		if err := h.beforeRegister(session); err != nil {
+			log.Printf("[gateway] agent pre-register policy sync failed: %s: %v", session.Key, err)
+			_ = conn.Close()
+			<-session.closed
+			return
+		}
 	}
 	if h.draining.Load() {
 		log.Printf("[gateway] agent registration rejected while draining: %s", session.Key)

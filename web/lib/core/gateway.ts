@@ -81,6 +81,12 @@ export const AUDIT_ACTIONS = [
   "agent:connect_rejected",
   "exec",
   "ask",
+  "ai:exec",
+  "skill:exec",
+  "guard:blocked",
+  "terminal:open",
+  "terminal:exec",
+  "terminal:close",
   "terminal:ai",
   "read",
   "write",
@@ -136,6 +142,7 @@ export interface AuditQueryInput {
   username?: string
   tokenId?: string
   clientIp?: string
+  query?: string
   beforeId?: number
   since?: string
   until?: string
@@ -203,6 +210,7 @@ export function auditQueryParams(input: AuditQueryInput): AuditQueryPlan {
   if (input.username?.trim()) params.username = input.username.trim()
   if (input.tokenId?.trim()) params.token_id = input.tokenId.trim()
   if (input.clientIp?.trim()) params.client_ip = input.clientIp.trim()
+  if (input.query?.trim()) params.q = input.query.trim()
   return { ok: true, params }
 }
 

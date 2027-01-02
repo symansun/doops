@@ -219,6 +219,7 @@ type TerminalSession struct {
 	LastUsed time.Time `json:"-" yaml:"-"`
 	cols     int
 	rows     int
+	auditor  *ptyCommandAuditor
 }
 
 func ClampTerminalReadWait(waitMS int) time.Duration {
@@ -285,9 +286,27 @@ if [ -z "$__DOOPS_SI" ]; then
     __doops_si_wrap_ps1
     return $ec
   }
+  __doops_si_emit_cmd() {
+    local line num cmd b64
+    line="$(HISTTIMEFORMAT= builtin history 1 2>/dev/null)"
+    [ -z "$line" ] && return
+    line="${line#"${line%%[![:space:]]*}"}"
+    num="${line%%[[:space:]]*}"
+    cmd="${line#"$num"}"
+    cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+    [ -z "$cmd" ] && return
+    if command -v base64 >/dev/null 2>&1; then
+      b64="$(printf '%s' "$cmd" | base64 2>/dev/null | tr -d '\r\n')"
+      [ -n "$b64" ] && printf '\033]633;E;%s;%s\007' "$num" "$b64"
+    else
+      printf '\033]633;E;%s;raw:%s\007' "$num" "${cmd//[$'\000'-$'\037']/ }"
+    fi
+  }
+  HISTCONTROL=
+  unset HISTIGNORE
   PROMPT_COMMAND="__doops_si_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   __doops_si_wrap_ps1
-  PS0=$'\033]133;C\007'"${PS0}"
+  PS0=$'\033]133;C\007''$(__doops_si_emit_cmd)'"${PS0}"
 fi
 `
 
@@ -574,6 +593,7 @@ func (m *terminalManager) Open(sessionID string, cols, rows int) (*TerminalSessi
 		LastUsed:         time.Now(),
 		cols:             cols,
 		rows:             rows,
+		auditor:          newPTYCommandAuditor(termID, sessionID, sanitizedAgentHostname(), false, shellIntegration != "", ptmx),
 	}
 
 	go session.readLoop()
@@ -609,6 +629,7 @@ func (m *terminalManager) openSSH(ctx context.Context, sessionID string, spec Ss
 		LastUsed:  time.Now(),
 		cols:      cols,
 		rows:      rows,
+		auditor:   newPTYCommandAuditor(termID, sessionID, spec.Host, true, false, nil),
 	}
 
 	go session.readLoop()
@@ -649,6 +670,10 @@ func (s *TerminalSession) SignalLocked() {
 
 func (s *TerminalSession) waitLoop() {
 	code := s.Backend.Wait()
+	if s.auditor != nil {
+		ec := code
+		s.auditor.Flush(&ec)
+	}
 	s.Mu.Lock()
 	s.Exited = true
 	s.ExitCode = code
@@ -658,6 +683,9 @@ func (s *TerminalSession) waitLoop() {
 
 // appendLocked 追加输出并在超限时丢弃最旧的字节，同时前移 base。
 func (s *TerminalSession) AppendLocked(chunk []byte) {
+	if s.auditor != nil {
+		chunk = s.auditor.ProcessOutput(chunk)
+	}
 	chunk = ScrubActiveModelSecretsBytes(chunk)
 	s.buf = append(s.buf, chunk...)
 	if len(s.buf) > TerminalBufferLimit {
@@ -736,6 +764,9 @@ func (s *TerminalSession) Write(data []byte) error {
 		return terminalInputTooLargeError(len(data))
 	}
 	s.LastUsed = time.Now()
+	if s.auditor != nil {
+		s.auditor.ObserveInput(data)
+	}
 	_, err := s.Backend.Write(data)
 	return err
 }
@@ -760,6 +791,9 @@ func (s *TerminalSession) Shutdown() {
 	s.Closed = true
 	s.SignalLocked()
 	s.Mu.Unlock()
+	if s.auditor != nil {
+		s.auditor.Flush(nil)
+	}
 
 	if s.Backend != nil {
 		s.Backend.Shutdown(func() bool {

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/user/doops/agent/pkg/dispatcher"
 )
 
 func ConfiguredDoagentURL() string {
@@ -55,7 +57,13 @@ func ensureDoagentAvailable(baseURL string) error {
 	cmd := exec.Command("/usr/local/bin/do-agent", "acp-http", "--port", port, "--cwd", "/root/ws")
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
-	cmd.Env = append(os.Environ(), "DO_AGENT_BASH_WAIT_FOR_EXIT=1", "DO_AGENT_SHELL="+shell, "DO_AGENT_MUTATION_AUTHORITY_SECRET="+ProcessMutationAuthoritySecret)
+	cmd.Env = append(
+		os.Environ(),
+		"DO_AGENT_BASH_WAIT_FOR_EXIT=1",
+		"DO_AGENT_SHELL="+shell,
+		dispatcher.GuardSocketRequiredEnv+"=1",
+		"DO_AGENT_MUTATION_AUTHORITY_SECRET="+ProcessMutationAuthoritySecret,
+	)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start do-agent acp-http: %w", err)
 	}

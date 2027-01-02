@@ -85,6 +85,7 @@ type GatewayHub struct {
 	webhook                 *webhookDispatcher
 	fleetUpgrade            *fleetUpgradeService
 	ampAuth                 *ampAuthPlugin
+	policySync              *gatewayGuardPolicySync
 }
 
 type targetResponse struct {
@@ -231,6 +232,15 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	store.setWebhookWake(hub.webhook.Wake)
 	hub.fleetUpgrade = newFleetUpgradeService(hub)
 	hub.ampAuth = newAMPAuthPlugin(hub)
+	hub.policySync = newGatewayGuardPolicySync(hub, store)
+	hub.registration.beforeRegister = func(agent *GatewayAgent) error {
+		if !agent.GuardPolicySync {
+			return nil
+		}
+		syncCtx, cancel := context.WithTimeout(hub.bgCtx, guardPolicyPushTimeout)
+		defer cancel()
+		return hub.policySync.PushToAgent(syncCtx, agent)
+	}
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		hub.fleetUpgrade.NotifyAgentRegistered(agent)
 		go hub.deliverAgentCredentials(agent)

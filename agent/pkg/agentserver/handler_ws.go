@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 	"github.com/user/doops/protocol/release"
 	"log"
 	"os"
@@ -14,6 +16,18 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+func sanitizedAgentHostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	h = strings.TrimSpace(h)
+	if len(h) > 128 {
+		h = h[:128]
+	}
+	return h
+}
 
 // ServeGatewayWebSocketConnWithReady serves the reverse tunnel after Gateway
 // authorization.
@@ -27,6 +41,27 @@ func (gw *Gateway) ServeGatewayWebSocketConnWithReady(conn *websocket.Conn, remo
 
 func (gw *Gateway) ServeWebSocketConn(conn *websocket.Conn, remoteAddr string, onReady func(), manifestDir string) {
 	defer conn.Close()
+	if err := dispatcher.StartGuardSocket(); err != nil {
+		log.Printf("[agent] guard socket unavailable: %v", err)
+	}
+	dispatcher.SetGuardDenialReporter(func(sessionID, cwd, command, rule, errMsg string) {
+		redacted := RedactSecretText(RedactShellCommandSecrets(command))
+		execDomain := "container"
+		if hostAccess, _ := protocol.ClassifyHostAccess(redacted); hostAccess {
+			execDomain = "host"
+		}
+		emitSessionSubcommandAuditAsync(sessionID, protocol.AuditSubcommandParams{
+			Surface:     "guard_blocked",
+			Action:      "guard:blocked",
+			ToolName:    "doops-shell",
+			ExecDomain:  execDomain,
+			Command:     redacted,
+			Status:      "blocked",
+			Error:       errMsg,
+			BlockedRule: rule,
+			SessionID:   sessionID,
+		})
+	})
 	conn.SetReadLimit(MaxWebSocketMessageBytes())
 	connectionCtx, cancelConnection := context.WithCancel(context.Background())
 	var resourceSession *AgentResourceSession
@@ -213,6 +248,7 @@ func (gw *Gateway) ServeWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 					"releaseCommit": release.Commit,
 				},
 				"runtimeId": agentProcessRuntimeID,
+				"hostname":  sanitizedAgentHostname(),
 				// INT-82b: a per-process generation so the Gateway can tell a
 				// reattach to this process from a redelivery after a restart.
 				"bootId":              AgentBootID,
@@ -221,20 +257,21 @@ func (gw *Gateway) ServeWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 				"capabilities": map[string]interface{}{
 					"tools": map[string]interface{}{},
 					"protocols": map[string]interface{}{
-						"credentialPlan":              CredentialPlanCapability(),
-						"structuredSSH":               StructuredSSHCapability(),
-						NativeSSHProtocol:             NativeSSHCapability(),
-						ManagedSudoProtocol:           ManagedSudoCapability(),
-						SshStdinProtocol:              SshStdinCapability(),
-						ShellStdinProtocol:            ShellStdinCapability(),
-						SshSFTPExecProtocol:           SshSFTPExecCapability(),
-						"executionLifecycle":          ExecutionLifecycleCapability(),
-						UpgradeAuditProtocol:          UpgradeAuditCapability(),
-						DelegateUpgradeProtocol:       DelegateUpgradeCapability(),
-						RegistryAuthfileProtocol:      RegistryAuthfileCapability(),
-						CosSnapshotExecutableProtocol: CosSnapshotExecutableCapability(),
-						ToolDeadlineProtocol:          ToolDeadlineCapability(),
-						AgentResourceSyncProtocol:     onReady != nil && manifestDir != "",
+						"credentialPlan":                 CredentialPlanCapability(),
+						"structuredSSH":                  StructuredSSHCapability(),
+						NativeSSHProtocol:                NativeSSHCapability(),
+						ManagedSudoProtocol:              ManagedSudoCapability(),
+						SshStdinProtocol:                 SshStdinCapability(),
+						ShellStdinProtocol:               ShellStdinCapability(),
+						SshSFTPExecProtocol:              SshSFTPExecCapability(),
+						"executionLifecycle":             ExecutionLifecycleCapability(),
+						UpgradeAuditProtocol:             UpgradeAuditCapability(),
+						DelegateUpgradeProtocol:          DelegateUpgradeCapability(),
+						RegistryAuthfileProtocol:         RegistryAuthfileCapability(),
+						CosSnapshotExecutableProtocol:    CosSnapshotExecutableCapability(),
+						ToolDeadlineProtocol:             ToolDeadlineCapability(),
+						protocol.GuardPolicySyncProtocol: protocol.GuardPolicySyncCapability(),
+						AgentResourceSyncProtocol:        onReady != nil && manifestDir != "",
 					},
 				},
 			}
@@ -258,6 +295,28 @@ func (gw *Gateway) ServeWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 					onReady()
 				})
 			}
+			continue
+		}
+		if req.Method == protocol.GuardPolicySyncMethod {
+			var snap protocol.GuardPolicySnapshot
+			if err := json.Unmarshal(req.Params, &snap); err != nil {
+				writeJSON(BuildErrorResponse(req.ID, -32602, "invalid guard_policy payload"))
+				continue
+			}
+			compiled, err := dispatcher.ApplySyncedPolicy(snap)
+			if err != nil {
+				writeJSON(BuildErrorResponse(req.ID, -32602, err.Error()))
+				continue
+			}
+			writeJSON(api.JSONRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: protocol.GuardPolicyApplyResult{
+					Applied:  true,
+					Revision: compiled.Revision,
+					Digest:   compiled.Digest,
+				},
+			})
 			continue
 		}
 		if req.Method == AgentResourceObserveMethod || req.Method == AgentResourceApplyMethod {
@@ -513,9 +572,17 @@ func (gw *Gateway) ServeWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 					if sess == "" {
 						sess = "default"
 					}
-					applyMode := params.Name == "doops_agent_prompt" && strings.EqualFold(ExtractStringArg(params.Arguments, "operation"), "apply")
-					unbind := BindSessionInventorySearchWithOptions(sess, params.SearchToken, applyMode, callGatewayReverseRPC)
-					defer unbind()
+					if params.Name == "doops_terminal" {
+						ctx = withTerminalAuditBinding(ctx, params.SearchToken, callGatewayReverseRPC)
+					} else {
+						applyMode := params.Name == "doops_agent_prompt" && strings.EqualFold(ExtractStringArg(params.Arguments, "operation"), "apply")
+						unbind := BindSessionInventorySearchWithOptions(sess, params.SearchToken, applyMode, callGatewayReverseRPC)
+						defer unbind()
+						if params.AuditUserID != "" {
+							dispatcher.BindGuardSession(sess, params.AuditUserID)
+							defer dispatcher.UnbindGuardSession(sess)
+						}
+					}
 				}
 				gw.HandleToolCallOverWS(ctx, req.ID, params.Name, params.Arguments, params.TimeoutMS, write)
 			}
