@@ -1,4 +1,4 @@
-{{- if and .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
+{{- if and .Values.gateway.ampAuth .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
 {{- if not .Values.gateway.ampAuth.baseUrl }}
 {{- fail "gateway.ampAuth.baseUrl is required when gateway.ampAuth.enabled is true" }}
 {{- end }}

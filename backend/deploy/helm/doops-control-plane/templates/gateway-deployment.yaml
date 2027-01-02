@@ -13,7 +13,7 @@ spec:
     type: Recreate
   template:
     metadata:
-      {{- if and .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
+      {{- if and .Values.gateway.ampAuth .Values.gateway.ampAuth.enabled (not .Values.gateway.ampAuth.existingConfigMap) }}
       annotations:
         checksum/amp-auth-config: {{ include (print $.Template.BasePath "/amp-auth-configmap.yaml") . | sha256sum }}
       {{- end }}
@@ -105,7 +105,7 @@ spec:
                   name: {{ .Values.gateway.cos.existingSecret }}
                   key: {{ .Values.gateway.cos.secretAccessKeyKey }}
             {{- end }}
-            {{- if .Values.gateway.ampAuth.enabled }}
+            {{- if and .Values.gateway.ampAuth .Values.gateway.ampAuth.enabled }}
             - name: DOOPS_AMP_AUTH_CONFIG
               value: /etc/doops/amp-auth/amp-auth.json
             {{- end }}
@@ -148,7 +148,7 @@ spec:
               name: mongodb-tls
               readOnly: true
             {{- end }}
-            {{- if .Values.gateway.ampAuth.enabled }}
+            {{- if and .Values.gateway.ampAuth .Values.gateway.ampAuth.enabled }}
             - mountPath: /etc/doops/amp-auth
               name: amp-auth-config
               readOnly: true
@@ -190,7 +190,7 @@ spec:
             defaultMode: 420
             secretName: {{ .Values.gateway.mongodb.tlsSecretName }}
         {{- end }}
-        {{- if .Values.gateway.ampAuth.enabled }}
+        {{- if and .Values.gateway.ampAuth .Values.gateway.ampAuth.enabled }}
         - name: amp-auth-config
           configMap:
             defaultMode: 420
