@@ -39,21 +39,28 @@ func startMockAMPServer(t *testing.T, initial map[string]*mockAMPUserState) (*ht
 			})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sessions"):
 			var req struct {
-				TenantID string `json:"tenantId"`
-				Username string `json:"username"`
-				Password string `json:"password"`
+				LoginMethod  string `json:"loginMethod"`
+				TenantID     string `json:"tenantId"`
+				Account      string `json:"account"`
+				Username     string `json:"username"`
+				Password     string `json:"password"`
+				LoginVariant string `json:"loginVariant"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad json", http.StatusBadRequest)
 				return
 			}
-			u, ok := initial[req.Username]
+			acct := req.Account
+			if acct == "" {
+				acct = req.Username
+			}
+			u, ok := initial[acct]
 			if !ok || u.Password != req.Password {
 				http.Error(w, `{"message":"invalid credentials"}`, http.StatusUnauthorized)
 				return
 			}
-			tok := "amp-synth-" + req.Username
-			tokens[tok] = req.Username
+			tok := "amp-synth-" + acct
+			tokens[tok] = acct
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{
 					"sessionToken": tok,
@@ -426,11 +433,8 @@ func TestAMPAuthEvaluateGrantsAndClientFlowWithoutMongo(t *testing.T) {
 							{"field": "target", "operator": "IN", "values": []string{"prod/k8s-a", "staging/*", "invalid-entry"}},
 						},
 					},
-					"role": map[string]any{
-						"roleKey":         "DOOPS/OPERATOR",
-						"permissionCodes": []string{"doops:console:access"},
-						"status":          "enabled",
-					},
+					"roleKey":         "DOOPS/OPERATOR",
+					"permissionCodes": []string{"doops:console:access"},
 				},
 				{
 					"scope": map[string]any{"type": "TENANT_APP", "tenantId": "99", "appCode": "DOOPS"},

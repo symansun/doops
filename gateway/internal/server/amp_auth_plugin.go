@@ -259,7 +259,10 @@ type ampSessionInfo struct {
 }
 
 type ampPermissionGrant struct {
-	Scope struct {
+	RoleKey         string   `json:"roleKey"`
+	PermissionCodes []string `json:"permissionCodes"`
+	Status          string   `json:"status"`
+	Scope           struct {
 		Type        string `json:"type"`
 		TenantID    any    `json:"tenantId"`
 		AppCode     string `json:"appCode"`
@@ -672,6 +675,9 @@ func (p *ampAuthPlugin) evaluateAMPGrants(grants []ampPermissionGrant) (hasAcces
 
 	for _, g := range grants {
 		status := strings.ToLower(strings.TrimSpace(g.Role.Status))
+		if status == "" {
+			status = strings.ToLower(strings.TrimSpace(g.Status))
+		}
 		if status != "" && status != "enabled" && status != "active" {
 			continue
 		}
@@ -680,6 +686,9 @@ func (p *ampAuthPlugin) evaluateAMPGrants(grants []ampPermissionGrant) (hasAcces
 		}
 
 		roleKey := strings.TrimSpace(g.Role.RoleKey)
+		if roleKey == "" {
+			roleKey = strings.TrimSpace(g.RoleKey)
+		}
 		if adminRoles[roleKey] {
 			isAdmin = true
 			hasAccess = true
@@ -687,7 +696,11 @@ func (p *ampAuthPlugin) evaluateAMPGrants(grants []ampPermissionGrant) (hasAcces
 		if accessRoles[roleKey] {
 			hasAccess = true
 		}
-		for _, perm := range g.Role.PermissionCodes {
+		perms := g.Role.PermissionCodes
+		if len(perms) == 0 {
+			perms = g.PermissionCodes
+		}
+		for _, perm := range perms {
 			perm = strings.TrimSpace(perm)
 			if adminPerms[perm] {
 				isAdmin = true
@@ -803,7 +816,7 @@ func classifyAMPError(err error, isCredentialSubmit bool) (int, string, string) 
 }
 
 func (p *ampAuthPlugin) fetchAMPLoginMethods(ctx context.Context) ([]string, bool) {
-	endpoint := fmt.Sprintf("%s/public/login/apps/%s?tenantId=%s",
+	endpoint := fmt.Sprintf("%s/public/login/apps/%s?tenantId=%s&loginVariant=INNER",
 		p.config.BaseURL, url.PathEscape(p.config.AppCode), url.QueryEscape(p.config.TenantID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -833,9 +846,11 @@ func (p *ampAuthPlugin) fetchAMPLoginMethods(ctx context.Context) ([]string, boo
 func (p *ampAuthPlugin) createAMPSession(ctx context.Context, username, password string) (string, error) {
 	endpoint := fmt.Sprintf("%s/public/login/apps/%s/sessions", p.config.BaseURL, url.PathEscape(p.config.AppCode))
 	payload, err := json.Marshal(map[string]any{
-		"tenantId": p.config.TenantID,
-		"username": username,
-		"password": password,
+		"loginMethod":  "EMAIL_PASSWORD",
+		"tenantId":     p.config.TenantID,
+		"account":      username,
+		"password":     password,
+		"loginVariant": "INNER",
 	})
 	if err != nil {
 		return "", err
@@ -902,10 +917,10 @@ func (p *ampAuthPlugin) fetchAMPSession(ctx context.Context, sessionToken string
 			username = firstNonEmptyString(userObj, "username", "account", "loginName", "name")
 		}
 	}
-	tenantID := firstNonEmptyString(obj, "tenantId", "tenant_id")
+	tenantID := firstNonEmptyString(obj, "tenantId", "authzTenantId", "tenant_id")
 	if tenantID == "" {
 		if tenantObj, ok := obj["tenant"].(map[string]any); ok {
-			tenantID = firstNonEmptyString(tenantObj, "id", "tenantId")
+			tenantID = firstNonEmptyString(tenantObj, "authzTenantId", "id", "tenantId")
 		}
 	}
 	expiresAt := parseAMPTime(obj["expiresAt"])
