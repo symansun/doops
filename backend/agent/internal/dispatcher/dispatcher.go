@@ -181,6 +181,11 @@ func CheckWithPolicy(command string, policy GuardPolicy) error {
 			return denied
 		}
 	}
+	if policy.Enabled(RuleDenyCredFileRead) {
+		if denied := checkCredentialFileReadGuard(command); denied != nil {
+			return denied
+		}
+	}
 	for _, argv := range splitSimpleCommands(command) {
 		if denied := matchStructured(structured, command, argv); denied != nil {
 			return denied
@@ -268,6 +273,16 @@ func ReportedDenial(output string) *BlockedError {
 		}
 	}
 	for _, rule := range k8sGuardReportedRules {
+		if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
+			return denied
+		}
+	}
+	for _, rule := range credFileGuardReportedRules {
+		if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
+			return denied
+		}
+	}
+	for _, rule := range readOnlyAskReportedRules {
 		if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
 			return denied
 		}

@@ -619,18 +619,26 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				"session_id": "skills-inspect-" + randomHex(4),
 			})
 			cancel()
+			var agentSkills []agentLoadedSkillInfo
 			if callErr != nil {
 				resp["agent_error"] = trimTail(sanitizeSecretText(callErr.Error()), 200)
 			} else {
 				var parsed struct {
-					Root   string                 `json:"root"`
-					Skills []agentLoadedSkillInfo `json:"skills"`
+					Root             string                 `json:"root"`
+					Skills           []agentLoadedSkillInfo `json:"skills"`
+					ReadOnlyAskGuard bool                   `json:"readonly_ask_guard,omitempty"`
 				}
 				if json.Unmarshal([]byte(strings.TrimSpace(rawOut)), &parsed) == nil {
 					resp["agent_skills_root"] = parsed.Root
 					resp["agent_skills"] = parsed.Skills
+					agentSkills = parsed.Skills
+					if parsed.ReadOnlyAskGuard {
+						setAgentReadOnlyAskGuard(h.getAgent(cluster, instance), true)
+					}
 				}
 			}
+			allPlatform, _ := h.skillsStore.ListPlatformSkills(r.Context(), TokenAuth{UserID: "system"}, "", "", false)
+			resp["target_skills"] = buildTargetSkillsView(isAdmin, auth, allPlatform, items, agentSkills, cluster, instance)
 		}
 		writeJSONHTTP(w, resp)
 

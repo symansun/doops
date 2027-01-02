@@ -94,6 +94,24 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32602, err.Error()))
 			return nil
 		}
+		if promptArgs.Skill != "" {
+			cleanSkill := strings.TrimSpace(promptArgs.Skill)
+			if cleanSkill != promptArgs.Skill || !skillSlugPattern.MatchString(cleanSkill) {
+				writeJSON(buildErrorResponse(req.ID, -32602, "invalid_skill_slug: skill must match ^[a-z0-9][a-z0-9-]{0,62}$"))
+				return nil
+			}
+			if h.hub != nil && h.hub.skillsStore != nil {
+				isAdmin := h.hub.skillsStore.UserIsPlatformAdmin(auth.UserID)
+				if !isAdmin {
+					if sk, skErr := h.hub.skillsStore.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, cleanSkill); skErr == nil {
+						if !userCanAccessSkill(false, auth, sk) {
+							writeJSON(buildErrorResponse(req.ID, -32003, capabilityAdminRequiredCode))
+							return nil
+						}
+					}
+				}
+			}
+		}
 		if len(promptArgs.CredentialBindings) != 0 {
 			writeJSON(buildErrorResponse(req.ID, -32602, "credential_bindings are gateway-managed"))
 			return nil
@@ -266,10 +284,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	segments := sensitiveFilterSegmentsForTool(params.Name, params.Arguments)
 	if len(segments) > 0 {
-		var guardPolicy dispatcher.GuardPolicy
-		if filterView, ferr := h.store.ListSensitiveFilter(); ferr == nil && len(filterView.GuardToggles) > 0 {
-			guardPolicy = dispatcher.GuardPolicy(filterView.GuardToggles)
+		var guardToggles map[string]bool
+		if filterView, ferr := h.store.ListSensitiveFilter(); ferr == nil {
+			guardToggles = filterView.GuardToggles
 		}
+		guardPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(guardToggles))
 		for _, segment := range segments {
 			if segment.scope == sensitiveScopeCommand && len(guardPolicy.EnabledIDs()) > 0 {
 				if gerr := dispatcher.CheckWithPolicy(segment.text, guardPolicy); gerr != nil {
@@ -346,6 +365,12 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				}
 			}
 		}
+	}
+	if params.Name == "doops_agent_prompt" && action != ActionExec && requireReadOnlyAskGuard() && !probeAgentReadOnlyAskGuard(ctx, h.hub, agent) {
+		errMsg := "readonly_ask_guard_required: target Agent does not advertise readonlyAskGuard; upgrade the Agent"
+		finishAudit("blocked", errMsg, "", 0)
+		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
+		return nil
 	}
 	if params.Name == "doops_ssh" && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(

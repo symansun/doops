@@ -11,12 +11,18 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/user/doops/agent/pkg/protocol"
 )
 
 // waitCommandStreams owns the read ends independently of Cmd.Wait. Bound the
 // final drain because writers can escape the process-group watchdog.
 func waitCommandStreams(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.ReadCloser, push notificationSender, heartbeat bool) error {
-	return waitCommandOutput(ctx, cmd, stdout, stderr, push, push, heartbeat)
+	return waitCommandOutputWithMode(ctx, cmd, stdout, stderr, push, push, heartbeat, false)
+}
+
+func waitCommandStreamsWithMode(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.ReadCloser, push notificationSender, heartbeat, rawOutput bool) error {
+	return waitCommandOutputWithMode(ctx, cmd, stdout, stderr, push, push, heartbeat, rawOutput)
 }
 
 // commandOutputChunkBytes bounds every output notification; output lines have
@@ -30,9 +36,13 @@ const commandOutputDrainNotice = "[doops] command output is incomplete: the comm
 	"`setsid <command> </dev/null >/path/to/log 2>&1 &`, systemd-run --unit <name> <command>, or a container."
 
 func waitCommandOutput(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.ReadCloser, push, pushError notificationSender, heartbeat bool) error {
+	return waitCommandOutputWithMode(ctx, cmd, stdout, stderr, push, pushError, heartbeat, false)
+}
+
+func waitCommandOutputWithMode(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.ReadCloser, push, pushError notificationSender, heartbeat, rawOutput bool) error {
 	streamDone := make(chan error, 2)
 	readStream := func(pipe io.ReadCloser, send notificationSender) {
-		readErr := streamCommandOutput(pipe, send)
+		readErr := streamCommandOutputWithMode(pipe, send, rawOutput)
 		if errors.Is(readErr, os.ErrClosed) {
 			// Closing our own read end is not a command failure.
 			readErr = nil
@@ -172,6 +182,17 @@ drain:
 // sequence. Bytes that are not valid UTF-8 are passed through unchanged, so the
 // concatenated notifications reproduce the command output exactly.
 func streamCommandOutput(pipe io.Reader, send notificationSender) error {
+	return streamCommandOutputWithMode(pipe, send, false)
+}
+
+func streamCommandOutputWithMode(pipe io.Reader, send notificationSender, rawOutput bool) error {
+	mode := protocol.StreamRedactionFull
+	if rawOutput {
+		mode = protocol.StreamRedactionHighConfidence
+	}
+	redactor := protocol.NewStreamSecretRedactor(mode, nil, func(text string) {
+		send(rawNotification(text))
+	})
 	reader := bufio.NewReaderSize(pipe, commandOutputChunkBytes)
 	pending := make([]byte, 0, commandOutputChunkBytes)
 	for {
@@ -187,7 +208,7 @@ func streamCommandOutput(pipe io.Reader, send notificationSender) error {
 			complete = len(pending)
 		}
 		if complete > 0 {
-			send(rawNotification(scrubActiveModelSecrets(string(pending[:complete]))))
+			_, _ = redactor.Write(pending[:complete])
 			pending = append(pending[:0], pending[complete:]...)
 		}
 		switch err {
@@ -195,10 +216,12 @@ func streamCommandOutput(pipe io.Reader, send notificationSender) error {
 			continue
 		case io.EOF:
 			if len(pending) > 0 {
-				send(rawNotification(scrubActiveModelSecrets(string(pending))))
+				_, _ = redactor.Write(pending)
 			}
+			_ = redactor.Flush()
 			return nil
 		default:
+			_ = redactor.Flush()
 			return err
 		}
 	}

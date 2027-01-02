@@ -86,7 +86,11 @@ func handleFileRead(argBytes json.RawMessage) (string, error) {
 	}
 	if rawPath := strings.TrimSpace(args.Path); filepath.IsAbs(rawPath) {
 		if isPathInFileLibrary(rawPath) {
-			return readFileLibraryFile(args.SessionID, rawPath)
+			content, err := readFileLibraryFile(args.SessionID, rawPath)
+			if err != nil {
+				return "", err
+			}
+			return redactSecretText(content), nil
 		}
 		return "", fmt.Errorf("unsafe workspace path: %q", rawPath)
 	}
@@ -128,7 +132,7 @@ func handleFileRead(argBytes json.RawMessage) (string, error) {
 	if !looksLikeText(data) {
 		return "", fmt.Errorf("doops read is for viewing small text files only; %s looks like binary data", path)
 	}
-	return string(data), nil
+	return redactSecretText(string(data)), nil
 }
 
 func openWorkspaceFileRoot(sessionID string, create bool) (*os.Root, error) {

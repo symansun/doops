@@ -275,6 +275,8 @@ func hasSecretDataExportFlag(args []word) bool {
 		v := strings.ToLower(args[i].value)
 		var outFmt string
 		switch {
+		case v == "--template" || strings.HasPrefix(v, "--template="):
+			return true
 		case v == "-o" || v == "--output":
 			if i+1 < len(args) {
 				outFmt = strings.ToLower(args[i+1].value)
@@ -289,7 +291,12 @@ func hasSecretDataExportFlag(args []word) bool {
 		if outFmt == "" {
 			continue
 		}
-		if outFmt == "yaml" || outFmt == "json" || strings.HasPrefix(outFmt, "jsonpath") || strings.HasPrefix(outFmt, "go-template") {
+		if outFmt == "yaml" || outFmt == "json" || outFmt == "template" ||
+			strings.HasPrefix(outFmt, "jsonpath") ||
+			strings.HasPrefix(outFmt, "go-template") ||
+			strings.HasPrefix(outFmt, "template=") ||
+			strings.HasPrefix(outFmt, "templatefile=") ||
+			strings.HasPrefix(outFmt, "custom-columns") {
 			return true
 		}
 	}

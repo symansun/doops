@@ -37,10 +37,12 @@ var gatewayErrorCodePrefixes = map[int][]string{
 		"credential_authorization_changed",
 		"doagent_prompt_rejected",
 		"forbidden",
+		"skill_exec_apply_required",
 	},
 	-32601: {"target_resource_sync_requires_gateway"},
 	-32602: {
 		"doagent_apply_mutation_context_invalid",
+		"invalid_skill_slug",
 		"target_manifest_is_gateway_managed",
 		"target_resource_sync_requires_gateway",
 	},

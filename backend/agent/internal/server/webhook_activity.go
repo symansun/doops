@@ -230,7 +230,7 @@ func classifyToolExecutionActivity(toolName string, action GatewayAction, args j
 		skill := strings.ToLower(sanitizeWebhookMetaToken(getStr("skill"), 48))
 		op := strings.ToLower(getStr("operation"))
 		scenario := "ai_ops"
-		if skill == "doweb" {
+		if skill == "doweb" || skill == "nginx-ops" {
 			scenario = "website"
 		}
 		var targetParts []string

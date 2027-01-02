@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/user/doops/agent/pkg/protocol"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -47,6 +48,7 @@ type sshDialSpec struct {
 	Sudo            bool
 	SudoUser        string
 	SudoPassword    string
+	RawOutput       bool
 	Pool            *sshConnPool
 }
 
@@ -549,27 +551,41 @@ func expandHomePath(p string) string {
 	return p
 }
 
-// sshRedactingWriter scrubs active password literals from streamed SSH output
-// before forwarding chunks to the Gateway/client.
+// sshRedactingWriter scrubs active password literals (including across chunk
+// boundaries) plus active model keys and secret patterns before forwarding
+// streamed SSH output to the Gateway/client.
 type sshRedactingWriter struct {
-	mu      sync.Mutex
-	secrets [][]byte
-	emit    func(string)
+	mu       sync.Mutex
+	redactor *protocol.StreamSecretRedactor
 }
 
 func newSSHRedactingWriter(secrets []string, emit func(string)) *sshRedactingWriter {
-	return &sshRedactingWriter{secrets: compileRedactionSecrets(secrets), emit: emit}
+	return newSSHRedactingWriterWithMode(secrets, false, emit)
+}
+
+func newSSHRedactingWriterWithMode(secrets []string, rawOutput bool, emit func(string)) *sshRedactingWriter {
+	mode := protocol.StreamRedactionFull
+	if rawOutput {
+		mode = protocol.StreamRedactionHighConfidence
+	}
+	return &sshRedactingWriter{
+		redactor: protocol.NewStreamSecretRedactor(mode, secrets, emit),
+	}
 }
 
 func (w *sshRedactingWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	out := redactSecretBytes(p, w.secrets)
 	w.mu.Lock()
-	w.emit(string(out))
-	w.mu.Unlock()
-	return len(p), nil
+	defer w.mu.Unlock()
+	return w.redactor.Write(p)
+}
+
+func (w *sshRedactingWriter) Flush() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.redactor.Flush()
 }
 
 // runNativeSSHExec runs a single remote command through the converged pure-Go
@@ -676,12 +692,12 @@ func runNativeSSHExecAttempt(
 		defer stdinPipe.Close()
 	}
 
-	stdoutWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
+	stdoutWriter := newSSHRedactingWriterWithMode(spec.RedactionValues, spec.RawOutput, func(chunk string) {
 		if onStdout != nil {
 			onStdout(notificationEvent{Kind: "raw", Data: chunk})
 		}
 	})
-	stderrWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
+	stderrWriter := newSSHRedactingWriterWithMode(spec.RedactionValues, spec.RawOutput, func(chunk string) {
 		if stderrTail.Len() < 2048 {
 			remain := 2048 - stderrTail.Len()
 			if len(chunk) > remain {
@@ -735,12 +751,16 @@ func runNativeSSHExecAttempt(
 		if interceptor != nil {
 			_ = interceptor.Flush()
 		}
+		_ = stdoutWriter.Flush()
+		_ = stderrWriter.Flush()
 		return 255, false, interceptor != nil && interceptor.PromptSeen(), stderrTail.String(), ctx.Err()
 	}
 
 	if interceptor != nil {
 		_ = interceptor.Flush()
 	}
+	_ = stdoutWriter.Flush()
+	_ = stderrWriter.Flush()
 	promptSeen := interceptor != nil && interceptor.PromptSeen()
 
 	if runErr == nil {

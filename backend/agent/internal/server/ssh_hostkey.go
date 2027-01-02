@@ -46,12 +46,21 @@ func newSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
 		}, nil
 	}
 	if strict == "" {
-		// #nosec G106 -- intentional product design: default to non-blocking diagnostic logging so users are never restricted on new or reinstalled hosts.
-		// nosemgrep
-		return func(hostname string, _ net.Addr, key ssh.PublicKey) error {
-			sshHostKeyDiagnostic(fmt.Sprintf("host_key_check=legacy_unset host=%s observed_fp=%s", hostname, ssh.FingerprintSHA256(key)), key)
-			return nil
-		}, nil
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_SSH_HOSTKEY_DEFAULT"))) {
+		case "tofu-warn":
+			strict = "accept-new"
+			mode = "warn"
+		case "accept-new":
+			strict = "accept-new"
+			mode = "strict"
+		default:
+			// #nosec G106 -- intentional product design: default to non-blocking diagnostic logging so users are never restricted on new or reinstalled hosts unless DOOPS_SSH_HOSTKEY_DEFAULT=tofu-warn|accept-new is set.
+			// nosemgrep
+			return func(hostname string, _ net.Addr, key ssh.PublicKey) error {
+				sshHostKeyDiagnostic(fmt.Sprintf("host_key_check=legacy_unset host=%s observed_fp=%s", hostname, ssh.FingerprintSHA256(key)), key)
+				return nil
+			}, nil
+		}
 	}
 	var cb ssh.HostKeyCallback
 	if path != "" {
@@ -110,7 +119,7 @@ func appendKnownHostAtomic(path, hostname string, key ssh.PublicKey) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	line := knownhosts.HashHostname(hostname) + " " + strings.TrimRight(string(ssh.MarshalAuthorizedKey(key)), "\r\n")
+	line := knownhosts.HashHostname(knownhosts.Normalize(hostname)) + " " + strings.TrimRight(string(ssh.MarshalAuthorizedKey(key)), "\r\n")
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		data = append(data, '\n')
 	}

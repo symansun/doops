@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 const (
@@ -296,6 +297,22 @@ func handleLocalSSHExecBrokerHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if !binding.ApplyMode {
+		if norm.Sudo {
+			http.Error(w, "ssh_exec_apply_required: sudo requires an --apply session", http.StatusForbidden)
+			return
+		}
+		var roErr error
+		if len(norm.Argv) > 0 {
+			roErr = dispatcher.CheckReadOnlyArgv(norm.Argv)
+		} else {
+			roErr = dispatcher.CheckReadOnlyShell(norm.Command)
+		}
+		if roErr != nil {
+			http.Error(w, roErr.Error(), http.StatusForbidden)
+			return
+		}
 	}
 	if !norm.ForceRetry {
 		if cached, hit := lookupSSHExecSessionFailure(sessionID, norm.Machine); hit {

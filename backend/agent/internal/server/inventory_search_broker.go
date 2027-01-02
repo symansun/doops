@@ -82,6 +82,7 @@ func ensureInventorySearchBrokerLocked(sockPath string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/search", handleLocalInventorySearchBrokerHTTP)
 	mux.HandleFunc("/monitor-read", handleLocalMonitorReadBrokerHTTP)
+	mux.HandleFunc("/readonly-exec", handleLocalReadOnlyExecBrokerHTTP)
 	mux.HandleFunc("/skill-exec", handleLocalSkillExecBrokerHTTP)
 	mux.HandleFunc("/ssh-exec", handleLocalSSHExecBrokerHTTP)
 	srv := &http.Server{Handler: mux}

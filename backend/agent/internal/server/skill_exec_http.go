@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 type skillExecHTTPHandler struct {
@@ -28,6 +30,7 @@ type targetSkillRunHTTPRequest struct {
 	Credentials    map[string]string `json:"credentials,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Apply          *bool             `json:"apply,omitempty"`
 }
 
 // Handle serves POST /v1/targets/{cluster}/{instance}/skills/{slug}/run.
@@ -114,6 +117,35 @@ func (s *skillExecHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Enforce Gateway sensitive-filter rules and default opt-out guard policy on
+	// HTTP skill_exec invocations (matching the RPC command execution boundary).
+	if s.hub.runtimeStore != nil {
+		checkText := strings.TrimSpace(normalized.Skill + " " + normalized.Script + " " + strings.Join(normalized.Args, " "))
+		var guardToggles map[string]bool
+		if view, ferr := s.hub.runtimeStore.ListSensitiveFilter(); ferr == nil {
+			guardToggles = view.GuardToggles
+		}
+		guardPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(guardToggles))
+		if len(guardPolicy.EnabledIDs()) > 0 {
+			if gerr := dispatcher.CheckWithPolicy(checkText, guardPolicy); gerr != nil {
+				writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
+					Error:   "blocked_command",
+					Code:    "blocked_command",
+					Message: gerr.Error(),
+				})
+				return
+			}
+		}
+		if _, blocked := s.hub.runtimeStore.MatchSensitiveText(auth.UserID, cluster, instance, checkText, sensitiveScopeCommand); blocked {
+			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
+				Error:   "sensitive_command_blocked",
+				Code:    "sensitive_command_blocked",
+				Message: "sensitive_command_blocked",
+			})
+			return
+		}
+	}
+
 	if s.hub.registry == nil || s.hub.registry.Get(cluster, instance) == nil {
 		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
 			Error:   "target_offline",
@@ -165,6 +197,17 @@ func (s *skillExecHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(usedCreds, func(i, j int) bool { return usedCreds[i].EnvKey < usedCreds[j].EnvKey })
 
+	systemEnv := map[string]string{}
+	if body.Apply != nil {
+		if *body.Apply {
+			systemEnv["DOOPS_SESSION_APPLY"] = "1"
+		} else {
+			systemEnv["DOOPS_SESSION_APPLY"] = "0"
+		}
+	} else if requireSkillApplyFlag() {
+		systemEnv["DOOPS_SESSION_APPLY"] = "0"
+	}
+
 	toolArgs := map[string]any{
 		"session_id":      sessionID,
 		"skill":           normalized.Skill,
@@ -175,13 +218,25 @@ func (s *skillExecHTTPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		"cred_files":      credFiles,
 		"used_creds":      usedCreds,
 	}
+	if body.Apply != nil {
+		toolArgs["apply"] = *body.Apply
+	}
+	if len(systemEnv) > 0 {
+		toolArgs["system_env"] = systemEnv
+	}
 	rawResult, runErr := s.hub.RunInternalToolCall(callCtx, cluster, instance, skillExecInternalTool, toolArgs)
 	if runErr != nil {
 		execStatus = "error"
 		execErrText = sanitizeSecretText(runErr.Error())
-		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{
-			Error:   "skill_exec_failed",
-			Code:    "skill_exec_failed",
+		status := http.StatusBadGateway
+		code := "skill_exec_failed"
+		if strings.Contains(execErrText, "skill_exec_apply_required") {
+			status = http.StatusForbidden
+			code = "skill_exec_apply_required"
+		}
+		writeDoopsError(w, status, "", doopsErrorResponse{
+			Error:   code,
+			Code:    code,
 			Message: execErrText,
 		})
 		return

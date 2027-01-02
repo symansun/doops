@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/user/doops/agent/api"
+	"github.com/user/doops/agent/internal/dispatcher"
+	"github.com/user/doops/agent/pkg/protocol"
 )
 
 func (gw *Gateway) handleToolShell(call toolInvocation) {
@@ -74,7 +76,8 @@ func (gw *Gateway) handleToolShell(call toolInvocation) {
 		return
 	}
 
-	cmdErr := waitCommandStreams(execCtx, cmd, stdoutPipe, stderrPipe, pushProgress, true)
+	rawOutput := extractBoolArg(argBytes, "raw_output")
+	cmdErr := waitCommandStreamsWithMode(execCtx, cmd, stdoutPipe, stderrPipe, pushProgress, true, rawOutput)
 	if replyToolTimeout(reqID, ctx, execCtx, timeout, cmdErr, writeJSON) {
 		return
 	}
@@ -111,6 +114,23 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 	if err != nil {
 		writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
 		return
+	}
+	spec.RawOutput = extractBoolArg(argBytes, "raw_output")
+	if len(args.Command) > 0 {
+		var guardErr error
+		if strings.TrimSpace(remoteCmd) != "" {
+			guardErr = dispatcher.Check(remoteCmd)
+		}
+		if guardErr == nil && len(args.Command) == 1 && strings.TrimSpace(args.Command[0]) != "" {
+			guardErr = dispatcher.Check(args.Command[0])
+		}
+		if guardErr != nil {
+			if call.writePolicyDenial != nil && call.writePolicyDenial(guardErr) {
+				return
+			}
+			writeJSON(buildErrorResponse(reqID, -32003, guardErr.Error()))
+			return
+		}
 	}
 	if spec.SessionID == "" {
 		spec.SessionID = sessionID
@@ -224,6 +244,13 @@ func (gw *Gateway) handleToolBackground(call toolInvocation) {
 		defer logReader.Close()
 		buffer := make([]byte, 32<<10)
 		pendingText := make([]byte, 0, 32<<10)
+		bgRedactMode := protocol.StreamRedactionFull
+		if extractBoolArg(argBytes, "raw_output") {
+			bgRedactMode = protocol.StreamRedactionHighConfidence
+		}
+		bgRedactor := protocol.NewStreamSecretRedactor(bgRedactMode, nil, func(text string) {
+			pushProgress(rawNotification(text))
+		})
 		publishLog := func(data []byte, final bool) {
 			pendingText = append(pendingText, data...)
 			complete := len(pendingText)
@@ -235,8 +262,11 @@ func (gw *Gateway) handleToolBackground(call toolInvocation) {
 				}
 			}
 			if complete != 0 {
-				pushProgress(rawNotification(scrubActiveModelSecrets(string(pendingText[:complete]))))
+				_, _ = bgRedactor.Write(pendingText[:complete])
 				pendingText = append(pendingText[:0], pendingText[complete:]...)
+			}
+			if final {
+				_ = bgRedactor.Flush()
 			}
 		}
 		readLog := func() error {

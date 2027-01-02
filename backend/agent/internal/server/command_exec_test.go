@@ -100,22 +100,44 @@ func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *tes
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
+	// Default Opt-Out baseline blocks `kubectl get secret -o yaml`.
+	if _, _, _, err := executeRawCommand(context.Background(), "kubectl get secret db-pass -o yaml"); err == nil || !strings.Contains(err.Error(), "deny_k8s_secret_read") {
+		t.Fatalf("expected default Opt-Out baseline to block kubectl get secret -o yaml, got %v", err)
+	}
+
+	// Explicit Opt-Out allows the command; default stream redacts both KV passwords and active model secrets.
+	t.Setenv("DOOPS_DISABLED_GUARDS", "deny_k8s_secret_read")
 	cmd, stdout, stderr, err := executeRawCommand(context.Background(), "kubectl get secret db-pass -o yaml")
 	if err != nil {
-		t.Fatalf("executeRawCommand for kubectl get secret -o yaml must succeed, got %v", err)
+		t.Fatalf("executeRawCommand with opt-out must succeed, got %v", err)
 	}
-	var out strings.Builder
+	var defaultOut strings.Builder
 	if err := waitCommandStreams(context.Background(), cmd, stdout, stderr, func(ev notificationEvent) {
-		out.WriteString(ev.Data)
+		defaultOut.WriteString(ev.Data)
 	}, false); err != nil {
 		t.Fatalf("waitCommandStreams failed: %v", err)
 	}
-	got := out.String()
+	if strings.Contains(defaultOut.String(), "c3ludGhldGljLXNlY3JldA==") || strings.Contains(defaultOut.String(), modelKeyCanary) {
+		t.Fatalf("default stream leaked secret material: %q", defaultOut.String())
+	}
+
+	// Raw output mode preserves generic KV payload while still scrubbing high-confidence & active model secrets.
+	cmdRaw, stdoutRaw, stderrRaw, err := executeRawCommand(context.Background(), "kubectl get secret db-pass -o yaml")
+	if err != nil {
+		t.Fatalf("executeRawCommand (raw) with opt-out must succeed, got %v", err)
+	}
+	var rawOut strings.Builder
+	if err := waitCommandStreamsWithMode(context.Background(), cmdRaw, stdoutRaw, stderrRaw, func(ev notificationEvent) {
+		rawOut.WriteString(ev.Data)
+	}, false, true); err != nil {
+		t.Fatalf("waitCommandStreamsWithMode failed: %v", err)
+	}
+	got := rawOut.String()
 	if !strings.Contains(got, "db_password: c3ludGhldGljLXNlY3JldA==") {
-		t.Fatalf("business Secret YAML payload was altered or missing: %q", got)
+		t.Fatalf("raw stream altered business Secret YAML payload: %q", got)
 	}
 	if strings.Contains(got, modelKeyCanary) {
-		t.Fatalf("active model key canary leaked into exec stream: %q", got)
+		t.Fatalf("active model key canary leaked into raw exec stream: %q", got)
 	}
 }
 

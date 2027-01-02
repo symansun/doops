@@ -116,7 +116,7 @@ func (h *ClientService) HandleClientRPC(w http.ResponseWriter, r *http.Request) 
 						"version":       release.Version,
 						"releaseCommit": release.Commit,
 					},
-					"capabilities": clientCapabilitiesFor(agent, h.opts.DetachedTaskTimeout),
+					"capabilities": enrichClientCapabilitiesWithReadOnlyAskGuard(agent, clientCapabilitiesFor(agent, h.opts.DetachedTaskTimeout)),
 				},
 			})
 		case "tools/call":

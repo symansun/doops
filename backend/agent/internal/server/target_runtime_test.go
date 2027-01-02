@@ -39,7 +39,10 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 			if sliceContainsString(tools, "mcp_doops_k8s_read") {
 				t.Fatalf("retired mcp_doops_k8s_read exposed: kubernetes=%v skill=%q tools=%#v", available, skill, tools)
 			}
-			if !sliceContainsString(tools, "Bash") || !sliceContainsString(tools, "mcp_doops_kb_read") || !sliceContainsString(tools, "mcp_doops_inventory_search") {
+			if sliceContainsString(tools, "Bash") {
+				t.Fatalf("non-apply ask must not expose raw Bash: %#v", tools)
+			}
+			if !sliceContainsString(tools, "mcp_doops_readonly_exec") || !sliceContainsString(tools, "mcp_doops_kb_read") || !sliceContainsString(tools, "mcp_doops_inventory_search") {
 				t.Fatalf("host diagnostics or inventory search were lost: %#v", tools)
 			}
 		}

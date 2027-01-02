@@ -6,67 +6,12 @@ import (
 	"testing"
 )
 
-func TestK8SGuardAllowsSecretAndNormalOpsByDefault(t *testing.T) {
-	t.Setenv(K8SReadOnlyEnv, "")
-
-	// Openness is the default for an authorized target: neither normal SRE
-	// operations nor Secret/kubeconfig/token kubectl commands may be blocked.
-	allowed := []string{
-		"kubectl get secrets -n oilan",
-		"kubectl describe secret/oilan-ai-wildcard-tls -n oilan",
-		"kubectl get sa -n oilan -o yaml",
-		"kubectl rollout restart deploy/h3-image -n oilan",
-		"kubectl scale deploy/api --replicas=3 -n prod",
-		"kubectl delete pod stuck-pod -n oilan",
-		"kubectl exec -it h3-image-abc -n oilan -- nvidia-smi",
-		"helm get values zhiyong-h3-image -n oilan",
-		"helm list -A",
-		"kubectl get secret db-pass -o yaml",
-		"kubectl get secrets -A -o json",
-		"kubectl get pods,secrets -n prod -o=yaml",
-		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
-		"kubectl get --raw /api/v1/namespaces/default/secrets",
-		"kubectl config view --raw",
-		"kubectl create token default -n default",
-		"echo ok && kubectl get secrets -A -o yaml | cat",
-		"echo $(kubectl get secret db-pass -o yaml)",
-		"(kubectl get secrets -n prod -o json)",
-		"command kubectl get secret db -o yaml",
-		"env FOO=1 kubectl get secrets -o=json",
-	}
-	for _, cmd := range allowed {
-		if err := Check(cmd); err != nil {
-			t.Fatalf("authorized command %q must not be blocked by default, got %v", cmd, err)
-		}
-	}
-	if _, err := CommandContext(context.Background(), "kubectl", "get", "secret", "db-pass", "-o", "yaml"); err != nil {
-		t.Fatalf("CommandContext for kubectl get secret -o yaml must not be blocked by default, got %v", err)
-	}
-}
-
-func TestK8SGuardDefaultsOpenAndBlocksWhenEnabled(t *testing.T) {
+func TestK8SGuardAllowsNormalOpsAndBlocksSecretsByDefault(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "")
 	t.Setenv(EnabledGuardsEnv, "")
+	t.Setenv(DisabledGuardsEnv, "")
 
-	// By default ALL built-in guard rules are OFF (allow) until the administrator enables them.
-	for _, cmd := range []string{
-		"kubectl get secret db-pass -o yaml",
-		"kubectl get secrets -A -o json",
-		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
-		"kubectl get --raw /api/v1/namespaces/default/secrets",
-		"kubectl config view --raw",
-		"kubectl create token default -n default",
-		"rm -rf /",
-		"apt-get install -y jq",
-	} {
-		if err := Check(cmd); err != nil {
-			t.Fatalf("default open policy must allow %q, got %v", cmd, err)
-		}
-	}
-
-	t.Setenv(EnabledGuardsEnv, RuleDenyK8SSecretRead)
-
-	// Normal daily SRE operations MUST NOT be blocked even when deny_k8s_secret_read is enabled!
+	// Normal daily SRE operations remain allowed under the default opt-out baseline.
 	allowed := []string{
 		"kubectl get secrets -n oilan",
 		"kubectl describe secret/oilan-ai-wildcard-tls -n oilan",
@@ -80,27 +25,32 @@ func TestK8SGuardDefaultsOpenAndBlocksWhenEnabled(t *testing.T) {
 	}
 	for _, cmd := range allowed {
 		if err := Check(cmd); err != nil {
-			t.Fatalf("normal SRE command %q must not be blocked, got %v", cmd, err)
+			t.Fatalf("normal SRE command %q must not be blocked by default, got %v", cmd, err)
 		}
 	}
 
-	// Only raw Secret data export / raw kubeconfig key dump / SA token minting are blocked.
-	blocked := []string{
+	// Secret payload export (including custom-columns / template), root rm, and
+	// credential file reads are blocked by default unless explicitly opted out.
+	blockedSecrets := []string{
 		"kubectl get secret db-pass -o yaml",
 		"kubectl get secrets -A -o json",
 		"kubectl get pods,secrets -n prod -o=yaml",
 		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
+		"kubectl get secret db-pass -o custom-columns=DATA:.data",
+		"kubectl get secret db-pass -o=custom-columns=DATA:.data",
+		"kubectl get secret db-pass -ocustom-columns=DATA:.data",
+		"kubectl get secret db-pass -o template --template='{{.data}}'",
+		"kubectl get secret db-pass -o template='{{.data}}'",
 		"kubectl get --raw /api/v1/namespaces/default/secrets",
 		"kubectl config view --raw",
 		"kubectl create token default -n default",
 		"echo ok && kubectl get secrets -A -o yaml | cat",
-		// Nested AST shapes caught via mvdan.cc/sh/v3/syntax (inspired by gke-labs/kubectl-ai):
 		"echo $(kubectl get secret db-pass -o yaml)",
 		"(kubectl get secrets -n prod -o json)",
 		"command kubectl get secret db -o yaml",
 		"env FOO=1 kubectl get secrets -o=json",
 	}
-	for _, cmd := range blocked {
+	for _, cmd := range blockedSecrets {
 		err := Check(cmd)
 		var be *BlockedError
 		if !errors.As(err, &be) || be.Rule != ruleDenyK8SSecretRead {
@@ -110,10 +60,38 @@ func TestK8SGuardDefaultsOpenAndBlocksWhenEnabled(t *testing.T) {
 			t.Fatalf("ReportedDenial(%q) = %#v, want %q", err.Error(), rep, ruleDenyK8SSecretRead)
 		}
 	}
+	if _, err := CommandContext(context.Background(), "kubectl", "get", "secret", "db-pass", "-o", "yaml"); err == nil {
+		t.Fatal("CommandContext for kubectl get secret -o yaml must be blocked by default")
+	}
+}
+
+func TestK8SGuardSupportsExplicitOptOut(t *testing.T) {
+	t.Setenv(K8SReadOnlyEnv, "")
+	t.Setenv(EnabledGuardsEnv, "")
+	t.Setenv(DisabledGuardsEnv, RuleDenyK8SSecretRead+","+RuleDenyRmRootFilesystem+","+RuleDenyCredFileRead)
+
+	// Explicit opt-out restores open execution for opted-out rules.
+	for _, cmd := range []string{
+		"kubectl get secret db-pass -o yaml",
+		"kubectl get secret db-pass -o custom-columns=DATA:.data",
+		"kubectl get secrets -A -o json",
+		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
+		"kubectl get --raw /api/v1/namespaces/default/secrets",
+		"kubectl config view --raw",
+		"kubectl create token default -n default",
+		"rm -rf /",
+		"cat ~/.pgpass",
+		"apt-get install -y jq",
+	} {
+		if err := Check(cmd); err != nil {
+			t.Fatalf("opted-out policy must allow %q, got %v", cmd, err)
+		}
+	}
 }
 
 func TestK8SGuardOptInReadOnlyModeBlocksMutations(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "1")
+	t.Setenv(DisabledGuardsEnv, RuleDenyK8SSecretRead)
 
 	for _, cmd := range []string{
 		"kubectl get nodes -o wide",

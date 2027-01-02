@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 
 	"github.com/user/doops/agent/api"
@@ -20,6 +21,20 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 		if strings.TrimSpace(args.Instruction) == "" {
 			writeJSON(buildErrorResponse(reqID, -32602, "apply requires a non-empty instruction"))
 			return
+		}
+	}
+	if args.Skill != "" {
+		cleanSkill := strings.TrimSpace(args.Skill)
+		if cleanSkill != args.Skill || !skillSlugPattern.MatchString(cleanSkill) {
+			writeJSON(buildErrorResponse(reqID, -32602, "invalid_skill_slug: skill must match ^[a-z0-9][a-z0-9-]{0,62}$"))
+			return
+		}
+		skillsRoot := gw.skillsRootDir()
+		if info, statErr := os.Stat(skillsRoot); statErr == nil && info.IsDir() {
+			if !agentHasSkillInstalled(skillsRoot, cleanSkill) {
+				writeJSON(buildErrorResponse(reqID, -32602, "skill_not_found_on_target: skill "+cleanSkill+" is not installed on target Agent"))
+				return
+			}
 		}
 	}
 	if len(args.CredentialRefs) != 0 {
@@ -175,8 +190,8 @@ func validatePromptCredentialAccess(operation string, hasCredentials bool) error
 		return nil
 	}
 	operation = strings.ToLower(strings.TrimSpace(operation))
-	if operation == "" || operation == "ask" || operation == "apply" {
+	if operation == "apply" {
 		return nil
 	}
-	return errors.New("credential bindings require an ask or apply operation")
+	return errors.New("credential bindings require an apply operation")
 }

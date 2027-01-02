@@ -1131,8 +1131,15 @@ func handleGatewayOpaqueReleaseReverseRPC(h *GatewayHub, agent *GatewayAgent, id
 
 // ── Agent Internal Tool Handler (for Gateway HTTP / CLI `doops skill run`) ──
 
+const envRequireSkillApplyFlag = "DOOPS_REQUIRE_SKILL_APPLY_FLAG"
+
+func requireSkillApplyFlag() bool {
+	return strings.TrimSpace(os.Getenv(envRequireSkillApplyFlag)) == "1"
+}
+
 type internalSkillExecToolParams struct {
 	skillExecRequest
+	Apply     *bool                        `json:"apply,omitempty"`
 	CredFiles map[string]string            `json:"cred_files,omitempty"`
 	UsedCreds []skillExecCredentialRefUsed `json:"used_creds,omitempty"`
 	SystemEnv map[string]string            `json:"system_env,omitempty"`
@@ -1151,6 +1158,14 @@ func handleToolSkillExec(gw *Gateway, call toolInvocation) {
 			}
 		}
 	}()
+	if params.SystemEnv["DOOPS_RUN_ID"] == "" && isApplyOnlySkillScript(gw.skillsRootDir(), params.Skill, params.Script) {
+		explicitlyFalse := params.Apply != nil && !*params.Apply
+		omittedAndRequired := params.Apply == nil && requireSkillApplyFlag()
+		if explicitlyFalse || omittedAndRequired {
+			call.writeJSON(buildErrorResponse(call.reqID, -32003, "skill_exec_apply_required: script requires --apply"))
+			return
+		}
+	}
 	resp, err := executeSkillScriptWithOpaqueFilesAndSystemEnv(
 		call.ctx,
 		gw.skillsRootDir(),

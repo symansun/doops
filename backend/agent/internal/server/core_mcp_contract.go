@@ -32,6 +32,7 @@ var coreMCPContracts = []coreMCPContract{
 			{Name: monitorReadMCPToolName, ReadOnly: true},
 			{Name: helmMCPToolName, KubernetesOnly: true},
 			{Name: kbReadMCPToolName, ReadOnly: true},
+			{Name: readonlyExecMCPToolName, ReadOnly: true},
 			{Name: skillExecMCPToolName},
 			{Name: sshExecMCPToolName},
 		},
@@ -113,6 +114,8 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 			tools = append(tools, helmMCPToolDefinition())
 		case kbReadMCPToolName:
 			tools = append(tools, kbReadMCPToolDefinition())
+		case readonlyExecMCPToolName:
+			tools = append(tools, readonlyExecMCPToolDefinition())
 		case skillExecMCPToolName:
 			tools = append(tools, skillExecMCPToolDefinition())
 		case sshExecMCPToolName:

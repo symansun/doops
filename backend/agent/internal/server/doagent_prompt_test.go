@@ -59,7 +59,7 @@ func TestAgentPromptNotificationIncludesAssistantDeltaKind(t *testing.T) {
 				params, _ := req["params"].(map[string]interface{})
 				prompt, _ := params["prompt"].(string)
 				allowed, _ := params["allowedTools"].([]interface{})
-				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Bash,Agent,mcp_doops_inventory_search,mcp_doops_monitor_read,mcp_doops_kb_read,mcp_doops_skill_exec,mcp_doops_ssh_exec" {
+				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Agent,mcp_doops_inventory_search,mcp_doops_monitor_read,mcp_doops_kb_read,mcp_doops_readonly_exec,mcp_doops_skill_exec,mcp_doops_ssh_exec" {
 					t.Fatalf("ordinary prompt must expose the Auto diagnostic tool surface: %#v", params)
 				}
 				if params["responseMode"] != "stream" {
@@ -1343,8 +1343,8 @@ func TestValidatePromptCredentialAccess(t *testing.T) {
 		wantError bool
 	}{
 		{name: "no credentials", operation: "ask", has: false},
-		{name: "generic ask", operation: "ask", has: true},
-		{name: "implicit ask", operation: "", has: true},
+		{name: "generic ask denied", operation: "ask", has: true, wantError: true},
+		{name: "implicit ask denied", operation: "", has: true, wantError: true},
 		{name: "apply generic", operation: "apply", has: true},
 		{name: "unsupported operation denied", operation: "inspect", has: true, wantError: true},
 	}

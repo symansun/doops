@@ -333,6 +333,20 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 
 func internalCallCommandSummary(tool string, rawArgs json.RawMessage, args map[string]interface{}) string {
 	summary := "internal " + tool
+	if tool == skillExecInternalTool {
+		skill := strings.TrimSpace(extractStringArg(rawArgs, "skill"))
+		script := strings.TrimSpace(extractStringArg(rawArgs, "script"))
+		applyFlag := extractBoolArg(rawArgs, "apply")
+		argCount := 0
+		if rawList, ok := args["args"].([]string); ok {
+			argCount = len(rawList)
+		} else if rawAny, ok := args["args"].([]interface{}); ok {
+			argCount = len(rawAny)
+		}
+		if skill != "" || script != "" {
+			return trimTail(fmt.Sprintf("internal doops_skill_exec skill=%s script=%s apply=%t args=%d", skill, script, applyFlag, argCount), 512)
+		}
+	}
 	if tool == "doops_ssh" {
 		host := strings.TrimSpace(scrubAuditError(extractStringArg(rawArgs, "host")))
 		if host != "" {

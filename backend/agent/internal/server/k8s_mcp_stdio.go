@@ -230,7 +230,7 @@ func callK8SMCPToolDomain(
 		})
 	}
 	switch call.Name {
-	case inventorySearchMCPToolName, monitorReadMCPToolName, skillExecMCPToolName, sshExecMCPToolName:
+	case inventorySearchMCPToolName, monitorReadMCPToolName, readonlyExecMCPToolName, skillExecMCPToolName, sshExecMCPToolName:
 		// Gateway-scoped session-bound broker tools; session is strictly bound from cwd.
 	case helmMCPToolName:
 		if !k8sMCPOperationAllowed(call.Arguments, helmMutationOperations) {
@@ -245,7 +245,7 @@ func callK8SMCPToolDomain(
 	default:
 		return mcpErrorResponse(request.ID, -32601, "unknown tool")
 	}
-	if call.Name == inventorySearchMCPToolName || call.Name == monitorReadMCPToolName || call.Name == kbReadMCPToolName || call.Name == skillExecMCPToolName || call.Name == sshExecMCPToolName {
+	if call.Name == inventorySearchMCPToolName || call.Name == monitorReadMCPToolName || call.Name == kbReadMCPToolName || call.Name == readonlyExecMCPToolName || call.Name == skillExecMCPToolName || call.Name == sshExecMCPToolName {
 		ctx, cancel := context.WithTimeout(ctx, timeouts.MCPToolTimeout-timeouts.MCPCallSettle)
 		defer cancel()
 		var result string
@@ -255,6 +255,8 @@ func callK8SMCPToolDomain(
 			result, err = handleMonitorReadMCPCall(ctx, boundSessionID, call.Arguments)
 		case kbReadMCPToolName:
 			result, err = handleKBReadMCPCall(ctx, boundSessionID, call.Arguments)
+		case readonlyExecMCPToolName:
+			result, err = handleReadOnlyExecMCPCall(ctx, boundSessionID, call.Arguments)
 		case skillExecMCPToolName:
 			result, err = handleSkillExecMCPCall(ctx, boundSessionID, call.Arguments)
 		case sshExecMCPToolName:

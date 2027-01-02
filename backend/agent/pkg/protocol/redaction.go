@@ -495,3 +495,282 @@ func ScrubActiveModelSecretsBytes(b []byte) []byte {
 	}
 	return []byte(scrubbed)
 }
+
+// RedactHighConfidenceSecrets scrubs active model keys, PEM private keys,
+// URL userinfo, Bearer/Basic authorization headers, and known high-confidence
+// vendor/Gateway token prefixes without applying broad key=value regexes that
+// could corrupt structured JSON/YAML outputs in --raw mode.
+func RedactHighConfidenceSecrets(s string) string {
+	if s == "" {
+		return s
+	}
+	s = ScrubActiveModelSecrets(s)
+	if !highConfidenceRedactionMayMatch(s) {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	var b strings.Builder
+	changed := false
+	inPEM := false
+	for _, raw := range lines {
+		line, ending := raw, ""
+		if strings.HasSuffix(line, "\n") {
+			line, ending = line[:len(line)-1], "\n"
+		}
+		if inPEM {
+			changed = true
+			b.WriteString("[REDACTED PRIVATE KEY]")
+			b.WriteString(ending)
+			if rePEMEnd.MatchString(line) {
+				inPEM = false
+			}
+			continue
+		}
+		if rePEMBegin.MatchString(line) {
+			changed = true
+			if rePEMEnd.MatchString(line) {
+				b.WriteString(reInlinePEM.ReplaceAllString(line, "[REDACTED PRIVATE KEY]"))
+			} else {
+				b.WriteString("[REDACTED PRIVATE KEY]")
+				inPEM = true
+			}
+			b.WriteString(ending)
+			continue
+		}
+		redacted := redactHighConfidenceLine(line)
+		if redacted != line {
+			changed = true
+		}
+		b.WriteString(redacted)
+		b.WriteString(ending)
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
+var highConfidenceMarkersLower = []string{
+	"private key", "://", "bearer", "basic",
+	"akia", "asia", "aida", "aroa", "ghp_", "github_pat_",
+	"glpat-", "xox", "aiza", "sk-", "pk_", "hf_", "nvapi-", "gsk_", "xai-",
+	"dgw_", "dga_", "doops_", "ltai", "akid", "aklt", "cap_", "npm_",
+}
+
+func highConfidenceRedactionMayMatch(s string) bool {
+	if strings.Contains(s, "SEC") {
+		return true
+	}
+	for _, marker := range highConfidenceMarkersLower {
+		if containsFoldASCII(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactHighConfidenceLine(s string) string {
+	s = reInlinePEM.ReplaceAllString(s, "[REDACTED PRIVATE KEY]")
+	s = reURLUserInfo.ReplaceAllString(s, "${1}...REDACTED@")
+	s = reBearerAuth.ReplaceAllString(s, "${1}...REDACTED")
+	s = reBasicAuth.ReplaceAllString(s, "${1}...REDACTED")
+	s = reAWSAccessKey.ReplaceAllString(s, "...REDACTED")
+	s = reVendorToken.ReplaceAllString(s, "...REDACTED")
+	for _, pattern := range InlineCredentialMaterialPatterns {
+		s = pattern.ReplaceAllString(s, "...REDACTED")
+	}
+	return s
+}
+
+// StreamRedactionMode controls whether StreamSecretRedactor applies full
+// RedactSecretText or high-confidence-only redaction (for --raw streams).
+type StreamRedactionMode int
+
+const (
+	StreamRedactionFull StreamRedactionMode = iota
+	StreamRedactionHighConfidence
+)
+
+const (
+	streamRedactorMaxLineHold  = 32 << 10
+	streamRedactorMaxEmitBytes = 64 << 10
+	streamRedactorMinOverlap   = 256
+)
+
+// StreamSecretRedactor scrubs literal secret values (including cross-chunk
+// splits) and pattern-matched secrets (including multi-line PEM blocks) from
+// streaming command/SSH output. Complete lines ending in '\n' emit immediately;
+// an incomplete trailing line is held until '\n' or Flush() (or flushed with a
+// sliding overlap window once it exceeds 64 KiB) so secrets split across TCP
+// or pipe chunks cannot escape redaction.
+type StreamSecretRedactor struct {
+	mode     StreamRedactionMode
+	replacer *strings.Replacer
+	overlap  int
+	inPEM    bool
+	buf      []byte
+	emit     func(string)
+}
+
+func NewStreamSecretRedactor(mode StreamRedactionMode, literals []string, emit func(string)) *StreamSecretRedactor {
+	seen := make(map[string]struct{}, len(literals))
+	ordered := make([]string, 0, len(literals))
+	maxSecretLen := 0
+	for _, raw := range literals {
+		if len(raw) == 0 {
+			continue
+		}
+		if _, dup := seen[raw]; dup {
+			continue
+		}
+		seen[raw] = struct{}{}
+		ordered = append(ordered, raw)
+		if len(raw) > maxSecretLen {
+			maxSecretLen = len(raw)
+		}
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if len(ordered[i]) != len(ordered[j]) {
+			return len(ordered[i]) > len(ordered[j])
+		}
+		return ordered[i] < ordered[j]
+	})
+	var replacer *strings.Replacer
+	if len(ordered) > 0 {
+		pairs := make([]string, 0, len(ordered)*2)
+		for _, v := range ordered {
+			pairs = append(pairs, v, ModelSecretRedactionReplacement)
+		}
+		replacer = strings.NewReplacer(pairs...)
+	}
+	overlap := streamRedactorMinOverlap
+	if maxSecretLen > overlap {
+		overlap = maxSecretLen
+	}
+	return &StreamSecretRedactor{
+		mode:     mode,
+		replacer: replacer,
+		overlap:  overlap,
+		emit:     emit,
+	}
+}
+
+func (r *StreamSecretRedactor) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	r.buf = append(r.buf, p...)
+	if idx := lastByteIndex(r.buf, '\n'); idx >= 0 {
+		ready := string(r.buf[:idx+1])
+		r.buf = append(r.buf[:0], r.buf[idx+1:]...)
+		r.emitLines(ready)
+	}
+	for len(r.buf) > streamRedactorMaxLineHold+r.overlap {
+		cut := len(r.buf) - r.overlap
+		if cut > streamRedactorMaxEmitBytes {
+			cut = streamRedactorMaxEmitBytes
+		}
+		cut = utf8Boundary(r.buf, cut)
+		if cut <= 0 {
+			break
+		}
+		chunk := string(r.buf[:cut])
+		r.buf = append(r.buf[:0], r.buf[cut:]...)
+		r.emitSingleSegment(chunk, "")
+	}
+	return len(p), nil
+}
+
+func (r *StreamSecretRedactor) Flush() error {
+	if len(r.buf) == 0 {
+		return nil
+	}
+	rem := string(r.buf)
+	r.buf = r.buf[:0]
+	r.emitLines(rem)
+	return nil
+}
+
+func (r *StreamSecretRedactor) emitLines(text string) {
+	if text == "" || r.emit == nil {
+		return
+	}
+	var out strings.Builder
+	for _, raw := range strings.SplitAfter(text, "\n") {
+		if raw == "" {
+			continue
+		}
+		line, ending := raw, ""
+		if strings.HasSuffix(line, "\n") {
+			line, ending = line[:len(line)-1], "\n"
+		}
+		out.WriteString(r.redactSegment(line))
+		out.WriteString(ending)
+	}
+	if out.Len() > 0 {
+		r.emit(out.String())
+	}
+}
+
+func (r *StreamSecretRedactor) emitSingleSegment(seg, ending string) {
+	if seg == "" || r.emit == nil {
+		return
+	}
+	r.emit(r.redactSegment(seg) + ending)
+}
+
+func (r *StreamSecretRedactor) redactSegment(line string) string {
+	if r.inPEM {
+		if rePEMEnd.MatchString(line) {
+			r.inPEM = false
+		}
+		return "[REDACTED PRIVATE KEY]"
+	}
+	if rePEMBegin.MatchString(line) {
+		if rePEMEnd.MatchString(line) {
+			line = reInlinePEM.ReplaceAllString(line, "[REDACTED PRIVATE KEY]")
+		} else {
+			r.inPEM = true
+			return "[REDACTED PRIVATE KEY]"
+		}
+	}
+	if r.replacer != nil {
+		line = r.replacer.Replace(line)
+	}
+	line = ScrubActiveModelSecrets(line)
+	if r.mode == StreamRedactionHighConfidence {
+		if highConfidenceRedactionMayMatch(line) {
+			line = redactHighConfidenceLine(line)
+		}
+		return line
+	}
+	if redactionMayContainSecret(line) {
+		line = redactSecretLine(line)
+	}
+	return line
+}
+
+func lastByteIndex(b []byte, target byte) int {
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func utf8Boundary(b []byte, limit int) int {
+	if limit >= len(b) {
+		return len(b)
+	}
+	if limit <= 0 {
+		return 0
+	}
+	for i := 0; i < 4 && limit > 0; i++ {
+		if (b[limit] & 0xC0) != 0x80 {
+			return limit
+		}
+		limit--
+	}
+	return limit
+}

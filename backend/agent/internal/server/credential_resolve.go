@@ -38,6 +38,9 @@ func (h *GatewayHub) resolveExplicitCredentials(
 	if len(names) == 0 && !autoHelm {
 		return nil, nil
 	}
+	if len(names) > 0 && action != ActionExec {
+		return nil, ErrCredentialForbidden
+	}
 	if !h.credentialStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 		return nil, ErrCredentialForbidden
 	}
@@ -154,11 +157,19 @@ func uniqueCredentialReferences(names []string) []string {
 // TLS or opaque credential writes a Secret into the namespace; creating one of
 // those still requires the operator to ask for it by name.
 func automaticHelmCredentialEligible(action GatewayAction, skill string) bool {
-	switch strings.TrimSpace(skill) {
-	case "doweb":
+	if action != ActionExec {
 		return false
 	}
-	return action == ActionExec
+	spec, ok := builtinCapabilityToolSpecs[strings.TrimSpace(skill)]
+	if !ok {
+		return false
+	}
+	for _, tool := range spec.MutationTools {
+		if tool == helmMCPToolName {
+			return true
+		}
+	}
+	return false
 }
 
 // helmCredentialIDs returns the stable IDs of the active Helm repository

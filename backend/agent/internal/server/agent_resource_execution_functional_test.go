@@ -311,7 +311,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	finishManifestTestCall(t, client, 15)
 	third := <-turns
 	version = fmt.Sprintf("目标清单版本 %d", newManifest.Revision)
-	if third.Session != first.Session || !strings.Contains(third.Prompt, version) || !strings.Contains(third.Prompt, "可能过期") || !strings.Contains(third.System, "可能过期") || !strings.Contains(third.System, "Kubernetes 可用集群：false") || slices.Contains(third.Tools, "mcp_doops_k8s_read") || !slices.Contains(third.Tools, "Bash") {
+	if third.Session != first.Session || !strings.Contains(third.Prompt, version) || !strings.Contains(third.Prompt, "可能过期") || !strings.Contains(third.System, "可能过期") || !strings.Contains(third.System, "Kubernetes 可用集群：false") || slices.Contains(third.Tools, "mcp_doops_k8s_read") || slices.Contains(third.Tools, "Bash") || !slices.Contains(third.Tools, "mcp_doops_readonly_exec") {
 		t.Fatalf("stale/conflicting cluster turn: %+v", third)
 	}
 	checkManifestAudit(t, f, user, session, ActionAsk, "success", newManifest.Revision, "cluster/cluster-id")
