@@ -286,7 +286,7 @@ func TestSensitiveFilterBlocksGatewayToolCalls(t *testing.T) {
 		t.Fatalf("enable filter: %v", err)
 	}
 
-	lifecycleSend(t, client, 2, "doops_shell", "sensitive-session", map[string]any{"command": "echo rm -rf /"})
+	lifecycleSend(t, client, 2, "doops_shell", "sensitive-session", map[string]any{"command": "echo DROP CANARY_TABLE"})
 	response := readK8SFunctionalResponse(t, client, 2)
 	rpcError, _ := response["error"].(map[string]any)
 	if rpcError == nil || rpcError["code"] != float64(-32003) || rpcError["message"] != "sensitive_command_blocked" {

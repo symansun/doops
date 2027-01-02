@@ -189,10 +189,27 @@ func credentialTargetPermissionAudit(t *testing.T, f *executionLifecycleFixture,
 }
 
 func TestTargetCredentialPromptUsesOperationAction(t *testing.T) {
+	t.Run("ask_rejects_credential_refs", func(t *testing.T) {
+		t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("p", 32))
+		f := newExecutionLifecycleFixture(t, GatewayHubOptions{OperationTimeout: 3 * time.Second})
+		user := f.user(t, "database-operator", ScopeGrant{Cluster: "dev", Instance: "local"})
+		scope := CredentialGrantScope{Cluster: "dev", Instance: "local", Namespace: "apps", Use: CredentialUseDatabase}
+		resource, _, _ := credentialTargetPermissionResource(t, f, f.admin, scope)
+		agent, client := newCredentialTargetPermissionAgent(t, f), f.client(t, user)
+		lifecycleSend(t, client, 2, "doops_agent_prompt", "database-ask", map[string]interface{}{
+			"operation": "ask", "instruction": "query: SELECT 1 AS permission_probe", "credential_refs": []string{resource.Name},
+		})
+		response := lifecycleResponse(t, client, 2, "credential bindings require an apply operation")
+		if response["error"].(map[string]interface{})["code"] != float64(-32602) {
+			t.Fatalf("ask credential binding returned wrong error code: %#v", response)
+		}
+		agent.noCalls(t)
+	})
+
 	for _, operation := range []struct {
 		name   string
 		action GatewayAction
-	}{{"ask", ActionAsk}, {"apply", ActionExec}} {
+	}{{"apply", ActionExec}} {
 		t.Run(operation.name, func(t *testing.T) {
 			t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("p", 32))
 			f := newExecutionLifecycleFixture(t, GatewayHubOptions{OperationTimeout: 3 * time.Second})
@@ -288,7 +305,7 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 	for _, operation := range []struct {
 		name   string
 		action GatewayAction
-	}{{"ask", ActionAsk}, {"apply", ActionExec}} {
+	}{{"apply", ActionExec}} {
 		for _, scenario := range []string{"no_grant", "wrong_user_target", "wrong_grant_cluster", "wrong_grant_instance", "no_active_version", "revoked_version", "revoked_grant"} {
 			t.Run(operation.name+"/"+scenario, func(t *testing.T) {
 				t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("p", 32))
@@ -394,7 +411,7 @@ func TestTargetCredentialPromptRechecksQueuedAuthority(t *testing.T) {
 	for _, operation := range []struct {
 		name   string
 		action GatewayAction
-	}{{"ask", ActionAsk}, {"apply", ActionExec}} {
+	}{{"apply", ActionExec}} {
 		for _, revoke := range []string{"token", "operation_action", "same_name_credential", "grant_id", "revoked_grant", "revoked_version"} {
 			t.Run(operation.name+"/"+revoke, func(t *testing.T) {
 				t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("p", 32))
@@ -508,7 +525,7 @@ func TestTargetCredentialRechecksOperationAuthorityAfterMaterialization(t *testi
 	agent, client := newCredentialTargetPermissionAgent(t, f), f.client(t, user)
 	const session = "permission-during-materialization"
 	lifecycleSend(t, client, 2, "doops_agent_prompt", session, map[string]interface{}{
-		"operation": "ask", "instruction": "SELECT 1", "credential_refs": []string{resource.Name},
+		"operation": "apply", "instruction": "apply the authorized synthetic database change", "credential_refs": []string{resource.Name},
 	})
 	materialization := agent.call(t, client, "doops_credential_materialize", session)
 	auth, err := f.store.VerifyUserToken(user.Plaintext)

@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.324] — 2027-01-02
+
+### Fixed
+
+- **对齐 6 处既有 Agent/Gateway 集成测试与新安全/CLI 契约并完成正式发布**：更新 `TestManifestCLIAskAndExec`（CLI 错误走 `stderr`）、`TestCommandPolicyFunctional`（`blocked_command` 返回 `-32003`）、`TestSensitiveFilterBlocksGatewayToolCalls`（避开默认开启的 `delete_root_filesystem` 守卫）、`TestCOSCLIThroughGatewayAndRealAgent`（非空目录复写传 `--force`）及 `credential_target_permission_test.go`（`operation=ask` 传 `credential_refs` 强制拒绝，`apply` 覆盖权限重检闭环）；保持 `StreamSecretRedactor` 对显式字面量脱敏输出 `[REDACTED]` 兼容原 SSH 契约（`v0.3.323` 因上述 6 处旧集成测试未同步新契约被 CI 拦截，本次由 `v0.3.324` 正式发布）。
+
 ## [0.3.323] — 2027-01-02
 
 ### Fixed

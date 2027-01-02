@@ -144,7 +144,11 @@ func init(){ b,e:=os.ReadFile(os.Getenv("AWS_CA_BUNDLE"));if e!=nil{panic(e)};p:
 		if !strings.Contains(out, "workspace: synced") {
 			t.Fatalf("workspace not synced: %s", out)
 		}
-		runCLI("pull", "--target", "allowed", "--dest", dest)
+		if mode == 0755 {
+			runCLI("pull", "--target", "allowed", "--dest", dest)
+		} else {
+			runCLI("pull", "--target", "allowed", "--dest", dest, "--force")
+		}
 		for _, file := range []string{remote, filepath.Join(dest, "run.sh")} {
 			info, err := os.Stat(file)
 			if err != nil || info.Mode().Perm() != mode {

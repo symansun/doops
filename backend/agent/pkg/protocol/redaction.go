@@ -639,7 +639,7 @@ func NewStreamSecretRedactor(mode StreamRedactionMode, literals []string, emit f
 	if len(ordered) > 0 {
 		pairs := make([]string, 0, len(ordered)*2)
 		for _, v := range ordered {
-			pairs = append(pairs, v, ModelSecretRedactionReplacement)
+			pairs = append(pairs, v, "[REDACTED]")
 		}
 		replacer = strings.NewReplacer(pairs...)
 	}

@@ -106,7 +106,7 @@ printf '{}\n'
 				requireNoStart(t)
 				rpcError, _ := response["error"].(map[string]any)
 				message, _ := rpcError["message"].(string)
-				if rpcError["code"] != float64(-32602) || !isDenial(message) || response["result"] != nil {
+				if rpcError["code"] != float64(-32003) || !isDenial(message) || response["result"] != nil {
 					t.Fatalf("expected known pre-start rejection %q: %#v", denial, response)
 				}
 			})

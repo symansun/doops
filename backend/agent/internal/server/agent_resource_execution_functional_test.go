@@ -527,14 +527,14 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 		}
 		if missing {
 			out, stderr, err := run("ask", "omit terminal event")
-			if err == nil || !strings.Contains(out, "turn_finished_missing") || !strings.Contains(stderr, missingExecutionManifest) {
+			if err == nil || !strings.Contains(stderr, "turn_finished_missing") || !strings.Contains(stderr, missingExecutionManifest) {
 				t.Fatalf("CLI incomplete ask: %v stdout %q stderr %q", err, out, stderr)
 			}
 			checkManifestAudit(t, f, user, "cli-ask", ActionAsk, "outcome_unknown", 0)
 			t.Run("pre-admission rejection", func(t *testing.T) {
 				t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
 				out, stderr, err := run("ask", "inspect "+ordersSiteRef)
-				if err == nil || !strings.Contains(out, "doagent_unavailable") || strings.Contains(stderr, missingExecutionManifest) {
+				if err == nil || !strings.Contains(stderr, "doagent_unavailable") || strings.Contains(stderr, missingExecutionManifest) {
 					t.Fatalf("CLI failed ask: %v stdout %q stderr %q", err, out, stderr)
 				}
 				checkManifestAudit(t, f, user, "cli-ask", ActionAsk, "error", 0)
