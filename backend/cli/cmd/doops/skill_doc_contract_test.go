@@ -145,8 +145,8 @@ func repoRootFromDoopsCLI(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "skills", "doops", "SKILL.md")); err != nil {
-		t.Fatalf("repo root %s missing skills/doops/SKILL.md: %v", root, err)
+	if _, err := os.Stat(filepath.Join(root, "skill", "doops", "SKILL.md")); err != nil {
+		t.Fatalf("repo root %s missing skill/doops/SKILL.md: %v", root, err)
 	}
 	return root
 }
@@ -295,7 +295,7 @@ func runCompiledCLIHelp(t *testing.T, binary, home string, path []string) (strin
 
 func TestSkillDocCommandsAndGuidesMatchCompiledCLI(t *testing.T) {
 	root := repoRootFromDoopsCLI(t)
-	skillPath := filepath.Join(root, "skills", "doops", "SKILL.md")
+	skillPath := filepath.Join(root, "skill", "doops", "SKILL.md")
 	if _, err := os.Stat(skillPath); err != nil {
 		t.Fatalf("stat SKILL.md: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestSkillDocCommandsAndGuidesMatchCompiledCLI(t *testing.T) {
 	}
 
 	docFiles := []string{skillPath}
-	refsDir := filepath.Join(root, "skills", "doops", "references")
+	refsDir := filepath.Join(root, "skill", "doops", "references")
 	if entries, err := os.ReadDir(refsDir); err == nil {
 		for _, entry := range entries {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
@@ -528,10 +528,10 @@ func TestUsageGuideSQLAndGuideTemplatesMatchCLI(t *testing.T) {
 
 func TestOrphanedRunWorkflowRemovedAndSystemPromptHasNoPhantomKBCommand(t *testing.T) {
 	root := repoRootFromDoopsCLI(t)
-	if _, err := os.Stat(filepath.Join(root, "skills", "system", "run-workflow")); !os.IsNotExist(err) {
-		t.Fatalf("orphaned foreign skill skills/system/run-workflow must not exist (stat err=%v)", err)
+	if _, err := os.Stat(filepath.Join(root, "skill", "system", "run-workflow")); !os.IsNotExist(err) {
+		t.Fatalf("orphaned foreign skill skill/system/run-workflow must not exist (stat err=%v)", err)
 	}
-	promptBytes, err := os.ReadFile(filepath.Join(root, "skills", "agent", "system_prompt.md"))
+	promptBytes, err := os.ReadFile(filepath.Join(root, "skill", "agent", "system_prompt.md"))
 	if err != nil {
 		t.Fatalf("read system_prompt.md: %v", err)
 	}

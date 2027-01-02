@@ -244,7 +244,7 @@ func TestAgentPromptRefreshesPermissionModeForReusedSession(t *testing.T) {
 // one the Agent actually offers in some mode, or the model is sent to a tool that
 // does not exist.
 func TestAgentSystemPromptNamesOnlyOfferedTools(t *testing.T) {
-	prompt, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "system_prompt.md"))
+	prompt, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skill", "agent", "system_prompt.md"))
 	if err != nil {
 		t.Fatalf("read system prompt: %v", err)
 	}
@@ -1259,7 +1259,7 @@ func TestLoadDoagentSystemPromptEnvAndSkillsRootFallback(t *testing.T) {
 }
 
 func TestAssembleDoagentSystemPromptDynamicModesAndSkillCatalog(t *testing.T) {
-	systemPromptBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "agent", "system_prompt.md"))
+	systemPromptBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skill", "agent", "system_prompt.md"))
 	if err != nil {
 		t.Fatalf("read system_prompt.md: %v", err)
 	}

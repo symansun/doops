@@ -8,7 +8,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def test_skill_contains_the_complete_documented_host_probe():
-    skill = (BACKEND.parent / "skills/agent/shell/SKILL.md").read_text()
+    skill = (BACKEND.parent / "skill/agent/shell/SKILL.md").read_text()
     guide = (BACKEND / "docs/PHYSICAL_HOST_ACCESS.md").read_text()
     pattern = r"^```bash\n(.*?)^```"
     skill_blocks = re.findall(pattern, skill, re.MULTILINE | re.DOTALL)

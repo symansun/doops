@@ -6,8 +6,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RELEASE_DIR="${1:?usage: package-skill-release.sh <release-dir>}"
 
-if [[ ! -f "${ROOT_DIR}/skills/doops/SKILL.md" ]]; then
-  echo "missing skills/doops/SKILL.md" >&2
+if [[ ! -f "${ROOT_DIR}/skill/doops/SKILL.md" ]]; then
+  echo "missing skill/doops/SKILL.md" >&2
   exit 1
 fi
 if [[ ! -f "${ROOT_DIR}/backend/scripts/install.sh" ]]; then
@@ -38,12 +38,12 @@ staging="$(mktemp -d "${TMPDIR:-/tmp}/doops-skill.XXXXXX")"
 trap 'rm -rf "${staging}"' EXIT
 mkdir -p "${staging}/skills" "${staging}/scripts"
 
-cp "${ROOT_DIR}/skills/doops/SKILL.md" "${staging}/skills/SKILL.md"
-if [[ -d "${ROOT_DIR}/skills/doops/agents" ]]; then
-  cp -R "${ROOT_DIR}/skills/doops/agents" "${staging}/skills/agents"
+cp "${ROOT_DIR}/skill/doops/SKILL.md" "${staging}/skills/SKILL.md"
+if [[ -d "${ROOT_DIR}/skill/doops/agents" ]]; then
+  cp -R "${ROOT_DIR}/skill/doops/agents" "${staging}/skills/agents"
 fi
-if [[ -d "${ROOT_DIR}/skills/doops/references" ]]; then
-  cp -R "${ROOT_DIR}/skills/doops/references" "${staging}/skills/references"
+if [[ -d "${ROOT_DIR}/skill/doops/references" ]]; then
+  cp -R "${ROOT_DIR}/skill/doops/references" "${staging}/skills/references"
 fi
 # Clean macOS AppleDouble / Finder metadata if present in local checkouts.
 find "${staging}/skills" \( -name '._*' -o -name '.DS_Store' \) -delete

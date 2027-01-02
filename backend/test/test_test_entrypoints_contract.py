@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WEB_ROOT = ROOT / "web"
 PACKAGE_JSON = WEB_ROOT / "package.json"
-TEST_ROOTS = (WEB_ROOT / "lib", ROOT / "plugins", ROOT / "skills")
-TEST_PATH = re.compile(r"(?<!\S)(?:lib|\.\./(?:plugins|skills))/[^\s]+\.test\.mjs")
+TEST_ROOTS = (WEB_ROOT / "lib", ROOT / "plugins", ROOT / "skill")
+TEST_PATH = re.compile(r"(?<!\S)(?:lib|\.\./(?:plugins|skill))/[^\s]+\.test\.mjs")
 
 
 def _declared_test_files() -> list[str]:

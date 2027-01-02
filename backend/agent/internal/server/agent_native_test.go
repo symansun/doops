@@ -14,7 +14,7 @@ import (
 )
 
 func TestApplicationContainerCatalogOnHost(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "..", "skills", "agent")
+	root := filepath.Join("..", "..", "..", "..", "skill", "agent")
 	catalog := formatDynamicSkillCatalog(root, false)
 	if !strings.Contains(catalog, "`image-build`") || strings.Contains(catalog, "`k8s`") {
 		t.Fatalf("host should see container builds without Kubernetes skills: %s", catalog)

@@ -398,10 +398,10 @@ func TestAgentOrchestrationSkillCatalogMatchesRepoSkills(t *testing.T) {
 			t.Fatalf("builtin skill %q missing from agentOrchestrationKnownSkills", entry.Name())
 		}
 	}
-	agentSkillsDir := filepath.Join("..", "..", "..", "..", "skills", "agent")
+	agentSkillsDir := filepath.Join("..", "..", "..", "..", "skill", "agent")
 	agentEntries, err := os.ReadDir(agentSkillsDir)
 	if err != nil {
-		t.Fatalf("read skills/agent: %v", err)
+		t.Fatalf("read skill/agent: %v", err)
 	}
 	for _, entry := range agentEntries {
 		if !entry.IsDir() {

@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = Path(__file__).resolve().parents[1] / "agent"
-SCRIPTS = ROOT / "skills/agent/k8s/scripts"
+SCRIPTS = ROOT / "skill/agent/k8s/scripts"
 CANARY = "SYNTHETIC_PRIVATE_CONTENT"
 NS = ["--namespace", "apps", "--output", "json"]
 DEPLOY = ["kubectl", "get", "deployment", "api", *NS]

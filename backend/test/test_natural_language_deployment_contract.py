@@ -43,7 +43,7 @@ def test_cicd_guide_snippets_follow_token_stdin_and_pinned_image_hygiene():
 
 def test_release_guidance_skills_have_valid_frontmatter():
     for name in ("image-build", "shell"):
-        text = (ROOT / "skills" / "agent" / name / "SKILL.md").read_text()
+        text = (ROOT / "skill" / "agent" / name / "SKILL.md").read_text()
         metadata = yaml.safe_load(text.split("---", 2)[1])
         assert metadata["name"] == name
         assert metadata["description"]

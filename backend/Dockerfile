@@ -21,7 +21,7 @@ ARG K8S_MCP_SHA256_ARM64=72b1c54c4781d291451daac7bde86b1aa3a1a6754563f4e0531e875
 USER root
 WORKDIR /app
 COPY backend /app
-COPY skills/agent /app/agent-skills
+COPY skill/agent /app/agent-skills
 COPY backend/agent/internal/server/app-deploy/SKILL.md /app/agent-skills/app-deploy/SKILL.md
 COPY plugins/dosql/SKILL.md /app/agent-skills/dosql/SKILL.md
 COPY plugins/dosql/mcp/server.py /app/agent-skills/dosql/mcp/server.py

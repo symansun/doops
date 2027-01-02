@@ -48,7 +48,7 @@ Doops CLI / Skill 安装脚本（不部署或升级 Agent）
   四个 --target-* 全给时按 name 新增或更新 canonical config 中的对应 target，保留其它 targets 和 llm 配置
 
 Skill 维护规则:
-  权威源码在 doops.sh 仓库 skills/doops/
+  权威源码在 doops.sh 仓库 skill/doops/
   install.sh 优先校验并解包同版本 doops-skill.tar.gz（验证 sha256 与 MANIFEST release/commit）；
   解压 doops-skill.tar.gz 后直接运行 scripts/install.sh 且同级 MANIFEST 匹配时，自动复用本地 skills/；
   仅对尚未包含 MANIFEST 的历史旧 tag 回退到同 commit 本地 Git 对象读取
@@ -433,6 +433,26 @@ stage_release_sources_from_git() {
   staged="${CLI_TEMP_DIR}/release-sources"
   mkdir -p "${staged}"
 
+  if git -C "${repository_root}" cat-file -e "${commit}:skill/doops/SKILL.md" >/dev/null 2>&1; then
+    if ! git -C "${repository_root}" archive \
+      --format=tar \
+      --output="${archive}" \
+      "${commit}" \
+      -- \
+      skill/doops; then
+      echo "Failed to stage Skill sources from release commit ${commit}" >&2
+      exit 1
+    fi
+    if ! tar -xf "${archive}" -C "${staged}"; then
+      echo "Failed to unpack Skill sources from release commit ${commit}" >&2
+      exit 1
+    fi
+    verify_skill_tree_safe "${staged}/skill/doops" || exit 1
+    RELEASE_SKILL_DIR="${staged}/skill/doops"
+    RELEASE_DOCS_DIR=""
+    return
+  fi
+
   if git -C "${repository_root}" cat-file -e "${commit}:skills/doops/SKILL.md" >/dev/null 2>&1; then
     if ! git -C "${repository_root}" archive \
       --format=tar \
@@ -455,7 +475,7 @@ stage_release_sources_from_git() {
 
   # Legacy commit layout (<repo>/backend/skills/SKILL.md + backend/docs/*.md).
   if ! git -C "${repository_root}" cat-file -e "${commit}:backend/skills/SKILL.md" >/dev/null 2>&1; then
-    echo "Release commit ${commit} is missing skills/doops/SKILL.md" >&2
+    echo "Release commit ${commit} is missing skill/doops/SKILL.md" >&2
     exit 1
   fi
   if ! git -C "${repository_root}" ls-tree -r --name-only "${commit}" -- backend/docs/ |

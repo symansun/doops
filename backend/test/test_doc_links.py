@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
-SKILL_DIR = ROOT / "skills" / "doops"
+SKILL_DIR = ROOT / "skill" / "doops"
 SKILL = SKILL_DIR / "SKILL.md"
 SKILL_REFS_DIR = SKILL_DIR / "references"
 SKILL_OPENAI_YAML = SKILL_DIR / "agents" / "openai.yaml"

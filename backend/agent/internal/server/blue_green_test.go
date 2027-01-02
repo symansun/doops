@@ -149,7 +149,7 @@ func TestBlueGreenCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"template", p.Name, "../../../../skills/agent/image-build/templates/runtime/chart", "--namespace", p.Namespace}
+	args := []string{"template", p.Name, "../../../../skill/agent/image-build/templates/runtime/chart", "--namespace", p.Namespace}
 	for i, value := range cmd.args {
 		if value == "--set" || value == "--set-string" {
 			args = append(args, value, cmd.args[i+1])

@@ -25,8 +25,8 @@ func repoRootFromServerPackage(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "skills", "doops", "SKILL.md")); err != nil {
-		t.Fatalf("repo root %s missing skills/doops/SKILL.md: %v", root, err)
+	if _, err := os.Stat(filepath.Join(root, "skill", "doops", "SKILL.md")); err != nil {
+		t.Fatalf("repo root %s missing skill/doops/SKILL.md: %v", root, err)
 	}
 	return root
 }
@@ -77,14 +77,14 @@ func TestArchitectureSkillLayerIsolation(t *testing.T) {
 
 	root := repoRootFromServerPackage(t)
 
-	// 1. Local Operator Skill surface: skills/doops/SKILL.md + skills/doops/references/*.md.
-	localFiles := []string{filepath.Join(root, "skills", "doops", "SKILL.md")}
-	refMatches, err := filepath.Glob(filepath.Join(root, "skills", "doops", "references", "*.md"))
+	// 1. Local Operator Skill surface: skill/doops/SKILL.md + skill/doops/references/*.md.
+	localFiles := []string{filepath.Join(root, "skill", "doops", "SKILL.md")}
+	refMatches, err := filepath.Glob(filepath.Join(root, "skill", "doops", "references", "*.md"))
 	if err != nil {
 		t.Fatalf("glob local references: %v", err)
 	}
 	if len(refMatches) == 0 {
-		t.Fatal("expected at least one file under skills/doops/references/*.md")
+		t.Fatal("expected at least one file under skill/doops/references/*.md")
 	}
 	localFiles = append(localFiles, refMatches...)
 	for _, path := range localFiles {
@@ -114,7 +114,7 @@ func TestArchitectureSkillLayerIsolation(t *testing.T) {
 	}
 
 	requiredCloudGlobs := []string{
-		filepath.Join(root, "skills", "agent", "*", "SKILL.md"),
+		filepath.Join(root, "skill", "agent", "*", "SKILL.md"),
 		filepath.Join(root, "plugins", "*", "SKILL.md"),
 	}
 	cloudCount := 0
