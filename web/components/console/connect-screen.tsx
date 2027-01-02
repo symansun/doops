@@ -2,6 +2,8 @@
 
 import Link from "next/link"
 import { useEffect, useState } from "react"
+import { AuthzLoginView } from "@cn.l8ai/amp-auth-react"
+import "@cn.l8ai/amp-auth-react/login/style.css"
 import {
   fetchAMPAuthConfig,
   fetchTargets,
@@ -13,9 +15,9 @@ import {
 } from "@/lib/core/client"
 import { PlugIcon } from "../shared/icons"
 import { BrandStacked } from "../shared/brand"
-import { Badge, Button, Card, Input, Label, SegmentedControl, StatusBanner, Textarea } from "../ui"
+import { Button, Card, Input, Label, SegmentedControl, StatusBanner, Textarea } from "../ui"
 
-type LoginMode = "amp" | "password" | "token"
+const AMP_SESSION_TOKEN_KEY = "authzAppSessionToken"
 
 export function ConnectScreen({
   defaultGateway,
@@ -27,10 +29,9 @@ export function ConnectScreen({
   onConnected: (s: Session) => void
 }) {
   const [gateway, setGateway] = useState(defaultGateway)
-  const [mode, setMode] = useState<LoginMode>("password")
+  const [mode, setMode] = useState<"password" | "token">("password")
   const [ampConfig, setAmpConfig] = useState<AMPAuthConfig | null>(null)
-  const [ampSessionToken, setAmpSessionToken] = useState("")
-  const [ampUseTokenExchange, setAmpUseTokenExchange] = useState(false)
+  const [ampChecked, setAmpChecked] = useState(false)
   const [showEmergencyLocal, setShowEmergencyLocal] = useState(false)
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -51,49 +52,53 @@ export function ConnectScreen({
     const trimmed = gateway.trim()
     if (!trimmed) {
       setAmpConfig(null)
+      setAmpChecked(true)
       return
     }
     let cancelled = false
-    const timer = window.setTimeout(() => {
-      void fetchAMPAuthConfig(trimmed).then((cfg) => {
-        if (cancelled) return
-        setAmpConfig(cfg)
-        if (cfg.enabled) {
-          setMode("amp")
-          setShowEmergencyLocal(false)
-        } else {
-          setMode((prev) => (prev === "amp" ? "password" : prev))
-        }
-      }).catch(() => {
-        if (!cancelled) setAmpConfig(null)
-      })
-    }, 150)
+    void fetchAMPAuthConfig(trimmed).then((cfg) => {
+      if (cancelled) return
+      setAmpConfig(cfg)
+      setAmpChecked(true)
+      if (!cfg.enabled) {
+        setShowEmergencyLocal(false)
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setAmpConfig(null)
+        setAmpChecked(true)
+      }
+    })
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
     }
   }, [gateway])
 
   const ampEnabled = ampConfig?.enabled === true
   const localLoginMode = ampConfig?.local_login_mode || "all"
 
-  const modeOptions: { value: LoginMode; label: string }[] = ampEnabled
-    ? (localLoginMode === "all"
-      ? [
-          { value: "amp", label: ampConfig?.display_name || "AMP 登录" },
-          { value: "password", label: "本地账号" },
-          { value: "token", label: "访问令牌" },
-        ]
-      : [
-          { value: "amp", label: ampConfig?.display_name || "AMP 登录" },
-          { value: "token", label: "访问令牌" },
-        ])
-    : [
-        { value: "password", label: "账号密码" },
-        { value: "token", label: "使用访问令牌" },
-      ]
+  async function exchangeAMPSession() {
+    setError("")
+    const ampToken = typeof window !== "undefined"
+      ? (window.localStorage.getItem(AMP_SESSION_TOKEN_KEY) || "").trim()
+      : ""
+    if (!ampToken) {
+      setError("AMP 会话令牌缺失，请重新登录")
+      return
+    }
+    setBusy(true)
+    try {
+      const session = await loginWithAMP(gateway.trim(), { session_token: ampToken })
+      await fetchTargets(session)
+      onConnected(session)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  async function connect() {
+  async function connectLocal() {
     setError("")
     if (!gateway.trim()) {
       setError("请填写 Gateway 地址")
@@ -102,15 +107,7 @@ export function ConnectScreen({
     setBusy(true)
     try {
       let session: Session
-      if (mode === "amp" && ampEnabled) {
-        if (ampUseTokenExchange) {
-          if (!ampSessionToken.trim()) throw new Error("请粘贴 AMP 会话令牌")
-          session = await loginWithAMP(gateway, { session_token: ampSessionToken.trim() })
-        } else {
-          if (!username || !password) throw new Error("请填写 AMP 用户名和密码")
-          session = await loginWithAMP(gateway, { username, password })
-        }
-      } else if (mode === "password") {
+      if (mode === "password") {
         if (!username || !password) throw new Error("请填写用户名和密码")
         const r = await login(gateway, username, password)
         session = {
@@ -125,7 +122,6 @@ export function ConnectScreen({
         if (!token.trim()) throw new Error("请粘贴 user token")
         session = await persistTokenSession(gateway, token.trim())
       }
-      // 验证 token 有效性
       await fetchTargets(session)
       onConnected(session)
     } catch (err) {
@@ -133,6 +129,49 @@ export function ConnectScreen({
     } finally {
       setBusy(false)
     }
+  }
+
+  // Official AMP SDK takeover view when AMP auth plugin is enabled.
+  if (ampEnabled && !showEmergencyLocal) {
+    return (
+      <div className="relative min-h-dvh bg-background text-foreground">
+        {error && (
+          <div className="mx-auto max-w-md px-4 pt-4">
+            <StatusBanner tone="error">{error}</StatusBanner>
+          </div>
+        )}
+        <AuthzLoginView
+          appCode={ampConfig?.app_code || "DOOPS"}
+          apiBaseUrl="/api/v1"
+          tenantId={ampConfig?.tenant_id}
+          returnTo="/console"
+          loginVariant="INNER"
+          locale="zh-CN"
+          autoNavigate={false}
+          onSuccess={() => {
+            void exchangeAMPSession()
+          }}
+          onError={(err) => {
+            setError(err instanceof Error ? err.message : "AMP 登录失败")
+          }}
+        />
+        {localLoginMode !== "disabled" && (
+          <div className="pb-6 text-center">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError("")
+                setShowEmergencyLocal(true)
+              }}
+              className="text-xs text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
+            >
+              {localLoginMode === "admin_only" ? "应急管理员本地登录 / 访问令牌" : "切换本地账号 / 访问令牌"}
+            </button>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -151,7 +190,7 @@ export function ConnectScreen({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              void connect()
+              void connectLocal()
             }}
           >
             <Label htmlFor="login-gateway" className="mb-1.5 block">
@@ -167,74 +206,18 @@ export function ConnectScreen({
             />
 
             <SegmentedControl
-              value={mode === "password" && ampEnabled && localLoginMode === "admin_only" ? "amp" : mode}
-              onChange={(next) => {
-                setShowEmergencyLocal(false)
-                setMode(next)
-              }}
+              value={mode}
+              onChange={setMode}
               className="mb-4"
               ariaLabel="登录方式"
-              options={modeOptions}
+              options={[
+                { value: "password", label: ampEnabled && localLoginMode === "admin_only" ? "应急管理员" : "账号密码" },
+                { value: "token", label: "使用访问令牌" },
+              ]}
             />
 
-            {mode === "amp" && ampEnabled ? (
+            {mode === "password" ? (
               <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="primary">AMP · {ampConfig?.app_code || "DOOPS"}</Badge>
-                    {ampConfig?.target_grant_mode === "amp_sync" ? (
-                      <Badge variant="outline">角色与目标同步</Badge>
-                    ) : (
-                      <Badge variant="outline">角色同步</Badge>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAmpUseTokenExchange((v) => !v)}
-                    className="text-xs text-primary underline underline-offset-4 hover:text-foreground"
-                  >
-                    {ampUseTokenExchange ? "改用 AMP 账号密码" : "使用 AMP 会话令牌"}
-                  </button>
-                </div>
-
-                {ampUseTokenExchange ? (
-                  <Textarea
-                    aria-label="AMP 会话令牌"
-                    value={ampSessionToken}
-                    onChange={(e) => setAmpSessionToken(e.target.value)}
-                    placeholder="粘贴 AMP sessionToken"
-                    rows={3}
-                    className="min-h-24 w-full resize-none font-mono"
-                  />
-                ) : (
-                  <>
-                    <Input
-                      aria-label="AMP 用户名"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="AMP 账号"
-                      autoComplete="username"
-                      className="w-full"
-                    />
-                    <Input
-                      aria-label="AMP 密码"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      type="password"
-                      placeholder="AMP 密码"
-                      autoComplete="current-password"
-                      className="w-full"
-                    />
-                  </>
-                )}
-              </div>
-            ) : mode === "password" ? (
-              <div className="flex flex-col gap-3">
-                {ampEnabled && localLoginMode === "admin_only" && (
-                  <p className="text-xs text-muted-foreground">
-                    应急本地登录仅限 DoOps 平台管理员账号使用
-                  </p>
-                )}
                 <Input
                   aria-label="用户名"
                   value={username}
@@ -272,27 +255,25 @@ export function ConnectScreen({
 
             <Button
               type="submit"
-              disabled={busy}
+              disabled={busy || !ampChecked}
               variant="primary"
               className="mt-4 w-full"
             >
               <PlugIcon width={16} height={16} />
-              {busy ? "登录中…" : mode === "amp" && ampEnabled ? `使用 ${ampConfig?.display_name || "AMP"} 登录` : "登录"}
+              {busy ? "登录中…" : "登录"}
             </Button>
 
-            {ampEnabled && localLoginMode === "admin_only" && (
+            {ampEnabled && (
               <div className="mt-3 text-center">
                 <button
                   type="button"
                   onClick={() => {
-                    const next = !showEmergencyLocal
-                    setShowEmergencyLocal(next)
-                    setMode(next ? "password" : "amp")
                     setError("")
+                    setShowEmergencyLocal(false)
                   }}
-                  className="text-xs text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
+                  className="text-xs text-primary underline underline-offset-4 transition-colors hover:text-foreground"
                 >
-                  {showEmergencyLocal ? "返回 AMP 统一登录" : "应急管理员本地登录"}
+                  返回 AMP 统一登录
                 </button>
               </div>
             )}

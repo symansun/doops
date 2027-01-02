@@ -1,0 +1,6 @@
+workspace:
+  mountPath: /workspace
+  noPermissionPath: /no-permission
+  styleScopeMode: strict
+  modules:
+    - authorization-grants

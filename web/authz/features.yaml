@@ -1,0 +1,16 @@
+features:
+  - code: DOOPS_CONSOLE
+    name: DoOps 控制台
+    type: FEATURE
+    sort: 10
+    permissions: [doops:console:access]
+  - code: DOOPS_PLATFORM_ADMIN
+    name: DoOps 平台管理
+    type: FEATURE
+    sort: 20
+    permissions: [doops:platform:admin]
+  - code: WORKSPACE_ROLE_MANAGE
+    name: 权限工作区
+    type: FEATURE
+    sort: 30
+    permissions: [authz:application:view, authz:grant:assign]

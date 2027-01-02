@@ -16,6 +16,10 @@
   "dependencies": {
     "@agent-cloud/agent-ui": "0.7.1",
     "@bufbuild/protobuf": "2.12.0",
+    "@cn.l8ai/amp-auth": "0.2.4",
+    "@cn.l8ai/amp-auth-react": "0.2.4",
+    "@cn.l8ai/amp-auth-vue": "0.2.4",
+    "@cn.l8ai/amp-core": "0.2.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-markdown": "6.5.2",
     "@codemirror/language": "6.12.4",

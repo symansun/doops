@@ -1,0 +1,10 @@
+# Local template. Publishing the catalog does not assign this role.
+roles:
+  - roleKey: DOOPS/PLATFORM_ADMIN
+    name: DoOps 平台管理员
+    status: enabled
+    permissionCodes: [doops:console:access, doops:platform:admin, authz:application:view, authz:grant:assign]
+  - roleKey: DOOPS/OPERATOR
+    name: DoOps 运维成员
+    status: enabled
+    permissionCodes: [doops:console:access]

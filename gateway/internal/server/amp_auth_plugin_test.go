@@ -494,4 +494,19 @@ func TestAMPAuthEvaluateGrantsAndClientFlowWithoutMongo(t *testing.T) {
 	if len(targets) != 2 || targets[0].Cluster != "prod" || targets[0].Instance != "k8s-a" || targets[1].Cluster != "staging" || targets[1].Instance != "*" {
 		t.Fatalf("unexpected parsed targets: %+v", targets)
 	}
+
+	// Verify /v1/auth/amp/upstream/* proxy forwards to AMP and rejects path traversal.
+	proxyRec := httptest.NewRecorder()
+	proxyReq := httptest.NewRequest(http.MethodGet, "/v1/auth/amp/upstream/public/login/apps/DOOPS?tenantId=8", nil)
+	p.handleUpstreamProxy(proxyRec, proxyReq)
+	if proxyRec.Code != http.StatusOK || !strings.Contains(proxyRec.Body.String(), "loginMethods") {
+		t.Fatalf("upstream proxy = %d %s, want 200 with loginMethods", proxyRec.Code, proxyRec.Body.String())
+	}
+
+	badRec := httptest.NewRecorder()
+	badReq := httptest.NewRequest(http.MethodGet, "/v1/auth/amp/upstream/../secret", nil)
+	p.handleUpstreamProxy(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("traversal proxy = %d, want 400", badRec.Code)
+	}
 }

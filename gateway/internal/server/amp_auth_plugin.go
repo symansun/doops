@@ -1062,3 +1062,93 @@ func toStringSet(items []string) map[string]bool {
 	}
 	return out
 }
+
+// handleUpstreamProxy safely proxies same-origin browser AMP SDK calls
+// (/api/v1/* -> Gateway /v1/auth/amp/upstream/* -> AMP base_url/*) so the
+// official AMP SDK runs against same-origin /api/v1 without leaking internal
+// AMP addresses or relaxing CSP connect-src 'self'.
+func (p *ampAuthPlugin) handleUpstreamProxy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if p == nil || !p.enabled {
+		agentserver.WriteDoopsError(w, http.StatusNotFound, "", agentserver.DoopsErrorResponse{
+			Error:      "not_found",
+			Code:       "amp_auth_disabled",
+			AuthDomain: "gateway",
+			Message:    "AMP 登录插件未开启",
+		})
+		return
+	}
+	if p.configErr != nil || p.config.client == nil {
+		agentserver.WriteDoopsError(w, http.StatusServiceUnavailable, "", agentserver.DoopsErrorResponse{
+			Error:      "unavailable",
+			Code:       "amp_auth_unavailable",
+			AuthDomain: "gateway",
+			Message:    "AMP 认证插件配置异常",
+		})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		w.Header().Set("Allow", "GET, POST, PUT, PATCH, DELETE")
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	subPath := strings.TrimPrefix(r.URL.Path, "/v1/auth/amp/upstream")
+	if subPath == "" || !strings.HasPrefix(subPath, "/") || strings.Contains(subPath, "..") || strings.Contains(subPath, "\\") {
+		agentserver.WriteDoopsError(w, http.StatusBadRequest, "", agentserver.DoopsErrorResponse{
+			Error:      "bad_request",
+			Code:       "amp_proxy_invalid_path",
+			AuthDomain: "gateway",
+			Message:    "非法 AMP 代理路径",
+		})
+		return
+	}
+
+	targetURL := p.config.BaseURL + subPath
+	if r.URL.RawQuery != "" {
+		targetURL += "?" + r.URL.RawQuery
+	}
+
+	var bodyReader io.Reader
+	if r.Body != nil && r.Method != http.MethodGet {
+		bodyReader = http.MaxBytesReader(w, r.Body, 2<<20)
+	}
+	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, bodyReader)
+	if err != nil {
+		http.Error(w, "invalid upstream request", http.StatusBadRequest)
+		return
+	}
+	for _, hdr := range []string{"Authorization", "Content-Type", "Accept", "Accept-Language"} {
+		if v := r.Header.Get(hdr); v != "" {
+			upReq.Header.Set(hdr, v)
+		}
+	}
+	for k, vals := range r.Header {
+		if strings.HasPrefix(strings.ToLower(k), "x-amp-") || strings.HasPrefix(strings.ToLower(k), "x-authz-") {
+			for _, v := range vals {
+				upReq.Header.Add(k, v)
+			}
+		}
+	}
+
+	resp, err := p.config.client.Do(upReq)
+	if err != nil {
+		agentserver.WriteDoopsError(w, http.StatusBadGateway, "", agentserver.DoopsErrorResponse{
+			Error:      "bad_gateway",
+			Code:       "amp_upstream_unavailable",
+			AuthDomain: "gateway",
+			Message:    "无法连接 AMP 认证服务",
+		})
+		return
+	}
+	defer resp.Body.Close()
+
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 4<<20))
+}

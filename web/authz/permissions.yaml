@@ -1,0 +1,29 @@
+resources:
+  - code: doops:console
+    name: DoOps 控制台
+    permissions:
+      - code: doops:console:access
+        action: access
+        riskLevel: L1
+        approvalRequired: false
+  - code: doops:platform
+    name: DoOps 平台管理
+    permissions:
+      - code: doops:platform:admin
+        action: admin
+        riskLevel: L3
+        approvalRequired: true
+  - code: authz:application
+    name: 应用管理
+    permissions:
+      - code: authz:application:view
+        action: view
+        riskLevel: L1
+        approvalRequired: false
+  - code: authz:grant
+    name: 授权管理
+    permissions:
+      - code: authz:grant:assign
+        action: assign
+        riskLevel: L2
+        approvalRequired: false

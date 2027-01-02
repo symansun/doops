@@ -263,6 +263,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("/v1/auth/amp/config", h.ampAuth.handleConfig)
 	mux.HandleFunc("/v1/auth/amp/login", h.ampAuth.handleLogin)
+	mux.HandleFunc("/v1/auth/amp/upstream/", h.ampAuth.handleUpstreamProxy)
 	mux.HandleFunc("/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		handleGatewayAuthLogout(h, w, r)
 	})
