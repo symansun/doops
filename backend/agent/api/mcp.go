@@ -199,6 +199,7 @@ type K8SParams struct {
 	AllNamespaces bool   `json:"all_namespaces,omitempty"`
 	Previous      bool   `json:"previous,omitempty"`
 	Since         string `json:"since,omitempty"`
+	RawOutput     bool   `json:"raw_output,omitempty"`
 }
 
 // HelmParams is the structured request accepted by doops_helm.

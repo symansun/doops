@@ -106,6 +106,7 @@ func handleK8STool(ctx context.Context, raw json.RawMessage, push notificationSe
 	if err != nil {
 		return "", err
 	}
+	rawOutput := params.RawOutput || extractBoolArg(raw, "raw_output")
 	for _, command := range commands {
 		if command.configMapKeysOnly {
 			if err := runConfigMapKeysCommand(ctx, command.args, push); err != nil {
@@ -119,7 +120,7 @@ func handleK8STool(ctx context.Context, raw json.RawMessage, push notificationSe
 			}
 			continue
 		}
-		if err := runK8SCommand(ctx, command.args, push, !gatewayK8SReadOnly(params.Operation)); err != nil {
+		if err := runK8SCommand(ctx, command.args, push, !gatewayK8SReadOnly(params.Operation), rawOutput); err != nil {
 			return "", err
 		}
 	}
@@ -378,8 +379,8 @@ func validK8SOutput(output string) bool {
 	}
 }
 
-func runK8SCommand(ctx context.Context, args []string, push notificationSender, mutation bool) error {
-	// waitCommandOutput owns cancellation of the entire process group.
+func runK8SCommand(ctx context.Context, args []string, push notificationSender, mutation, rawOutput bool) error {
+	// waitCommandOutputWithMode owns cancellation of the entire process group.
 	cmd, err := dispatcher.CommandContext(context.WithoutCancel(ctx), "kubectl", args...)
 	if err != nil {
 		return err
@@ -393,13 +394,13 @@ func runK8SCommand(ctx context.Context, args []string, push notificationSender, 
 	const limit = 8 << 10
 	var diagnostic strings.Builder
 	oversized := false
-	err = waitCommandOutput(ctx, cmd, stdout, stderr, push, func(event notificationEvent) {
+	err = waitCommandOutputWithMode(ctx, cmd, stdout, stderr, push, func(event notificationEvent) {
 		if len(event.Data) > limit-diagnostic.Len() {
 			oversized = true
 		} else if !oversized {
 			diagnostic.WriteString(event.Data)
 		}
-	}, false)
+	}, false, rawOutput)
 	reason, redactErr := redactDoagentUIText(strings.TrimSpace(diagnostic.String()))
 	if oversized || redactErr != nil {
 		reason = "[kubectl diagnostic withheld]"

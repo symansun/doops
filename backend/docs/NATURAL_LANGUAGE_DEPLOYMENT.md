@@ -19,7 +19,7 @@ ConfigMap、Ingress 或其它合法资源，不要求存在 workload、镜像或
 不固定 `image.repository/tag/digest` 或日期 tag。CI 记录、镜像证明、CORS Origin、
 仓库业务名、项目目录和业务健康检查都不是 Helm 发布的全局前置门禁。
 
-新应用需要容器化时，Agent 的 `image-build` Skill 可只读识别项目并推荐[九种容器模板](../../skills/agent/image-build/templates/README.md)。构建、构建后核验与发布分别处理。控制台确认前的资源提示见 [Web 操作说明](DOOPS_WEBUI.md)，直接执行 CLI 计划时请按项目流程单独核算资源。未新增发布准入条件。
+新应用需要容器化时，Agent 的 `image-build` Skill 可只读识别项目并推荐内置的九种容器模板。构建、构建后核验与发布分别处理。控制台确认前的资源提示见 [Web 操作说明](DOOPS_WEBUI.md)，直接执行 CLI 计划时请按项目流程单独核算资源。未新增发布准入条件。
 
 执行前从任务及其指定资产确定：
 

@@ -328,3 +328,48 @@ func TestHelmValueKeyPathsHideValues(t *testing.T) {
 		t.Fatal("value leaked into key paths")
 	}
 }
+
+func TestStreamRedactorK8SToolRawOutputMode(t *testing.T) {
+	payload := "{\"password\":\"benign-json-field\",\"api_key\":\"sk-1234567890abcdefghijklmnop\"}\n"
+	fakeConfigMapKubectl(t, payload, "", 0)
+
+	run := func(rawOutput bool) string {
+		t.Helper()
+		req, err := json.Marshal(map[string]any{
+			"session_id": "k8s-raw-mode",
+			"operation":  "get",
+			"kind":       "pods",
+			"namespace":  "apps",
+			"output":     "json",
+			"raw_output": rawOutput,
+		})
+		if err != nil {
+			t.Fatalf("marshal request: %v", err)
+		}
+		var out strings.Builder
+		if _, err := handleK8STool(context.Background(), req, func(ev notificationEvent) {
+			if ev.Kind == "raw" {
+				out.WriteString(ev.Data)
+			}
+		}); err != nil {
+			t.Fatalf("handleK8STool(raw_output=%t) failed: %v", rawOutput, err)
+		}
+		return out.String()
+	}
+
+	rawOut := run(true)
+	if !strings.Contains(rawOut, `"password":"benign-json-field"`) {
+		t.Fatalf("raw_output=true unexpectedly redacted benign JSON field: %q", rawOut)
+	}
+	if strings.Contains(rawOut, "sk-1234567890abcdefghijklmnop") {
+		t.Fatalf("raw_output=true leaked high-confidence token: %q", rawOut)
+	}
+
+	fullOut := run(false)
+	if strings.Contains(fullOut, "benign-json-field") {
+		t.Fatalf("raw_output=false should redact generic password field under full mode: %q", fullOut)
+	}
+	if strings.Contains(fullOut, "sk-1234567890abcdefghijklmnop") {
+		t.Fatalf("raw_output=false leaked high-confidence token: %q", fullOut)
+	}
+}

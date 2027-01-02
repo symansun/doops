@@ -6,7 +6,7 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.322] — 2027-01-02
 
 ### Added
 
@@ -16,7 +16,7 @@
 
 ### Changed
 
-- **CLI 参数、帮助与输出契约收敛**：修复 `doops k8s` 对 `--flag=val` 与子命令后 `--session` 的解析，统一各子命令 `-h` 退出码 `0` 与 `--out-file`/`--allow-stdout-secret` 私密交付约束，精简并收敛陈旧文档链接与跨层 Skill 隔离测试。
+- **CLI 参数、帮助与输出契约收敛**：修复 `doops k8s` 对 `--flag=val` 与子命令后 `--session` 的解析，将 `doops k8s --raw` 接入高置信流式脱敏（`StreamRedactionHighConfidence`），统一各子命令 `-h` 退出码 `0` 与 `--out-file`/`--allow-stdout-secret` 私密交付约束，精简 Agent 镜像不再打包本地文档目录 `/app/self-docs/docs`，收敛陈旧文档链接与跨层 Skill 隔离测试。
 
 ### Security
 
