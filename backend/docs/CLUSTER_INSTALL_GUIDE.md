@@ -222,8 +222,10 @@ kubeconfig 时继续显式使用 `kubeconfig.source=mounted`，权限来自该 k
 这两种既有输入不会在认证或授权失败后相互切换。新建集群管理 Agent 优先使用上述
 Helm 管理的 SA 模式，保留可区分的身份和完整生命周期。
 
-`hostAccess.enabled` 管的是 Pod 所在节点的操作系统入口，不能代替 Kubernetes RBAC；
-Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的操作系统权限。
+`hostAccess.enabled` 与 Kubernetes RBAC 是两组独立的部署开关，各自边界明确：
+- **`hostAccess.enabled=true`（标准全功能运维默认）**：显式开放经受审计 `doops exec` + `nsenter` 进入 Pod 所在节点的操作系统入口，允许获该 target 授权的操作者执行节点排查与明确授权的宿主侧运维（含控制面节点本地运维，严禁打印或外泄密文）。它管的是宿主 OS 入口，不会自动给 Pod 的 `ServiceAccount` 创建 K8s `ClusterRoleBinding`。
+- **`hostAccess.enabled=false`（`securityContext.privileged=false` / `values-least-privilege.yaml`）**：显式关闭宿主机入口，只保留 Pod 自身 `ServiceAccount` 的 Kubernetes RBAC 边界。若集群不希望开放宿主机访问，应在部署时直接关闭 `hostAccess.enabled=false`，而不是在开启 `hostAccess` 后再层层加码禁止进入宿主机。
+- **Kubernetes `cluster-admin`** 同样只覆盖集群 API，不等于已取得其他节点或 hypervisor 的操作系统权限。
 
 ### 安装
 

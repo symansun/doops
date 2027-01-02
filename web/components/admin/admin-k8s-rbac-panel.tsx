@@ -380,7 +380,7 @@ export function AdminK8sRBACPanel({
         <div className="min-w-0 flex-1 space-y-0.5">
           <h2 className="text-base font-semibold tracking-tight text-foreground">K8s 权限治理（原生 RBAC）</h2>
           <p className="text-xs text-muted-foreground">
-            直接透视与编排目标 Agent 的 Kubernetes ServiceAccount RBAC；由 K8s API Server 内核强制生效，终端、kubectl 与 AI 助手均不可绕过。
+            直接透视与编排目标 Agent ServiceAccount 的 Kubernetes RBAC（由 K8s API Server 强制生效）；若需同时隔离宿主机入口，请配合关闭 hostAccess.enabled=false（非特权模式）。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

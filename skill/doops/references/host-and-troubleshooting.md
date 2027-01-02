@@ -4,7 +4,7 @@
 
 ## 1. K8s 宿主机与跨主机访问
 
-- **进入 K8s Agent 所在节点**：只能走 `doops exec` 内的 `nsenter`（需目标启用 `hostAccess.enabled=true`）；禁 `kubectl exec`、`docker exec` 或直连 `42222`；标准 Agent 保持 `hostNetwork=false`、`/host` 只读。
+- **进入 K8s Agent 所在节点**：目标启用 `hostAccess.enabled=true` 即显式开放经受审计 `doops exec` 内的 `nsenter` 进入所在宿主机，允许执行排查及用户明确授权的宿主/控制面本地运维（严禁打印/外泄密文）；若目标需隔离宿主机访问，应在部署时关闭 `hostAccess.enabled=false`，不对已开放的 `hostAccess` 二次加码禁止。禁 `kubectl exec`、`docker exec` 或直连 `42222` 绕过审计；标准 Agent 保持 `hostNetwork=false`、`/host` 只读。
 - **单次生效**：`nsenter` 不持久化会话；每次宿主命令均带 `nsenter -t 1 -m -u -i -n -- ...`，进入前校验 `/host` 与 PID 1 mount namespace，不拿容器 hostname 当宿主证据。
 - **访问其他纳管主机**：用 `doops ssh --target <t> (--host <u@h> [--credential <name>] | --machine <asset-id>) [--sudo] -- <cmd>`，禁内联密码或私钥。
 

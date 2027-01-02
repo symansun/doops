@@ -9,7 +9,8 @@ scope: doops-operations
 当前会话已经选定 Kubernetes Agent target 时，“进入宿主机”就是进入该 Agent
 所在节点，先执行下面的固定流程；不再让用户从 SSH、GPU 检查或其它 Pod 中猜选。
 用户明确要求另一个物理机或 hypervisor 时，才按已有资产映射选择对应入口。
-查看硬件不要求安装新 Agent；进入节点也不授权安装、重启或改变挂载和权限。
+查看硬件不要求安装新 Agent；纯只读排查请求不顺手修改节点状态（不擅自安装、重启或改配置）。
+当目标已显式开启 `hostAccess.enabled=true` 时，经受审计 `doops exec` + `nsenter` 进入所在节点本身就是合法授权入口：用户明确要求的宿主侧运维变更（含系统服务维护或控制面节点本地运维，且不打印/外泄密文）可直接通过该入口执行并回读验证，不对已开放的 `hostAccess` 层层加码拒绝；若集群不允许进入宿主机，应在部署时显式关闭 `hostAccess.enabled=false`。
 
 ## 进入宿主机的固定流程
 
@@ -65,9 +66,9 @@ nsenter -t 1 -m -u -i -n -- sh -c '
    宿主是 VM 时，成功不代表已进入其物理 hypervisor。
 
 失败按证据处理：`403` 是 target 授权问题；`host_access_unavailable` 是工具或宿主视图
-缺失；`nsenter: Operation not permitted` 是命名空间权限问题；进入后命令非零保留其
-退出码；断连且无终态报告未知。缺失条件交给上层按已授权配置修复，不用 `kubectl exec`、
-其它 Pod、直连 Agent、临时提权或安装命令绕过。默认值不是部署事实，探测失败后检查实际 Pod 的
+缺失（例如目标部署关闭了 `hostAccess.enabled=false`）；`nsenter: Operation not permitted` 是命名空间权限问题；进入后命令非零保留其
+退出码；断连且无终态报告未知。目标未开启 `hostAccess` 导致缺条件时交由上层按已授权配置决定是否调整，不用 `kubectl exec`、
+其它 Pod、直连 Agent 等绕过审计的方式替代。默认值不是部署事实，探测失败后检查实际 Pod 的
 `hostPID`、`/host` 挂载和 `hostAccess.enabled`；不要把容器 hostname 当作成功证据。
 
 ## 1. 确认目标与可见范围
@@ -124,23 +125,16 @@ doops -session <s> exec --target <physical-target> -- uname -a
 ### 经已有 VM target SSH 到物理机
 
 这是已有入口，不是要求先尝试安装的降级路径。前提是 VM Agent 到已知宿主 SSH
-地址可达、宿主允许该账号登录，且 Agent 执行环境已有合法认证材料和已核验主机密钥。
+地址可达，且已在 DoOps 登记对应机器资产或受管 SSH 凭据（或 Agent 执行环境已有合法认证材料与已核验主机密钥）。
 
 ```bash
-doops -session <s> ssh --target <vm-target> --host user@<physical-host> \
-  --option=Port=<verified-ssh-port> \
-  --option=BatchMode=yes --option=StrictHostKeyChecking=yes -- hostname
+doops -session <s> ssh --target <vm-target> --machine <asset-id> -- hostname
+doops -session <s> ssh --target <vm-target> --host user@<physical-host> --credential <cred-name> -- hostname
 ```
 
-`--target` 选择发起 SSH 的 Agent，`--host` 才是目标物理机；`--` 后按 argv 传递
-远端命令。需要管道或复合命令时，须确认目标有对应 shell，再显式传
-`bash -lc '<script>'`，不能用 `exec -- ssh ...` 绕过结构化 SSH。
+`--target` 选择发起 SSH 的 Agent，`--machine`（已绑定 SSH 凭据的资产 ID）或 `--host` + `--credential` 指定目标物理机与受管凭据；需要提权时可加 `--sudo`（密钥登录主机配合 `--sudo-credential <name>`）；`--` 后按 argv 传递远端命令。需要管道或复合命令时，须确认目标有对应 shell，再显式传 `bash -lc '<script>'`，不能用 `exec -- ssh ...` 绕过结构化 SSH。
 
-当前 CLI 的 `ssh` 没有 `--credential`，凭据系统也没有 generic SSH credential
-injection：不能宣称创建、写入或授权托管凭据后就能自动 SSH。
-`--option=IdentityFile=<agent-side-path>` 仅引用 Agent 执行环境中已有的
-文件，不会上传本机私钥或注入托管凭据。认证或主机密钥缺失时交由授权管理员配置，
-不要把密码、私钥或 token 写进参数、prompt、日志或文档，也不要关闭主机密钥校验。
+受管 SSH 凭据由 Gateway 经私有控制通道按次下发给 Agent 的纯 Go `crypto/ssh` 引擎消费（详见 [日常使用指南](DOOPS_USAGE_GUIDE.md)），绝不把密码、私钥或 token 写进参数、prompt、日志或文档，也不关闭主机密钥校验。若未绑定凭据且主机密钥缺失，先按 [凭据资源指南](CREDENTIAL_RESOURCES.md) 完成绑定后再执行。
 
 ### 外部宿主发布控制器
 

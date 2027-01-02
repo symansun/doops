@@ -10,6 +10,10 @@
 
 ### Fixed
 
+- **消除 `hostAccess.enabled`、K8s RBAC、宿主机 `nsenter` 与受管 SSH 文档/Skill/控制台口径脑裂**：
+  - 在 `backend/docs/CLUSTER_INSTALL_GUIDE.md`、`backend/docs/PHYSICAL_HOST_ACCESS.md`、`skill/doops/references/host-and-troubleshooting.md`、`skill/agent/shell/SKILL.md` 与 `skill/agent/system_prompt.md` 中统一明确：`hostAccess.enabled=true` 即显式开放经受审计 `doops exec` + `nsenter` 进入所在宿主节点执行排查及用户明确授权的宿主/控制面本地运维（严禁打印或外泄密文）；若目标需要隔离宿主机入口，应在部署时显式关闭 `hostAccess.enabled=false`，不对已开放的 `hostAccess` 层层加码拒绝。
+  - 更新 `web/components/admin/admin-k8s-rbac-panel.tsx` 副标题说明，准确区分 K8s ServiceAccount RBAC 与 `hostAccess.enabled=false` 宿主机隔离的各自职责。
+  - 修正 `backend/docs/PHYSICAL_HOST_ACCESS.md` 中过时的“CLI `ssh` 不支持 `--credential`”表述，与实际纯 Go SSH 受管凭据注入（`--machine` / `--credential` / `--sudo`）对齐；同步修正 `backend/docs/CONFIGURATION.md` 4 处旧目录路径引用。
 - **全面治理部署脚本、Helm Chart 与 Agent 升级控制器历史债**：
   - `backend/scripts/install-k8s-agent.sh`：`--no-privileged` 默认 `rbac.clusterRole` 改为 `edit`（支持 `--cluster-role` 覆盖），enrollment Secret 与 `--cleanup-legacy` 清理范围按 `$RELEASE` 严格隔离，修复 `--help` 截断并统一对 YAML 值加引号与字符校验。
   - `backend/deploy/helm/doops-agent`：`values.schema.json` 允许 `image.tag: ""`、补齐 `tunnelPreview` 与 `pullPolicy` 枚举；`deployment.yaml` 在指定 `image.digest` 且未显式覆盖时默认 `IfNotPresent`。

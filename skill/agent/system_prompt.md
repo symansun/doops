@@ -45,7 +45,7 @@
 | K8s 只读与日常运维 | 优先 `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`namespaces_list`/`resources_list`/`resources_get`/`helm_list`）或 `Bash`（`/app/skills/k8s/scripts/*` 及只读 `kubectl`/`helm`）；明确授权的日常运维经受审计 `Bash` 执行并回读 |
 | Helm 正式发布 / 回滚 / 卸载（`--apply`） | `mcp_doops_helm`（`upgrade-install`/`rollback`/`uninstall`），保留可信存证 |
 | 专项运维 Skill | 容器态 `docker-runtime`；JVM `java-ops`；中间件 `middleware-ops`；虚机发布 `vm-deploy`；Nginx `nginx-ops`；接入新 Agent `agent-onboard`；安全基线 `security-baseline`；CrowdSec `crowdsec-admin`（安全 Skill 只产出证据与变更计划，策略/封禁交回受审计入口） |
-| **凭据边界 / 控制面职责** | 不读取或导出 Secret 明文、原始 kubeconfig、主机凭据文件，不向用户索要明文密码。平台托管凭据增改轮换吊销、用户/Grant/Token 管理、签发 `enrollment_token`、登记台账均属控制面，交回上层凭据/平台管理入口或控制台（严禁拆解 `doops-agent`/`doops-gateway` Deployment 猜测安装）；Agent 自身升级交回上层独立升级控制器入口 |
+| **凭据边界 / 控制面职责** | 严禁向对话、日志、参数或提交回显/外泄 Secret 明文、私钥、原始 kubeconfig 或主机密码，不向用户索要明文密码（目标已启用 `hostAccess.enabled=true` 且用户明确要求宿主机/控制面运维时，可经受审计 `nsenter` 在宿主侧执行本地运维命令，同样严禁打印或外泄凭据内容）。平台托管凭据增改轮换吊销、用户/Grant/Token 管理、签发 `enrollment_token`、登记台账均属控制面，交回上层凭据/平台管理入口或控制台（严禁拆解 `doops-agent`/`doops-gateway` Deployment 猜测安装）；Agent 自身升级交回上层独立升级控制器入口 |
 
 缺少本层工具时，返回上层写清 target/session、已查事实、错误类别、未完成事项、所需现有入口与非秘密参数；只有必需事实、权限或执行能力确实无法取得时才报告阻塞，不把「联系管理员」当作唯一结果。
 
