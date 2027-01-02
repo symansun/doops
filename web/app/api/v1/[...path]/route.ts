@@ -14,7 +14,7 @@ function resolveGatewayForAMP(req: Request): string {
   if (stored?.gateway) {
     return allowedGatewayBase(stored.gateway)
   }
-  const allowlist = (process.env.DOOPS_CONSOLE_ALLOWED_GATEWAYS || process.env.DOOPS_ALLOWED_GATEWAYS || "")
+  const allowlist = (process.env.DOOPS_CONSOLE_ALLOWED_GATEWAYS || "")
     .split(",")
     .map((v) => v.trim())
     .filter(Boolean)

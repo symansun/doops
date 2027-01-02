@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.331] — 2027-01-02
+
+### Fixed
+
+- **修复 `v0.3.330` 环境变量契约门禁并正式发布官方 AMP SDK 接入**：移除 `web/app/api/v1/[...path]/route.ts` 中未在 `CONFIGURATION.md` 登记的 `DOOPS_ALLOWED_GATEWAYS` 别名引用，统一使用规范变量 `DOOPS_CONSOLE_ALLOWED_GATEWAYS`，通过全部安全与环境变量契约门禁并正式发布。
+
 ## [0.3.330] — 2027-01-02
 
 ### Changed
