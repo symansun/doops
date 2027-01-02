@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -214,11 +215,13 @@ func openTestGatewayStoreWithOptions(t testing.TB, opts testMongoStoreOptions) *
 	}
 
 	ms := &MongoGatewayStore{
-		client:   client,
-		database: client.Database(dbName),
-		name:     dbName,
-		dataDir:  opts.dataDir,
+		client:      client,
+		database:    client.Database(dbName),
+		name:        dbName,
+		dataDir:     opts.dataDir,
+		policyCache: newGatewayGuardPolicyCache(),
 	}
+	t.Cleanup(dispatcher.ClearSyncedPolicy)
 	if !pooled {
 		if err := ms.bootstrap(ctx); err != nil {
 			t.Fatalf("bootstrap dedicated test MongoDB %s: %v", dbName, err)

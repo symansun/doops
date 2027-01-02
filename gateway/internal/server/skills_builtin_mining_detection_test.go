@@ -101,14 +101,16 @@ EOF`)
 
 	t.Run("renamed GPU miner (100% util + 287 MiB VRAM) alerts across inspect-host and host-security", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFakeBin(t, dir, "ps", `echo "4242 python3 /usr/bin/python3 worker.py"`)
+		// Use a PID above Linux's default pid_max (4194304) so os.readlink("/proc/<pid>/exe")
+		// never collides with an unrelated process on the test runner host.
+		writeFakeBin(t, dir, "ps", `echo "9999991 python3 /usr/bin/python3 worker.py"`)
 		writeFakeBin(t, dir, "nvidia-smi", `
 case "$*" in
   *query-compute-apps=gpu_uuid*)
-    echo "GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 4242, /usr/bin/python3, 287"
+    echo "GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 9999991, /usr/bin/python3, 287"
     ;;
   *query-compute-apps*)
-    echo "4242, /usr/bin/python3, 287"
+    echo "9999991, /usr/bin/python3, 287"
     ;;
   *ecc.errors*)
     echo "0, NVIDIA A10, 100, 287, 23028, 61, 149, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"

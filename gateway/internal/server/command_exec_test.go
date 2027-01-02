@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,6 +89,7 @@ func TestWaitCommandStreamsBoundsDescendantHoldingOutputPipe(t *testing.T) {
 }
 
 func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *testing.T) {
+	dispatcher.ClearSyncedPolicy()
 	t.Setenv("DOOPS_K8S_READONLY", "")
 	modelKeyCanary := "sk-synthetic-model-key-canary-9876543210"
 	agentserver.SetActiveModelSecrets([]string{modelKeyCanary})

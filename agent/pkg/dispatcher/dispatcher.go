@@ -150,17 +150,38 @@ func Check(command string) error {
 // CheckWithPolicy checks command against custom operator rules plus only the
 // built-in guard rules enabled in policy.
 func CheckWithPolicy(command string, policy GuardPolicy) error {
-	return checkWithPolicyOpts(command, policy, false)
+	return checkWithPolicyOpts(command, policy, false, true)
 }
 
-func checkWithPolicyOpts(command string, policy GuardPolicy, skipSelfInstallConfirm bool) error {
-	structured, err := structuredRules()
-	if err != nil {
-		return err
-	}
-	rules, err := configuredRules()
-	if err != nil {
-		return err
+// CheckGuardToggles evaluates only the built-in guard toggles enabled in
+// policy, without reading Agent-local DOOPS_COMMAND_DENY_RULES or PolicyEnv
+// environment variables. Gateway uses this so MongoDB guard toggles govern
+// pre-dispatch checks independently of local process environment variables.
+func CheckGuardToggles(command string, policy GuardPolicy) error {
+	return checkWithPolicyOpts(command, policy, false, false)
+}
+
+func checkWithPolicyOpts(command string, policy GuardPolicy, skipSelfInstallConfirm bool, includeLocalEnvRules bool) error {
+	var (
+		structured []structuredRule
+		rules      []rule
+		err        error
+	)
+	if includeLocalEnvRules {
+		structured, err = structuredRules()
+		if err != nil {
+			return err
+		}
+		rules, err = configuredRules()
+		if err != nil {
+			return err
+		}
+	} else {
+		structured, err = compilePolicy("built-in policy", builtinStructuredPolicy)
+		if err != nil {
+			return err
+		}
+		rules = append([]rule(nil), blockRules...)
 	}
 	if !policy.Enabled(RuleDenyRmRootFilesystem) {
 		filteredStruct := make([]structuredRule, 0, len(structured))

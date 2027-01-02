@@ -42,6 +42,7 @@ var gatewayErrorCodePrefixes = map[int][]string{
 	},
 	-32601: {"target_resource_sync_requires_gateway"},
 	-32602: {
+		"audit_context_is_gateway_managed",
 		"doagent_apply_mutation_context_invalid",
 		"invalid_skill_slug",
 		"shell_stdin_incompatible_with_sudo",

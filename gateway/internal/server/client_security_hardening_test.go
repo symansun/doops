@@ -150,6 +150,7 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 }
 
 func TestHandleToolSSHEnforcesDefaultAndOptInGuards(t *testing.T) {
+	dispatcher.ClearSyncedPolicy()
 	t.Setenv(dispatcher.EnabledGuardsEnv, "")
 	t.Setenv(dispatcher.DisabledGuardsEnv, "")
 	gw := agentserver.NewGateway()

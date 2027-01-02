@@ -259,19 +259,20 @@ func isPrivateOrLoopbackIP(raw string) bool {
 	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
 }
 
-func gatewayTrustedProxyHops() int {
-	raw := strings.TrimSpace(os.Getenv(GatewayTrustedProxyHopsEnv))
-	if raw == "" {
-		return 1
+func gatewayTrustedProxyHops() (int, bool) {
+	raw, ok := os.LookupEnv(GatewayTrustedProxyHopsEnv)
+	raw = strings.TrimSpace(raw)
+	if !ok || raw == "" {
+		return 1, false
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
-		return 0
+		return 0, true
 	}
 	if n > 16 {
-		return 16
+		return 16, true
 	}
-	return n
+	return n, true
 }
 
 func isTrustedProxyPeer(host string) bool {
@@ -312,9 +313,18 @@ func loginClientIP(r *http.Request) string {
 		host = strings.TrimSpace(r.RemoteAddr)
 	}
 	peerCanon := canonicalIPString(host)
-	hops := gatewayTrustedProxyHops()
+	hops, explicitHops := gatewayTrustedProxyHops()
 	if hops == 0 || !isTrustedProxyPeer(host) {
 		return peerCanon
+	}
+	// Default single-proxy mode (DOOPS_GATEWAY_TRUSTED_PROXY_HOPS unset) keeps
+	// backward compatibility with reverse proxies (such as Nginx doops-proxy.conf)
+	// that set X-Real-IP from $remote_addr alongside X-Forwarded-For. When hops
+	// is explicitly configured, peel right-to-left from X-Forwarded-For first.
+	if !explicitHops {
+		if real := canonicalIPString(r.Header.Get("X-Real-IP")); real != "" {
+			return real
+		}
 	}
 	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
 		parts := strings.Split(forwarded, ",")
@@ -331,7 +341,7 @@ func loginClientIP(r *http.Request) string {
 			return cleaned[0]
 		}
 	}
-	if hops == 1 {
+	if explicitHops && hops == 1 {
 		if real := canonicalIPString(r.Header.Get("X-Real-IP")); real != "" {
 			return real
 		}

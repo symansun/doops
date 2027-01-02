@@ -289,7 +289,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	segments := sensitiveFilterSegmentsForTool(params.Name, params.Arguments)
 	if len(segments) > 0 {
 		for _, segment := range segments {
-			decision := evaluateGatewayPolicy(h.hub, h.store, auth.UserID, cluster, instance, segment.text, segment.scope)
+			// Structured doops_k8s evaluates Gateway guard toggles & MongoDB
+			// sensitive rules here; Agent-local DOOPS_COMMAND_DENY_RULES stay
+			// on the Agent side so doops_k8s preserves its terminal tool-result
+			// contract for local deny rules.
+			decision := evaluateGatewayPolicyWithOpts(h.hub, h.store, auth.UserID, cluster, instance, segment.text, segment.scope, params.Name == "doops_k8s")
 			if !decision.Blocked {
 				continue
 			}

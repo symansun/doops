@@ -15,6 +15,7 @@ import (
 
 	"github.com/user/doops/agent/pkg/agentserver"
 	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 )
 
 func TestSkillExecValidationBoundaries(t *testing.T) {
@@ -272,6 +273,19 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 			_ = json.Unmarshal(raw, &rel)
 			releasedStatus = rel.Status
 			return json.RawMessage(`{"released":1}`), nil
+		case protocol.GatewayAuditSubcommandMethod:
+			raw, _ := json.Marshal(params)
+			if strings.Contains(string(raw), canaryVal) {
+				t.Errorf("canary secret leaked into skill_exec subcommand audit: %s", string(raw))
+			}
+			var sub protocol.AuditSubcommandParams
+			if err := json.Unmarshal(raw, &sub); err != nil {
+				t.Errorf("unmarshal skill_exec audit params: %v", err)
+			}
+			if sub.Action != "ai:skill" || sub.Status != "success" {
+				t.Errorf("unexpected skill_exec audit payload: %+v", sub)
+			}
+			return json.RawMessage(`{"ok":true}`), nil
 		default:
 			t.Fatalf("unexpected reverse RPC method: %s", method)
 			return nil, nil

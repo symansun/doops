@@ -255,7 +255,7 @@ func CheckCommandWithContext(command, cwd, sessionID, userID string, sessionConf
 			sessionConfirmed = true
 		}
 	}
-	if err := checkWithPolicyOpts(command, policy, sessionConfirmed); err != nil {
+	if err := checkWithPolicyOpts(command, policy, sessionConfirmed, true); err != nil {
 		return err
 	}
 	if compiled != nil {

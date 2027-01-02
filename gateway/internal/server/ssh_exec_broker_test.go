@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,6 +107,7 @@ func TestSSHExecBrokerRoundTripAndRedaction(t *testing.T) {
 	}
 	// Default open mode allows reading remote config/backup files over an authorized machine
 	// (cat ~/.my.cnf in read-only session, and encoded pipelines in --apply session).
+	dispatcher.ClearSyncedPolicy()
 	t.Setenv("DOOPS_ENABLED_GUARDS", "")
 	t.Setenv("DOOPS_DISABLED_GUARDS", "")
 	unbindApply := agentserver.BindSessionInventorySearchWithOptions("sess-ssh-apply", "tok_ssh_apply", true, func(_ context.Context, method string, params any) (json.RawMessage, error) {

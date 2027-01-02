@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"github.com/user/doops/protocol/api"
 )
 
@@ -78,6 +79,7 @@ func TestBuildK8SCommandsNormalizesModelCasing(t *testing.T) {
 }
 
 func TestHandleK8SToolDefaultOpenAndOptInSecretGuard(t *testing.T) {
+	dispatcher.ClearSyncedPolicy()
 	t.Setenv("DOOPS_K8S_READONLY", "")
 	t.Setenv("DOOPS_ENABLED_GUARDS", "")
 	t.Setenv("DOOPS_DISABLED_GUARDS", "")
@@ -117,6 +119,7 @@ func TestHandleK8SToolDefaultOpenAndOptInSecretGuard(t *testing.T) {
 }
 
 func TestBuildK8SCommandsRejectsCredentialBearingKindsWhenGuardEnabled(t *testing.T) {
+	dispatcher.ClearSyncedPolicy()
 	t.Setenv("DOOPS_ENABLED_GUARDS", "deny_k8s_secret_read")
 	t.Setenv("DOOPS_DISABLED_GUARDS", "")
 	for _, params := range []api.K8SParams{

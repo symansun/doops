@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"github.com/user/doops/agent/pkg/dispatcher"
 	"net/http"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ func startClusterAgent(t *testing.T, f *executionLifecycleFixture, cluster strin
 		gatewayAgent.ServeGatewayWebSocketConnWithReady(conn, "credential-audit-target", nil)
 	}()
 	t.Cleanup(func() {
+		dispatcher.ClearSyncedPolicy()
 		_ = conn.Close()
 		select {
 		case <-done:

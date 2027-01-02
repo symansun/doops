@@ -381,6 +381,19 @@ func evaluateGatewayPolicy(
 	store sensitiveFilterLoader,
 	userID, cluster, instance, text, scope string,
 ) gatewayPolicyDecision {
+	return evaluateGatewayPolicyWithOpts(hub, store, userID, cluster, instance, text, scope, false)
+}
+
+func evaluateGatewayPolicyWithOpts(
+	hub *GatewayHub,
+	store sensitiveFilterLoader,
+	userID, cluster, instance, text, scope string,
+	togglesOnly bool,
+) gatewayPolicyDecision {
+	checkGuard := dispatcher.CheckWithPolicy
+	if togglesOnly {
+		checkGuard = dispatcher.CheckGuardToggles
+	}
 	var cache *gatewayGuardPolicyCache
 	if hub != nil && hub.policySync != nil {
 		cache = hub.policySync.cache
@@ -395,7 +408,7 @@ func evaluateGatewayPolicy(
 		if wantedScope == sensitiveScopeCommand {
 			defaultPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(nil))
 			if len(defaultPolicy.EnabledIDs()) > 0 {
-				if gerr := dispatcher.CheckWithPolicy(text, defaultPolicy); gerr != nil {
+				if gerr := checkGuard(text, defaultPolicy); gerr != nil {
 					return gatewayPolicyDecision{
 						Blocked:  true,
 						Category: "blocked_command",
@@ -426,7 +439,7 @@ func evaluateGatewayPolicy(
 	}
 	compiled := cache.Load(loader)
 	if wantedScope == sensitiveScopeCommand && len(compiled.guardPolicy.EnabledIDs()) > 0 {
-		if gerr := dispatcher.CheckWithPolicy(text, compiled.guardPolicy); gerr != nil {
+		if gerr := checkGuard(text, compiled.guardPolicy); gerr != nil {
 			return gatewayPolicyDecision{
 				Blocked:  true,
 				Category: "blocked_command",
