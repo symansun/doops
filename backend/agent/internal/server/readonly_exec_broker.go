@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	readonlyExecMCPToolName        = "readonly_exec"
-	readonlyExecDefaultTimeoutSec  = 30
-	readonlyExecMaxTimeoutSec      = 120
-	readonlyExecMaxOutputBytes     = 256 * 1024
-	readonlyAskGuardProtocol       = "readonlyAskGuard"
-	readonlyAskGuardSchema         = "doops.sh/readonly-ask-guard/v1"
-	envRequireReadOnlyAskGuard     = "DOOPS_REQUIRE_READONLY_ASK_GUARD"
+	readonlyExecMCPToolName       = "readonly_exec"
+	readonlyExecDefaultTimeoutSec = 30
+	readonlyExecMaxTimeoutSec     = 120
+	readonlyExecMaxOutputBytes    = 256 * 1024
+	readonlyAskGuardProtocol      = "readonlyAskGuard"
+	readonlyAskGuardSchema        = "doops.sh/readonly-ask-guard/v1"
+	envRequireReadOnlyAskGuard    = "DOOPS_REQUIRE_READONLY_ASK_GUARD"
 )
 
 type readonlyExecRequest struct {

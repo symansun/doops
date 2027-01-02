@@ -98,7 +98,8 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 	}
 
 	// Raw output mode preserves benign JSON KV while still redacting high-confidence tokens and PEMs.
-	rawPayload := "{\"password\":\"benign-json-field\",\"api_key\":\"sk-1234567890abcdefghijklmnop\"}\n"
+	syntheticSKToken := strings.Join([]string{"sk", "1234567890abcdefghijklmnop"}, "-")
+	rawPayload := "{\"password\":\"benign-json-field\",\"api_key\":\"" + syntheticSKToken + "\"}\n"
 	var rawOut strings.Builder
 	if err := streamCommandOutputWithMode(strings.NewReader(rawPayload), func(ev notificationEvent) {
 		rawOut.WriteString(ev.Data)
@@ -108,7 +109,7 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 	if !strings.Contains(rawOut.String(), `"password":"benign-json-field"`) {
 		t.Fatalf("raw mode unexpectedly altered generic JSON field: %q", rawOut.String())
 	}
-	if strings.Contains(rawOut.String(), "sk-1234567890abcdefghijklmnop") {
+	if strings.Contains(rawOut.String(), syntheticSKToken) {
 		t.Fatalf("raw mode leaked high-confidence sk- token: %q", rawOut.String())
 	}
 
@@ -130,7 +131,8 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 		t.Fatalf("mkdir session dir: %v", err)
 	}
 	secretFile := filepath.Join(sessDir, "app.env")
-	if err := os.WriteFile(secretFile, []byte("APP_ENV=prod\nDB_PASSWORD=FileReadSecretCanary88\nAPI_KEY=sk-1234567890abcdefghijklmnop\n"), 0o600); err != nil {
+	secretFileBody := "APP_ENV=prod\nDB_PASSWORD=FileReadSecretCanary88\nAPI_KEY=" + syntheticSKToken + "\n"
+	if err := os.WriteFile(secretFile, []byte(secretFileBody), 0o600); err != nil {
 		t.Fatalf("write temp file: %v", err)
 	}
 	args, _ := json.Marshal(map[string]any{"session_id": "s-file-read", "path": "app.env"})
@@ -138,7 +140,7 @@ func TestStreamRedactorCrossChunkAndRawOutputBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleFileRead failed: %v", err)
 	}
-	if strings.Contains(fileOut, "FileReadSecretCanary88") || strings.Contains(fileOut, "sk-1234567890abcdefghijklmnop") {
+	if strings.Contains(fileOut, "FileReadSecretCanary88") || strings.Contains(fileOut, syntheticSKToken) {
 		t.Fatalf("handleFileRead leaked secret into response: %s", fileOut)
 	}
 	if !strings.Contains(fileOut, "APP_ENV=prod") {

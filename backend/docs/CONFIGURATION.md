@@ -198,7 +198,11 @@ Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时�
 | `DOOPS_PROXY_ALLOW_HOSTS` | 使用公网代理时必填 | 空（拒绝所有上游） | 逗号分隔的精确上游主机名，如 `127.0.0.1,internal.example.com` | Agent 侧公网网站代理出站主机名白名单（对应 Helm `proxy.allowedHosts`）；默认空值拒绝全部代理出站，且不跟随重定向。 |
 | `DOOPS_COMMAND_POLICY_FILE` | 否 | 空（仅内置结构化规则） | YAML 策略文件绝对路径（上限 256 KiB） | 加载额外的结构化 argv AST 拒绝策略，详见 [双层命令过滤](design/COMMAND_FILTER.md)。**Fail-closed**：文件不存在、超大、语法错误或规则名冲突时拒绝执行命令，绝不静默降级。 |
 | `DOOPS_K8S_READONLY` | 否 | 空（关闭） | `1` 启用 | 显式启用 `dispatcher` 层的 `kubectl`/`helm` 严格只读动词白名单（供只读自动化巡检任务按需启用；普通交互式运维默认关闭）。 |
-| `DOOPS_ENABLED_GUARDS` | 否 | 空（全部放行） | 逗号分隔的内置规则 ID：`deny_rm_root_filesystem`、`deny_k8s_secret_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` | 读自 `backend/agent/internal/dispatcher/guard_policy.go`。Agent 侧内置命令拦截规则默认全部关闭（放行），仅在管理员通过控制面「敏感词 → 内置安全拦截策略」或本环境变量显式开启时才拦截。 |
+| `DOOPS_ENABLED_GUARDS` | 否 | 空（在默认基线上额外开启） | 逗号分隔的内置规则 ID：`deny_rm_root_filesystem`、`deny_k8s_secret_read`、`deny_credential_file_read`、`agent_self_install_confirm`、`deny_k8s_mutation_in_readonly` | 读自 `backend/agent/internal/dispatcher/guard_policy.go`。在默认 opt-out 安全基线（默认开启 `deny_rm_root_filesystem`、`deny_k8s_secret_read`、`deny_credential_file_read`）之上显式开启可选内置规则（如 `agent_self_install_confirm`、`deny_k8s_mutation_in_readonly`）。 |
+| `DOOPS_DISABLED_GUARDS` | 否 | 空（保持默认基线开启） | 逗号分隔的内置规则 ID（同上） | 读自 `backend/agent/internal/dispatcher/guard_policy.go`。显式 opt-out 关闭默认开启的内置命令拦截规则（优先级高于默认基线与 `DOOPS_ENABLED_GUARDS`）；生产环境仅在确有替代防护时按需关闭。 |
+| `DOOPS_REQUIRE_READONLY_ASK_GUARD` | 否 | `0`（向后兼容旧 Agent） | `1` 强制要求 | 读自 `backend/agent/internal/server/readonly_exec_broker.go`。Gateway 侧设为 `1` 时，若目标 Agent 未上报 `readonlyAskGuard v1` 能力则 fail-closed 拒绝只读 `doops ask` 会话，避免降级到不支持服务端只读门禁的旧版 Agent。 |
+| `DOOPS_REQUIRE_SKILL_APPLY_FLAG` | 否 | `0`（向后兼容旧客户端） | `1` 强制要求 | 读自 `backend/agent/internal/server/skill_exec_broker.go`。设为 `1` 时，调用声明为 apply-only 的云上 Skill 脚本必须显式携带 `--apply`（`apply=true`），缺省调用以 `403 skill_exec_apply_required` 拒绝。 |
+| `DOOPS_SSH_HOSTKEY_DEFAULT` | 否 | 空（`legacy_unset`，仅记录指纹诊断日志不阻断） | `tofu-warn` \| `accept-new` | 读自 `backend/agent/internal/server/ssh_hostkey.go`。控制未显式指定 SSH `StrictHostKeyChecking` 时的默认主机密钥策略：`tofu-warn` 首次信任并在指纹变更时告警，`accept-new` 首次信任并在变更时严格拒绝。 |
 | `DOOPS_AGENT_SELF_INSTALL_GUARD` | 否 | `0`（关闭） | `1` 启用 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。按需在 `/app/doops-shell` 执行前按 Shell AST 拦截未获临时测试确认的容器本地包安装（`apt`/`apk`/`yum`/`dnf`/`pip`/`npm`/`go install`/`cargo install` 与 `curl\|wget ... \| sh`）；默认关闭，可通过控制面「内置安全拦截策略」开关或显式设 `1` 启用。 |
 | `DOOPS_AGENT_SELF_INSTALL_STATE_DIR` | 否 | `/tmp/.doops-agent-self-install-confirm` | 目录路径 | 读自 `backend/agent/internal/dispatcher/self_install_guard.go`。存放 `doops-agent` 暴露的只读 Unix Domain Socket（`guard.sock`，`0600`），供 `/app/doops-shell` 查询当前会话是否已在内存中获得用户明确的临时测试确认（无写入接口、不依赖环境变量密钥）。 |
 | `DOOPS_K8S_MCP_BIN` | 否 | `/usr/local/bin/kubernetes-mcp-server` | 二进制绝对路径 | 覆盖内嵌开源 Red Hat `containers/kubernetes-mcp-server` 只读 MCP 二进制路径（与 `DOOPS_K8S_MCP_CONFIG` 同时存在时自动挂载至 `doagent`）。 |
@@ -310,6 +314,7 @@ Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时�
 | `DOOPS_CONFIG` | `doops` CLI | `~/.agent/skills/doops/config.json` | 覆盖 CLI 配置文件路径（同时改变相邻 `auth.json` 登录态位置）；仅用于隔离测试，日常使用请保留默认路径。 |
 | `DOOPS_CLI_CALL_TIMEOUT` | `doops` CLI | `60m` | 单次 CLI 工具调用超时（Go duration，如 `15m`、`2h`）；非法值回退 `60m`。 |
 | `DOOPS_ALLOW_INSECURE_GATEWAY` | `doops` CLI | `0` | 设为 `1` 允许连接非回环明文 `http://`/`ws://` Gateway；仅限内网调试，生产禁开。 |
+| `DOOPS_UNTRUSTED_OUTPUT_ENVELOPE` | `doops` CLI | `0` | 设为 `1`/`true`/`yes` 时，对远端回传的非受信任标准输出包裹防提示词注入边界信封（等价于显式开启输出信封护栏）。 |
 | `DOOPS_RELEASE_ASSET_BASE` | `backend/scripts/install.sh`、`fetch-gateway-release.sh` | `https://github.com/symansun/doops/releases/download` | 将发布制品下载源指向私有镜像站；sha256、提交身份与契约校验不变。 |
 | `DOOPS_RELEASE_REPO` | `backend/scripts/fetch-gateway-release.sh` | `symansun/doops` | 覆盖 GitHub Release 仓库标识（`<owner>/<repo>`）。 |
 | `DOOPS_AGENT_IMAGE_REPOSITORY` | `backend/scripts/bootstrap-host-agent.sh` | 无（必填） | 空服务器首次 Docker 安装时显式指定的 Agent 镜像仓库（如 `registry.example.com/doops-agent`）。 |

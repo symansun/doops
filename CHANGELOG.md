@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.323] — 2027-01-02
+
+### Fixed
+
+- **修复 `v0.3.322` CI 门禁阻塞项并正式发布客户端 Skill / CLI / 安全护栏改造**：补全 5 项新增环境变量（`DOOPS_DISABLED_GUARDS`、`DOOPS_REQUIRE_READONLY_ASK_GUARD`、`DOOPS_REQUIRE_SKILL_APPLY_FLAG`、`DOOPS_SSH_HOSTKEY_DEFAULT`、`DOOPS_UNTRUSTED_OUTPUT_ENVELOPE`）至 `CONFIGURATION.md`、更新 `test_native_bash.py` 对齐默认 Opt-Out 安全基线、格式化 `readonly_exec_broker.go` 并改为运行期拼接测试合成 Canary 消除 gitleaks 误报（`v0.3.322` 因上述 CI 门禁未发布资产，本次由 `v0.3.323` 正式发布）。
+
 ## [0.3.322] — 2027-01-02
 
 ### Added

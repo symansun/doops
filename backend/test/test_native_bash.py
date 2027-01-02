@@ -90,12 +90,25 @@ def test_shell_guard_policy_blocks_selected_commands_before_execution(wrapper, t
     (tmp_path / ".bash_profile").write_text(f'export PATH="{tmp_path}:$PATH"\n')
     env = {"PATH": f"{tmp_path}:{os.defpath}", "HOME": str(tmp_path)}
 
-    secret_res = subprocess.run(
-        [wrapper, "-c", "kubectl get secret db -o yaml"],
-        cwd=tmp_path, env=env, text=True, capture_output=True,
-    )
-    assert secret_res.returncode == 0
-    assert secret_res.stdout.strip() == "kubectl:get secret db -o yaml"
+    # Default opt-out baseline blocks K8s Secret export and `rm -rf /` before
+    # execution, while optional rules such as `agent_self_install_confirm` stay
+    # opt-in unless explicitly enabled.
+    marker = tmp_path / "started"
+    stub = tmp_path / "rm"
+    stub.write_text("#!/bin/sh\n: > started\nexit 17\n")
+    stub.chmod(0o755)
+
+    for command, rule in (
+        (["rm", "-rf", "/"], "deny_rm_root_filesystem"),
+        (["kubectl", "get", "secret", "db", "-o", "yaml"], "deny_k8s_secret_read"),
+    ):
+        result = subprocess.run(
+            [wrapper, "--argv", *command],
+            cwd=tmp_path, env={**env, "PATH": str(tmp_path)}, text=True, capture_output=True,
+        )
+        assert result.returncode == 1
+        assert f"blocked_command({rule})" in result.stderr
+        assert not marker.exists()
 
     install_res = subprocess.run(
         [wrapper, "-c", "apt-get install -y jq"],
@@ -104,25 +117,16 @@ def test_shell_guard_policy_blocks_selected_commands_before_execution(wrapper, t
     assert install_res.returncode == 0
     assert install_res.stdout.strip() == "apt-get:install -y jq"
 
-    # Explicit opt-in matches the released policy. Use only harmless stand-ins,
-    # even if the policy regresses and the wrapper tries to execute a command.
-    marker = tmp_path / "started"
-    stub = tmp_path / "rm"
-    stub.write_text("#!/bin/sh\n: > started\nexit 17\n")
-    stub.chmod(0o755)
-    env["DOOPS_ENABLED_GUARDS"] = "deny_rm_root_filesystem,deny_k8s_secret_read"
-    env["PATH"] = str(tmp_path)
-    for command, rule in (
-        (["rm", "-rf", "/"], "deny_rm_root_filesystem"),
-        (["kubectl", "get", "secret", "db", "-o", "yaml"], "deny_k8s_secret_read"),
-    ):
-        result = subprocess.run(
-            [wrapper, "--argv", *command],
-            cwd=tmp_path, env=env, text=True, capture_output=True,
-        )
-        assert result.returncode == 1
-        assert f"blocked_command({rule})" in result.stderr
-        assert not marker.exists()
+    # Explicit opt-out via DOOPS_DISABLED_GUARDS allows the disabled rule.
+    secret_res = subprocess.run(
+        [wrapper, "-c", "kubectl get secret db -o yaml"],
+        cwd=tmp_path,
+        env={**env, "DOOPS_DISABLED_GUARDS": "deny_k8s_secret_read"},
+        text=True,
+        capture_output=True,
+    )
+    assert secret_res.returncode == 0
+    assert secret_res.stdout.strip() == "kubectl:get secret db -o yaml"
 
 
 def test_cancel_targets_original_bash_pid(wrapper, tmp_path):

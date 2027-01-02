@@ -330,7 +330,8 @@ func TestHelmValueKeyPathsHideValues(t *testing.T) {
 }
 
 func TestStreamRedactorK8SToolRawOutputMode(t *testing.T) {
-	payload := "{\"password\":\"benign-json-field\",\"api_key\":\"sk-1234567890abcdefghijklmnop\"}\n"
+	syntheticSKToken := strings.Join([]string{"sk", "1234567890abcdefghijklmnop"}, "-")
+	payload := "{\"password\":\"benign-json-field\",\"api_key\":\"" + syntheticSKToken + "\"}\n"
 	fakeConfigMapKubectl(t, payload, "", 0)
 
 	run := func(rawOutput bool) string {
@@ -361,7 +362,7 @@ func TestStreamRedactorK8SToolRawOutputMode(t *testing.T) {
 	if !strings.Contains(rawOut, `"password":"benign-json-field"`) {
 		t.Fatalf("raw_output=true unexpectedly redacted benign JSON field: %q", rawOut)
 	}
-	if strings.Contains(rawOut, "sk-1234567890abcdefghijklmnop") {
+	if strings.Contains(rawOut, syntheticSKToken) {
 		t.Fatalf("raw_output=true leaked high-confidence token: %q", rawOut)
 	}
 
@@ -369,7 +370,7 @@ func TestStreamRedactorK8SToolRawOutputMode(t *testing.T) {
 	if strings.Contains(fullOut, "benign-json-field") {
 		t.Fatalf("raw_output=false should redact generic password field under full mode: %q", fullOut)
 	}
-	if strings.Contains(fullOut, "sk-1234567890abcdefghijklmnop") {
+	if strings.Contains(fullOut, syntheticSKToken) {
 		t.Fatalf("raw_output=false leaked high-confidence token: %q", fullOut)
 	}
 }
