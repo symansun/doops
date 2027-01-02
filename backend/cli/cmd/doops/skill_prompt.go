@@ -25,6 +25,7 @@ func runSkillPromptWith(skill, operation, target, session, instruction, credenti
 	}
 	client := NewMCPClient(*server, ss, session, verbose)
 	client.Token = token
+	client.OutputEnvelope = outputEnvelopeEnabled(globalOutputEnvelope)
 	defer client.Close()
 	arguments := map[string]interface{}{
 		"operation": operation, "skill": skill, "instruction": instruction,
@@ -59,6 +60,7 @@ func runSkillPromptCapture(skill, operation, target, session, instruction, crede
 	}
 	client := NewMCPClient(*server, ss, session, verbose)
 	client.Token = token
+	client.OutputEnvelope = outputEnvelopeEnabled(globalOutputEnvelope)
 	defer client.Close()
 	arguments := map[string]interface{}{
 		"operation": operation, "skill": skill, "instruction": instruction,

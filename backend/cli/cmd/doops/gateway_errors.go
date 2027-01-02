@@ -17,7 +17,9 @@ type gatewayErrorResponse struct {
 
 type gatewayHTTPError struct {
 	Operation  string
+	StatusCode int
 	Status     string
+	Gateway    string
 	Code       string
 	AuthDomain string
 	Message    string
@@ -61,9 +63,15 @@ func decodeGatewayHTTPError(operation string, resp *http.Response, body []byte) 
 			payload.Message = trimmed
 		}
 	}
+	gw := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		gw = gatewayAuthKey(resp.Request.URL.Scheme + "://" + resp.Request.URL.Host)
+	}
 	return &gatewayHTTPError{
 		Operation:  operation,
+		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
+		Gateway:    gw,
 		Code:       payload.Code,
 		AuthDomain: payload.AuthDomain,
 		Message:    payload.Message,

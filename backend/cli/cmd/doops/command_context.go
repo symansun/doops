@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 func requireConfig(err error) {
@@ -24,18 +25,29 @@ func ResolveToken(server Server) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if p := auth.GetGateway(server.Gateway); p != "" {
-		return p, nil
+	gwKey := gatewayAuthKey(server.Gateway)
+	record := auth.GetGatewayRecord(server.Gateway)
+	if strings.TrimSpace(record.Token) == "" {
+		return "", &authRequiredError{
+			gateway: gwKey,
+			message: fmt.Sprintf("no login for Gateway %s; run `doops login --gateway %s`", gwKey, gwKey),
+		}
 	}
-	return "", fmt.Errorf("no login for Gateway %s; run `doops login --gateway %s`",
-		gatewayAuthKey(server.Gateway), gatewayAuthKey(server.Gateway))
+	if exp := strings.TrimSpace(record.ExpiresAt); exp != "" {
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, exp); parseErr == nil && !parsed.IsZero() && time.Now().After(parsed) {
+			return "", &authRequiredError{
+				gateway: gwKey,
+				message: fmt.Sprintf("local login token for Gateway %s expired at %s", gwKey, exp),
+			}
+		}
+	}
+	return record.Token, nil
 }
 
 func mustResolveToken(server Server) string {
 	token, err := ResolveToken(server)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
 	}
 	return token
 }

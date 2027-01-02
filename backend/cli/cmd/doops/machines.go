@@ -13,7 +13,7 @@ import (
 const machinesUsage = `Usage:
   doops machines --target <t> [--tag <tag> ...]                                        List visible machines (metadata only)
   doops machines get --target <t> --id <asset-id>                                      Read one machine's metadata & revision
-  doops machines update --target <t> --id <asset-id> [--revision <n>] [--name <n>] [--address <a>] [--kind <k>] [--bound-target <c/i>] [--tag <t> ...] [--dry-run]
+  doops machines update --target <t> --id <asset-id> [--revision <n>] [--name <n>] [--address <a>] [--kind <k>] [--bound-target <c/i>] [--tag <t> ... | --clear-tags] [--dry-run]
   doops machines delete --target <t> --id <asset-id> [--id ...] [--dry-run]            Delete machine asset(s) (platform admin)
   doops machines bind-credential --target <t> --id <asset-id> --credential-id <cid> [--username <u>] [--ssh-port <p>] [--bound-target <c/i>] [--dry-run]
   doops machines unbind-credential --target <t> --id <asset-id> [--dry-run]
@@ -178,7 +178,7 @@ func runMachinesList(args []string, servers []Server, configErr error, out io.Wr
 			SSHCredential: d.SSHCredential,
 		})
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"machines": summaries})
+	return writeJSONOutput(out, map[string]any{"machines": summaries})
 }
 
 func runMachinesGet(args []string, servers []Server, configErr error, out io.Writer) error {

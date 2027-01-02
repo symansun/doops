@@ -8,6 +8,7 @@ import (
 	"golang.org/x/term"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"syscall"
 )
@@ -15,8 +16,10 @@ import (
 const cliContractVersion = "doops.sh/cli-contract/v3"
 
 var (
-	cliBuildVersion = "dev"
-	cliBuildCommit  = "unknown"
+	cliBuildVersion      = "dev"
+	cliBuildCommit       = "unknown"
+	globalOutputEnvelope = false
+	askSkillSlugPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 )
 
 func main() {
@@ -24,6 +27,7 @@ func main() {
 	verbose := rootFlags.Bool("verbose", false, "Enable verbose logging")
 	sessionName := rootFlags.String("session", "", "Session/Task ID for operation context; generated when omitted")
 	printContract := rootFlags.Bool("contract", false, "Print the machine-readable CLI contract version")
+	outputEnvelope := rootFlags.Bool("output-envelope", false, "Wrap non-raw, non-JSON remote text output with a random nonce boundary (or set DOOPS_UNTRUSTED_OUTPUT_ENVELOPE=1)")
 	printRootUsage := func(w io.Writer) {
 		fmt.Fprintf(w, `
 Doops 分布式服务器管理工具 (doops.sh CLI)
@@ -45,7 +49,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   doops [选项] <命令> [参数]
 
 可用命令:
-  list        列出已配置的 Gateway target 路由（--status 查询实时在线状态）
+  list        列出已配置的 Gateway target 路由（--status 查询实时在线状态，支持 --json）
   sync        把当前登录能看到的在线 target 补进本机路由；加 --prune [--dry-run] 可清理未在线路由
   export      将线上凭据元数据、机器台账、业务系统、资源目录与定时计划导出为声明式 YAML
   diff        只读对比本地声明式 YAML 与线上 Gateway 实时状态的漂移差异
@@ -53,25 +57,27 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   search      在当前账号全局授权范围内只读检索机器、集群、业务系统、网站、数据库、镜像、仓库与托管凭据元数据
   asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
   machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
-  monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
-  skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --apply 与 --credential KEY=credName 临时注入 opaqueSecret/database）
+  monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）、告警规则（rule）与告警治理（alert-governance）
+  skill       发现目标 Agent 可用 Skill（list）并以零明文方式运行已同步的 Skill 脚本（run，支持 --apply 与 --credential KEY=credName）
   sql         通过已安装的 DoSql 插件以零明文凭据执行数据库探查、查询、受控变更与版本迁移（转发至 dosql 插件）
-  targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
-  capabilities 检查 target Agent 的协议能力
+  targets     查看 Gateway 操作状态（支持 --json）；--admission 回读 do-agent 内部名额与队列
+  capabilities 检查 target Agent 的协议能力（支持 --json）
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
   ssh         通过结构化 argv 代理 SSH，避免多层命令引号被远端 shell 重解析（--raw/--quiet 纯输出模式）
-  ask         发送自然语言指令，或用 --apply --application-plan FILE 提交已核对的应用部署计划
+  ask         发送自然语言指令（支持 --skill <slug> 显式指定目标 Skill），或用 --apply --application-plan FILE 提交已核对的应用部署计划
   web         通过统一 Gateway/Agent 入口调用云上 AI 网站 Skill（nginx-ops 会话，非确定性脚本）
   image       通用 OCI 镜像构建与复制（目标 Agent 执行）
   read        查看目标节点上的小文本文件（不用于下载大文件/二进制）
   write       写入文件到目标服务器
   info        获取节点系统信息 (CPU/内存/磁盘)
   k8s         受限 Kubernetes 观察与运维入口（--raw/--quiet 纯输出模式）
-  credential  管理 Gateway 凭据元数据与版本
+  credential  管理 Gateway 凭据元数据、绑定（grants）、版本（versions）与生命周期
   registry    通用 OCI 镜像 registry sync（DoOps 目标机执行）
+  audit       查询当前登录可见的 Gateway 审计流水（list，平台管理员支持 --global，支持 --json）
+  tunnel      查看隧道端口状态（status）、签发在线预览票据（preview-grant）与管理边缘域名路由（routes）
   version     查看 DoOps 发布身份（release tag 和精确提交）
   guide       按场景打印有序命令（onboard/diagnose/release/credential/...）
-  task        查看或停止自己通过 exec --bg 提交的后台任务 (list/status/stop)
+  task        查看或停止自己通过 exec --bg 提交的后台任务 (list/status/stop，支持 --json)
   history     查看本地操作历史（默认最近 50 条，支持 --limit/--target/--session/--json），不含 ask 或 exec 正文
   session     生成并输出一个新的唯一 Session ID
   push        极速增量推送本地代码到远端沙盒 (固定至 /root/ws/$SESSION)
@@ -82,14 +88,15 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   add         添加 gateway target
   remove      仅在 target 确认离线时删除本机 gateway target 配置
   login       登录 Gateway；--gateway <name|url> 指定 Gateway（登录属于 Gateway 而不是 target）；--target 仍可作为别名
-  logout      仅删除本机 Gateway 登录记录（--target 或 --gateway 指定 Gateway），不撤销 token
+  logout      退出登录：默认调用 Gateway 撤销密码登录 token 并清理本机记录（--local-only 跳过远端撤销）
   check       检查线上服务容器配置的镜像与最新构建是否一致
 
 选项:
-  -verbose    启用详细日志
-  -session    会话/任务ID (多数命令可省略并自动生成到 stderr；pull、无 --workspace 的 clean 与 credential preflight 必须显式提供)
-  -contract   输出机器可读的 CLI 契约版本
-  -help       显示此帮助信息
+  -verbose         启用详细日志
+  -session         会话/任务ID (多数命令可省略并自动生成到 stderr；pull、无 --workspace 的 clean 与 credential preflight 必须显式提供)
+  -output-envelope 用 64-bit 随机 nonce 边界包裹非 --raw / 非 JSON 的远端文本输出（或设 DOOPS_UNTRUSTED_OUTPUT_ENVELOPE=1）
+  -contract        输出机器可读的 CLI 契约版本
+  -help            显示此帮助信息
 
 	结构化应用部署示例:
 	  doops -session release-<id> ask --target <target> --apply --application-plan plan.json [--credential <name>]
@@ -111,6 +118,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		fmt.Println(cliContractVersion)
 		return
 	}
+	globalOutputEnvelope = *outputEnvelope
 
 	args := rootFlags.Args()
 	if len(args) == 0 {
@@ -138,10 +146,12 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "capabilities":
 		var target, required, subSession string
+		var jsonOut bool
 		capabilitiesFlag := flag.NewFlagSet("capabilities", flag.ContinueOnError)
 		capabilitiesFlag.StringVar(&target, "target", "", "Configured Gateway target")
 		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, nativeSSH, executionLifecycle, managedSudo")
 		capabilitiesFlag.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
+		capabilitiesFlag.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 		if helpShown, err := parseFlagSetWithHelp(capabilitiesFlag, cmdArgs, os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		} else if helpShown {
@@ -172,8 +182,15 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		client.Token = token
 		defer client.Close()
 		if err := client.RequireProtocol(required); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
+		}
+		if jsonOut {
+			exitOnErr(writeJSONOutput(os.Stdout, map[string]any{
+				"target":   target,
+				"protocol": required,
+				"status":   "ready",
+			}))
+			return
 		}
 		fmt.Printf("target=%s protocol=%s status=ready\n", target, required)
 
@@ -191,9 +208,10 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 	case "list":
-		var showStatus bool
+		var showStatus, jsonOut bool
 		listFlag := flag.NewFlagSet("list", flag.ContinueOnError)
 		listFlag.BoolVar(&showStatus, "status", false, "Query configured Gateways to show online/offline status for each local route")
+		listFlag.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 		if helpShown, err := parseFlagSetWithHelp(listFlag, cmdArgs, os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		} else if helpShown {
@@ -201,6 +219,10 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 		if configErr != nil {
 			if os.IsNotExist(configErr) {
+				if jsonOut {
+					exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"servers": []cliServerListEntry{}}))
+					return
+				}
 				fmt.Println("No doops nodes configured.")
 				fmt.Println("First login (discovers visible targets): doops login --gateway <gateway-url>")
 				fmt.Println("To pin a route first: doops add --name <name> --gateway <gateway-url> --cluster <cluster> --instance <instance>")
@@ -208,6 +230,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", configErr)
 			os.Exit(1)
+		}
+		if jsonOut {
+			entries, err := buildServerListEntries(servers, showStatus, ResolveToken, fetchGatewayTargets)
+			if err != nil {
+				os.Exit(writeCLIError(err))
+			}
+			exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"servers": entries}))
+			return
 		}
 		var err error
 		if showStatus {
@@ -257,13 +287,22 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		if err := runMachines(cmdArgs, servers, configErr, os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		}
+	case "audit":
+		if err := runAuditCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		}
+	case "tunnel":
+		if err := runTunnelCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		}
 	case "targets":
 		var target, subSession string
-		var admission bool
+		var admission, jsonOut bool
 		targetsFlag := flag.NewFlagSet("targets", flag.ContinueOnError)
 		targetsFlag.StringVar(&target, "target", "", "Configured target to query")
 		targetsFlag.BoolVar(&admission, "admission", false, "Read live do-agent turn permits and queues")
 		targetsFlag.StringVar(&subSession, "session", "", "Session ID for --admission probe (can also be set before subcommand)")
+		targetsFlag.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 		if helpShown, err := parseFlagSetWithHelp(targetsFlag, cmdArgs, os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		} else if helpShown {
@@ -291,8 +330,29 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 		targets = filterGatewayTargets(targets, server.Cluster, server.Instance)
 		if len(targets) == 0 {
-			fmt.Fprintln(os.Stderr, gatewayTargetUnavailableMessage(server.Cluster, server.Instance))
-			os.Exit(1)
+			os.Exit(writeCLIError(&targetOfflineError{
+				message: gatewayTargetUnavailableMessage(server.Cluster, server.Instance),
+			}))
+		}
+		if jsonOut {
+			payload := map[string]any{"targets": targets}
+			if admission {
+				client := NewMCPClient(*server, ss, resolveSession(*sessionName), *verbose)
+				client.Token = token
+				result, err := client.CallAndCapture("doops_node_info", map[string]interface{}{"section": "admission"})
+				client.Close()
+				if err != nil {
+					os.Exit(writeCLIError(err))
+				}
+				var parsedAdmission any
+				if json.Unmarshal([]byte(result), &parsedAdmission) == nil {
+					payload["admission"] = parsedAdmission
+				} else {
+					payload["admission_raw"] = result
+				}
+			}
+			exitOnErr(writeJSONOutput(os.Stdout, payload))
+			return
 		}
 		printTargets(os.Stdout, targets)
 		fmt.Println("ACTIVE/QUEUED count Gateway operations, not do-agent turn permits or prompt queues.")
@@ -305,8 +365,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 				err = printAdmissionStatus(os.Stdout, result)
 			}
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error reading do-agent admission: %v\n", err)
-				os.Exit(1)
+				os.Exit(writeCLIError(err))
 			}
 		}
 
@@ -486,18 +545,17 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		*sessionName = resolveSession(*sessionName)
 		token, err := ResolveToken(*server)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
 		client.Token = token
 		client.RawOutput = req.RawOutput
+		client.OutputEnvelope = outputEnvelopeEnabled(globalOutputEnvelope) && !req.RawOutput
 		defer client.Close()
 
 		msg, err := runK8SRequest(client, req)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		if msg != "" && !req.RawOutput {
 			fmt.Println(msg)
@@ -520,7 +578,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 	case "exec", "ssh", "ask", "write", "read", "info":
-		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName, sudoUser, sudoCredential string
+		var target, cmdStr, msgStr, path, modelStr, askSkill, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName, sudoUser, sudoCredential string
 		var sshPort int
 		var credentialRefs stringListFlag
 		var applicationPlanFiles stringListFlag
@@ -557,7 +615,8 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.StringVar(&sudoCredential, "sudo-credential", "", "Managed opaque credential name/ID bound to target for sudo password only (preserves SSH key auth; implies --sudo)")
 		case "ask":
 			subFlag.StringVar(&msgStr, "msg", "", "Instruction")
-			subFlag.Var(&applicationPlanFiles, "application-plan", "Reviewed application deployment plan in a UTF-8 JSON `FILE` (max 64000 bytes). Requires --apply; incompatible with --msg, positional instructions, --model, --database-ref and --repo-ref")
+			subFlag.StringVar(&askSkill, "skill", "", "Explicit target Skill slug to activate (^[a-z0-9][a-z0-9-]{0,62}$; incompatible with --application-plan)")
+			subFlag.Var(&applicationPlanFiles, "application-plan", "Reviewed application deployment plan in a UTF-8 JSON `FILE` (max 64000 bytes). Requires --apply; incompatible with --msg, positional instructions, --model, --skill, --database-ref and --repo-ref")
 			subFlag.StringVar(&modelStr, "model", "", "Model to use for this instruction (optional)")
 			subFlag.BoolVar(&apply, "apply", false, "Allow the instruction to make the changes it requests")
 			subFlag.Var(&credentialRefs, "credential", "Managed credential resource name (repeatable; requires --apply). A Helm credential bound to the target is used without this flag; name one to pick among several, or to add a registry, TLS or opaque credential")
@@ -586,6 +645,17 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(2)
+			}
+			askSkill = strings.TrimSpace(askSkill)
+			if askSkill != "" {
+				if applicationPlan != nil {
+					fmt.Fprintln(os.Stderr, "Error: --skill cannot be combined with --application-plan")
+					os.Exit(2)
+				}
+				if !askSkillSlugPattern.MatchString(askSkill) {
+					fmt.Fprintf(os.Stderr, "Error: invalid --skill %q: must match ^[a-z0-9][a-z0-9-]{0,62}$\n", askSkill)
+					os.Exit(2)
+				}
 			}
 			if err := checkTrailingFlags("ask", cmdArgs, subFlag, false, nil); err != nil {
 				os.Exit(writeCLIError(err))
@@ -699,14 +769,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 		token, err := ResolveToken(*server)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		*sessionName = resolveSession(*sessionName)
 
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
 		client.Token = token
 		client.RawOutput = rawMode
+		client.OutputEnvelope = outputEnvelopeEnabled(globalOutputEnvelope) && !rawMode
 		defer client.Close() // 确保持久 WebSocket 连接在命令结束后释放
 
 		if !rawMode {
@@ -787,6 +857,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 				if modelStr != "" {
 					arguments["model"] = modelStr
 				}
+				if askSkill != "" {
+					arguments["skill"] = askSkill
+				}
 			}
 			if apply {
 				arguments["operation"] = "apply"
@@ -860,8 +933,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			if command == "ask" && apply {
 				err = askCredentialNext(err, target)
 			}
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 		RecordHistory(server.Name, *sessionName, command)
@@ -991,9 +1063,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "logout":
 		var target, gateway string
+		var localOnly bool
 		logoutFlag := flag.NewFlagSet("logout", flag.ContinueOnError)
 		logoutFlag.StringVar(&target, "target", "", "Configured target name")
 		logoutFlag.StringVar(&gateway, "gateway", "", "Gateway URL when no local target is configured")
+		logoutFlag.BoolVar(&localOnly, "local-only", false, "Skip POST /v1/auth/logout and only remove the local auth.json entry")
 		if helpShown, err := parseFlagSetWithHelp(logoutFlag, cmdArgs, os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		} else if helpShown {
@@ -1012,12 +1086,25 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			fmt.Fprintf(os.Stderr, "Error loading credentials: %v\n", err)
 			os.Exit(1)
 		}
+		serverRevoked := "skipped"
+		existing := auth.GetGatewayRecord(resolvedGateway)
+		if !localOnly && strings.TrimSpace(existing.Token) != "" {
+			revoked, logoutErr := GatewayLogout(resolvedGateway, existing.Token)
+			if logoutErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: server logout failed (%v); continuing local cleanup\n", logoutErr)
+				serverRevoked = "false"
+			} else if revoked {
+				serverRevoked = "true"
+			} else {
+				serverRevoked = "false"
+			}
+		}
 		auth.RemoveGateway(resolvedGateway)
 		if err := auth.Save(); err != nil {
 			fmt.Fprintf(os.Stderr, "Error saving credentials: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Removed local login for gateway %s; Gateway token was not revoked\n", gatewayAuthKey(resolvedGateway))
+		fmt.Printf("Removed local login for gateway %s (server_revoked=%s)\n", gatewayAuthKey(resolvedGateway), serverRevoked)
 
 	case "add":
 		var name, aliases, use, gateway, cluster, instance string

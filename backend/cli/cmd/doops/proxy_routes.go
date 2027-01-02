@@ -108,8 +108,10 @@ func runAdminProxyRoutes(args []string, servers []Server, configErr error) {
 	switch args[0] {
 	case "list":
 		var target string
+		var jsonOut bool
 		fs := flag.NewFlagSet("admin proxy list", flag.ContinueOnError)
 		fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
+		fs.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 		if helpShown, err := parseFlagSetWithHelp(fs, args[1:], os.Stdout); err != nil {
 			os.Exit(writeCLIError(err))
 		} else if helpShown {
@@ -118,6 +120,13 @@ func runAdminProxyRoutes(args []string, servers []Server, configErr error) {
 		gateway, token := applyTarget(target, servers, configErr)
 		routes, err := gatewayProxyRoutesList(gateway, token)
 		exitOnErr(err)
+		if routes == nil {
+			routes = []gatewayProxyRoute{}
+		}
+		if jsonOut {
+			exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"routes": routes}))
+			return
+		}
 		for _, route := range routes {
 			enabled := route.Enabled == nil || *route.Enabled
 			fmt.Printf("id=%s host=%s cluster=%s instance=%s upstream=%s enabled=%v\n",

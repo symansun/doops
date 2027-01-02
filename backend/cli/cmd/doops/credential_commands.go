@@ -30,6 +30,7 @@ type credentialVersion struct {
 	CredentialID  string `json:"credential_id"`
 	PayloadDigest string `json:"payload_digest"`
 	State         string `json:"state"`
+	CreatedAt     string `json:"created_at,omitempty"`
 }
 
 type credentialGrant struct {
@@ -85,7 +86,9 @@ func runCredentialCommand(args []string, sessionName string, servers []Server, c
 		_, err := fmt.Fprint(stdout, `Usage:
   doops credential create        创建凭据元数据
   doops credential configure     一次完成受管凭据写入、目标绑定、验证和激活
-  doops credential list          查询当前 target 可见或当前用户管理的凭据
+  doops credential list          查询当前 target 可见或当前用户管理的凭据（支持 --json）
+  doops credential grants        查询指定凭据的 target 绑定列表（支持 --json）
+  doops credential versions      查询指定凭据的版本元数据列表（支持 --json，绝不输出 payload）
   doops credential preflight     检查项目开发所需 credentialRef 是否可用
   doops credential put           从 stdin 写入新的凭据版本
   doops credential grant         将凭据绑定到一个 target
@@ -108,6 +111,10 @@ Use "doops credential <subcommand> -h" for command flags.
 		err = runCredentialConfigure(args[1:], sessionName, servers, configErr, stdin, stdout)
 	case "list":
 		err = runCredentialList(args[1:], servers, configErr, stdout)
+	case "grants":
+		err = runCredentialGrantsList(args[1:], servers, configErr, stdout)
+	case "versions":
+		err = runCredentialVersionsList(args[1:], servers, configErr, stdout)
 	case "preflight":
 		err = runCredentialPreflight(args[1:], sessionName, servers, configErr, stdout)
 	case "put":
@@ -380,24 +387,35 @@ func runCredentialCreate(args []string, servers []Server, configErr error, stdou
 
 func runCredentialList(args []string, servers []Server, configErr error, stdout io.Writer) error {
 	var target, view string
+	var jsonOut bool
 	flags := credentialFlagSet("credential list", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
 	flags.StringVar(&view, "view", "target", "Credential view: target or managed")
+	flags.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
 	} else if helpShown {
 		return nil
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("credential list accepts no positional arguments")
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("credential list accepts no positional arguments")}
 	}
 	view = strings.TrimSpace(view)
 	if view != "target" && view != "managed" {
-		return fmt.Errorf("--view must be target or managed")
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--view must be target or managed")}
 	}
 	credentials, err := listCredentialResources(target, view, servers, configErr)
 	if err != nil {
 		return err
+	}
+	if credentials == nil {
+		credentials = []credentialResource{}
+	}
+	if jsonOut {
+		return writeJSONOutput(stdout, map[string]any{
+			"view":        view,
+			"credentials": credentials,
+		})
 	}
 	for _, credential := range credentials {
 		bindingSummary := fmt.Sprintf("%d", len(credential.Grants))
@@ -457,6 +475,121 @@ func listCredentialResources(
 		return nil, fmt.Errorf("decode credential list response: %w", err)
 	}
 	return response.Credentials, nil
+}
+
+func runCredentialGrantsList(args []string, servers []Server, configErr error, stdout io.Writer) error {
+	var target, id string
+	var jsonOut bool
+	flags := credentialFlagSet("credential grants", stdout)
+	flags.StringVar(&target, "target", "", "Configured gateway target")
+	flags.StringVar(&id, "id", "", "Credential ID")
+	flags.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if flags.NArg() != 0 || strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--target and --id are required")}
+	}
+	gateway, token, err := resolveCredentialGateway(target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	endpoint, err := credentialEndpoint(id, "grants")
+	if err != nil {
+		return err
+	}
+	raw, err := gatewayCredentialRequest(http.MethodGet, gateway, token, endpoint, nil, nil)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Grants []credentialGrant `json:"grants"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return fmt.Errorf("decode credential grants response: %w", err)
+	}
+	if resp.Grants == nil {
+		resp.Grants = []credentialGrant{}
+	}
+	if jsonOut {
+		return writeJSONOutput(stdout, map[string]any{
+			"credential_id": strings.TrimSpace(id),
+			"grants":        resp.Grants,
+		})
+	}
+	if len(resp.Grants) == 0 {
+		_, err := fmt.Fprintln(stdout, "No grants found.")
+		return err
+	}
+	for _, grant := range resp.Grants {
+		if _, err := fmt.Fprintf(stdout,
+			"grant_id=%s credential_id=%s state=%s target=%s/%s namespace=%s use=%s\n",
+			grant.ID, grant.CredentialID, grant.State,
+			grant.Scope.Cluster, grant.Scope.Instance, grant.Scope.Namespace, grant.Scope.Use,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runCredentialVersionsList(args []string, servers []Server, configErr error, stdout io.Writer) error {
+	var target, id string
+	var jsonOut bool
+	flags := credentialFlagSet("credential versions", stdout)
+	flags.StringVar(&target, "target", "", "Configured gateway target")
+	flags.StringVar(&id, "id", "", "Credential ID")
+	flags.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if flags.NArg() != 0 || strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--target and --id are required")}
+	}
+	gateway, token, err := resolveCredentialGateway(target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	endpoint, err := credentialEndpoint(id, "versions")
+	if err != nil {
+		return err
+	}
+	raw, err := gatewayCredentialRequest(http.MethodGet, gateway, token, endpoint, nil, nil)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Versions []credentialVersion `json:"versions"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return fmt.Errorf("decode credential versions response: %w", err)
+	}
+	if resp.Versions == nil {
+		resp.Versions = []credentialVersion{}
+	}
+	if jsonOut {
+		return writeJSONOutput(stdout, map[string]any{
+			"credential_id": strings.TrimSpace(id),
+			"versions":      resp.Versions,
+		})
+	}
+	if len(resp.Versions) == 0 {
+		_, err := fmt.Fprintln(stdout, "No versions found.")
+		return err
+	}
+	for _, v := range resp.Versions {
+		if _, err := fmt.Fprintf(stdout,
+			"version_id=%s credential_id=%s state=%s digest=%s\n",
+			v.ID, v.CredentialID, v.State, v.PayloadDigest,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func runCredentialPut(args []string, servers []Server, configErr error, stdin io.Reader, stdout io.Writer) error {

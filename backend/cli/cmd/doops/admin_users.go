@@ -353,8 +353,10 @@ func runAdminUserDelete(args []string, servers []Server, configErr error) {
 
 func runAdminUserList(args []string, servers []Server, configErr error) {
 	var target string
+	var jsonOut bool
 	fs := flag.NewFlagSet("admin user list", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
+	fs.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
 		os.Exit(writeCLIError(err))
 	} else if helpShown {
@@ -363,8 +365,14 @@ func runAdminUserList(args []string, servers []Server, configErr error) {
 	gateway, token := applyTarget(target, servers, configErr)
 	users, err := GatewayAdminUsersList(gateway, token)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
+	}
+	if users == nil {
+		users = []gatewayAdminUserSummary{}
+	}
+	if jsonOut {
+		exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"users": users}))
+		return
 	}
 	for _, user := range users {
 		hasPwd := "false"
@@ -630,9 +638,11 @@ func runAdminGrants(args []string, servers []Server, configErr error) {
 
 func runAdminGrantList(args []string, servers []Server, configErr error) {
 	var target, userID string
+	var jsonOut bool
 	fs := flag.NewFlagSet("admin grant list", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&userID, "user-id", "", "Optional Gateway user id")
+	fs.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
 		os.Exit(writeCLIError(err))
 	} else if helpShown {
@@ -641,8 +651,14 @@ func runAdminGrantList(args []string, servers []Server, configErr error) {
 	gateway, token := applyTarget(target, servers, configErr)
 	grants, err := GatewayAdminGrantsList(gateway, token, userID)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
+	}
+	if grants == nil {
+		grants = []gatewayAdminGrant{}
+	}
+	if jsonOut {
+		exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"grants": grants}))
+		return
 	}
 	for _, grant := range grants {
 		fmt.Printf("grant_id=%d user_id=%s user=%s cluster=%s instance=%s created_at=%s\n",

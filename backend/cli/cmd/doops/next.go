@@ -115,9 +115,10 @@ func editDistance(a, b string) int {
 }
 
 var topLevelCommands = []string{
-	"list", "targets", "capabilities", "exec", "ssh", "ask", "sql", "web", "image", "read", "write", "info",
-	"k8s", "credential", "registry", "version", "session", "push", "pull", "clean", "admin", "upgrade",
-	"add", "remove", "login", "logout", "check", "history", "guide",
+	"list", "sync", "export", "diff", "apply", "search", "asset", "machines", "monitor", "skill", "sql",
+	"targets", "capabilities", "exec", "ssh", "ask", "web", "image", "read", "write", "info",
+	"k8s", "credential", "registry", "version", "guide", "task", "history", "session", "push", "pull",
+	"clean", "admin", "upgrade", "audit", "tunnel", "add", "remove", "login", "logout", "check",
 }
 
 // unknownCommand suggests the closest real command and the scenario guide.

@@ -52,28 +52,12 @@ func (e *exitCodeError) Unwrap() error {
 }
 
 // writeCLIError prints err to stderr (unless silentExitError) and returns the
-// process exit code. Errors never write to stdout so JSON/pipes stay intact.
+// standardized process exit code. Errors never write to stdout so JSON/pipes stay intact.
 func writeCLIError(err error) int {
 	if err == nil {
-		return 0
+		return exitCodeOK
 	}
-	var silent *silentExitError
-	if errors.As(err, &silent) {
-		if silent.code == 0 {
-			return 1
-		}
-		return silent.code
-	}
-	var detached *detachedExitError
-	if errors.As(err, &detached) {
-		return detached.code
-	}
-	code := 1
-	var coded *exitCodeError
-	if errors.As(err, &coded) && coded.code != 0 {
-		code = coded.code
-	}
-	msg := strings.TrimSpace(err.Error())
+	code, msg := classifyCLIError(err)
 	if msg != "" {
 		if strings.HasPrefix(msg, "Error:") {
 			fmt.Fprintln(os.Stderr, msg)

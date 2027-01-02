@@ -10,6 +10,7 @@ import (
 func runAdminTokensList(args []string, servers []Server, configErr error) {
 	fs := flag.NewFlagSet("admin token list", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured gateway target whose token/gateway should be used")
+	jsonOut := fs.Bool("json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
 		os.Exit(writeCLIError(err))
 	} else if helpShown {
@@ -29,8 +30,14 @@ func runAdminTokensList(args []string, servers []Server, configErr error) {
 	}
 	tokens, err := GatewayAdminTokensList(server.Gateway, mustResolveToken(*server), "user")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
+	}
+	if tokens == nil {
+		tokens = []gatewayAdminTokenInfo{}
+	}
+	if *jsonOut {
+		exitOnErr(writeJSONOutput(os.Stdout, map[string]any{"tokens": tokens}))
+		return
 	}
 	for _, token := range tokens {
 		fmt.Printf("token_id=%s kind=%s user=%s name=%s prefix=%s revoked=%t expires_at=%s created_at=%s\n",

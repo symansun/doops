@@ -19,10 +19,19 @@ const monitorUsage = `Usage:
   doops monitor runs <list|get|trigger> [flags]
   doops monitor schedule <list|export|apply|toggle|delete> [flags]
   doops monitor rule <list|set|delete> [flags]
+  doops monitor alert-governance <list|silence-create|silence-delete|ack|unack> [flags]
 
 Query monitoring anomalies, inspect failed checks (e.g. app.http.*), manage
-scheduled inspections / alert rules, and trigger re-verification runs.
+scheduled inspections / alert rules / alert governance, and trigger re-verification runs.
 Control-plane HTTP calls reuse your Gateway login and do not consume -session.
+`
+
+const monitorAlertGovernanceUsage = `Usage:
+  doops monitor alert-governance list           --target <t>
+  doops monitor alert-governance silence-create --target <t> --reason <text> --duration-mins <n> [--bound-target <c/i>] [--schedule-id <id>] [--asset-id <id>] [--freeze-changes] [--dry-run]
+  doops monitor alert-governance silence-delete --target <t> --id <silence-id> [--dry-run]
+  doops monitor alert-governance ack            --target <t> --alert-key <key> [--bound-target <c/i>] [--note <text>] [--duration-mins <n>] [--dry-run]
+  doops monitor alert-governance unack          --target <t> --alert-key <key> [--bound-target <c/i>] [--dry-run]
 `
 
 const monitorRunsUsage = `Usage:
@@ -59,8 +68,10 @@ func runMonitorCommand(args []string, servers []Server, configErr error, out io.
 		return runMonitorScheduleCommand(args[1:], servers, configErr, out)
 	case "rule", "rules":
 		return runMonitorRuleCommand(args[1:], servers, configErr, out)
+	case "alert-governance":
+		return runMonitorAlertGovernanceCommand(args[1:], servers, configErr, out)
 	default:
-		return fmt.Errorf("unknown monitor subcommand %q (expected overview, runs, schedule, or rule)", args[0])
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unknown monitor subcommand %q (expected overview, runs, schedule, rule, or alert-governance)", args[0])}
 	}
 }
 
@@ -896,4 +907,288 @@ func runMonitorRuleDelete(args []string, servers []Server, configErr error, out 
 		"result":   parsed,
 		"verified": true,
 	})
+}
+
+func runMonitorAlertGovernanceCommand(args []string, servers []Server, configErr error, out io.Writer) error {
+	if len(args) == 0 || isHelpArg(args[0]) {
+		_, err := fmt.Fprint(out, monitorAlertGovernanceUsage)
+		return err
+	}
+	switch args[0] {
+	case "list":
+		return runMonitorAlertGovernanceList(args[1:], servers, configErr, out)
+	case "silence-create":
+		return runMonitorAlertGovernanceSilenceCreate(args[1:], servers, configErr, out)
+	case "silence-delete":
+		return runMonitorAlertGovernanceSilenceDelete(args[1:], servers, configErr, out)
+	case "ack":
+		return runMonitorAlertGovernanceAck(args[1:], servers, configErr, out)
+	case "unack":
+		return runMonitorAlertGovernanceUnack(args[1:], servers, configErr, out)
+	default:
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unknown monitor alert-governance subcommand %q (expected list, silence-create, silence-delete, ack, or unack)", args[0])}
+	}
+}
+
+func runMonitorAlertGovernanceList(args []string, servers []Server, configErr error, out io.Writer) error {
+	f := flag.NewFlagSet("monitor alert-governance list", flag.ContinueOnError)
+	target := f.String("target", "", "Configured route selecting the Gateway")
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if f.NArg() != 0 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unexpected positional arguments")}
+	}
+	gateway, token, err := resolveCredentialGateway(*target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	raw, err := gatewayControlPlaneRequest(http.MethodGet, gateway, token, "/v1/monitor/alert-governance", nil, nil)
+	if err != nil {
+		return err
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return fmt.Errorf("decode /v1/monitor/alert-governance response: %w", err)
+	}
+	return writeJSONOutput(out, parsed)
+}
+
+func runMonitorAlertGovernanceSilenceCreate(args []string, servers []Server, configErr error, out io.Writer) error {
+	f := flag.NewFlagSet("monitor alert-governance silence-create", flag.ContinueOnError)
+	target := f.String("target", "", "Configured route selecting the Gateway")
+	reason := f.String("reason", "", "Maintenance silence reason (required)")
+	durationMins := f.Int64("duration-mins", 60, "Silence duration in minutes (1..43200)")
+	boundTarget := f.String("bound-target", "", "Optional target scope (<cluster>/<instance>)")
+	scheduleID := f.String("schedule-id", "", "Optional schedule ID scope")
+	assetID := f.String("asset-id", "", "Optional asset ID scope")
+	freezeChanges := f.Bool("freeze-changes", false, "Mark maintenance window as change-frozen")
+	dryRun := f.Bool("dry-run", false, "Preview request payload without writing")
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if f.NArg() != 0 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unexpected positional arguments")}
+	}
+	if strings.TrimSpace(*reason) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--reason is required")}
+	}
+	if *durationMins < 1 || *durationMins > 30*24*60 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--duration-mins must be between 1 and 43200")}
+	}
+	cluster, instance, err := parseBoundTarget(*boundTarget)
+	if err != nil {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: err}
+	}
+	payload := map[string]any{
+		"action":           "create_silence",
+		"reason":           strings.TrimSpace(*reason),
+		"duration_minutes": *durationMins,
+		"freeze_changes":   *freezeChanges,
+	}
+	if cluster != "" {
+		payload["cluster"] = cluster
+		payload["instance"] = instance
+	}
+	if v := strings.TrimSpace(*scheduleID); v != "" {
+		payload["schedule_id"] = v
+	}
+	if v := strings.TrimSpace(*assetID); v != "" {
+		payload["asset_id"] = v
+	}
+	if *dryRun {
+		return writeJSONOutput(out, map[string]any{
+			"action":  "monitor.alert-governance.silence-create",
+			"dry_run": true,
+			"payload": payload,
+		})
+	}
+	gateway, token, err := resolveCredentialGateway(*target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	rawReq, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	rawResp, err := gatewayControlPlaneRequest(http.MethodPost, gateway, token, "/v1/monitor/alert-governance", nil, rawReq)
+	if err != nil {
+		return err
+	}
+	var parsed any
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		return fmt.Errorf("decode /v1/monitor/alert-governance response: %w", err)
+	}
+	return writeJSONOutput(out, parsed)
+}
+
+func runMonitorAlertGovernanceSilenceDelete(args []string, servers []Server, configErr error, out io.Writer) error {
+	f := flag.NewFlagSet("monitor alert-governance silence-delete", flag.ContinueOnError)
+	target := f.String("target", "", "Configured route selecting the Gateway")
+	id := f.String("id", "", "Silence ID to delete (required)")
+	dryRun := f.Bool("dry-run", false, "Preview request payload without writing")
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if f.NArg() != 0 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unexpected positional arguments")}
+	}
+	if strings.TrimSpace(*id) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--id is required")}
+	}
+	payload := map[string]any{
+		"action": "delete_silence",
+		"id":     strings.TrimSpace(*id),
+	}
+	if *dryRun {
+		return writeJSONOutput(out, map[string]any{
+			"action":  "monitor.alert-governance.silence-delete",
+			"dry_run": true,
+			"payload": payload,
+		})
+	}
+	gateway, token, err := resolveCredentialGateway(*target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	rawReq, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	rawResp, err := gatewayControlPlaneRequest(http.MethodPost, gateway, token, "/v1/monitor/alert-governance", nil, rawReq)
+	if err != nil {
+		return err
+	}
+	var parsed any
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		return fmt.Errorf("decode /v1/monitor/alert-governance response: %w", err)
+	}
+	return writeJSONOutput(out, parsed)
+}
+
+func runMonitorAlertGovernanceAck(args []string, servers []Server, configErr error, out io.Writer) error {
+	f := flag.NewFlagSet("monitor alert-governance ack", flag.ContinueOnError)
+	target := f.String("target", "", "Configured route selecting the Gateway")
+	alertKey := f.String("alert-key", "", "Alert key to acknowledge (required)")
+	boundTarget := f.String("bound-target", "", "Optional target scope (<cluster>/<instance>)")
+	note := f.String("note", "", "Optional acknowledgement note")
+	durationMins := f.Int64("duration-mins", 0, "Optional acknowledgement TTL in minutes (1..10080)")
+	dryRun := f.Bool("dry-run", false, "Preview request payload without writing")
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if f.NArg() != 0 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unexpected positional arguments")}
+	}
+	if strings.TrimSpace(*alertKey) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--alert-key is required")}
+	}
+	if *durationMins < 0 || *durationMins > 7*24*60 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--duration-mins must be between 0 and 10080")}
+	}
+	cluster, instance, err := parseBoundTarget(*boundTarget)
+	if err != nil {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: err}
+	}
+	payload := map[string]any{
+		"action":    "ack_alert",
+		"alert_key": strings.TrimSpace(*alertKey),
+	}
+	if cluster != "" {
+		payload["cluster"] = cluster
+		payload["instance"] = instance
+	}
+	if v := strings.TrimSpace(*note); v != "" {
+		payload["note"] = v
+	}
+	if *durationMins > 0 {
+		payload["duration_minutes"] = *durationMins
+	}
+	if *dryRun {
+		return writeJSONOutput(out, map[string]any{
+			"action":  "monitor.alert-governance.ack",
+			"dry_run": true,
+			"payload": payload,
+		})
+	}
+	gateway, token, err := resolveCredentialGateway(*target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	rawReq, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	rawResp, err := gatewayControlPlaneRequest(http.MethodPost, gateway, token, "/v1/monitor/alert-governance", nil, rawReq)
+	if err != nil {
+		return err
+	}
+	var parsed any
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		return fmt.Errorf("decode /v1/monitor/alert-governance response: %w", err)
+	}
+	return writeJSONOutput(out, parsed)
+}
+
+func runMonitorAlertGovernanceUnack(args []string, servers []Server, configErr error, out io.Writer) error {
+	f := flag.NewFlagSet("monitor alert-governance unack", flag.ContinueOnError)
+	target := f.String("target", "", "Configured route selecting the Gateway")
+	alertKey := f.String("alert-key", "", "Alert key to unacknowledge (required)")
+	boundTarget := f.String("bound-target", "", "Optional target scope (<cluster>/<instance>)")
+	dryRun := f.Bool("dry-run", false, "Preview request payload without writing")
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if f.NArg() != 0 {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("unexpected positional arguments")}
+	}
+	if strings.TrimSpace(*alertKey) == "" {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: fmt.Errorf("--alert-key is required")}
+	}
+	cluster, instance, err := parseBoundTarget(*boundTarget)
+	if err != nil {
+		return &exitCodeError{code: exitCodeInvalidArgs, err: err}
+	}
+	payload := map[string]any{
+		"action":    "unack_alert",
+		"alert_key": strings.TrimSpace(*alertKey),
+	}
+	if cluster != "" {
+		payload["cluster"] = cluster
+		payload["instance"] = instance
+	}
+	if *dryRun {
+		return writeJSONOutput(out, map[string]any{
+			"action":  "monitor.alert-governance.unack",
+			"dry_run": true,
+			"payload": payload,
+		})
+	}
+	gateway, token, err := resolveCredentialGateway(*target, servers, configErr)
+	if err != nil {
+		return err
+	}
+	rawReq, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	rawResp, err := gatewayControlPlaneRequest(http.MethodPost, gateway, token, "/v1/monitor/alert-governance", nil, rawReq)
+	if err != nil {
+		return err
+	}
+	var parsed any
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		return fmt.Errorf("decode /v1/monitor/alert-governance response: %w", err)
+	}
+	return writeJSONOutput(out, parsed)
 }

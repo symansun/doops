@@ -38,15 +38,15 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		errOut = out
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(errOut, "Usage: doops task list --target <t>")
-		fmt.Fprintln(errOut, "       doops task status --target <t> --id <audit-id> [--follow]")
+		fmt.Fprintln(errOut, "Usage: doops task list --target <t> [--json]")
+		fmt.Fprintln(errOut, "       doops task status --target <t> --id <audit-id> [--follow] [--json]")
 		fmt.Fprintln(errOut, "       doops task stop --target <t> --id <audit-id>")
 		return 2
 	}
 	sub := args[0]
 	if isHelpArg(sub) {
-		fmt.Fprintln(out, "Usage: doops task list --target <t>")
-		fmt.Fprintln(out, "       doops task status --target <t> --id <audit-id> [--follow]")
+		fmt.Fprintln(out, "Usage: doops task list --target <t> [--json]")
+		fmt.Fprintln(out, "       doops task status --target <t> --id <audit-id> [--follow] [--json]")
 		fmt.Fprintln(out, "       doops task stop --target <t> --id <audit-id>")
 		return 0
 	}
@@ -54,6 +54,7 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 	target := fs.String("target", "", "Configured target the task runs on")
 	id := fs.Int64("id", 0, "Background task audit id")
 	follow := fs.Bool("follow", false, "Poll task output until it reaches a terminal state")
+	jsonOut := fs.Bool("json", false, "Emit structured JSON output (supported by list and status)")
 	if helpShown, err := parseFlagSetWithHelp(fs, args[1:], out); err != nil {
 		if errOut != os.Stderr {
 			fmt.Fprintln(errOut, err)
@@ -79,8 +80,11 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		raw, err := gatewayAdminRequest("GET", server.Gateway, token,
 			"/v1/background-tasks", backgroundTaskQuery(*server), nil)
 		if err != nil {
-			fmt.Fprintln(errOut, "Error:", err)
-			return 1
+			code, msg := classifyCLIError(err)
+			if msg != "" {
+				fmt.Fprintln(errOut, "Error:", msg)
+			}
+			return code
 		}
 		var list struct {
 			Tasks []backgroundTaskView `json:"tasks"`
@@ -88,6 +92,16 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		if err := json.Unmarshal(raw, &list); err != nil {
 			fmt.Fprintln(errOut, "Error:", err)
 			return 1
+		}
+		if list.Tasks == nil {
+			list.Tasks = []backgroundTaskView{}
+		}
+		if *jsonOut {
+			if err := writeJSONOutput(out, list); err != nil {
+				fmt.Fprintln(errOut, "Error:", err)
+				return 1
+			}
+			return 0
 		}
 		if len(list.Tasks) == 0 {
 			fmt.Fprintln(out, "No background tasks.")
@@ -110,15 +124,25 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		for {
 			task, err := fetchBackgroundTask(server.Gateway, token, *id)
 			if err != nil {
-				fmt.Fprintln(errOut, "Error:", err)
-				return 1
+				code, msg := classifyCLIError(err)
+				if msg != "" {
+					fmt.Fprintln(errOut, "Error:", msg)
+				}
+				return code
 			}
-			if len(task.Output) > seen {
+			if !*jsonOut && len(task.Output) > seen {
 				fmt.Fprint(out, task.Output[seen:])
 				seen = len(task.Output)
 			}
 			if task.Status != "running" || !*follow {
-				fmt.Fprintf(out, "task %d: %s\n", task.AuditID, task.Status)
+				if *jsonOut {
+					if err := writeJSONOutput(out, task); err != nil {
+						fmt.Fprintln(errOut, "Error:", err)
+						return 1
+					}
+				} else {
+					fmt.Fprintf(out, "task %d: %s\n", task.AuditID, task.Status)
+				}
 				if task.Status == "running" || task.Status == "success" {
 					return 0
 				}
@@ -134,8 +158,11 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		_, err := gatewayAdminRequest("POST", server.Gateway, token,
 			fmt.Sprintf("/v1/background-tasks/%d/cancel", *id), nil, nil)
 		if err != nil {
-			fmt.Fprintln(errOut, "Error:", err)
-			return 1
+			code, msg := classifyCLIError(err)
+			if msg != "" {
+				fmt.Fprintln(errOut, "Error:", msg)
+			}
+			return code
 		}
 		fmt.Fprintln(out, "Stop requested; run task status for the terminal result")
 		return 0

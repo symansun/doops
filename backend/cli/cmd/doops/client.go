@@ -26,12 +26,13 @@ import (
 // MCPClient 是 doops CLI 的 MCP 客户端。
 // 改造后持有一条持久 WebSocket 连接，支持多次 tool call 复用。
 type MCPClient struct {
-	Target       Server
-	SessionStore *SessionStore
-	SessionName  string
-	Verbose      bool
-	RawOutput    bool // 抑制非命令原始输出的进度心跳与终态壳层文案（用于 exec/ssh/k8s --raw/--quiet）
-	Token        string
+	Target         Server
+	SessionStore   *SessionStore
+	SessionName    string
+	Verbose        bool
+	RawOutput      bool // 抑制非命令原始输出的进度心跳与终态壳层文案（用于 exec/ssh/k8s --raw/--quiet）
+	OutputEnvelope bool // 用 64-bit 随机 nonce 边界包裹非 raw/非 JSON 的远端不可信文本输出
+	Token          string
 	// UpgradeOperationID correlates upgrade calls and their initialize probes.
 	UpgradeOperationID string
 

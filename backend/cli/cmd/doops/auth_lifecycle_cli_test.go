@@ -129,13 +129,13 @@ func TestCLILoginKeepsCredentialIdentityAndLifecycleExplicit(t *testing.T) {
 		t.Fatal("failed token import changed the cached credential or issued a new token")
 	}
 	beforeLogout := requests.Load()
-	output, err = run("", "logout", "--target", "auth")
-	if err != nil || !strings.Contains(output, "token was not revoked") {
-		t.Fatalf("local logout did not state its boundary: %v\n%s", err, output)
+	output, err = run("", "logout", "--target", "auth", "--local-only")
+	if err != nil || !strings.Contains(output, "server_revoked=skipped") {
+		t.Fatalf("local-only logout did not state its boundary: %v\n%s", err, output)
 	}
 	store, _ = readStore()
 	if len(store.Credentials) != 0 || requests.Load() != beforeLogout {
-		t.Fatal("logout retained the local credential or contacted the Gateway")
+		t.Fatal("local-only logout retained the local credential or contacted the Gateway")
 	}
 	output, err = run(aliceToken, "login", "--target", "auth", "--token-stdin")
 	if err != nil {

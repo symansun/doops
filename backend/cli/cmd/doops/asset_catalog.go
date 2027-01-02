@@ -13,7 +13,7 @@ import (
 const assetCatalogUsage = `Usage:
   doops asset catalog list   --target <t> --kind <kind> [--bound-target <c/i>] [--q <keyword>]
   doops asset catalog create --target <t> --kind <kind> --name <name> [--env <env>] [--bound-target <c/i>] --detail k=v [--detail ...] [--dry-run]
-  doops asset catalog update --target <t> --kind <kind> --id <id> [--revision <n>] [--name <name>] [--env <env>] [--detail k=v ...] [--dry-run]
+  doops asset catalog update --target <t> --kind <kind> --id <id> [--revision <n>] [--name <name>] [--env <env> | --clear-env] [--detail k=v ...] [--dry-run]
   doops asset catalog delete --target <t> --kind <kind> --id <id> [--revision <n>] [--dry-run]
 
 Supported kinds:

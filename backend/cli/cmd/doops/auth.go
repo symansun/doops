@@ -543,6 +543,42 @@ func gatewayAuthLoginURL(rawGateway string) (string, error) {
 	return gatewayURLWithPath(rawGateway, "/v1/auth/login", nil)
 }
 
+// GatewayLogout calls POST /v1/auth/logout to revoke a password-login token on
+// the Gateway. Returns (revoked, err).
+func GatewayLogout(gateway, token string) (bool, error) {
+	logoutURL, err := gatewayURLWithPath(gateway, "/v1/auth/logout", nil)
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequest(http.MethodPost, logoutURL, nil)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(token) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	respBody, err := readLimitedBody(resp.Body, maxAuthHTTPResponseBytes, "gateway logout response")
+	if err != nil {
+		return false, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, decodeGatewayHTTPError("gateway logout", resp, respBody)
+	}
+	var parsed struct {
+		OK      bool `json:"ok"`
+		Revoked bool `json:"revoked"`
+	}
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return false, fmt.Errorf("decode gateway logout response: %w", err)
+	}
+	return parsed.Revoked, nil
+}
+
 func gatewayAdminTokenCreateURL(rawGateway string) (string, error) {
 	return gatewayURLWithPath(rawGateway, "/v1/admin/tokens", nil)
 }

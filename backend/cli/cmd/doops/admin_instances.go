@@ -127,7 +127,7 @@ func runAdminInstancesWithWriter(args []string, servers []Server, configErr erro
 }
 
 func printAdminInstanceUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: doops admin instance list --target <gateway-target> [--include-history]")
+	fmt.Fprintln(w, "Usage: doops admin instance list --target <gateway-target> [--include-history] [--json]")
 	fmt.Fprintln(w, "       doops admin instance archive --target <gateway-target> --cluster <cluster> --instance <instance>")
 	fmt.Fprintln(w, "       doops admin instance unarchive --target <gateway-target> --cluster <cluster> --instance <instance>")
 	fmt.Fprintln(w, "       doops admin instance delete --target <gateway-target> --cluster <cluster> --instance <instance>")
@@ -135,10 +135,11 @@ func printAdminInstanceUsage(w io.Writer) {
 
 func runAdminInstanceList(args []string, servers []Server, configErr error, stdout io.Writer) error {
 	var target string
-	var includeHistory bool
+	var includeHistory, jsonOut bool
 	fs := flag.NewFlagSet("admin instance list", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.BoolVar(&includeHistory, "include-history", false, "Include offline history and archived instances")
+	fs.BoolVar(&jsonOut, "json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(fs, args, stdout); err != nil {
 		return err
 	} else if helpShown {
@@ -151,6 +152,12 @@ func runAdminInstanceList(args []string, servers []Server, configErr error, stdo
 	instances, err := GatewayAdminInstancesList(gateway, token, includeHistory)
 	if err != nil {
 		return err
+	}
+	if instances == nil {
+		instances = []GatewayAdminInstance{}
+	}
+	if jsonOut {
+		return writeJSONOutput(stdout, map[string]any{"instances": instances})
 	}
 	for _, item := range instances {
 		fmt.Fprintf(stdout, "cluster=%s instance=%s status=%s archived=%t last_seen=%s remote=%s\n",

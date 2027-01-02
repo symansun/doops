@@ -115,6 +115,49 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 	streamedAny := false
 	streamedAnswer := false // assistant text already streamed
 	endsWithNewline := true
+	sanitize := shouldSanitizeRemoteOutput(c.RawOutput, isStdoutTTY())
+	var sanitizer untrustedOutputSanitizer
+	var envelope *untrustedOutputEnvelope
+	if c.OutputEnvelope && !c.RawOutput {
+		envelope = newUntrustedOutputEnvelope(toolName)
+	}
+	defer func() {
+		if sanitize {
+			if rem := sanitizer.Flush(); rem != "" {
+				if envelope != nil {
+					envelope.Open(os.Stdout)
+				}
+				fmt.Print(rem)
+				endsWithNewline = strings.HasSuffix(rem, "\n")
+			}
+		}
+		if envelope != nil {
+			envelope.Close(os.Stdout, endsWithNewline)
+		}
+	}()
+	emitChunk := func(raw string, asLine bool) {
+		text := scrubLocalToken(raw, c.Token)
+		if sanitize {
+			text = sanitizer.Process(text)
+		}
+		if text == "" && !asLine {
+			return
+		}
+		if envelope != nil {
+			envelope.Open(os.Stdout)
+		}
+		if asLine {
+			if !endsWithNewline {
+				fmt.Println()
+			}
+			fmt.Println(text)
+			endsWithNewline = true
+			return
+		}
+		fmt.Print(text)
+		endsWithNewline = strings.HasSuffix(text, "\n")
+	}
+
 	timeout := time.NewTimer(time.Until(deadline))
 	defer timeout.Stop()
 	timedOut := false
@@ -140,15 +183,10 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 						}
 						if kind == "tool" {
 							// Tool markers are progress, not the answer; keep them on their own line.
-							if !endsWithNewline {
-								fmt.Println()
-							}
-							fmt.Println(scrubLocalToken(chunk, c.Token))
-							endsWithNewline = true
+							emitChunk(chunk, true)
 							continue
 						}
-						fmt.Print(scrubLocalToken(chunk, c.Token))
-						endsWithNewline = strings.HasSuffix(chunk, "\n")
+						emitChunk(chunk, false)
 						if kind != "progress" {
 							streamedAny = true
 						}
@@ -176,11 +214,7 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 							text, textOK := m["text"].(string)
 							if ok && m["type"] == "text" && textOK {
 								if printFinalResult(toolName, streamedAny, streamedAnswer) {
-									if !endsWithNewline {
-										fmt.Println()
-									}
-									fmt.Println(scrubLocalToken(text, c.Token))
-									endsWithNewline = true
+									emitChunk(text, true)
 								} else if !endsWithNewline {
 									fmt.Println()
 									endsWithNewline = true

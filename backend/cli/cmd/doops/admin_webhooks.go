@@ -89,6 +89,7 @@ func adminWebhookUsage(w io.Writer) {
 func runAdminWebhookList(args []string, servers []Server, configErr error) {
 	fs := flag.NewFlagSet("admin webhook list", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured gateway target whose token/gateway should be used")
+	jsonOut := fs.Bool("json", false, "Emit structured JSON output")
 	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
 		os.Exit(writeCLIError(err))
 	} else if helpShown {
@@ -110,6 +111,13 @@ func runAdminWebhookList(args []string, servers []Server, configErr error) {
 		Endpoints []adminWebhookEndpoint `json:"endpoints"`
 	}
 	exitOnErr(json.Unmarshal(body, &out))
+	if out.Endpoints == nil {
+		out.Endpoints = []adminWebhookEndpoint{}
+	}
+	if *jsonOut {
+		exitOnErr(writeJSONOutput(os.Stdout, out))
+		return
+	}
 	for _, ep := range out.Endpoints {
 		provider := ep.Provider
 		if provider == "" {
