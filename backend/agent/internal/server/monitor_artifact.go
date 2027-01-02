@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	buildrelease "github.com/user/doops/agent/pkg/release"
+	buildrelease "github.com/user/doops/protocol/release"
 	"gopkg.in/yaml.v3"
 	"io"
 	"os"

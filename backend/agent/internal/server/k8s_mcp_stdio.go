@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"io"
 	"os"
 	"path/filepath"

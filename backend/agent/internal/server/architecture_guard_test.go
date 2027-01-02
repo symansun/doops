@@ -887,7 +887,7 @@ func TestArchitectureMonitorRunnerNoHardcodedSkillSlugs(t *testing.T) {
 // redaction primitives with zero reverse dependency on internal/server, HTTP
 // handlers, or database drivers.
 func TestArchitectureProtocolPackageSingleDirectionDependency(t *testing.T) {
-	protoDir := filepath.Join("..", "..", "pkg", "protocol")
+	protoDir := filepath.Join("..", "..", "..", "..", "client", "protocol", "protocol")
 	entries, err := os.ReadDir(protoDir)
 	if err != nil {
 		t.Fatalf("read %s: %v", protoDir, err)

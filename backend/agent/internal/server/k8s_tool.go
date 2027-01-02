@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"github.com/user/doops/agent/internal/dispatcher"
 )
 

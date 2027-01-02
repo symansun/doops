@@ -2,6 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
 RELEASE_DIR="${DOOPS_CLI_RELEASE_DIR:-${REPO_ROOT}/dist/cli}"
 BUILDER_IMAGE="docker.io/library/golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd"
 TEMP_DIR="$(mktemp -d)"
@@ -16,7 +17,7 @@ docker run --rm \
   --platform linux/amd64 \
   -e DOOPS_CLI_VERSION="${DOOPS_CLI_VERSION:-dev}" \
   -e DOOPS_CLI_COMMIT="${DOOPS_CLI_COMMIT:-unknown}" \
-  -v "${REPO_ROOT}:/workspace:ro" \
+  -v "${PROJECT_ROOT}:/workspace:ro" \
   -v "${TEMP_DIR}:/out" \
   -w /workspace \
   "${BUILDER_IMAGE}" \
@@ -24,7 +25,7 @@ docker run --rm \
     apk add --no-cache bash git >/dev/null
     DOOPS_CLI_OUT=/out/doops-host \
     DOOPS_CLI_RELEASE_DIR=/out/release \
-      bash scripts/build-cli.sh --all
+      bash backend/scripts/build-cli.sh --all
   '
 
 mkdir -p "${RELEASE_DIR}"

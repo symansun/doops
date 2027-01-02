@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 const (

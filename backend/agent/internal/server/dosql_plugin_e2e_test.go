@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func dosqlRepoRoot(t *testing.T) string {

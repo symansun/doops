@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"path/filepath"
 	"strings"
 )

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func TestBuildK8SCommandsBuildsReadOnlyGet(t *testing.T) {

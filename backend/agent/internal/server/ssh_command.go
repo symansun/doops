@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 const maxToolStdinBytes = 512 << 10 // 512 KiB

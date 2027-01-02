@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func TestExecutionGuardSessionMutationBlocksSameWorkspaceChanges(t *testing.T) {

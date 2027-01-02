@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func TestHelmDataOverrideAcceptsOrdinaryContent(t *testing.T) {

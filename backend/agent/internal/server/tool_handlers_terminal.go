@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"github.com/user/doops/agent/internal/dispatcher"
 )
 

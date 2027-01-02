@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/doops/agent/api"
-	buildrelease "github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/api"
+	buildrelease "github.com/user/doops/protocol/release"
 )
 
 const delegateUpgradeTool = "doops_agent_delegate_upgrade"

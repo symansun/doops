@@ -31,6 +31,7 @@ require (
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
+	github.com/user/doops/protocol v0.0.0 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
 	github.com/xdg-go/scram v1.1.2 // indirect
 	github.com/xdg-go/stringprep v1.0.4 // indirect
@@ -43,4 +44,7 @@ require (
 	mvdan.cc/sh/v3 v3.11.0 // indirect
 )
 
-replace github.com/user/doops/agent => ../agent
+replace (
+	github.com/user/doops/agent => ../agent
+	github.com/user/doops/protocol => ../../client/protocol
+)

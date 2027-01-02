@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/user/doops/agent/internal/dispatcher"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 )
 
 func TestNginxOpsAllowlistAndWebhookWebsiteScenario(t *testing.T) {

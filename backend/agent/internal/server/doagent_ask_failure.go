@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func promptContextResponse(id interface{}, cause error, beforeAdmission bool) api.JSONRPCResponse {

@@ -53,7 +53,7 @@ SOURCE_ENV_PATTERNS = (
 SOURCE_DIRS = (
     "backend/agent",
     "backend/gateway",
-    "backend/cli",
+    "client",
     "web/app",
     "web/lib",
     "web/components",

@@ -38,14 +38,14 @@ jobs:
           cache-dependency-path: |
             backend/agent/go.sum
             backend/gateway/go.sum
-            backend/cli/go.sum
+            client/go.sum
             backend/dosql-engine/go.sum
 
       - name: Check gofmt
         run: |
           set -euo pipefail
           failed=0
-          for mod in backend/agent backend/gateway backend/cli backend/dosql-engine; do
+          for mod in backend/agent backend/gateway client client/protocol backend/dosql-engine; do
             unformatted=$(cd "${mod}" && gofmt -l .)
             if [ -n "${unformatted}" ]; then
               echo "::error::gofmt found unformatted Go files in ${mod}; run gofmt -w on them"
@@ -60,12 +60,12 @@ jobs:
       - name: Vet Go modules
         run: |
           set -euo pipefail
-          for mod in backend/agent backend/gateway backend/cli backend/dosql-engine; do
+          for mod in backend/agent backend/gateway client client/protocol backend/dosql-engine; do
             (cd "${mod}" && go vet ./...)
           done
 
       - name: Cross-compile CLI smoke
-        working-directory: backend/cli
+        working-directory: client
         run: |
           set -euo pipefail
           GOOS=darwin GOARCH=arm64 go build -o "${RUNNER_TEMP}/doops-darwin-arm64" ./cmd/doops
@@ -80,6 +80,10 @@ jobs:
           test -n "${DOOPS_GATEWAY_MONGODB_TEST_URI}"
           echo "DOOPS_GATEWAY_MONGODB_TEST_URI=${DOOPS_GATEWAY_MONGODB_TEST_URI}" >> "${GITHUB_ENV}"
 
+      - name: Test protocol
+        working-directory: client/protocol
+        run: go test -timeout 5m ./...
+
       - name: Test agent
         working-directory: backend/agent
         run: go test -timeout 20m ./...
@@ -89,7 +93,7 @@ jobs:
         run: go test -timeout 20m ./...
 
       - name: Test CLI
-        working-directory: backend/cli
+        working-directory: client
         run: go test -timeout 20m ./...
 
       - name: Test dosql-engine
@@ -191,7 +195,7 @@ jobs:
           cache-dependency-path: |
             backend/agent/go.sum
             backend/gateway/go.sum
-            backend/cli/go.sum
+            client/go.sum
             backend/dosql-engine/go.sum
 
       - name: Set up Helm

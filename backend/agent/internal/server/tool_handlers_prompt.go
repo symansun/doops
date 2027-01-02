@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 // Tool handler for prompt-driven Agent work (doagent session and SSE relay).

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 

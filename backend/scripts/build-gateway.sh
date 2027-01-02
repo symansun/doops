@@ -24,7 +24,7 @@ fi
   cd gateway
   CGO_ENABLED="${CGO_ENABLED:-0}" GOOS="${GOOS:-linux}" GOARCH="${GOARCH:-amd64}" \
     go build \
-      -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${SOURCE_COMMIT}" \
+      -ldflags "-X github.com/user/doops/protocol/release.Version=${RELEASE_TAG} -X github.com/user/doops/protocol/release.Commit=${SOURCE_COMMIT}" \
       -o ../bin/doops-gateway .
 )
 

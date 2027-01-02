@@ -384,7 +384,7 @@ def built_binaries(tmp_path_factory: pytest.TempPathFactory) -> BuiltBinaries:
     targets = (
         ("doops-gateway", ROOT / "backend" / "gateway", "."),
         ("doops-agent", ROOT / "backend" / "agent", "./cmd/agent"),
-        ("doops", ROOT / "backend" / "cli", "./cmd/doops"),
+        ("doops", ROOT / "client", "./cmd/doops"),
     )
     outputs: dict[str, Path] = {}
     for name, cwd, pkg in targets:

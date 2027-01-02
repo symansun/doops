@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 const proxyTunnelChunkBytes = 256 << 10

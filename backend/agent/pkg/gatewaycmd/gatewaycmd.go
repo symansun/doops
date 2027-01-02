@@ -19,7 +19,7 @@ import (
 
 	"github.com/user/doops/agent/internal/builtinskills"
 	"github.com/user/doops/agent/internal/server"
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/release"
 )
 
 func init() {

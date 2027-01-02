@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/user/doops/agent/api"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 )
 
 var upgradeAuditIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)

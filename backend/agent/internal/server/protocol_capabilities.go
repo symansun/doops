@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/user/doops/agent/api"
-	"github.com/user/doops/agent/pkg/protocol"
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
+	"github.com/user/doops/protocol/release"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"golang.org/x/sys/unix"
 )
 

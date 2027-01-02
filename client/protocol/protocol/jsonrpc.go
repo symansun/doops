@@ -1,7 +1,7 @@
 package protocol
 
 import (
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 // buildSuccessResponse 构建标准的 MCP ToolCall 成功响应包

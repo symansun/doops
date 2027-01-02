@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 type helmCredentialLease struct {

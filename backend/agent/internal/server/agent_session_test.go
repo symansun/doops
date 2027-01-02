@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"net/http"
 	"net/http/httptest"
 	"strings"

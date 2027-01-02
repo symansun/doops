@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/release"
 	"net/http"
 	"net/http/httptest"
 	"strings"

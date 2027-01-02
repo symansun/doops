@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/user/doops/agent/api"
 	"github.com/user/doops/agent/internal/dispatcher"
+	"github.com/user/doops/protocol/api"
 )
 
 const (

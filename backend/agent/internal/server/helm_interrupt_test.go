@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 // interruptFakeHelmReadyAllowance bounds how long the fake Helm may take, on a

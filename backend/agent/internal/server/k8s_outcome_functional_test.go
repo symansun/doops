@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 type k8sFunctionalAgent struct {

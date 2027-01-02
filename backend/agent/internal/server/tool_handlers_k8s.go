@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func (gw *Gateway) handleToolNodeInfo(call toolInvocation) {

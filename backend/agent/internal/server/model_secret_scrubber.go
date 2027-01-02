@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/user/doops/agent/internal/dispatcher"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 )
 
 const (

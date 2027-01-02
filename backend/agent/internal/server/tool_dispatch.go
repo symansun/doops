@@ -6,9 +6,9 @@ import (
 	"errors"
 	"log"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"github.com/user/doops/agent/internal/dispatcher"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 )
 
 // toolInvocation carries the per-request state shared by every tool handler.

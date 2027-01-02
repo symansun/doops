@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/release"
 )
 
 type platformMonitorRangeSpec struct {

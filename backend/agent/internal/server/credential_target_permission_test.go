@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 

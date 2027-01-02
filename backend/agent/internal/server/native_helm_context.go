@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 type nativeHelmAuth struct {

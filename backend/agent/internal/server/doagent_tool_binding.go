@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"github.com/user/doops/agent/internal/dispatcher"
 	"io"
 	"reflect"

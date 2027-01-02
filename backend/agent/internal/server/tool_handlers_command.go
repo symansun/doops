@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/user/doops/agent/api"
 	"github.com/user/doops/agent/internal/dispatcher"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 )
 
 func (gw *Gateway) handleToolShell(call toolInvocation) {

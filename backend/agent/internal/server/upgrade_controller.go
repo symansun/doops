@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	buildrelease "github.com/user/doops/agent/pkg/release"
+	buildrelease "github.com/user/doops/protocol/release"
 )
 
 const (

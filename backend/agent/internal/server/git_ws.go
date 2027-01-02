@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func (gw *Gateway) handleGitHTTPOverWS(ctx context.Context, reqID interface{}, params gitHTTPRequestParams, body io.Reader, writeJSON func(v interface{})) {

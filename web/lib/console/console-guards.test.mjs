@@ -830,7 +830,7 @@ test("frontend components, lib, and BFF terminal routes stay organized in domain
 
 test("backend CLI package layout and internal/server filenames stay free of legacy cli/cli nesting and storage-engine prefixes", () => {
   assert.ok(!existsSync(join(repoRoot, "backend/cli/cli")), "legacy double-nested backend/cli/cli directory must not reappear")
-  assert.ok(existsSync(join(repoRoot, "backend/cli/cmd/doops/main.go")), "CLI entrypoint must live at backend/cli/cmd/doops/main.go")
+  assert.ok(existsSync(join(repoRoot, "client/cmd/doops/main.go")), "CLI entrypoint must live at client/cmd/doops/main.go")
 
   const serverFiles = readdirSync(join(repoRoot, "backend/agent/internal/server"))
   const legacyServerFiles = serverFiles.filter(

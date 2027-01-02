@@ -5,7 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 )
 
 // scrubURLCredentials rewrites every URL in text so that only the scheme, host

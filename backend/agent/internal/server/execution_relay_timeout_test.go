@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func TestExecutionRelayBufferedOutputInterruption(t *testing.T) {

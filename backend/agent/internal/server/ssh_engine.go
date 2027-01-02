@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )

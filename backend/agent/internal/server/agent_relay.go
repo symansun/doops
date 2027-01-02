@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"strings"
 	"sync/atomic"
 	"time"

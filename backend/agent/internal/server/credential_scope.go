@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/protocol"
 )
 
 var (

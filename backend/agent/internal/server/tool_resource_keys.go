@@ -2,7 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 	"strings"
 )
 

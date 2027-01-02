@@ -24,12 +24,13 @@ EOF
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CLI_DIR="${REPO_ROOT}/cli"
+PROJECT_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+CLI_DIR="${PROJECT_ROOT}/client"
 DEFAULT_OUT="${DOOPS_CLI_OUT:-${REPO_ROOT}/bin/doops}"
 RELEASE_DIR="${DOOPS_CLI_RELEASE_DIR:-${REPO_ROOT}/dist/cli}"
 BUILD_ALL=false
 CLI_VERSION="${DOOPS_CLI_VERSION:-dev}"
-CLI_COMMIT="${DOOPS_CLI_COMMIT:-$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || printf unknown)}"
+CLI_COMMIT="${DOOPS_CLI_COMMIT:-$(git -C "${PROJECT_ROOT}" rev-parse HEAD 2>/dev/null || printf unknown)}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,7 +97,7 @@ if [[ "${BUILD_ALL}" == "true" ]]; then
     cd "${REPO_ROOT}/gateway"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -buildvcs=false -trimpath \
-        -ldflags="-X github.com/user/doops/agent/pkg/release.Version=${CLI_VERSION} -X github.com/user/doops/agent/pkg/release.Commit=${CLI_COMMIT}" \
+        -ldflags="-X github.com/user/doops/protocol/release.Version=${CLI_VERSION} -X github.com/user/doops/protocol/release.Commit=${CLI_COMMIT}" \
         -o "${RELEASE_DIR}/doops-gateway-linux-amd64" .
   )
   echo "Built: ${RELEASE_DIR}/doops-gateway-linux-amd64 (linux/amd64)"

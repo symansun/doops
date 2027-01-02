@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/release"
 	"io"
 	"log"
 	"sort"

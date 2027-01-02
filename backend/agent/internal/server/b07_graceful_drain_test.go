@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/doops/agent/api"
+	"github.com/user/doops/protocol/api"
 )
 
 func TestB07DrainRejectsNewOperationsAndMarksHealth503(t *testing.T) {

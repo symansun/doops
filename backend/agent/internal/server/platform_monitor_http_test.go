@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/doops/agent/pkg/release"
+	"github.com/user/doops/protocol/release"
 )
 
 func TestPlatformMonitorVersionDriftPureCalculation(t *testing.T) {

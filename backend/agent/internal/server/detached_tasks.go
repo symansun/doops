@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/user/doops/agent/api"
-	"github.com/user/doops/agent/pkg/protocol"
+	"github.com/user/doops/protocol/api"
+	"github.com/user/doops/protocol/protocol"
 	"net/http"
 	"regexp"
 	"sort"

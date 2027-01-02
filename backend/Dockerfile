@@ -20,19 +20,20 @@ ARG K8S_MCP_SHA256_AMD64=cac9b4475bc94d2ba40041b9c1fc828459ad8bbc77c8b1d3804f4ed
 ARG K8S_MCP_SHA256_ARM64=72b1c54c4781d291451daac7bde86b1aa3a1a6754563f4e0531e875c593f3705
 USER root
 WORKDIR /app
-COPY backend /app
+COPY backend /app/backend
+COPY client/protocol /app/client/protocol
 COPY skill/agent /app/agent-skills
 COPY backend/agent/internal/server/app-deploy/SKILL.md /app/agent-skills/app-deploy/SKILL.md
 COPY plugins/dosql/SKILL.md /app/agent-skills/dosql/SKILL.md
 COPY plugins/dosql/mcp/server.py /app/agent-skills/dosql/mcp/server.py
 COPY plugins/dosql/scripts /app/agent-skills/dosql/scripts
-WORKDIR /app/agent
+WORKDIR /app/backend/agent
 RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
+    -ldflags "-X github.com/user/doops/protocol/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/protocol/release.Commit=${DOOPS_SOURCE_COMMIT}" \
     -o /app/doops-agent ./cmd/agent \
     && CGO_ENABLED=0 go build -trimpath -o /app/doops-shell ./cmd/doops-shell \
-    && (cd /app/tunnel-gateway && CGO_ENABLED=0 go build -trimpath -o /app/tunnel-agent ./cmd/tunnel-agent) \
-    && (cd /app/dosql-engine && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${DOOPS_RELEASE_TAG} -X main.commit=${DOOPS_SOURCE_COMMIT}" -o /app/dosql-engine-bin ./cmd/dosql-engine) \
+    && (cd /app/backend/tunnel-gateway && CGO_ENABLED=0 go build -trimpath -o /app/tunnel-agent ./cmd/tunnel-agent) \
+    && (cd /app/backend/dosql-engine && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${DOOPS_RELEASE_TAG} -X main.commit=${DOOPS_SOURCE_COMMIT}" -o /app/dosql-engine-bin ./cmd/dosql-engine) \
     && apk add --no-cache ca-certificates curl \
     && arch="${TARGETARCH:-amd64}" \
     && case "$arch" in \
@@ -76,14 +77,14 @@ COPY --from=builder /app/doops-shell /app/doops-shell
 COPY --from=builder /app/tunnel-agent /usr/local/bin/tunnel-agent
 COPY --from=builder /app/dosql-engine-bin /usr/local/bin/dosql-engine
 COPY --from=builder /app/kubernetes-mcp-server /usr/local/bin/kubernetes-mcp-server
-COPY --from=builder /app/agent/config/kubernetes-mcp-server.toml /app/config/kubernetes-mcp-server.toml
+COPY --from=builder /app/backend/agent/config/kubernetes-mcp-server.toml /app/config/kubernetes-mcp-server.toml
 COPY --from=doagent-runtime /usr/local/bin/do-agent /usr/local/bin/do-agent
 COPY --from=builder /app/agent-skills /app/skills
-COPY --from=builder /app/agent/agent-entrypoint.sh /app/agent-entrypoint.sh
-COPY --from=builder /app/agent/sandbox-entrypoint.sh /app/sandbox-entrypoint.sh
-COPY --from=builder /app/agent/configure_kubeconfig.py /app/configure_kubeconfig.py
-COPY --from=builder /app/agent/adopt_agent.py /app/adopt_agent.py
-COPY --from=builder /app/deploy /app/deploy
+COPY --from=builder /app/backend/agent/agent-entrypoint.sh /app/agent-entrypoint.sh
+COPY --from=builder /app/backend/agent/sandbox-entrypoint.sh /app/sandbox-entrypoint.sh
+COPY --from=builder /app/backend/agent/configure_kubeconfig.py /app/configure_kubeconfig.py
+COPY --from=builder /app/backend/agent/adopt_agent.py /app/adopt_agent.py
+COPY --from=builder /app/backend/deploy /app/deploy
 
 RUN chmod +x /app/agent-entrypoint.sh /app/sandbox-entrypoint.sh \
     && /app/doops-shell -c 'test -n "$BASH_VERSION"' \
