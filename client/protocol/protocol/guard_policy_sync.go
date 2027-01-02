@@ -75,14 +75,14 @@ type GuardPolicyApplyResult struct {
 // Gateway side via Token (never supplied by Agent).
 type AuditSubcommandParams struct {
 	Token       string `json:"token"`
-	Surface     string `json:"surface"`                // pty | ai_bash | ai_skill | ai_k8s | ai_write
-	Action      string `json:"action,omitempty"`       // terminal:exec | ai:exec | ai:skill | ai:k8s
-	ToolName    string `json:"tool_name,omitempty"`    // Bash | doops-shell | mcp_doops_helm | ...
-	ExecDomain  string `json:"exec_domain,omitempty"`  // host | container | k8s | ssh
-	TargetHost  string `json:"target_host,omitempty"`  // node hostname or ssh host
-	Command     string `json:"command"`                // already redacted command summary
-	Status      string `json:"status"`                 // success | error | blocked
-	ExitCode    int    `json:"exit_code,omitempty"`    // process exit code when known
+	Surface     string `json:"surface"`               // pty | ai_bash | ai_skill | ai_k8s | ai_write
+	Action      string `json:"action,omitempty"`      // terminal:exec | ai:exec | ai:skill | ai:k8s
+	ToolName    string `json:"tool_name,omitempty"`   // Bash | doops-shell | mcp_doops_helm | ...
+	ExecDomain  string `json:"exec_domain,omitempty"` // host | container | k8s | ssh
+	TargetHost  string `json:"target_host,omitempty"` // node hostname or ssh host
+	Command     string `json:"command"`               // already redacted command summary
+	Status      string `json:"status"`                // success | error | blocked
+	ExitCode    int    `json:"exit_code,omitempty"`   // process exit code when known
 	HasExitCode bool   `json:"has_exit_code,omitempty"`
 	DurationMs  int64  `json:"duration_ms,omitempty"`
 	Error       string `json:"error,omitempty"`        // redacted error or block category

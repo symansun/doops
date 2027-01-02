@@ -13,8 +13,8 @@ import (
 )
 
 var (
-	errInvalidAuditFilter      = errors.New("invalid audit filter")
-	auditCorrelationIDPattern  = regexp.MustCompile(`^(?:audit-[1-9][0-9]{0,18}|term_[A-Za-z0-9_-]{4,64})$`)
+	errInvalidAuditFilter     = errors.New("invalid audit filter")
+	auditCorrelationIDPattern = regexp.MustCompile(`^(?:audit-[1-9][0-9]{0,18}|term_[A-Za-z0-9_-]{4,64})$`)
 )
 
 // Platform admins see every event. Other users see their own events and the

@@ -119,12 +119,12 @@ func (c *CompiledGuardPolicy) MatchSensitiveCommand(command, userID string) (str
 }
 
 var (
-	syncedGuardPolicy        atomic.Pointer[CompiledGuardPolicy]
-	legacyGuardEnvWarnOnce   sync.Once
-	guardSessionMu           sync.RWMutex
-	guardSessionUserMap      = map[string]string{}
-	guardDenialReporterMu    sync.RWMutex
-	guardDenialReporterFn    func(sessionID, cwd, command, rule, errMsg string)
+	syncedGuardPolicy      atomic.Pointer[CompiledGuardPolicy]
+	legacyGuardEnvWarnOnce sync.Once
+	guardSessionMu         sync.RWMutex
+	guardSessionUserMap    = map[string]string{}
+	guardDenialReporterMu  sync.RWMutex
+	guardDenialReporterFn  func(sessionID, cwd, command, rule, errMsg string)
 )
 
 // ApplySyncedPolicy installs a Gateway-pushed policy snapshot as the sole

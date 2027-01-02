@@ -79,8 +79,8 @@ func ToolDeadlineCapabilityCompatible(value interface{}) bool {
 
 func GuardPolicySyncCapability() map[string]interface{} {
 	return map[string]interface{}{
-		"schemaVersion": GuardPolicySyncSchema,
-		"livePush":      true,
+		"schemaVersion":   GuardPolicySyncSchema,
+		"livePush":        true,
 		"subcommandAudit": true,
 	}
 }

@@ -24,7 +24,7 @@ type AgentRegistrationHandler struct {
 	consoleForwardSecret  []byte
 	securityAudit         *securityAuditLimiter
 	draining              atomic.Bool
-	acknowledge func(*GatewayAgent) error
+	acknowledge           func(*GatewayAgent) error
 	// beforeRegister runs synchronously after acknowledge and before making the
 	// Agent addressable in AgentRegistry (used for zero-race guard policy push).
 	beforeRegister func(*GatewayAgent) error

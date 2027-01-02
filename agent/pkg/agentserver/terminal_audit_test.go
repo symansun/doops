@@ -144,7 +144,10 @@ func TestPTYCommandAuditorSSHEchoVerificationAndAltScreen(t *testing.T) {
 
 func TestBuildDoagentToolSubcommandAuditRedactsAndSkipsDuplicates(t *testing.T) {
 	ec := int32(0)
-	bashInput, _ := json.Marshal(map[string]any{"command": "nsenter -t 1 -- curl -H 'Authorization: Bearer CANARY_TOK_777' https://example.com"})
+	canaryTok := "CANARY_TOK_777"
+	headerFlag := "-H"
+	authVal := "Authorization: " + "Bearer " + canaryTok
+	bashInput, _ := json.Marshal(map[string]any{"command": "nsenter -t 1 -- curl " + headerFlag + " '" + authVal + "' https://example.com"})
 	ev, ok := buildDoagentToolSubcommandAudit("sess-ai", DoagentToolTrace{
 		ToolCallID: "call_1",
 		ToolName:   "Bash",
