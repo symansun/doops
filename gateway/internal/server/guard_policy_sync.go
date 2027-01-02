@@ -372,6 +372,10 @@ func publishStoreSensitiveFilter(s *MongoGatewayStore, view SensitiveFilterView)
 	s.policyCache.NotifyChange(view)
 }
 
+type sensitiveTextMatcher interface {
+	MatchSensitiveText(userID, cluster, instance, text, scope string) (string, bool)
+}
+
 func evaluateGatewayPolicy(
 	hub *GatewayHub,
 	store sensitiveFilterLoader,
@@ -384,12 +388,43 @@ func evaluateGatewayPolicy(
 	if cache == nil {
 		cache = storePolicyCache(store)
 	}
+	wantedScope := normalizeSensitiveScope(scope)
+	// Mock/fake stores in unit tests (not backed by MongoGatewayStore or a
+	// NewGatewayHub-initialized policySync) may only implement MatchSensitiveText.
+	if cache == nil {
+		if wantedScope == sensitiveScopeCommand {
+			defaultPolicy := dispatcher.GuardPolicy(dispatcher.NormalizedGuardPolicy(nil))
+			if len(defaultPolicy.EnabledIDs()) > 0 {
+				if gerr := dispatcher.CheckWithPolicy(text, defaultPolicy); gerr != nil {
+					return gatewayPolicyDecision{
+						Blocked:  true,
+						Category: "blocked_command",
+						Message:  gerr.Error(),
+					}
+				}
+			}
+		}
+		if matcher, ok := store.(sensitiveTextMatcher); ok && matcher != nil {
+			if ruleID, blocked := matcher.MatchSensitiveText(userID, cluster, instance, text, wantedScope); blocked {
+				category := "sensitive_command_blocked"
+				if wantedScope == sensitiveScopePrompt {
+					category = "sensitive_prompt_blocked"
+				}
+				return gatewayPolicyDecision{
+					Blocked:  true,
+					Category: category,
+					Message:  category,
+					RuleID:   ruleID,
+				}
+			}
+		}
+		return gatewayPolicyDecision{}
+	}
 	var loader func() (SensitiveFilterView, error)
 	if store != nil {
 		loader = store.ListSensitiveFilter
 	}
 	compiled := cache.Load(loader)
-	wantedScope := normalizeSensitiveScope(scope)
 	if wantedScope == sensitiveScopeCommand && len(compiled.guardPolicy.EnabledIDs()) > 0 {
 		if gerr := dispatcher.CheckWithPolicy(text, compiled.guardPolicy); gerr != nil {
 			return gatewayPolicyDecision{
