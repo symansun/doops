@@ -369,6 +369,9 @@ func runDelegateUpgradeStart(ctx context.Context, args delegateUpgradeParams, pr
 	if err := ValidateK8sName("namespace", jobNS, 63); err != nil {
 		return res, fmt.Errorf("delegate agent namespace is unavailable: %w", err)
 	}
+	if err := proc.RequireNoActiveUpgrade(ctx, jobNS); err != nil {
+		return res, err
+	}
 	pod, err := proc.PodSpec(ctx, jobNS)
 	if err != nil {
 		return res, err
@@ -504,7 +507,7 @@ func buildDelegateUpgradeJobManifest(jobName, jobNS string, pod SelfUpgradePod, 
 		},
 		"spec": map[string]interface{}{
 			"backoffLimit":            0,
-			"ttlSecondsAfterFinished": 24 * 60 * 60,
+			"ttlSecondsAfterFinished": 3600,
 			"activeDeadlineSeconds":   deadline,
 			"template": map[string]interface{}{
 				"metadata": map[string]interface{}{
@@ -516,6 +519,42 @@ func buildDelegateUpgradeJobManifest(jobName, jobNS string, pod SelfUpgradePod, 
 		},
 	}
 	return json.Marshal(manifest)
+}
+
+func detectUpgradeJobImagePullError(ctx context.Context, runner upgradeControllerRunner, namespace, jobName string) (string, string) {
+	out, err := runner.run(ctx, "", "kubectl", "-n", namespace, "get", "pods", "-l", "job-name="+jobName, "-o", "json")
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		return "", ""
+	}
+	var listed struct {
+		Items []struct {
+			Status struct {
+				ContainerStatuses []struct {
+					State struct {
+						Waiting *struct {
+							Reason  string `json:"reason"`
+							Message string `json:"message"`
+						} `json:"waiting"`
+					} `json:"state"`
+				} `json:"containerStatuses"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(out, &listed) != nil {
+		return "", ""
+	}
+	for _, pod := range listed.Items {
+		for _, cs := range pod.Status.ContainerStatuses {
+			if cs.State.Waiting == nil {
+				continue
+			}
+			switch cs.State.Waiting.Reason {
+			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
+				return cs.State.Waiting.Reason, cs.State.Waiting.Message
+			}
+		}
+	}
+	return "", ""
 }
 
 func runDelegateUpgradeObserve(ctx context.Context, args delegateUpgradeParams, proc UpgradeProcess, runner upgradeControllerRunner) (DelegateUpgradeResult, error) {
@@ -538,6 +577,11 @@ func runDelegateUpgradeObserve(ctx context.Context, args delegateUpgradeParams, 
 		return res, err
 	}
 	if found && job.phase() == "running" {
+		if reason, msg := detectUpgradeJobImagePullError(ctx, runner, res.JobNamespace, res.Job); reason != "" {
+			res.Outcome = "failed"
+			res.Message = fmt.Sprintf("category=upgrade_image_pull_failed %s: %s", reason, msg)
+			return res, nil
+		}
 		res.Outcome = "running"
 		return res, nil
 	}

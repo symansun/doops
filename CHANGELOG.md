@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Fixed
+
+- **全面治理部署脚本、Helm Chart 与 Agent 升级控制器历史债**：
+  - `backend/scripts/install-k8s-agent.sh`：`--no-privileged` 默认 `rbac.clusterRole` 改为 `edit`（支持 `--cluster-role` 覆盖），enrollment Secret 与 `--cleanup-legacy` 清理范围按 `$RELEASE` 严格隔离，修复 `--help` 截断并统一对 YAML 值加引号与字符校验。
+  - `backend/deploy/helm/doops-agent`：`values.schema.json` 允许 `image.tag: ""`、补齐 `tunnelPreview` 与 `pullPolicy` 枚举；`deployment.yaml` 在指定 `image.digest` 且未显式覆盖时默认 `IfNotPresent`。
+  - `backend/deploy/helm/doops-control-plane` 与 `backend/deploy/systemd/doops-gateway.service.example`：移除已退役的 `mysql` / `-db` SQLite 残留配置，将 Gateway `terminationGracePeriodSeconds` 由 `30s` 提升至 `150s`（对齐默认 `2m` 优雅排空），并为 Gateway 与 Web 补充 `livenessProbe`。
+  - `backend/scripts/deploy-gateway.sh`、`release-host-agent.py`、`bootstrap-host-agent.sh`：清理 SQLite/`git_repos` 旧检查与遗留 env 键写入，修复 `sudo -n` 与 SSH ControlMaster 回收；`release-host-agent.py` 自动匹配宿主机架构（`amd64`/`arm64`）并保留额外 Docker 网络与别名；`bootstrap-host-agent.sh` 补齐 `DOOPS_AGENT_IMAGE_REPOSITORY` 文档并按仓库前缀匹配 `RepoDigests`。
+  - Agent 升级控制器（`agent/pkg/agentserver/`、`agent/adopt_agent.py`）：移除 `self_upgrade_scripts.go` 中以字符串匹配 `@sha256:` 绕过回滚基线校验及静默 `x509:` `--tls-verify=false` 回退的逻辑（保留纯 HTTP 内网仓库兼容）；将升级 Job `ttlSecondsAfterFinished` 由 `24h` 收敛为 `1h`；补齐 `doops-self-upgrade` 与 `doops-delegate-upgrade` 双向互斥及 `ImagePullBackOff`/`ErrImagePull` 快速失败；记录收据落盘失败与脱敏分类错误原因；为 `doops-delegate-receipt-*`、`doops-adopt-backup-*` 及 `revisions` 增加保留上限清理。
+  - Gateway（`gateway/internal/server/internal_call.go`）：`prepareUpgradeAuditArguments` 失败时改为 fail-closed 拒绝透传未归属升级调用。
+  - 同步对齐 `CLUSTER_INSTALL_GUIDE.md` 与 `BUILD_DEPLOY_SOP.md` 中的默认开放注册口径、MongoDB 校验、`agent/`/`gateway/`/`client/` 目录及 `v0.3.x` 示例。
+
 ## [0.3.333] — 2027-01-02
 
 ### Fixed

@@ -64,10 +64,10 @@ CLI 安装必须把 Release Asset 内嵌 commit 对应的 skill/docs 一起安�
 自动释放锁，不能删除 `.lock` 文件强行接管。首次升级到此版本必须先停止未实现该锁
 的旧服务；这不是跨主机分布式租约。
 
-Gateway 默认要求所有 Agent 携带目标 enrollment token。
-需要显式开启迁移期开放注册时，在 `/etc/doops-gateway.env` 设置
-`DOOPS_REQUIRE_AGENT_ENROLLMENT=0`（或启动参数 `-allow-open-agent-registration`）；部署脚本用
-`--allow-open-agent-registration` 幂等写入。若仅需在开放注册模式下禁止向未登记 Agent 投递凭据，
+Gateway 默认开启开放注册（`-require-agent-enrollment=false`，尚未确认过 enrollment token 的新 target 免密钥即可连入并接收凭据；已确认绑定过 token 的 target 继续强制校验）。
+需要严格要求所有 Agent 携带目标 enrollment token 时，在 `/etc/doops-gateway.env` 设置
+`DOOPS_REQUIRE_AGENT_ENROLLMENT=1`（或启动参数 `-require-agent-enrollment`）；部署脚本用
+`--require-agent-enrollment` 幂等写入。若仅需在开放注册模式下禁止向未登记 Agent 投递凭据，
 使用 `--require-enrolled-credential-delivery`（对应 `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1`）。
 不传上述开关时，部署脚本保持目标主机既有 `/etc/doops-gateway.env` 策略不变。
 
@@ -92,15 +92,15 @@ bash scripts/deploy-gateway.sh \
 
 - **公开 GitHub 仓库与私有运维资产严格隔离**：公开仓库只保留通用代码、SOP、脚本与占位符（如 `<gateway-ssh-host>`、`<private-gateway-domain>`、`203.0.113.10`）；私有环境域名、公网 IP、云数据库地址、SSH 配置、密钥与环境档案只保存在目标宿主机受限文件（如 `/etc/doops-gateway.env` 与 `/root/doops-ops/DEPLOYMENT_NOTES.md`，权限 `0600`）及私有 CNB 流水线/镜像仓库中，严禁提交到公开 GitHub 的代码、脚本、测试、文档、台账或提交信息。
 - SSH 地址与用户：由运维密钥库或宿主机本地档案保管，文档、示例和提交信息只保留占位符。
-- 公共示例 Gateway URL：`https://doops.l8ai.cn`
-- 私有 Gateway（`https://<private-gateway-domain>`）默认要求所有 Agent 使用 enrollment token。迁移期如需开放注册，显式使用 `--allow-open-agent-registration --allow-unenrolled-credential-delivery`，完成目标身份核验后再恢复严格模式。
+- 公共示例 Gateway URL：`https://doops.example.com`
+- 私有 Gateway（`https://<private-gateway-domain>`）默认开放注册；如需锁定全部目标，显式启用 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`。
 - SSH 凭据、生产 IP、私有域名、数据库端点和登录用户禁止写入公开仓库、日志、提交信息和文档正文。
 
 这条脚本只走 SSH/SCP，在宿主机真实 root 下完成：
 
 1. 从 GitHub Release 下载同 tag 的 `doops-gateway-linux-amd64`，按
    `checksums.txt` 校验，并确认二进制内嵌 release tag 与 commit；禁止在发布控制端重新编译。
-2. SSH 校验远端真实 DB `/var/lib/doops-gateway/gateway.db` 存在且非空。
+2. SSH 校验远端 MongoDB 控制面配置及 `DOOPS_GATEWAY_DATA_DIR` 目录可用。
 3. 上传二进制到远端 `/tmp`。
 4. 备份 `/usr/local/bin/doops-gateway`。
 5. 替换二进制并重启 gateway。
@@ -549,7 +549,7 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
    `workflow_dispatch`（默认 dry-run，不创建 Release）。tag 必须已存在且指向 `main` 上的提交；
    已存在的 Release 拒绝重建，已发布资产不可变。
 2. **CI 门禁**：发布前直接复用 `.github/workflows/ci.yml`（`workflow_call`），tag 不会绕过
-   检查；prepare 解析出的完整 tag commit 通过 `source_commit` 传入每个 CI checkout，并与构建阶段使用同一 SHA，手工发布历史 tag 也不测试触发分支的最新代码。独立 push/PR 检查使用各自事件的 SHA。CI 仅保留核心且必要的快速验证：Go job 对 `backend/dosqlir`、`backend/agent`、`backend/gateway`、`backend/cli` 执行 `gofmt -l .`、`go vet ./...`、`go test` 以及 `darwin/arm64` / `windows/amd64` CLI 交叉编译冒烟；Web job 通过 `corepack enable` 激活 `package.json` 锁定的 pnpm 版本并缓存 pnpm store 与 `.next/cache`，执行单测、`tsc --noEmit` 与 `pnpm build`；`contract-tests` job 执行防私网信息泄漏扫描、发布契约、安装器与 Skill 命令模板核心校验；全部 CI job 均配置 `timeout-minutes`。
+   检查；prepare 解析出的完整 tag commit 通过 `source_commit` 传入每个 CI checkout，并与构建阶段使用同一 SHA，手工发布历史 tag 也不测试触发分支的最新代码。独立 push/PR 检查使用各自事件的 SHA。CI 仅保留核心且必要的快速验证：Go job 对 `gateway`、`agent`、`client`（含 `client/protocol`）执行 `gofmt -l .`、`go vet ./...`、`go test` 以及 `darwin/arm64` / `windows/amd64` CLI 交叉编译冒烟；Web job 通过 `corepack enable` 激活 `package.json` 锁定的 pnpm 版本并缓存 pnpm store 与 `.next/cache`，执行单测、`tsc --noEmit` 与 `pnpm build`；`contract-tests` job 执行防私网信息泄漏扫描、发布契约、安装器与 Skill 命令模板核心校验；全部 CI job 均配置 `timeout-minutes`。
    secret scan 只在 branch push/PR 上运行——tag 和手工发布没有增量 commit 范围，
    全历史扫描会把历史上已存在的测试 fixture 当成泄漏，tag 指向的提交在合入 main 时已扫描。
    同一分支上被后续 push 取代的那次运行没有价值：`ci.yml` 的 `concurrency` 按事件与 ref 分组，

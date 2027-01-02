@@ -466,8 +466,33 @@ func isNotFound(out []byte, err error) bool {
 	return strings.Contains(text, "notfound") || strings.Contains(text, "not found")
 }
 
-func commandError(action string, _ []byte, _ error) error {
-	// Kubernetes/Helm diagnostics can echo submitted objects and credentials.
+func commandError(action string, out []byte, err error) error {
+	// Kubernetes/Helm diagnostics can echo submitted objects and credentials, so
+	// emit only safe classified reason tokens instead of raw stderr.
+	combined := strings.ToLower(string(out))
+	if err != nil {
+		combined += " " + strings.ToLower(err.Error())
+	}
+	for _, token := range []struct {
+		match string
+		label string
+	}{
+		{"imagepullbackoff", "ImagePullBackOff"},
+		{"errimagepull", "ErrImagePull"},
+		{"invalidimagename", "InvalidImageName"},
+		{"forbidden", "Forbidden"},
+		{"unauthorized", "Unauthorized"},
+		{"notfound", "NotFound"},
+		{"not found", "NotFound"},
+		{"deadline exceeded", "Timeout"},
+		{"timed out", "Timeout"},
+		{"timeout", "Timeout"},
+		{"connection refused", "ConnectionRefused"},
+	} {
+		if strings.Contains(combined, token.match) {
+			return fmt.Errorf("%s failed (%s)", action, token.label)
+		}
+	}
 	return fmt.Errorf("%s failed", action)
 }
 

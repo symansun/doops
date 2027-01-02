@@ -286,9 +286,11 @@ func executeUpgradeController(ctx context.Context, opts upgradeControllerOptions
 		if receiptNS == "" || r.OperationID == "" {
 			return
 		}
-		_ = writeControllerConfigMapJSON(ctx, runner, receiptNS, delegateUpgradeReceiptConfigMapName(r.OperationID, r.Action), map[string]string{
+		if writeErr := writeControllerConfigMapJSON(ctx, runner, receiptNS, delegateUpgradeReceiptConfigMapName(r.OperationID, r.Action), map[string]string{
 			delegateUpgradeLabelKey: delegateUpgradeLabelValue,
-		}, r)
+		}, r); writeErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: persist delegate upgrade receipt failed: %v\n", writeErr)
+		}
 	}
 
 	fail := func(category string, err error) (upgradeControllerReceipt, error) {

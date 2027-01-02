@@ -16,7 +16,7 @@ EnvironmentFile=/etc/doops-gateway.env
 # 默认开放新节点免密钥注册；如需强制注册密钥，请在 /etc/doops-gateway.env 中设置
 # DOOPS_REQUIRE_AGENT_ENROLLMENT=1（或在下方 ExecStart 追加 -require-agent-enrollment）。
 # Gateway 进程持单活数据库锁，禁止同时启动两个共享同一数据库的实例。
-ExecStart=/usr/local/bin/doops-gateway serve -db /var/lib/doops-gateway/gateway.db -port 42222
+ExecStart=/usr/local/bin/doops-gateway serve -port 42222
 Restart=always
 RestartSec=3
 

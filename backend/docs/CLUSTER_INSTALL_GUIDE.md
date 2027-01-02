@@ -294,20 +294,19 @@ curl -fsSL https://raw.githubusercontent.com/symansun/doops/main/backend/scripts
 ## 空服务器 Docker 首装
 
 支持使用 systemd 的 Ubuntu/Debian，amd64/arm64（所选发布镜像必须包含对应架构）。
-这是首次安装入口，不用于覆盖已有容器。Gateway 默认强制要求 enrollment token（`DOOPS_REQUIRE_AGENT_ENROLLMENT=1`）：
-先在 Gateway 主机执行 `doops-gateway enroll create -cluster <cluster> -instance <instance>`，
+这是首次安装入口，不用于覆盖已有容器。Gateway 默认开放注册（尚未确认过 enrollment token 的新 target 免密钥即可接入）；仅当 Gateway 显式启用 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 时，才需要先在 Gateway 主机执行 `doops-gateway enroll create -cluster <cluster> -instance <instance>`，
 把输出的明文写入仅 root 可读的 `0600` 文件（如 `/root/agent-enrollment.env`，含
 `DOOPS_AGENT_ENROLL_TOKEN=<token>`），再通过 `--enroll-token-file` 传入（严禁把令牌明文直接写进命令行参数）。以下命令从仓库根执行，示例：
 
 ```bash
-sudo bash backend/scripts/bootstrap-host-agent.sh \
-  --version v1.3.48 \
-  --gateway https://doops.l8ai.cn \
-  --cluster doops-unicom --instance unicom-1 \
-  --enroll-token-file /root/agent-enrollment.env
+sudo DOOPS_AGENT_IMAGE_REPOSITORY=registry.example.com/doops-agent \
+  bash backend/scripts/bootstrap-host-agent.sh \
+  --version v0.3.332 \
+  --gateway https://doops.example.com \
+  --cluster my-cluster --instance node-1
 ```
 
-`v1.3.48` 是明确示例版本，不表示动态最新版。服务器上不放模型配置：Agent 连上
+`v0.3.332` 是明确示例版本，不表示动态最新版。服务器上不放模型配置：Agent 连上
 Gateway 后，Gateway 把绑定到该 target 的 `modelProvider` 凭据下发给它，配置方式见
 [CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider)。没有绑定时 Agent
 照常上线，只有 `ask` 会报“模型未配置”。

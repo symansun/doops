@@ -326,10 +326,10 @@ try:
         checked = subprocess.run(command + ["docker://" + image], capture_output=True, timeout=120)
         if checked.returncode != 0:
             err_lower = checked.stderr.decode("utf-8", "replace").lower()
+            # Allow plain-HTTP intranet registries only; never silence x509 TLS errors.
             if any(marker in err_lower for marker in (
                 "server gave http response to https client",
                 "first record does not look like a tls handshake",
-                "x509:",
             )):
                 checked = subprocess.run(command + ["--tls-verify=false", "docker://" + image], capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
@@ -354,20 +354,12 @@ PY
 )" || {
   case "$rollback_baseline_probe" in
     *rollback_baseline_image_unavailable*)
-      local_runtime_verified="0"
-      case "$rollback_baseline_image" in
-        *@sha256:*) local_runtime_verified="1" ;;
-      esac
-      if [ "$local_runtime_verified" != "1" ] && [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
+      if [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
         failure_category=rollback_baseline_image_unavailable
         echo "$rollback_baseline_probe" >&2
         exit 1
       fi
-      if [ "$local_runtime_verified" = "1" ]; then
-        echo "rollback_baseline_image_available_local_runtime image=$rollback_baseline_image" >&2
-      else
-        echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
-      fi
+      echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
       ;;
     *)
       echo "rollback_baseline_probe_failed: $rollback_baseline_probe" >&2
@@ -440,7 +432,7 @@ print(json.dumps({"image": image, "digest": digest, "node": spec["nodeName"],
                  "tolerations": spec.get("tolerations") or [],
                  "node_selector": spec.get("nodeSelector") or {},
                  "image_pull_policy": container.get("imagePullPolicy") or ("IfNotPresent" if "@sha256:" in image else "Always"),
-                 "local_runtime_verified": "@sha256:" in image,
+                 "local_runtime_verified": False,
                  "image_pull_secrets": spec.get("imagePullSecrets") or []}))
 PY
 )"

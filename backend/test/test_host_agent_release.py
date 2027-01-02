@@ -150,6 +150,8 @@ class FakeDocker:
     def api(self, method, path, body=None):
         self.events.append(("api", method, path))
         parsed = urlsplit(path)
+        if method == "GET" and parsed.path == "/info":
+            return {"Architecture": "x86_64"}
         if method == "GET" and parsed.path.startswith("/images/"):
             assert unquote(parsed.path[len("/images/"):-len("/json")]) == IMAGE
             if self.fault == "missing_image":
@@ -215,6 +217,7 @@ class FakeDocker:
             return ""
         if command[1] == "run":
             assert command == ("docker", "run", "--rm", "--network", "none",
+                               "--platform", "linux/amd64",
                                "--entrypoint", "/app/doops-agent", IMAGE, "-version")
             return self.binary_version
         assert command[1] == "exec" and command[2] == NEW_ID, command

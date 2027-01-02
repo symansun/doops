@@ -21,9 +21,10 @@
 #   --digest <sha256:...>       Optional immutable image digest (switches pullPolicy to IfNotPresent)
 #   --image-pull-secret <name>  Existing imagePullSecret name in target namespace
 #   --enroll-token-file <path>  File containing enrollment token (only needed for locked/strict Gateways)
-#   --cleanup-legacy            Remove non-Helm doops-agent deployment, doops-adopt-run, old entrypoint CM,
-#                               stuck Terminating doops-agent pods, and unmanaged SA/CRB before installing
-#   --no-privileged             Disable hostAccess and privileged mode (requires --rbac-namespaces)
+#   --cleanup-legacy            Remove non-Helm deployment, old entrypoint CM, stuck Terminating pods
+#                               owned by this release, and unmanaged SA/CRB before installing
+#   --no-privileged             Disable hostAccess and privileged mode (defaults clusterRole to edit)
+#   --cluster-role <name>       RBAC role to bind (default: cluster-admin, or edit with --no-privileged)
 #   --rbac-namespaces <ns,...>  Comma-separated namespaces when using --no-privileged
 #   --chart-dir <path>          Use a local doops-agent Helm chart directory instead of cloning
 #   --repo-url <url>            Git URL to fetch the Helm chart from (default: https://cnb.cool/l8ai/ai/doops.sh.git)
@@ -44,16 +45,16 @@ IMAGE_TAG="latest"
 DIGEST=""
 IMAGE_PULL_SECRET=""
 ENROLL_TOKEN_FILE=""
-ENROLL_SECRET_NAME="doops-agent-enrollment"
 CLEANUP_LEGACY=0
 PRIVILEGED=1
+CLUSTER_ROLE=""
 RBAC_NAMESPACES=""
 CHART_DIR=""
 REPO_URL="$DEFAULT_REPO_URL"
 DRY_RUN=0
 
 usage() {
-  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -71,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --enroll-token-file) ENROLL_TOKEN_FILE="${2:-}"; shift 2 ;;
     --cleanup-legacy) CLEANUP_LEGACY=1; shift ;;
     --no-privileged) PRIVILEGED=0; shift ;;
+    --cluster-role) CLUSTER_ROLE="${2:-}"; shift 2 ;;
     --rbac-namespaces) RBAC_NAMESPACES="${2:-}"; shift 2 ;;
     --chart-dir) CHART_DIR="${2:-}"; shift 2 ;;
     --repo-url) REPO_URL="${2:-}"; shift 2 ;;
@@ -88,7 +90,20 @@ done
 [[ "$INSTANCE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid --instance: $INSTANCE" >&2; exit 2; }
 [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid --namespace: $NAMESPACE" >&2; exit 2; }
 [[ "$RELEASE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid --release: $RELEASE" >&2; exit 2; }
+ENROLL_SECRET_NAME="${RELEASE}-enrollment"
 [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "invalid --image-tag: $IMAGE_TAG" >&2; exit 2; }
+[[ "$REPOSITORY" =~ ^[A-Za-z0-9._:/-]+$ ]] || { echo "invalid --repository: $REPOSITORY" >&2; exit 2; }
+if [[ -n "$IMAGE_PULL_SECRET" ]]; then
+  [[ "$IMAGE_PULL_SECRET" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] || { echo "invalid --image-pull-secret: $IMAGE_PULL_SECRET" >&2; exit 2; }
+fi
+if [[ -z "$CLUSTER_ROLE" ]]; then
+  if [[ "$PRIVILEGED" -eq 0 ]]; then
+    CLUSTER_ROLE="edit"
+  else
+    CLUSTER_ROLE="cluster-admin"
+  fi
+fi
+[[ "$CLUSTER_ROLE" =~ ^[A-Za-z0-9]([-A-Za-z0-9_.:]{0,251}[A-Za-z0-9])?$ ]] || { echo "invalid --cluster-role: $CLUSTER_ROLE" >&2; exit 2; }
 
 if [[ -n "$VERSION" ]]; then
   [[ "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "invalid --version: $VERSION" >&2; exit 2; }
@@ -141,19 +156,21 @@ VALUES_FILE="$TMP_DIR/values.yaml"
 {
   cat <<EOF
 image:
-  repository: ${REPOSITORY}
-  tag: ${IMAGE_TAG}
+  repository: "${REPOSITORY}"
+  tag: "${IMAGE_TAG}"
   digest: "${DIGEST}"
-  pullPolicy: ${PULL_POLICY}
+  pullPolicy: "${PULL_POLICY}"
 
 workload:
-  name: ${RELEASE}
+  name: "${RELEASE}"
+  selectorLabels:
+    app: "${RELEASE}"
 EOF
   if [[ -n "$IMAGE_PULL_SECRET" ]]; then
     cat <<EOF
 
 imagePullSecrets:
-  - name: ${IMAGE_PULL_SECRET}
+  - name: "${IMAGE_PULL_SECRET}"
 EOF
   fi
   cat <<EOF
@@ -162,26 +179,29 @@ kubeconfig:
   source: serviceAccount
 
 serviceAccount:
-  name: ${RELEASE}
+  name: "${RELEASE}"
 
 rbac:
   create: true
-  clusterRole: cluster-admin
+  clusterRole: "${CLUSTER_ROLE}"
 EOF
   if [[ -n "$RBAC_NAMESPACES" ]]; then
     echo "  namespaces:"
     IFS=',' read -r -a _ns_list <<< "$RBAC_NAMESPACES"
     for _ns in "${_ns_list[@]}"; do
       _ns_trim="${_ns//[[:space:]]/}"
-      [[ -n "$_ns_trim" ]] && echo "    - ${_ns_trim}"
+      if [[ -n "$_ns_trim" ]]; then
+        [[ "$_ns_trim" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid namespace in --rbac-namespaces: $_ns_trim" >&2; exit 2; }
+        echo "    - \"${_ns_trim}\""
+      fi
     done
   fi
   cat <<EOF
 
 gateway:
-  url: ${GATEWAY_URL}
-  cluster: ${CLUSTER}
-  instance: ${INSTANCE}
+  url: "${GATEWAY_URL}"
+  cluster: "${CLUSTER}"
+  instance: "${INSTANCE}"
 EOF
   if [[ -n "$ENROLL_TOKEN_FILE" ]]; then
     cat <<EOF
@@ -234,11 +254,16 @@ if ! kubectl version --request-timeout=10s >/dev/null 2>&1; then
 fi
 
 if [[ "$CLEANUP_LEGACY" -eq 1 ]]; then
-  echo "=== cleaning up legacy non-Helm resources in ${NAMESPACE} ==="
-  kubectl -n "$NAMESPACE" delete deployment "$RELEASE" --ignore-not-found
-  kubectl -n "$NAMESPACE" delete pod doops-adopt-run --ignore-not-found
-  kubectl -n "$NAMESPACE" delete configmap doops-entrypoint --ignore-not-found
-  # Force-delete any legacy doops-agent pods stuck in Terminating or ImagePullBackOff.
+  echo "=== cleaning up legacy non-Helm resources for ${RELEASE} in ${NAMESPACE} ==="
+  dep_owner="$(kubectl -n "$NAMESPACE" get deployment "$RELEASE" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null || true)"
+  if [[ -n "$(kubectl -n "$NAMESPACE" get deployment "$RELEASE" --ignore-not-found -o name 2>/dev/null || true)" && "$dep_owner" != "$RELEASE" ]]; then
+    kubectl -n "$NAMESPACE" delete deployment "$RELEASE" --ignore-not-found
+  fi
+  if [[ "$RELEASE" == "doops-agent" ]]; then
+    kubectl -n "$NAMESPACE" delete pod doops-adopt-run --ignore-not-found
+    kubectl -n "$NAMESPACE" delete configmap doops-entrypoint --ignore-not-found
+  fi
+  # Force-delete only pods matching this release's app label that are stuck terminating or failed/pending.
   while IFS=$'\t' read -r pod_name phase del_ts; do
     [[ -z "$pod_name" ]] && continue
     if [[ -n "$del_ts" || "$phase" == "Failed" || "$phase" == "Pending" ]]; then
@@ -247,7 +272,7 @@ if [[ "$CLEANUP_LEGACY" -eq 1 ]]; then
         kubectl -n "$NAMESPACE" patch pod "$pod_name" --type=merge -p '{"metadata":{"finalizers":null}}' || true
       fi
     fi
-  done < <(kubectl -n "$NAMESPACE" get pods -l app=doops-agent -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null || true)
+  done < <(kubectl -n "$NAMESPACE" get pods -l "app=${RELEASE}" -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null || true)
 
   # Release unmanaged SA / CRB only when not already owned by this Helm release.
   sa_owner="$(kubectl -n "$NAMESPACE" get serviceaccount "$RELEASE" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null || true)"
@@ -280,6 +305,6 @@ helm upgrade --install "$RELEASE" "$CHART_DIR" \
   -f "$VALUES_FILE"
 
 kubectl -n "$NAMESPACE" rollout status "deployment/${RELEASE}" --timeout=240s
-kubectl -n "$NAMESPACE" get pods -l app=doops-agent -o wide
-kubectl -n "$NAMESPACE" get pod -l app=doops-agent -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.status.containerStatuses[0].ready}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
+kubectl -n "$NAMESPACE" get pods -l "app=${RELEASE}" -o wide
+kubectl -n "$NAMESPACE" get pod -l "app=${RELEASE}" -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.status.containerStatuses[0].ready}{"\t"}{.status.containerStatuses[0].imageID}{"\n"}{end}'
 kubectl -n "$NAMESPACE" logs "deploy/${RELEASE}" --tail=25 || true

@@ -16,7 +16,6 @@ gateway:
   port: 42222
   store: mongodb
   dataDir: /var/lib/doops-gateway/mongo-data
-  dbPath: /var/lib/doops-gateway/gateway.db
   podLabels: {}
   securityContext:
     fsGroup: 1000
@@ -27,9 +26,6 @@ gateway:
     uriKey: DOOPS_GATEWAY_MONGODB_URI
     databaseKey: DOOPS_GATEWAY_MONGODB_DATABASE
     tlsSecretName: ""
-  mysql:
-    existingSecret: ""
-    dsnKey: DOOPS_GATEWAY_MYSQL_DSN
   secretKey:
     existingSecret: doops-gateway-secret
     key: DOOPS_GATEWAY_SECRET_KEY

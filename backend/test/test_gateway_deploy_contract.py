@@ -28,10 +28,10 @@ def test_gateway_deploy_detects_systemd_unit_without_pipefail_pipeline():
 def test_gateway_deploy_bootstraps_external_key_only_without_existing_ciphertext():
     text = DEPLOY.read_text()
 
-    assert "password_ciphertext" in text
-    assert "payload_ciphertext" in text
-    assert "secrets.token_hex(32)" in text
-    assert "gateway encrypted data exists but no legacy secret key is available" in text
+    assert "password_ciphertext" not in text
+    assert "sqlite3" not in text
+    assert "DOOPS_GATEWAY_SECRET_KEY is not configured" in text
+    assert "Only mongodb is supported" in text or "only mongodb is supported" in text
 
 
 def test_gateway_deploy_can_verify_with_configured_doops_target_without_exporting_token():

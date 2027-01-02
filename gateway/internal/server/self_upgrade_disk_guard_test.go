@@ -51,8 +51,8 @@ func TestSelfUpgradeJobManifestNodePinningAndTTL(t *testing.T) {
 		if got := job.Spec.Template.Spec.NodeSelector["kubernetes.io/arch"]; got != runtime.GOARCH {
 			t.Fatalf("expected default kubernetes.io/arch=%q in serviceAccount mode, got %v", runtime.GOARCH, job.Spec.Template.Spec.NodeSelector)
 		}
-		if job.Spec.TTLSecondsAfterFinished != 24*60*60 {
-			t.Fatalf("expected ttlSecondsAfterFinished=86400, got %d", job.Spec.TTLSecondsAfterFinished)
+		if job.Spec.TTLSecondsAfterFinished != 3600 {
+			t.Fatalf("expected ttlSecondsAfterFinished=3600, got %d", job.Spec.TTLSecondsAfterFinished)
 		}
 	})
 

@@ -12,6 +12,7 @@ Installs Docker Engine and Compose if absent; never replaces an existing Agent.
     --enroll-token-file /root/agent-enrollment.env
 
 Required: --version, --gateway, --cluster, --instance
+Env required: DOOPS_AGENT_IMAGE_REPOSITORY (registry/repository of the published Agent image)
 --enroll-token-file is optional. Omit it and the Agent registers as it does
 today. When provided, the file is copied to mode 0600 and is not printed. It
 must contain DOOPS_AGENT_ENROLL_TOKEN for this exact cluster and instance.
@@ -96,7 +97,7 @@ docker info >/dev/null
 docker compose version >/dev/null
 REPOSITORY="${DOOPS_AGENT_IMAGE_REPOSITORY:?DOOPS_AGENT_IMAGE_REPOSITORY is required (registry/repository of the published Agent image)}"
 docker pull --platform "$PLATFORM" "$REPOSITORY:$RELEASE_VERSION"
-IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' "$REPOSITORY:$RELEASE_VERSION")"
+IMAGE="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REPOSITORY:$RELEASE_VERSION" | awk -v p="${REPOSITORY}@" 'index($0, p) == 1 { print; exit }')"
 [[ "$IMAGE" =~ ^"${REPOSITORY}"@sha256:[a-f0-9]{64}$ ]] || { echo "Registry digest missing" >&2; exit 1; }
 IDENTITY="$(docker run --rm --network none --platform "$PLATFORM" --entrypoint /app/doops-agent "$IMAGE" -version)"
 [[ "$IDENTITY" =~ ^release=${RELEASE_VERSION}[[:space:]]commit=[a-f0-9]{40}$ ]] || { echo "Image release identity mismatch" >&2; exit 1; }

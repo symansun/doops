@@ -15,14 +15,15 @@
         },
         "tag": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+          "pattern": "^(|[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$"
         },
         "digest": {
           "type": "string",
           "pattern": "^(|sha256:[0-9a-f]{64})$"
         },
         "pullPolicy": {
-          "type": "string"
+          "type": "string",
+          "enum": ["", "Always", "IfNotPresent", "Never"]
         }
       }
     },
@@ -62,6 +63,26 @@
       "additionalProperties": false,
       "properties": {
         "allowedHosts": {
+          "type": "string"
+        }
+      }
+    },
+    "tunnelPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "agentTokenSecret": {
+          "type": "string",
+          "pattern": "^(|[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?)$"
+        },
+        "agentTokenKey": {
+          "type": "string",
+          "pattern": "^(|[A-Za-z0-9][-A-Za-z0-9_.]{0,252})$"
+        },
+        "backendAllow": {
           "type": "string"
         }
       }

@@ -341,24 +341,27 @@ fi
 "${SSH[@]}" "set -e
 hostname
 id
-store_backend=''
+store_backend='mongodb'
 if sudo -n test -r /etc/doops-gateway.env; then
-  store_backend=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_STORE=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
+  configured_store=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_STORE=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
+  if [[ -n \"\$configured_store\" ]]; then
+    store_backend=\"\$configured_store\"
+  fi
 fi
-if [[ \"\$store_backend\" = 'mongodb' || \"\$store_backend\" = 'mongo' ]]; then
-  data_dir=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_DATA_DIR=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
-  data_dir=\"\${data_dir:-/var/lib/doops-gateway}\"
-  sudo -n test -d \"\$data_dir\"
-  echo \"gateway_store=\$store_backend data_dir=\$data_dir\"
-else
-  test -r '${DB_PATH}'
-  test -s '${DB_PATH}'
-  ls -lh '${DB_PATH}'
+if [[ \"\$store_backend\" != 'mongodb' && \"\$store_backend\" != 'mongo' ]]; then
+  echo \"Unsupported DOOPS_GATEWAY_STORE=\$store_backend (only mongodb is supported)\" >&2
+  exit 1
 fi
+data_dir=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_DATA_DIR=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
+data_dir=\"\${data_dir:-/var/lib/doops-gateway}\"
+sudo -n test -d \"\$data_dir\"
+echo \"gateway_store=\$store_backend data_dir=\$data_dir\"
 command -v sudo >/dev/null
 command -v systemctl >/dev/null
 command -v sha256sum >/dev/null
 command -v python3 >/dev/null
+command -v pgrep >/dev/null
+command -v curl >/dev/null
 sudo -n systemctl is-active --quiet doops-gateway
 sudo -n systemctl cat doops-gateway.service >/dev/null
 "
@@ -425,7 +428,7 @@ sudo -n systemctl is-active --quiet doops-gateway
 "
   wait_for_gateway_state 60 || true
 }
-trap 'status=$?; if [[ $status -ne 0 ]]; then rollback_gateway; fi; release_remote_lock || true; rm -rf "${STATE_DIR}"; exit $status' EXIT
+trap 'status=$?; if [[ $status -ne 0 ]]; then rollback_gateway; fi; release_remote_lock || true; ssh -O exit -o "ControlPath=${SSH_CONTROL_PATH}" "${SSH_USER}@${HOST}" >/dev/null 2>&1 || true; rm -rf "${STATE_DIR}"; exit $status' EXIT
 
 echo "[3/6] Backing up and replacing remote binary"
 "${SSH[@]}" "set -euo pipefail
@@ -443,50 +446,8 @@ if ! {
   sudo -n systemctl show doops-gateway --property=EnvironmentFiles --value |
     grep -q '/etc/doops-gateway.env';
 }; then
-  legacy_secret='$(dirname "${DB_PATH}")/gateway.secret'
-  if sudo -n test -s \"\$legacy_secret\"; then
-    secret=\$(sudo -n cat \"\$legacy_secret\")
-  else
-    encrypted_rows=\$(sudo -n python3 -c '
-import sqlite3
-import sys
-
-connection = sqlite3.connect(f\"file:{sys.argv[1]}?mode=ro\", uri=True)
-
-def encrypted_rows(table, column):
-    exists = connection.execute(
-        \"SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?\",
-        (\"table\", table),
-    ).fetchone()
-    if not exists:
-        return 0
-    columns = {row[1] for row in connection.execute(f\"PRAGMA table_info({table})\")}
-    if column not in columns:
-        return 0
-    return connection.execute(
-        f\"SELECT count(*) FROM {table} WHERE {column} <> ?\",
-        (\"\",),
-    ).fetchone()[0]
-
-print(
-    encrypted_rows(\"git_repos\", \"password_ciphertext\")
-    + encrypted_rows(\"credential_versions\", \"payload_ciphertext\")
-)
-' '${DB_PATH}')
-    if [[ \"\$encrypted_rows\" != '0' ]]; then
-      echo 'gateway encrypted data exists but no legacy secret key is available' >&2
-      exit 1
-    fi
-    secret=\$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-  fi
-  test -n \"\$secret\"
-  printf 'DOOPS_GATEWAY_SECRET_KEY=%s\n' \"\$secret\" |
-    sudo -n tee /etc/doops-gateway.env >/dev/null
-  sudo -n chmod 0600 /etc/doops-gateway.env
-  sudo -n mkdir -p /etc/systemd/system/doops-gateway.service.d
-  printf '[Service]\nEnvironmentFile=/etc/doops-gateway.env\n' |
-    sudo -n tee /etc/systemd/system/doops-gateway.service.d/credential-key.conf >/dev/null
-  sudo -n systemctl daemon-reload
+  echo 'DOOPS_GATEWAY_SECRET_KEY is not configured in /etc/doops-gateway.env or systemd Environment' >&2
+  exit 1
 fi
 "
 
@@ -502,15 +463,14 @@ if ! sudo -n test -f \"\$env_file\"; then
   sudo -n install -m 0600 /dev/null \"\$env_file\"
 fi
 if [[ '${AGENT_REGISTRATION}' == 'open' ]]; then
-  sudo -n sed -i '/^DOOPS_REQUIRE_AGENT_ENROLLMENT=/d' \"\$env_file\"
-  if sudo -n grep -q '^DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=' \"\$env_file\"; then
-    sudo -n sed -i 's/^DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=.*/DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=1/' \"\$env_file\"
+  sudo -n sed -i '/^DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=/d' \"\$env_file\"
+  if sudo -n grep -q '^DOOPS_REQUIRE_AGENT_ENROLLMENT=' \"\$env_file\"; then
+    sudo -n sed -i 's/^DOOPS_REQUIRE_AGENT_ENROLLMENT=.*/DOOPS_REQUIRE_AGENT_ENROLLMENT=0/' \"\$env_file\"
   else
-    printf 'DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=1\n' | sudo -n tee -a \"\$env_file\" >/dev/null
+    printf 'DOOPS_REQUIRE_AGENT_ENROLLMENT=0\n' | sudo -n tee -a \"\$env_file\" >/dev/null
   fi
   sudo -n chmod 0600 \"\$env_file\"
-  sudo -n grep -q '^DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=1$' \"\$env_file\"
-  ! sudo -n grep -q '^DOOPS_REQUIRE_AGENT_ENROLLMENT=' \"\$env_file\"
+  sudo -n grep -q '^DOOPS_REQUIRE_AGENT_ENROLLMENT=0$' \"\$env_file\"
   echo 'agent_registration=open'
 elif [[ '${AGENT_REGISTRATION}' == 'required' ]]; then
   sudo -n sed -i '/^DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=/d' \"\$env_file\"
@@ -525,14 +485,14 @@ elif [[ '${AGENT_REGISTRATION}' == 'required' ]]; then
   echo 'agent_registration=required'
 fi
 if [[ '${UNENROLLED_CREDENTIALS}' == 'open' ]]; then
-  sudo -n sed -i '/^DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=/d' \"\$env_file\"
-  if sudo -n grep -q '^DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=' \"\$env_file\"; then
-    sudo -n sed -i 's/^DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=.*/DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=1/' \"\$env_file\"
+  sudo -n sed -i '/^DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=/d' \"\$env_file\"
+  if sudo -n grep -q '^DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=' \"\$env_file\"; then
+    sudo -n sed -i 's/^DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=.*/DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=0/' \"\$env_file\"
   else
-    printf 'DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=1\n' | sudo -n tee -a \"\$env_file\" >/dev/null
+    printf 'DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=0\n' | sudo -n tee -a \"\$env_file\" >/dev/null
   fi
   sudo -n chmod 0600 \"\$env_file\"
-  sudo -n grep -q '^DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=1$' \"\$env_file\"
+  sudo -n grep -q '^DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=0$' \"\$env_file\"
   echo 'unenrolled_credential_delivery=open'
 elif [[ '${UNENROLLED_CREDENTIALS}' == 'required' ]]; then
   sudo -n sed -i '/^DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=/d' \"\$env_file\"
@@ -557,11 +517,11 @@ sudo -n systemctl daemon-reload
 sudo -n systemctl restart doops-gateway
 sudo -n systemctl is-active --quiet doops-gateway
 sleep 2
-pid=\$(pgrep -f '^${REMOTE_BIN} serve' | head -1)
+pid=\$(pgrep -f '${REMOTE_BIN}.*serve' | head -1)
 test -n \"\$pid\"
 echo pid=\$pid
-sudo sha256sum /proc/\$pid/exe '${REMOTE_BIN}'
-test \"\$(sudo sha256sum /proc/\$pid/exe | awk '{print \$1}')\" = '${LOCAL_SHA}'
+sudo -n sha256sum /proc/\$pid/exe '${REMOTE_BIN}'
+test \"\$(sudo -n sha256sum /proc/\$pid/exe | awk '{print \$1}')\" = '${LOCAL_SHA}'
 "
 
 echo "[5/6] Verifying host-local HTTP endpoint"

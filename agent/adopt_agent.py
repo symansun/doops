@@ -92,8 +92,14 @@ def write_verified_receipt(namespace, release, workload, evidence):
                 raise AdoptError("historical revision identity changed", "verification_receipt_invalid")
         else:
             receipt["revisions"][key] = evidence
-        # Keep prior revisions even when Helm history has been compacted, and do
-        # not reattribute an old revision to the operator verifying it today.
+        # Retain the most recent 20 revisions so the ConfigMap cannot grow unbounded.
+        if len(receipt["revisions"]) > 20:
+            ordered = sorted(
+                receipt["revisions"].keys(),
+                key=lambda k: (int(k) if k.isdigit() else -1, k),
+            )
+            for old_key in ordered[:-20]:
+                receipt["revisions"].pop(old_key, None)
         receipt["last_verification"] = evidence
         manifest = {"apiVersion": "v1", "kind": "ConfigMap",
                     "metadata": {"name": name, "namespace": namespace},
@@ -157,28 +163,50 @@ def write_operation_receipt(outcome, category=""):
 
 
 def prune_operation_receipts(namespace, keep=20):
-    """Best-effort retention for doops-upgrade-receipt-* ConfigMaps."""
+    """Best-effort retention for upgrade/delegate receipt ConfigMaps and adopt backup Secrets."""
     try:
         listed = kget(namespace, "configmaps")
     except (AdoptError, OSError, subprocess.SubprocessError, ValueError):
         return
-    receipts = [
-        item for item in listed.get("items") or []
-        if str((item.get("metadata") or {}).get("name") or "").startswith("doops-upgrade-receipt-")
-    ]
-    if len(receipts) <= keep:
-        return
-    receipts.sort(key=lambda item: (
-        str((item.get("metadata") or {}).get("creationTimestamp") or ""),
-        str((item.get("metadata") or {}).get("name") or ""),
-    ))
-    for stale in receipts[:-keep]:
-        name = (stale.get("metadata") or {}).get("name") or ""
-        if name:
-            try:
-                run(["kubectl", "-n", namespace, "delete", "configmap", name, "--ignore-not-found"], timeout=15)
-            except (AdoptError, OSError, subprocess.SubprocessError):
-                pass
+    for prefix in ("doops-upgrade-receipt-", "doops-delegate-receipt-"):
+        receipts = [
+            item for item in listed.get("items") or []
+            if str((item.get("metadata") or {}).get("name") or "").startswith(prefix)
+        ]
+        if len(receipts) <= keep:
+            continue
+        receipts.sort(key=lambda item: (
+            str((item.get("metadata") or {}).get("creationTimestamp") or ""),
+            str((item.get("metadata") or {}).get("name") or ""),
+        ))
+        for stale in receipts[:-keep]:
+            name = (stale.get("metadata") or {}).get("name") or ""
+            if name:
+                try:
+                    run(["kubectl", "-n", namespace, "delete", "configmap", name, "--ignore-not-found"], timeout=15)
+                except (AdoptError, OSError, subprocess.SubprocessError):
+                    pass
+    try:
+        sec_listed = json.loads(run(["kubectl", "-n", namespace, "get", "secrets", "-l", ADOPTED_LABEL + "=doops-upgrade", "-o", "json"], timeout=30))
+        backups = [
+            item for item in sec_listed.get("items") or []
+            if str((item.get("metadata") or {}).get("name") or "").startswith("doops-adopt-backup-")
+        ]
+        backup_keep = 10
+        if len(backups) > backup_keep:
+            backups.sort(key=lambda item: (
+                str((item.get("metadata") or {}).get("creationTimestamp") or ""),
+                str((item.get("metadata") or {}).get("name") or ""),
+            ))
+            for stale in backups[:-backup_keep]:
+                name = (stale.get("metadata") or {}).get("name") or ""
+                if name:
+                    try:
+                        run(["kubectl", "-n", namespace, "delete", "secret", name, "--ignore-not-found"], timeout=15)
+                    except (AdoptError, OSError, subprocess.SubprocessError):
+                        pass
+    except (AdoptError, OSError, subprocess.SubprocessError, ValueError):
+        pass
 
 
 def report_failure(category):

@@ -109,9 +109,14 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		return "", fmt.Errorf("execution_audit_unavailable")
 	}
 	if tool == "doops_agent_upgrade" {
-		if prepared, prepErr := prepareUpgradeAuditArguments(rawArgs, auth, auditID); prepErr == nil {
-			rawArgs = prepared
+		prepared, prepErr := prepareUpgradeAuditArguments(rawArgs, auth, auditID)
+		if prepErr != nil {
+			_ = h.finishExecutionAudit(auditID, AuditFinish{
+				Status: "failed", Error: prepErr.Error(), EndedAt: time.Now().UTC(),
+			})
+			return "", fmt.Errorf("upgrade_audit_prepare_failed: %w", prepErr)
 		}
+		rawArgs = prepared
 	}
 	opCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

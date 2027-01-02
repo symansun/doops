@@ -31,8 +31,6 @@ spec:
           command:
             - /usr/local/bin/doops-gateway
             - serve
-            - -db
-            - {{ .Values.gateway.dbPath | quote }}
             - -port
             - {{ .Values.gateway.port | quote }}
           env:
@@ -46,13 +44,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.gateway.mongodb.existingSecret }}
                   key: {{ .Values.gateway.mongodb.databaseKey }}
-            {{- if .Values.gateway.mysql.existingSecret }}
-            - name: DOOPS_GATEWAY_MYSQL_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.gateway.mysql.existingSecret }}
-                  key: {{ .Values.gateway.mysql.dsnKey }}
-            {{- end }}
             - name: DOOPS_GATEWAY_SECRET_KEY
               valueFrom:
                 secretKeyRef:
@@ -116,6 +107,15 @@ spec:
             - containerPort: {{ .Values.gateway.port }}
               name: http
               protocol: TCP
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /health
+              port: http
+              scheme: HTTP
+            periodSeconds: 20
+            successThreshold: 1
+            timeoutSeconds: 3
           readinessProbe:
             failureThreshold: 3
             httpGet:
@@ -124,7 +124,7 @@ spec:
               scheme: HTTP
             periodSeconds: 10
             successThreshold: 1
-            timeoutSeconds: 1
+            timeoutSeconds: 2
           startupProbe:
             failureThreshold: 60
             httpGet:
@@ -133,7 +133,7 @@ spec:
               scheme: HTTP
             periodSeconds: 5
             successThreshold: 1
-            timeoutSeconds: 1
+            timeoutSeconds: 2
           {{- with .Values.gateway.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -175,7 +175,7 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 150
       {{- with .Values.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}

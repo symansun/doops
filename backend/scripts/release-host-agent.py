@@ -100,6 +100,15 @@ def replacement_config(original, image, image_info):
     config["Labels"].update(image_info.get("Config", {}).get("Labels") or {})
     config["HostConfig"] = copy.deepcopy(original["HostConfig"])
     config["HostConfig"]["AutoRemove"] = False
+    networks = (original.get("NetworkSettings") or {}).get("Networks") or {}
+    if networks:
+        endpoints = {}
+        for net_name, net_cfg in networks.items():
+            ep = {}
+            if net_cfg.get("Aliases"):
+                ep["Aliases"] = list(net_cfg["Aliases"])
+            endpoints[net_name] = ep
+        config["NetworkingConfig"] = {"EndpointsConfig": endpoints}
     return config
 
 
@@ -200,14 +209,23 @@ def release(args):
     # The model provider comes from the Gateway after the Agent connects; a
     # settings mount is neither required nor read. Existing mounts are copied
     # unchanged by replacement_config.
+    platform = "linux/amd64"
     if not args.dry_run:
-        cli("docker", "pull", "--platform", "linux/amd64", args.image)
+        info = docker_api("GET", "/info")
+        raw_arch = (info.get("Architecture") or "").lower()
+        if raw_arch in ("aarch64", "arm64"):
+            platform = "linux/arm64"
+        elif raw_arch in ("x86_64", "amd64"):
+            platform = "linux/amd64"
+        else:
+            raise RuntimeError("unsupported_docker_architecture:%s" % raw_arch)
+        cli("docker", "pull", "--platform", platform, args.image)
     image_info = docker_api("GET", "/images/%s/json" % quote(args.image, safe=""))
     labels = image_info.get("Config", {}).get("Labels") or {}
     if labels.get("org.opencontainers.image.revision") != args.source_commit or labels.get("org.opencontainers.image.version") != args.release:
         raise RuntimeError("image_provenance_mismatch")
     expected_version = "release=%s commit=%s" % (args.release, args.source_commit)
-    if not args.dry_run and cli("docker", "run", "--rm", "--network", "none", "--entrypoint", "/app/doops-agent", args.image, "-version") != expected_version:
+    if not args.dry_run and cli("docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "/app/doops-agent", args.image, "-version") != expected_version:
         raise RuntimeError("image_binary_provenance_mismatch")
     config = replacement_config(original, args.image, image_info)
     health_port = agent_port(config)

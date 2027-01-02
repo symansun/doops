@@ -29,27 +29,32 @@ func (p UpgradeProcess) RequireNoActiveUpgrade(ctx context.Context, namespace st
 }
 
 func (p UpgradeProcess) activeSelfUpgrade(ctx context.Context, namespace string) (string, error) {
-	out, err := p.command(ctx, "", "kubectl", "-n", namespace, "get", "jobs", "-l", selfUpgradeLabelKey+"="+selfUpgradeLabelValue, "-o", "json")
-	if err != nil {
-		return "", commandError("list self-upgrade jobs", out, err)
-	}
-	var listed struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Status selfUpgradeJobStatus `json:"status"`
-		} `json:"items"`
-	}
-	if len(strings.TrimSpace(string(out))) == 0 {
-		return "", nil
-	}
-	if err := json.Unmarshal(out, &listed); err != nil {
-		return "", fmt.Errorf("parse self-upgrade jobs: %w", err)
-	}
-	for _, item := range listed.Items {
-		if (&selfUpgradeJob{Status: item.Status}).phase() == "running" {
-			return item.Metadata.Name, nil
+	for _, selector := range []string{
+		selfUpgradeLabelKey + "=" + selfUpgradeLabelValue,
+		delegateUpgradeLabelKey + "=" + delegateUpgradeLabelValue,
+	} {
+		out, err := p.command(ctx, "", "kubectl", "-n", namespace, "get", "jobs", "-l", selector, "-o", "json")
+		if err != nil {
+			return "", commandError("list upgrade jobs", out, err)
+		}
+		var listed struct {
+			Items []struct {
+				Metadata struct {
+					Name string `json:"name"`
+				} `json:"metadata"`
+				Status selfUpgradeJobStatus `json:"status"`
+			} `json:"items"`
+		}
+		if len(strings.TrimSpace(string(out))) == 0 {
+			continue
+		}
+		if err := json.Unmarshal(out, &listed); err != nil {
+			return "", fmt.Errorf("parse upgrade jobs: %w", err)
+		}
+		for _, item := range listed.Items {
+			if (&selfUpgradeJob{Status: item.Status}).phase() == "running" {
+				return item.Metadata.Name, nil
+			}
 		}
 	}
 	return "", nil
@@ -315,7 +320,7 @@ func SelfUpgradeJobManifest(jobName, namespace string, pod SelfUpgradePod, plan 
 		},
 		"spec": map[string]interface{}{
 			"backoffLimit":            0,
-			"ttlSecondsAfterFinished": 24 * 60 * 60,
+			"ttlSecondsAfterFinished": 3600,
 			"activeDeadlineSeconds":   1200,
 			"template": map[string]interface{}{
 				"metadata": map[string]interface{}{
