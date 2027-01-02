@@ -711,7 +711,14 @@ func runNativeSSHExecAttempt(
 		}
 		defer stdinPipe.Close()
 	} else if spec.Stdin != "" {
-		session.Stdin = strings.NewReader(spec.Stdin)
+		var pipeErr error
+		stdinPipe, pipeErr = session.StdinPipe()
+		if pipeErr != nil {
+			if onStderr != nil {
+				onStderr(NotificationEvent{Kind: "raw", Data: pipeErr.Error() + "\n"})
+			}
+			return 255, true, false, "", pipeErr
+		}
 	}
 
 	stdoutWriter := NewSSHRedactingWriterWithMode(spec.RedactionValues, spec.RawOutput, func(chunk string) {
@@ -756,6 +763,24 @@ func runNativeSSHExecAttempt(
 
 	runDone := make(chan error, 1)
 	go func() {
+		if !hasPassword && spec.Stdin != "" && stdinPipe != nil {
+			if startErr := session.Start(remoteCmd); startErr != nil {
+				_ = stdinPipe.Close()
+				runDone <- startErr
+				return
+			}
+			// Stream stdin asynchronously via StdinPipe rather than assigning
+			// session.Stdin: if the remote process exits before consuming all
+			// bytes (e.g. missing python3 returning exit 127 or a command that
+			// ignores stdin), golang.org/x/crypto/ssh's session.Stdin copy
+			// goroutine returns io.EOF and masks the true exit status.
+			go func(w io.WriteCloser, payload string) {
+				_, _ = io.WriteString(w, payload)
+				_ = w.Close()
+			}(stdinPipe, spec.Stdin)
+			runDone <- session.Wait()
+			return
+		}
 		runDone <- session.Run(remoteCmd)
 	}()
 

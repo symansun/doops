@@ -38,7 +38,7 @@ func TestMonitorSSHMachinesLiveOnDemandScheduledIsolationAndRedaction(t *testing
 
 	canaryPass := "synth-mon-ssh-canary-aaaa"
 	sshPort := startPasswordTestSSHServer(t, "root", canaryPass, false, func(ch ssh.Channel, command string) {
-		if strings.Contains(command, "gzip -dc | sh") {
+		if strings.Contains(command, "gzip -dc | sh") || strings.Contains(command, "python3 -") || strings.Contains(command, "sh -s") {
 			// Emit protocol-compliant Markdown+JSON inspection artifact just like inspect-host/scripts/inspect.sh.
 			out := "## 主机资源与安全基线巡检\n\n```json\n" +
 				`{"status":"pass","summary":"CPU/内存/磁盘均正常","metrics":[{"key":"cpu_percent","value":12.5},{"key":"memory_percent","value":34.0},{"key":"disk_percent","value":22.0}],"checks":[{"id":"host.cpu","name":"CPU 使用率","category":"cpu","status":"pass","value":"12.5%","threshold":"< 80%","detail":"正常"}]}` +
