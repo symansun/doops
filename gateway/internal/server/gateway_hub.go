@@ -84,6 +84,7 @@ type GatewayHub struct {
 	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher
 	fleetUpgrade            *fleetUpgradeService
+	ampAuth                 *ampAuthPlugin
 }
 
 type targetResponse struct {
@@ -229,6 +230,7 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	hub.webhook.shouldSuppress = makeAlertSilenceSuppressor(resolveOpsAlertGovernanceStore(hub))
 	store.setWebhookWake(hub.webhook.Wake)
 	hub.fleetUpgrade = newFleetUpgradeService(hub)
+	hub.ampAuth = newAMPAuthPlugin(hub)
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		hub.fleetUpgrade.NotifyAgentRegistered(agent)
 		go hub.deliverAgentCredentials(agent)
@@ -256,6 +258,11 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 
 func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/auth/login", h.HandleAuthLogin)
+	if h.ampAuth == nil {
+		h.ampAuth = newAMPAuthPlugin(h)
+	}
+	mux.HandleFunc("/v1/auth/amp/config", h.ampAuth.handleConfig)
+	mux.HandleFunc("/v1/auth/amp/login", h.ampAuth.handleLogin)
 	mux.HandleFunc("/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		handleGatewayAuthLogout(h, w, r)
 	})

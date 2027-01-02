@@ -145,6 +145,23 @@
 | `DOOPS_EDGE_CONN_ID_QUARANTINE` | `30s` | Edge 已释放 `conn_id` 隔离冷却期（兼容裸秒） |
 | `DOOPS_EDGE_HELLO_TIMEOUT` | `5s` | Edge TLS ClientHello 握手读取死线（兼容裸秒） |
 
+### AMP Web 统一登录与角色权限同步（可选插件）
+
+Gateway 的 `DOOPS_AMP_AUTH_CONFIG` 指向只读 JSON 配置文件（模板见 `backend/deploy/amp/doops/amp-auth.example.json`，AMP 侧权限声明模板见 `backend/deploy/amp/doops/authz/`）。未配置时 AMP 登录插件默认关闭，现有本地账号密码登录与访问令牌完全不变。
+
+部署时可按需组合以下 3 组模式：
+
+- **`local_login_mode`（本地密码登录共存策略）**：
+  - `admin_only`（默认推荐）：Web 主入口切换为 AMP 统一登录，本地密码登录仅保留应急平台管理员账号；
+  - `all`：AMP 登录与本地账号密码登录并行开放；
+  - `disabled`：完全关闭本地密码登录（CLI/CI PAT 令牌不受影响）。
+- **`target_grant_mode`（目标授权同步模式）**：
+  - `local`（默认）：AMP 负责准入与 `is_admin` 实时同步，目标授权 `(cluster, instance)` 由 DoOps 管理员本地分配；
+  - `amp_sync`：每次 AMP 登录时，将 AMP `RESOURCE` Scope（`operator=IN`，值格式 `cluster/instance`、`cluster/*` 或 `*/*`）幂等对账同步到 DoOps 目标授权（新增缺失授权、回收已撤销授权）。
+- **`user_provisioning_mode`（用户建档模式）**：
+  - `jit`（默认）：按 AMP 裸 `unionId`（加可选 `username_prefix`，默认 `amp:`）首次登录自动创建无密码本地映射账号；
+  - `existing_only`：仅允许匹配 DoOps 已预建的本地账号，未建档返回 `403 amp_user_not_provisioned`。
+
 ### DoApp 私网接入
 
 Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时交付功能关闭，存量 Nginx 运维与临时预览仍可独立运行。Gateway 启动时读取配对和证书，轮换后须重启。配置错误或证书校验失败会中止交付。网站插件的控制台显示开关只影响入口可见性，停止交付需停用私网连接配置。

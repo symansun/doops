@@ -52,6 +52,30 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	clientIP := requestClientIP(r, h.opts.ConsoleForwardSecret, now)
 	userAgent := sanitizeAuditUserAgent(r.UserAgent())
 	attemptedUser := sanitizeAuditUsername(req.Username)
+	localLoginMode := h.ampAuth.localLoginMode()
+	if localLoginMode == ampLocalLoginModeDisabled {
+		h.recordBestEffortAuthAudit(AuditEvent{
+			Username:       attemptedUser,
+			ClientIP:       clientIP,
+			UserAgent:      userAgent,
+			Action:         ActionAuthLoginFailed,
+			Session:        "auth-login",
+			CommandSummary: "auth:login_failed local_login_disabled",
+			StartedAt:      now,
+		}, AuditFinish{
+			Status:  "blocked",
+			Error:   "gateway_local_login_disabled",
+			EndedAt: time.Now().UTC(),
+		})
+		agentserver.WriteDoopsError(w, http.StatusForbidden, "", agentserver.DoopsErrorResponse{
+			Error:      "forbidden",
+			Code:       "gateway_local_login_disabled",
+			AuthDomain: "gateway",
+			Message:    "已启用 AMP 统一登录，本地账号密码登录已关闭",
+			NextAction: "请使用 AMP 统一登录或有效的 Gateway 访问令牌",
+		})
+		return
+	}
 	store := h.authPersistence()
 	if wait := h.loginFailures.retryAfter(clientIP, req.Username, now, h.opts.LoginFailureLimit, h.opts.LoginFailureWindow); wait > 0 {
 		h.recordBestEffortAuthAudit(AuditEvent{
@@ -138,6 +162,30 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	// A successful password login clears this pair's failure streak so one
 	// earlier typo does not leave the account one mistake from a lock.
 	h.loginFailures.reset(clientIP, req.Username, now)
+	if localLoginMode == ampLocalLoginModeAdminOnly && h.adminStore != nil && !h.adminStore.UserIsPlatformAdmin(user.ID) {
+		h.recordBestEffortAuthAudit(AuditEvent{
+			UserID:         user.ID,
+			Username:       user.Name,
+			ClientIP:       clientIP,
+			UserAgent:      userAgent,
+			Action:         ActionAuthLoginFailed,
+			Session:        "auth-login",
+			CommandSummary: "auth:login_failed local_login_admin_only",
+			StartedAt:      now,
+		}, AuditFinish{
+			Status:  "blocked",
+			Error:   "gateway_local_login_admin_only",
+			EndedAt: time.Now().UTC(),
+		})
+		agentserver.WriteDoopsError(w, http.StatusForbidden, "", agentserver.DoopsErrorResponse{
+			Error:      "forbidden",
+			Code:       "gateway_local_login_admin_only",
+			AuthDomain: "gateway",
+			Message:    "已启用 AMP 统一登录，本地密码登录仅限应急平台管理员使用",
+			NextAction: "请切换为 AMP 统一登录",
+		})
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "password login"
@@ -260,7 +308,7 @@ func handleGatewayAuthLogout(h *GatewayHub, w http.ResponseWriter, r *http.Reque
 	userAgent := sanitizeAuditUserAgent(r.UserAgent())
 	revoked := false
 	summary := "auth:logout (session_cleared_only)"
-	if info.IssuedVia == tokenIssuedViaPasswordLogin {
+	if info.IssuedVia == tokenIssuedViaPasswordLogin || info.IssuedVia == tokenIssuedViaAMPLogin {
 		if err := store.RevokeToken(auth.TokenID); err != nil {
 			http.Error(w, "failed to revoke token", http.StatusInternalServerError)
 			return

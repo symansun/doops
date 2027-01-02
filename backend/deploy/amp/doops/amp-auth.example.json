@@ -1,0 +1,15 @@
+{
+  "base_url": "https://amp.example.com/api/v1",
+  "app_code": "DOOPS",
+  "tenant_id": "8",
+  "display_name": "AMP 统一登录",
+  "local_login_mode": "admin_only",
+  "target_grant_mode": "amp_sync",
+  "user_provisioning_mode": "jit",
+  "admin_permissions": ["doops:platform:admin"],
+  "access_permissions": ["doops:console:access"],
+  "admin_roles": ["DOOPS/PLATFORM_ADMIN"],
+  "access_roles": ["DOOPS/OPERATOR"],
+  "username_prefix": "amp:",
+  "timeout_seconds": 10
+}

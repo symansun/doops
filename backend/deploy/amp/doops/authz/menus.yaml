@@ -1,0 +1,15 @@
+menus:
+  - id: doops.console
+    title: DoOps 控制台
+    path: /console
+    pageKey: doops.console
+    order: 10
+    permissionCodes: [doops:console:access]
+    featureCodes: [DOOPS_CONSOLE]
+  - id: app.workspace
+    title: 权限工作区
+    path: /workspace
+    pageKey: authz.workspace
+    order: 20
+    permissionCodes: [authz:grant:assign]
+    featureCodes: [WORKSPACE_ROLE_MANAGE]

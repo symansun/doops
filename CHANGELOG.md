@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **可选 AMP Web 统一登录与角色/目标权限同步插件（`DOOPS_AMP_AUTH_CONFIG`）**：
+  - Gateway 新增可选内置认证连接器（`/v1/auth/amp/config`、`/v1/auth/amp/login`），默认关闭、零新增 MongoDB 集合；开启后通过 AMP 公开会话与权限接口（`/api/v1/public/session`、`/api/v1/public/permissions`）校验身份与 `Grant = Subject + Scope + Role`，按裸 `unionId` 绑定本地用户、实时同步 `is_admin` 角色，支持部署期灵活配置 `local_login_mode`（`admin_only` / `all` / `disabled`）、`target_grant_mode`（`local` / `amp_sync`）与 `user_provisioning_mode`（`jit` / `existing_only`），并复用标准 Gateway User Token、严格登录审计与登出吊销。
+  - Web 控制台新增同源 BFF 路由 `/api/auth/amp/config` 与 `/api/auth/amp/login`，登录页在检测到 AMP 启用后自动展示 AMP 统一登录（支持账号密码与 AMP 会话令牌换取）并按 `local_login_mode` 控制应急管理员本地登录入口；附带标准 AMP `authz/*.yaml` 声明模板（`backend/deploy/amp/doops/authz/`）。
+
 ### Changed
 
 - **六域物理边界拆分（`gateway/`、`agent/`、`client/`、`web/`、`plugins/`、`skill/`）**：

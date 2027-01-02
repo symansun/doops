@@ -71,6 +71,67 @@ function jsonString(data: Record<string, unknown> | null, key: string): string |
   return typeof value === "string" && value ? value : undefined
 }
 
+export interface AMPAuthConfig {
+  enabled: boolean
+  display_name?: string
+  app_code?: string
+  tenant_id?: string
+  local_login_mode: "admin_only" | "all" | "disabled"
+  target_grant_mode?: "local" | "amp_sync"
+  user_provisioning_mode?: "jit" | "existing_only"
+  login_methods?: string[]
+  amp_reachable?: boolean
+}
+
+export async function fetchAMPAuthConfig(gateway: string): Promise<AMPAuthConfig> {
+  const res = await consoleFetch(`/api/auth/amp/config?gateway=${encodeURIComponent(gateway)}`, {
+    cache: "no-store",
+  })
+  const data = await readJsonObject(res)
+  if (!res.ok || !data) {
+    return { enabled: false, local_login_mode: "all" }
+  }
+  const mode = data.local_login_mode === "disabled" || data.local_login_mode === "admin_only"
+    ? data.local_login_mode
+    : "all"
+  return {
+    enabled: data.enabled === true,
+    display_name: jsonString(data, "display_name"),
+    app_code: jsonString(data, "app_code"),
+    tenant_id: jsonString(data, "tenant_id"),
+    local_login_mode: mode,
+    target_grant_mode: data.target_grant_mode === "amp_sync" ? "amp_sync" : "local",
+    user_provisioning_mode: data.user_provisioning_mode === "existing_only" ? "existing_only" : "jit",
+    login_methods: Array.isArray(data.login_methods)
+      ? data.login_methods.filter((v): v is string => typeof v === "string")
+      : undefined,
+    amp_reachable: typeof data.amp_reachable === "boolean" ? data.amp_reachable : undefined,
+  }
+}
+
+export async function loginWithAMP(
+  gateway: string,
+  credentials: { username?: string; password?: string; session_token?: string },
+): Promise<Session> {
+  const res = await consoleFetch("/api/auth/amp/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ gateway, ...credentials }),
+  })
+  const data = await readJsonObject(res)
+  if (!res.ok) throw new Error(jsonString(data, "error") || httpGatewayErrorMessage(res.status, "AMP 登录失败"))
+  if (!data) throw new Error("AMP 登录返回了无效响应")
+  return {
+    gateway: String(data.gateway || ""),
+    userId: jsonString(data, "userId"),
+    username: jsonString(data, "username"),
+    isAdmin: data.isAdmin === true,
+    tokenId: jsonString(data, "tokenId"),
+    issuedAt: jsonString(data, "issuedAt"),
+    expiresAt: jsonString(data, "expiresAt"),
+  }
+}
+
 export async function login(
   gateway: string,
   username: string,
