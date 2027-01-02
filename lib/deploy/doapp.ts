@@ -19,9 +19,13 @@ export const originLabels = {
 export type Receipt = {
   originId: string
   revision: number
+  rolledBack?: boolean
   updatedAt?: string
   state: keyof typeof originLabels
-  sites: { slug: string; revision: number; state: keyof typeof originLabels; gatewaysApplied?: number; gatewaysTotal?: number }[]
+  sites: {
+    slug: string; revision: number; state: keyof typeof originLabels; gatewaysApplied?: number; gatewaysTotal?: number
+    activeVersion?: string; activeService?: string; activeNamespace?: string; activeUID?: string; activeExpiresAt?: string
+  }[]
 }
 
 export const requestLabels = { pending: "待领取", claimed: "已领取", delivered: "已交付", rejected: "已拒绝" }
@@ -72,6 +76,7 @@ export function matchingDeliveryEvidence(launch: WebsiteLaunch | undefined, targ
 
 function validReceipt(receipt: Receipt, originId: string) {
   return receipt.originId === originId && Number.isSafeInteger(receipt.revision) && receipt.revision >= 0 &&
+    (receipt.rolledBack === undefined || typeof receipt.rolledBack === "boolean") &&
     Object.hasOwn(originLabels, receipt.state) && Array.isArray(receipt.sites) &&
     receipt.sites.every((site) => {
       const applied = site?.gatewaysApplied ?? 0

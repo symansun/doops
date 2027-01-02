@@ -78,7 +78,7 @@ async function boundWorkload(cluster: string, instance: string, namespace: strin
 
 export async function readDeployment(
   session: Session, d: Pick<BusinessDeploymentRecord, "cluster" | "instance" | "namespace" | "application">,
-  target: Target, signal: AbortSignal, composeConfirmed = false, check?: "discover" | { release: string; version: string },
+  target: Target, signal: AbortSignal, composeConfirmed = false, check?: "discover" | { release: string; version: string } | { release: string; tag: string },
 ): Promise<RuntimeEvidence> {
   const { cluster, instance, namespace, application } = d
   const discover = check === "discover"
@@ -118,7 +118,7 @@ export async function readDeployment(
       if (running) { imageRefs.add(image); images.add(image + " · " + id) }
     }
     const issues: string[] = []
-    if (plan && rows.some(row => row[4] !== plan.version)) issues.push("容器镜像与计划版本不符")
+    if (plan && (!("version" in plan) || rows.some(row => row[4] !== plan.version))) issues.push("容器镜像与计划版本不符")
     if (!ready) issues.push("缺少运行中的容器，或容器状态未就绪")
     if (images.size > 1) issues.push("不同实例的镜像标识不一致")
     const directory = discover && rows[0]?.[8]?.startsWith("/") && rows.every(row => row[8] === rows[0][8]) ? rows[0][8] : undefined
@@ -148,7 +148,7 @@ export async function readDeployment(
   const last = await get("deployments", fields, workload.name)
   if (JSON.stringify(first) !== JSON.stringify(last)) throw new Error("changed")
   const issues = new Set<string>()
-  if (plan && ![...spec.values()].includes(plan.version)) issues.add("Deployment 镜像与计划版本不符")
+  if (plan && ![...spec.values()].some(ref => "tag" in plan ? ref.endsWith(":" + plan.tag) : ref === plan.version)) issues.add("Deployment 镜像与计划版本不符")
   if (!generation || generation !== observed || !Number(want) || want !== updated || want !== ready || !spec.size) {
     issues.add("尚未确认当前配置和全部期望副本已就绪")
   }

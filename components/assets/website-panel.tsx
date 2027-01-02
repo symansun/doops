@@ -55,8 +55,10 @@ export function WebsitePanel({
   sessionId,
   onRunningChange,
   initialLaunch,
+  blueGreenEnabled,
 }: {
   initialLaunch?: WebsiteLaunch
+  blueGreenEnabled: boolean
   session: Session
   target: Target
   sessionId: string
@@ -90,7 +92,7 @@ export function WebsitePanel({
   const [lastPreviewUrl, setLastPreviewUrl] = useState("")
 
   const { cluster, instance } = target
-  const bridge = useDoApp(session, target, domainInput, initialLaunch)
+  const bridge = useDoApp(session, target, domainInput, blueGreenEnabled, initialLaunch)
   const domain = domainInput || bridge.selected?.domain || ""
   const managed = bridge.managed
   const independent = !managed && !bridge.pending

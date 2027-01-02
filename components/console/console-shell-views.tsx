@@ -795,6 +795,7 @@ export function ConsolePlatformHubView({
 }
 
 export function ConsoleTargetToolSection({
+  blueGreenEnabled,
   tab,
   session,
   selected,
@@ -839,6 +840,7 @@ export function ConsoleTargetToolSection({
   pluginState: PluginStateResponse | null
   resource: CatalogRow | null
   websiteLaunch?: WebsiteLaunch
+  blueGreenEnabled: boolean
   assetNamespace: string
   filesInitialPath: string | null
   setFilesInitialPath: (path: string | null) => void
@@ -945,6 +947,7 @@ export function ConsoleTargetToolSection({
           <WebsitePanel
             key={`website-${selected.key}-${sessionId}-${websiteLaunch?.domain}-${websiteLaunch?.evidence?.auditId}`}
             initialLaunch={websiteLaunch}
+            blueGreenEnabled={blueGreenEnabled}
             session={session}
             target={selected}
             sessionId={sessionId}

@@ -3,7 +3,7 @@ import { TOOLS } from "../core/gateway.ts"
 import type { ApplicationPlan } from "./application-task.ts"
 import { deploymentTrend } from "./resource-trend.ts"
 
-export type ResourceReport = Awaited<ReturnType<typeof deploymentTrend>>
+export type ResourceReport = Awaited<ReturnType<typeof deploymentTrend>> & { insufficient?: boolean; spec?: string }
 type Scope = Pick<ApplicationPlan, "runtime" | "namespace" | "release" | "workload">
 const fields = ["requests.cpu", "requests.memory", "limits.cpu", "limits.memory", "pods", "cpu", "memory"]
 const names = ["CPU 请求", "内存请求", "CPU 上限", "内存上限", "Pod 数", "CPU 请求", "内存请求"]
@@ -32,23 +32,23 @@ function display(value: number, index: number) {
   return value % (2 ** 20) === 0 ? value / (2 ** 20) + "Mi" : value + "B"
 }
 
-export function rollingCapacity(plan: Scope, workload: string, quota: string): ResourceReport {
+export function rollingCapacity(plan: Scope, workload: string, quota: string, blueGreen = false): ResourceReport {
   const parts = workload.split("\t")
   const [release, namespace, count, strategy, max, init, overhead, containers] = parts
   if (parts.length !== 8 || release !== plan.release || namespace !== plan.namespace || !release || !namespace) {
     return gap("无法核实 Deployment 属于本次 Helm 发布，请核对资源归属。")
   }
   if (init || overhead) return gap("存在初始化容器、Pod 开销或 Pod 级资源，请按实际 Pod 规格核算。")
-  if (strategy !== "RollingUpdate" || !/^[1-9]\d*$/.test(count) || !/^\d+%?$/.test(max)) {
+  if (!/^[1-9]\d*$/.test(count) || (!blueGreen && (strategy !== "RollingUpdate" || !/^\d+%?$/.test(max)))) {
     return gap("当前副本数或发布策略不适用滚动增量估算，请核对变更期间容量。")
   }
-  const maxSurge = max.endsWith("%") ? Math.ceil(Number(count) * parseInt(max) / 100) : Number(max)
+  const maxSurge = blueGreen ? Number(count) : max.endsWith("%") ? Math.ceil(Number(count) * parseInt(max) / 100) : Number(max)
   if (!Number.isSafeInteger(maxSurge) || !maxSurge) return gap("未配置额外滚动副本，请核对可用副本及终止中的 Pod。")
   const surge = Math.min(Number(count), maxSurge)
   const rows = containers.slice(0, -1).split(";").map(item => item.split("|"))
   if (!containers.endsWith(";") || rows.some(row => row.length !== 4)) return gap("容器资源数据不完整，请核对 Deployment。")
 
-  const lines = [`沿用现有规格，${count} 个副本按 maxSurge ${max} 估算，滚动时最多新增 ${surge} 个 Pod。`]
+  const lines = [blueGreen ? `保留全部在用副本，候选将额外创建 ${surge} 个相同规格的 Pod。` : `沿用现有规格，${count} 个副本按 maxSurge ${max} 估算，滚动时最多新增 ${surge} 个 Pod。`]
   const warnings: string[] = [], gaps: string[] = []
   const need = fields.slice(0, 4).map((_, i) => {
     const values = rows.map(row => quantity(row[i], i))
@@ -73,15 +73,16 @@ export function rollingCapacity(plan: Scope, workload: string, quota: string): R
       if (!Number.isFinite(need[i])) return
       compared++
       const detail = `${name} · ${names[i]}需增加 ${display(need[i], i)}，配额余量 ${display(available, i)}`
-      if (need[i] > available) warnings.push(detail + "。请先释放配额或复核滚动策略。")
+      if (need[i] > available) warnings.push(detail + (blueGreen ? "。请先增加可用配额。" : "。请先释放配额或复核滚动策略。"))
       else lines.push(detail + "。")
     })
   }
+  const insufficient = warnings.length > 0 || gaps.length > 0
   if (!compared) gaps.push("没有可比较的命名空间配额，请复核实际可调度容量。")
-  return { lines, warnings, gaps }
+  return blueGreen ? { lines, warnings, gaps, insufficient, spec: count + "|" + containers } : { lines, warnings, gaps }
 }
 
-export async function readCapacity(session: Session, target: Target, plan: Scope, signal: AbortSignal) {
+export async function readCapacity(session: Session, target: Target, plan: Scope, signal: AbortSignal, blueGreen = false) {
   if (!plan.workload) return gap("未指定 Deployment，无法估算滚动增量。")
   async function read(kind: string, template: string, name?: string) {
     let output = "", result = ""
@@ -98,23 +99,26 @@ export async function readCapacity(session: Session, target: Target, plan: Scope
   }
   try {
     const [spec, quota] = await Promise.all([read("deployments", deployment, plan.workload), read("resourcequotas", quotas)])
-    const report = rollingCapacity(plan, spec.text, quota.text)
-    if (spec.warning || quota.warning) report.gaps.push("Kubernetes 返回了警告，请复核读取结果。")
+    const report = rollingCapacity(plan, spec.text, quota.text, blueGreen)
+    if (spec.warning || quota.warning) {
+      report.gaps.push("Kubernetes 返回了警告，请复核读取结果。")
+      if (blueGreen) report.insufficient = true
+    }
     return report
   } catch {
     return gap("无法读取完整的 Deployment 和配额，请检查目标、权限及资源状态。")
   }
 }
 
-export async function deploymentResources(session: Session, target: Target, plan: Scope, signal: AbortSignal) {
+export async function deploymentResources(session: Session, target: Target, plan: Scope, signal: AbortSignal, blueGreen = false): Promise<ResourceReport> {
   const [report, capacity] = await Promise.all([
     deploymentTrend(session, target, plan.runtime, signal),
-    plan.runtime === "helm" ? readCapacity(session, target, plan, signal) : undefined,
+    plan.runtime === "helm" ? readCapacity(session, target, plan, signal, blueGreen) : undefined,
   ])
   if (capacity) {
     report.lines.push(...capacity.lines)
     report.warnings.push(...capacity.warnings)
     report.gaps.push(...capacity.gaps)
   }
-  return report
+  return blueGreen ? { ...report, insufficient: capacity?.insufficient !== false, spec: capacity?.spec } : report
 }

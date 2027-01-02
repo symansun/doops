@@ -50,6 +50,11 @@ func (c doAppConfig) valid() bool {
 }
 
 type doAppSite struct {
+	ActiveExpiresAt string `json:"activeExpiresAt,omitempty"`
+	ActiveVersion   string `json:"activeVersion,omitempty"`
+	ActiveService   string `json:"activeService,omitempty"`
+	ActiveNamespace string `json:"activeNamespace,omitempty"`
+	ActiveUID       string `json:"activeUID,omitempty"`
 	GatewaysApplied int    `json:"gatewaysApplied,omitempty"`
 	GatewaysTotal   int    `json:"gatewaysTotal,omitempty"`
 	Slug            string `json:"slug"`
@@ -58,11 +63,12 @@ type doAppSite struct {
 }
 
 type doAppReceipt struct {
-	OriginID  string      `json:"originId"`
-	Revision  int64       `json:"revision"`
-	State     string      `json:"state"`
-	Sites     []doAppSite `json:"sites"`
-	UpdatedAt time.Time   `json:"updatedAt,omitzero"`
+	RolledBack bool        `json:"rolledBack,omitempty"`
+	OriginID   string      `json:"originId"`
+	Revision   int64       `json:"revision"`
+	State      string      `json:"state"`
+	Sites      []doAppSite `json:"sites"`
+	UpdatedAt  time.Time   `json:"updatedAt,omitzero"`
 }
 
 type doAppRequest struct {
@@ -227,7 +233,23 @@ func (q doAppOperation) receipt(o doAppOrigin, raw []byte) (any, *doAppProblem) 
 	if res.Sites == nil || len(res.Sites) == 0 && slices.Contains(siteStates, res.State) {
 		return nil, doAppUnknown
 	}
+	if res.RolledBack && (res.State != "ready" && res.State != "expired" || len(res.Sites) != 1) {
+		return nil, doAppUnknown
+	}
 	for _, s := range res.Sites {
+		if res.RolledBack && (s.State != "verified" || s.Revision >= res.Revision || s.GatewaysTotal == 0 || s.GatewaysApplied != s.GatewaysTotal) {
+			return nil, doAppUnknown
+		}
+		if s.ActiveExpiresAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, s.ActiveExpiresAt); err != nil || !strings.HasSuffix(s.ActiveExpiresAt, "Z") || s.State != "verified" || s.ActiveVersion == "" {
+				return nil, doAppUnknown
+			}
+		}
+		if (s.ActiveVersion != "" || s.ActiveService != "" || s.ActiveNamespace != "" || s.ActiveUID != "") &&
+			(!safeMachineID(s.ActiveVersion) || !safeMachineID(s.ActiveUID) ||
+				!inventoryNamespacePattern.MatchString(s.ActiveNamespace) || !inventoryNamespacePattern.MatchString(s.ActiveService)) {
+			return nil, doAppUnknown
+		}
 		if !safeMachineID(s.Slug) || !slices.Contains(siteStates, s.State) || s.Revision < 1 || s.Revision > res.Revision ||
 			s.GatewaysApplied < 0 || s.GatewaysApplied > s.GatewaysTotal {
 			return nil, doAppUnknown

@@ -60,7 +60,12 @@ func doAppEvidence(t *testing.T, f *executionLifecycleFixture, op CreatedToken, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	audit, err := f.store.StartAudit(AuditEvent{Cluster: d.Cluster, Instance: d.Instance, Action: ActionExec, CommandSummary: "synthetic isolated fixture"}.withAuth(auth))
+	event := AuditEvent{Cluster: d.Cluster, Instance: d.Instance, Action: ActionExec, CommandSummary: "synthetic isolated fixture"}
+	if d.RequestID != "" && d.Source.Service == blueGreenName(d.RequestID) {
+		event.Session = d.Source.Service
+		event.CommandSummary = "doops_k8s blue-green-install namespace=" + d.Source.Namespace + " resource=deployment/" + event.Session + " image=registry.test/courses:" + d.Version
+	}
+	audit, err := f.store.StartAudit(event.withAuth(auth))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +96,30 @@ func TestDoAppPluginLocalInterop(t *testing.T) {
 	}
 	f, op, d := doAppFixture(t, c.Origins[0], src)
 	action := doAppOperation{Cluster: d.Cluster, Instance: d.Instance, OriginID: d.OriginID, Action: "requests"}
+	if phase := os.Getenv("DOOPS_DOAPP_E2E_PHASE"); phase == "candidate" || phase == "restored" {
+		action.Action = "status"
+		var receipt doAppReceipt
+		raw := f.http(t, op, "POST", doAppPluginPath, doAppJSON(t, action), 200)
+		if json.Unmarshal(raw, &receipt) != nil || len(receipt.Sites) != 1 {
+			t.Fatal("one live baseline expected")
+		}
+		s := receipt.Sites[0]
+		expires, err := time.Parse(time.RFC3339Nano, s.ActiveExpiresAt)
+		if err != nil || !expires.After(time.Now()) || s.Revision != 1 || s.State != "verified" || s.ActiveService != "courses" || s.ActiveVersion != "v2" ||
+			s.ActiveNamespace != "teaching" || s.ActiveUID != "service-7" || s.GatewaysTotal == 0 || s.GatewaysApplied != s.GatewaysTotal {
+			t.Fatal("active version, identity or gateway acknowledgement missing")
+		}
+		if phase == "restored" {
+			if receipt.Revision != 2 || receipt.State != "ready" || !receipt.RolledBack {
+				t.Fatal("rollback changed the candidate")
+			}
+			return
+		}
+		action.Action, d.Revision = "requests", 2
+	}
 	var jobs struct{ Requests []doAppRequest }
 	raw := f.http(t, op, "POST", doAppPluginPath, doAppJSON(t, action), 200)
-	if json.Unmarshal(raw, &jobs) != nil || len(jobs.Requests) != 1 || jobs.Requests[0].State != "pending" {
+	if json.Unmarshal(raw, &jobs) != nil || int64(len(jobs.Requests)) != d.Revision || jobs.Requests[0].State != "pending" {
 		t.Fatal("one pending application expected")
 	}
 	job := jobs.Requests[0]
@@ -103,12 +129,15 @@ func TestDoAppPluginLocalInterop(t *testing.T) {
 	if json.Unmarshal(raw, &claimed) != nil || claimed.ID != job.ID || claimed.State != "claimed" {
 		t.Fatal("claim not confirmed")
 	}
-	d.EvidenceRef = doAppEvidence(t, f, op, d)
 	d.RequestID, d.Version, d.RollbackVersion = job.ID, job.Version, job.RollbackVersion
+	if d.Revision == 2 && d.Source.Service != blueGreenName(job.ID) {
+		t.Fatal("candidate service does not match the deployment request")
+	}
+	d.EvidenceRef = doAppEvidence(t, f, op, d)
 	for _, q := range []doAppOperation{d, {Cluster: d.Cluster, Instance: d.Instance, OriginID: d.OriginID, Action: "status"}} {
 		var receipt doAppReceipt
 		raw := f.http(t, op, "POST", doAppPluginPath, doAppJSON(t, q), 200)
-		if json.Unmarshal(raw, &receipt) != nil || receipt.Revision != 1 || receipt.OriginID != d.OriginID || receipt.State != "ready" {
+		if json.Unmarshal(raw, &receipt) != nil || receipt.Revision != d.Revision || receipt.OriginID != d.OriginID || receipt.State != "ready" {
 			t.Fatalf("unexpected %s receipt: %s", q.Action, raw)
 		}
 		t.Logf("%s confirmed origin=%s revision=%d state=%s", q.Action, receipt.OriginID, receipt.Revision, receipt.State)

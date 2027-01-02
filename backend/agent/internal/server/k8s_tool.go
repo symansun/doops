@@ -92,6 +92,9 @@ type k8sCommand struct {
 var configMapKeysOutputLimit = 64 << 20
 
 func handleK8STool(ctx context.Context, raw json.RawMessage, push notificationSender) (string, error) {
+	if extractStringArg(raw, "operation") == "blue-green-install" {
+		return installBlueGreen(ctx, raw)
+	}
 	var params api.K8SParams
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()

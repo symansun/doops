@@ -1327,6 +1327,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             <AgentDirectory targets={directory} isAdmin={isAdmin} error={directoryError} loading={loading} onRefresh={() => refresh("user")} onDeploy={openAgentSetup} onEnter={chooseWorkspaceTarget} />
           ) : (
             <ConsoleTargetToolSection
+              blueGreenEnabled={Boolean(deploymentReady && findPluginView(pluginState, "doops.k8s")?.effective)}
               tab={tab}
               session={session}
               selected={selected}

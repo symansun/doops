@@ -279,7 +279,7 @@ func (p doAppPlugin) evidence(auth TokenAuth, op doAppOperation) (time.Time, *do
 	if err != nil {
 		return time.Time{}, doAppAuditError
 	}
-	if len(rows) != 1 || rows[0].ID != id || rows[0].Error != "" {
+	if len(rows) != 1 || rows[0].ID != id || rows[0].Error != "" || !op.matchesBlueGreenAudit(rows[0]) {
 		return time.Time{}, invalid
 	}
 	checked := rows[0].EndedAt.UTC()

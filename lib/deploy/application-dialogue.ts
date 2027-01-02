@@ -27,7 +27,7 @@ export function runtimeFor(target: Target) {
 }
 
 // Suggest only tags of a unique, currently observed repository on this target.
-export async function versionChoices(target: Target, refs: string[], signal: AbortSignal) {
+export async function versionChoices(target: Target, refs: string[], signal: AbortSignal, requestedTag?: string) {
   if (refs.length !== 1) return []
   const ref = refs[0]
   const repository = ref.replace(/@sha256:[0-9a-f]{64}$/, "").replace(/:[^/:]+$/, "")
@@ -41,7 +41,7 @@ export async function versionChoices(target: Target, refs: string[], signal: Abo
   const detail = repo.tags?.length ? repo : await fetchImageRepositoryDetail(repo.id, signal)
   if (detail.id !== repo.id || !same(detail)) return []
   return [...new Set((detail.tags ?? []).map(t => t.name)
-    .filter(tag => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag) && tag !== "latest" && repository + ":" + tag !== ref))]
+    .filter(tag => (!requestedTag || tag === requestedTag) && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag) && tag !== "latest" && repository + ":" + tag !== ref))]
     .slice(0, 5).map(tag => ({ tag, version: repository + ":" + tag }))
 }
 

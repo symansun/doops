@@ -31,6 +31,12 @@ export function useDeploymentResources(session: Session, target: Target, plan?: 
 }
 
 export function DeploymentResources({ checkedAt, report, refresh, helm }: ReturnType<typeof useDeploymentResources> & { helm: boolean }) {
+  let guidance = helm
+    ? "估算未覆盖新版 Chart、终止中的 Pod 和单节点调度。请核对目标版本的资源变更。"
+    : "请对照目标镜像的 CPU 和内存需求核对主机余量。"
+  if (report?.insufficient !== undefined) {
+    guidance = report.insufficient ? "资源评估未通过，仍可核验已有候选。" : "请另行核对单节点调度和终止中的 Pod。"
+  }
   return <section aria-live="polite" className="space-y-2 border-t pt-3">
     <div className="flex items-center justify-between gap-2">
       <h3 className="font-semibold">部署前资源评估</h3>
@@ -40,9 +46,7 @@ export function DeploymentResources({ checkedAt, report, refresh, helm }: Return
       {report.warnings.length > 0 && <StatusBanner tone="warning">{report.warnings.join(" ")}</StatusBanner>}
       {report.gaps.length > 0 && <p className="break-words">{report.gaps.join(" ")}</p>}
       {report.lines.map(line => <p key={line} className="text-muted-foreground">{line}</p>)}
-      <p className="text-xs text-muted-foreground">{helm ?
-        "估算未覆盖新版 Chart、终止中的 Pod 和单节点调度。请核对目标版本的资源变更。" :
-        "请对照目标镜像的 CPU 和内存需求核对主机余量。"} {checkedAt} 评估，仅供参考。</p>
+      <p className="text-xs text-muted-foreground">{guidance} {checkedAt} 评估，仅供参考。</p>
     </>}
   </section>
 }
