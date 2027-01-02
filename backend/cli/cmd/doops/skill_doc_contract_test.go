@@ -247,8 +247,16 @@ func skillDocSubcommandDepth(words []string) int {
 			}
 		}
 		return 0
-	case "credential", "image", "registry", "skill", "task":
+	case "credential", "image", "registry", "skill", "task", "audit":
 		return 1
+	case "tunnel":
+		if len(words) >= 2 && (words[1] == "routes" || words[1] == "route") {
+			return 2
+		}
+		if len(words) >= 2 {
+			return 1
+		}
+		return 0
 	case "machines":
 		if len(words) >= 2 {
 			return 1

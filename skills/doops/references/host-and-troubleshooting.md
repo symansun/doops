@@ -24,3 +24,5 @@
 - **`busy=true` / `doagent_prompt_busy`**：`busy=true` 为 Agent 自升级占用；`doagent_prompt_busy` 为远端 AI 队满，用 `doops targets --target <t> --admission` 查队头占用，勿盲目重试。
 - **脚本管道解析**：`exec`/`ssh`/`k8s` 加 `--raw`（或 `--quiet`）抑制横幅与心跳，保持 stdout 纯净；错误与 `-verbose` 走 stderr。
 - **SQL 远端路径**：`doops sql` 的 `--file`/`--dir` 指向**目标 Agent 路径**（如先 `push` 后传 `/root/ws/<session>/...`），非本机路径。
+- **标准化退出码**：`0` 成功、`1` 远端/运行时失败、`2` 参数错误、`3` 未登录或令牌失效（`401`）、`4` 权限/策略拒绝（`403`）、`5` 目标离线（`503`）、`130` 信号分离/中断。
+- **退出码处置**：`3` 重新 `doops login --gateway <url>`，`5` 用 `doops list --status` 核查目标状态，`130` 视同 `execution_outcome_unknown` 禁止自动重放写操作。

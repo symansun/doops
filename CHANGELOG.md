@@ -6,6 +6,22 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **客户端 CLI 确定性命令与契约增强**：新增 `doops history`（有界倒序回看本地历史）、`doops skill list`（目标端云上 Skill/脚本发现）与 `doops skill run --apply`、`doops ask --skill <slug>`、`doops audit list`、`doops credential grants|versions`、`doops monitor alert-governance` 及 `doops tunnel`（`status`/`preview-grant`/`routes`）；统一 CLI 退出码（`0/1/2/3/4/5/130`）、扩展 `--json` 结构化输出并新增默认输出大小护栏与脱敏保护。
+- **目标 Skill 发现与只读 `ask` 强制门禁**：Gateway/Agent 新增目标 Skill 聚合视图（`target_skills`）与按次只读命令 broker，在只读 `doops ask` 会话下于协议与执行层双端拦截变更命令及 apply-only 脚本；支持 `doops logout` 默认调用 `POST /v1/auth/logout` 吊销密码登录令牌（`--local-only` 仅清本地）。
+- **模块化客户端 Operator Skill 与无 Git 自包含安装分发**：重构 `skills/doops/SKILL.md` 为精简入口并拆出 4 张按需参考卡（`skills/doops/references/`）与 `agents/openai.yaml`；升级 `doops-skill.tar.gz` 与 `backend/scripts/install.sh` 为零 Git 依赖的自包含校验安装链路，并自动同步 IDE Skill 目录。
+
+### Changed
+
+- **CLI 参数、帮助与输出契约收敛**：修复 `doops k8s` 对 `--flag=val` 与子命令后 `--session` 的解析，统一各子命令 `-h` 退出码 `0` 与 `--out-file`/`--allow-stdout-secret` 私密交付约束，精简并收敛陈旧文档链接与跨层 Skill 隔离测试。
+
+### Security
+
+- **Gateway/Agent 执行与凭据边界加固**：新增流式密文脱敏（`StreamRedactor`）、凭据临时文件防读取护栏（`cred_file_guard`）、只读执行策略校验与默认 SSH host key/opt-out 护栏；通过架构测试强制隔离本地 Operator Skill 与云上 Agent/Builtin/Plugin Skill 边界。
+
 ## [0.3.321] — 2027-01-02
 
 ### Fixed

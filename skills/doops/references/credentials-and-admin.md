@@ -13,7 +13,7 @@
 
 - 建号/改密仅用 `--password-stdin` 或 `--generate-password`。
 - 签发令牌、生成密码或轮换 Webhook Secret 时，将秘密直接写 `0600` 私密文件交付，**不读回对话**；无私密交付位置不签发。
-- `doops logout` 仅删本机缓存，作废服务端令牌须 `doops admin token revoke --target <t> --id <id>`；禁 SSH 直改 Gateway DB。
+- `doops logout` 默认调用服务端 `POST /v1/auth/logout` 吊销密码登录令牌后再删本机缓存（仅清本地用 `--local-only`）；作废其他签发令牌须 `doops admin token revoke --target <t> --id <id>`；禁 SSH 直改 Gateway DB。
 
 ## 3. 认证与凭据错误码处置
 

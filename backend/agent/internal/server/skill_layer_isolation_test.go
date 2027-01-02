@@ -99,22 +99,8 @@ func TestArchitectureSkillLayerIsolation(t *testing.T) {
 	}
 
 	// 2. Cloud Agent, Builtin, and Plugin Skill surfaces.
-	cloudGlobs := []string{
-		filepath.Join(root, "skills", "agent", "*", "SKILL.md"),
-		filepath.Join(root, "plugins", "*", "SKILL.md"),
-		filepath.Join(root, "backend", "agent", "internal", "builtinskills", "skills_builtin", "*", "SKILL.md"),
-	}
-	cloudCount := 0
-	for _, pattern := range cloudGlobs {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			t.Fatalf("glob %s: %v", pattern, err)
-		}
-		if len(matches) == 0 {
-			t.Fatalf("cloud skill glob %s matched 0 files", pattern)
-		}
+	scanCloudFiles := func(matches []string) int {
 		for _, path := range matches {
-			cloudCount++
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatalf("read %s: %v", path, err)
@@ -124,7 +110,43 @@ func TestArchitectureSkillLayerIsolation(t *testing.T) {
 				t.Errorf("%s contains local `doops` CLI command(s) inside fenced shell block: %v", rel, cmds)
 			}
 		}
+		return len(matches)
 	}
+
+	requiredCloudGlobs := []string{
+		filepath.Join(root, "skills", "agent", "*", "SKILL.md"),
+		filepath.Join(root, "plugins", "*", "SKILL.md"),
+	}
+	cloudCount := 0
+	for _, pattern := range requiredCloudGlobs {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("glob %s: %v", pattern, err)
+		}
+		if len(matches) == 0 {
+			t.Fatalf("cloud skill glob %s matched 0 files", pattern)
+		}
+		cloudCount += scanCloudFiles(matches)
+	}
+
+	// Support both main's current server/skills_builtin layout and the future
+	// builtinskills/skills_builtin layout without failing on whichever does not exist.
+	builtinCandidateGlobs := []string{
+		filepath.Join(root, "backend", "agent", "internal", "server", "skills_builtin", "*", "SKILL.md"),
+		filepath.Join(root, "backend", "agent", "internal", "builtinskills", "skills_builtin", "*", "SKILL.md"),
+	}
+	builtinCount := 0
+	for _, pattern := range builtinCandidateGlobs {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("glob %s: %v", pattern, err)
+		}
+		builtinCount += scanCloudFiles(matches)
+	}
+	if builtinCount == 0 {
+		t.Fatalf("builtin cloud skill globs %v matched 0 files", builtinCandidateGlobs)
+	}
+	cloudCount += builtinCount
 	if cloudCount < 20 {
 		t.Fatalf("unexpectedly few cloud SKILL.md files scanned: %d", cloudCount)
 	}
