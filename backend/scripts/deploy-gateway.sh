@@ -517,8 +517,8 @@ sudo -n systemctl daemon-reload
 sudo -n systemctl restart doops-gateway
 sudo -n systemctl is-active --quiet doops-gateway
 sleep 2
-pid=\$(pgrep -f '${REMOTE_BIN}.*serve' | head -1)
-test -n \"\$pid\"
+pid=\$(sudo -n systemctl show -p MainPID --value doops-gateway)
+test -n \"\$pid\" && test \"\$pid\" != \"0\"
 echo pid=\$pid
 sudo -n sha256sum /proc/\$pid/exe '${REMOTE_BIN}'
 test \"\$(sudo -n sha256sum /proc/\$pid/exe | awk '{print \$1}')\" = '${LOCAL_SHA}'
