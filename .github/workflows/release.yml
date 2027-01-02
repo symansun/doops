@@ -125,6 +125,9 @@ jobs:
         run: bash backend/scripts/build-cli.sh --all
 
       - name: Package skill release asset
+        env:
+          DOOPS_SKILL_VERSION: ${{ needs.prepare.outputs.tag }}
+          DOOPS_SKILL_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: bash backend/scripts/package-skill-release.sh "${RUNNER_TEMP}/dist"
 
       - name: Verify built assets before publishing
@@ -231,11 +234,15 @@ jobs:
         env:
           DOOPS_RELEASE_ASSET_BASE: ${{ github.server_url }}/${{ github.repository }}/releases/download
           TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
           base="${DOOPS_RELEASE_ASSET_BASE}/${TAG}"
           tmp="${RUNNER_TEMP}/published-skill"
-          mkdir -p "${tmp}"
+          standalone="${RUNNER_TEMP}/standalone-skill"
+          standalone_home="${RUNNER_TEMP}/standalone-home"
+          standalone_project="${RUNNER_TEMP}/standalone-project"
+          mkdir -p "${tmp}" "${standalone}" "${standalone_home}" "${standalone_project}"
           curl --fail --location --silent --show-error --output "${tmp}/checksums.txt" "${base}/checksums.txt"
           curl --fail --location --silent --show-error --output "${tmp}/doops-skill.tar.gz" "${base}/doops-skill.tar.gz"
           expected="$(awk -v file="doops-skill.tar.gz" '$2 == file { print $1 }' "${tmp}/checksums.txt")"
@@ -244,9 +251,24 @@ jobs:
           test "${actual}" = "${expected}"
           entries="${tmp}/entries.txt"
           tar -tzf "${tmp}/doops-skill.tar.gz" > "${entries}"
+          grep -qx 'MANIFEST' "${entries}"
           grep -qx 'skills/SKILL.md' "${entries}"
-          grep -Eq '^docs/[^/]+\.md$' "${entries}"
           grep -qx 'scripts/install.sh' "${entries}"
+          ! grep -Eq '^docs/' "${entries}"
+          tar -xzf "${tmp}/doops-skill.tar.gz" -C "${standalone}"
+          grep -qx "release=${TAG}" "${standalone}/MANIFEST"
+          grep -qx "commit=${COMMIT}" "${standalone}/MANIFEST"
+          grep -qx "contract=doops.sh/cli-contract/v3" "${standalone}/MANIFEST"
+          (
+            cd "${standalone}"
+            HOME="${standalone_home}" DOOPS_RELEASE_ASSET_BASE="${DOOPS_RELEASE_ASSET_BASE}" \
+              bash "${standalone}/scripts/install.sh" --version "${TAG}" --project "${standalone_project}"
+          )
+          test "$("${standalone_home}/.local/bin/doops" version)" = "release=${TAG} commit=${COMMIT}"
+          test -f "${standalone_project}/.agent/skills/doops/SKILL.md"
+          ! test -e "${standalone_project}/.agent/skills/doops/docs"
+          grep -qx "skill_artifact=doops-skill.tar.gz" "${standalone_home}/.local/share/doops/install.txt"
+          grep -qx "skill_sha256=${expected}" "${standalone_home}/.local/share/doops/install.txt"
 
       - name: Install the published release end to end
         env:

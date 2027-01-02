@@ -6,7 +6,9 @@ These checks assert structure: gated by CI, immutable, verified after publishing
 built with the same builder identity the release scripts require. Wording is not locked.
 """
 
+import hashlib
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -243,32 +245,217 @@ def test_build_packages_skill_bundle_and_checksums_it():
     build = load_workflow(RELEASE)["jobs"]["build"]
     runs = run_text(build)
     assert "backend/scripts/package-skill-release.sh" in runs
+    package_step = next(
+        step for step in steps_of(build)
+        if "package-skill-release.sh" in str(step.get("run", ""))
+    )
+    assert package_step["env"]["DOOPS_SKILL_VERSION"] == "${{ needs.prepare.outputs.tag }}"
+    assert package_step["env"]["DOOPS_SKILL_COMMIT"] == "${{ needs.prepare.outputs.commit }}"
     script = PACKAGE_SKILL.read_text(encoding="utf-8")
     assert "skills/SKILL.md" in script
-    assert "docs/*.md" in script
+    assert "backend/scripts/install.sh" in script
+    assert "MANIFEST" in script
+    assert "docs/*.md" not in script
     assert "doops-skill.tar.gz" in script
     assert "checksums.txt" in script
     verify_runs = run_text(load_workflow(RELEASE)["jobs"]["verify"])
     assert "doops-skill.tar.gz" in verify_runs
+    assert "standalone-skill" in verify_runs
+    assert 'bash "${standalone}/scripts/install.sh"' in verify_runs
 
 
 def test_package_skill_release_script_builds_installer_layout(tmp_path):
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "checksums.txt").write_text("a  doops-linux-amd64\n", encoding="utf-8")
+    commit = "a" * 40
+    env = {
+        **dict(os.environ),
+        "DOOPS_SKILL_VERSION": "v0.9.9-test",
+        "DOOPS_SKILL_COMMIT": commit,
+    }
 
-    subprocess.run(["bash", str(PACKAGE_SKILL), str(dist)], check=True)
-    subprocess.run(["bash", str(PACKAGE_SKILL), str(dist)], check=True)
+    subprocess.run(["bash", str(PACKAGE_SKILL), str(dist)], env=env, check=True)
+    subprocess.run(["bash", str(PACKAGE_SKILL), str(dist)], env=env, check=True)
 
     with tarfile.open(dist / "doops-skill.tar.gz", "r:gz") as archive:
         names = set(archive.getnames())
+        manifest = archive.extractfile("MANIFEST").read().decode("utf-8")
+        installer = archive.extractfile("scripts/install.sh").read().decode("utf-8")
+    assert "MANIFEST" in names
     assert "skills/SKILL.md" in names
-    assert any(name.startswith("docs/") and name.endswith(".md") for name in names)
     assert "scripts/install.sh" in names
-
+    assert not any(name == "docs" or name.startswith("docs/") for name in names)
     assert {name for name in names if name.endswith(".sql")} == set()
+
+    assert "release=v0.9.9-test" in manifest
+    assert f"commit={commit}" in manifest
+    assert "contract=doops.sh/cli-contract/v3" in manifest
+    # Packaged scripts/install.sh must be the real installer, not the 5-line repo wrapper.
+    assert "stage_skill_bundle_archive" in installer
+    assert "--from-dir" in installer
+    assert 'exec bash "${ROOT_DIR}/backend/scripts/install.sh"' not in installer
 
     lines = (dist / "checksums.txt").read_text(encoding="utf-8").splitlines()
     assert lines[0] == "a  doops-linux-amd64"
     skill_lines = [line for line in lines if line.endswith("  doops-skill.tar.gz")]
     assert len(skill_lines) == 1
+
+
+def test_unpacked_skill_bundle_installs_without_git_or_repo(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    version = "v0.9.9-standalone"
+    commit = "b" * 40
+
+    platform = subprocess.run(
+        ["bash", "-c", "uname -s | tr '[:upper:]' '[:lower:]'; uname -m"],
+        check=True,
+        text=True,
+        capture_output=True,
+    ).stdout.splitlines()
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform[1]]
+    artifact_name = f"doops-{platform[0]}-{arch}"
+    artifact = dist / artifact_name
+    artifact.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "case \"${1:-}\" in\n"
+        "  version)\n"
+        f"    printf 'release={version} commit={commit}\\n'\n"
+        "    ;;\n"
+        "  --contract)\n"
+        "    printf 'doops.sh/cli-contract/v3\\n'\n"
+        "    ;;\n"
+        "  list)\n"
+        "    ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    artifact.chmod(0o755)
+    cli_sha = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    (dist / "checksums.txt").write_text(f"{cli_sha}  {artifact_name}\n", encoding="utf-8")
+
+    subprocess.run(
+        ["bash", str(PACKAGE_SKILL), str(dist)],
+        env={
+            **dict(os.environ),
+            "DOOPS_SKILL_VERSION": version,
+            "DOOPS_SKILL_COMMIT": commit,
+        },
+        check=True,
+    )
+    skill_sha = hashlib.sha256((dist / "doops-skill.tar.gz").read_bytes()).hexdigest()
+
+    standalone = tmp_path / "standalone-no-git"
+    standalone.mkdir()
+    with tarfile.open(dist / "doops-skill.tar.gz", "r:gz") as archive:
+        archive.extractall(standalone)
+
+    # Shadow git and curl so any accidental invocation fails loudly.
+    fake_bin = tmp_path / "blocked-bin"
+    fake_bin.mkdir()
+    for tool in ("git", "curl"):
+        stub = fake_bin / tool
+        stub.write_text(f"#!/usr/bin/env bash\necho '{tool} must not be called' >&2\nexit 127\n", encoding="utf-8")
+        stub.chmod(0o755)
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(standalone / "scripts" / "install.sh"),
+            "--version",
+            version,
+            "--project",
+            str(project),
+            "--from-dir",
+            str(dist),
+        ],
+        cwd=standalone,
+        env={
+            **dict(os.environ),
+            "HOME": str(home),
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (home / ".local" / "bin" / "doops").read_bytes() == artifact.read_bytes()
+    assert (project / ".agent" / "skills" / "doops" / "SKILL.md").read_bytes() == (
+        ROOT / "skills" / "doops" / "SKILL.md"
+    ).read_bytes()
+    assert not (project / ".agent" / "skills" / "doops" / "docs").exists()
+    receipt = (home / ".local" / "share" / "doops" / "install.txt").read_text(encoding="utf-8")
+    assert f"release={version}" in receipt
+    assert f"skill_commit={commit}" in receipt
+    assert "skill_artifact=doops-skill.tar.gz" in receipt
+    assert f"skill_sha256={skill_sha}" in receipt
+    assert f"source=dir:{dist.resolve()}" in receipt
+
+    # Online standalone mode: sibling matching MANIFEST + skills/ is reused while curl
+    # downloads only checksums.txt and the CLI binary (never git, never re-downloading tarball).
+    online_bin = tmp_path / "online-bin"
+    online_bin.mkdir()
+    (online_bin / "git").write_text("#!/usr/bin/env bash\necho 'git forbidden' >&2\nexit 127\n", encoding="utf-8")
+    (online_bin / "git").chmod(0o755)
+    (online_bin / "curl").write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "out=''; url=''\n"
+        "while [[ $# -gt 0 ]]; do\n"
+        "  case \"$1\" in\n"
+        "    --output) out=\"$2\"; shift 2 ;;\n"
+        "    --*) shift ;;\n"
+        "    *) url=\"$1\"; shift ;;\n"
+        "  esac\n"
+        "done\n"
+        "name=\"${url##*/}\"\n"
+        "if [[ \"$name\" == doops-skill.tar.gz ]]; then\n"
+        "  echo 'standalone bundle should reuse local unpacked skills/' >&2\n"
+        "  exit 99\n"
+        "fi\n"
+        "cp \"${DOOPS_TEST_DIST}/${name}\" \"${out}\"\n",
+        encoding="utf-8",
+    )
+    (online_bin / "curl").chmod(0o755)
+
+    online_home = tmp_path / "online-home"
+    online_project = tmp_path / "online-project"
+    online_home.mkdir()
+    online_project.mkdir()
+    online_res = subprocess.run(
+        [
+            "bash",
+            str(standalone / "scripts" / "install.sh"),
+            "--version",
+            version,
+            "--project",
+            str(online_project),
+        ],
+        cwd=standalone,
+        env={
+            **dict(os.environ),
+            "HOME": str(online_home),
+            "DOOPS_TEST_DIST": str(dist),
+            "PATH": f"{online_bin}:{os.environ['PATH']}",
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert online_res.returncode == 0, online_res.stdout + online_res.stderr
+    assert (online_home / ".local" / "bin" / "doops").read_bytes() == artifact.read_bytes()
+    assert (online_project / ".agent" / "skills" / "doops" / "SKILL.md").read_bytes() == (
+        ROOT / "skills" / "doops" / "SKILL.md"
+    ).read_bytes()
+    online_receipt = (online_home / ".local" / "share" / "doops" / "install.txt").read_text(encoding="utf-8")
+    assert "skill_artifact=doops-skill.tar.gz" in online_receipt
+    assert f"skill_sha256={skill_sha}" in online_receipt

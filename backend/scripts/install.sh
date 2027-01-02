@@ -6,9 +6,13 @@ usage() {
 Doops CLI / Skill 安装脚本（不部署或升级 Agent）
 
 用法:
-  # 推荐：Gateway 登录模式，只提供 Gateway URL
+  # 推荐：Gateway 登录模式，只提供 Gateway URL（无需克隆 Git 仓库）
   bash scripts/install.sh --version v1.2.3 --project /path/to/project \
     --target-gateway https://gateway.example.com
+
+  # 离线 / 内网目录模式：从本地已下载的发布资产目录安装（零 curl、零 git）
+  bash scripts/install.sh --version v1.2.3 --project /path/to/project \
+    --from-dir /path/to/release-assets
 
   # 可选：显式路由模式，登录前固定一条路由（四项全给）
   bash scripts/install.sh \
@@ -23,34 +27,35 @@ Doops CLI / Skill 安装脚本（不部署或升级 Agent）
 
 安装结果:
   CLI:   ~/.local/bin/doops
-  Skill: <project>/.agent/skills/doops/SKILL.md
-  Skill docs: <project>/.agent/skills/doops/docs/
-  包含资产台账迁移的版本会将 SQL 安装到 docs/migrations/，由操作员按 API 指南显式执行。
-  Global Skill: ~/.agent/skills/doops/，以及已有的 ~/.codex/skills/doops/、~/.agents/skills/doops/
+  Skill: <project>/.agent/skills/doops/SKILL.md（含随包 agents/ 与 references/）
+  Global Skill: ~/.agent/skills/doops/，以及已有的 .codex/.agents/.claude/.cursor DoOps 目录
   Config: ~/.agent/skills/doops/config.json
 
 安装包来源:
-  CLI 从 GitHub Releases 下载指定 --version 的 doops-<os>-<arch> 与 checksums.txt
+  默认从 GitHub Releases 下载指定 --version 的 checksums.txt、doops-<os>-<arch> 与 doops-skill.tar.gz
   默认 https://github.com/symansun/doops/releases/download；需要从其它镜像安装时设置
   DOOPS_RELEASE_ASSET_BASE 为该发布的 releases/download 前缀（只接受 https，回环地址可用于测试）
-  普通用户安装不在用户机器或 target 机器上编译
+  离线/纯内网环境可使用 --from-dir <dir> 直接读取本地 checksums.txt、CLI 二进制与 doops-skill.tar.gz
+  普通用户安装不在用户机器或 target 机器上编译，也不要求克隆 Git 仓库
 
 更新行为:
   不带 --target-* 时只更新 CLI 和 Skill，不改已有 config.json
   只给 --target-gateway 时同样不改路由；安装后执行 doops login --gateway <url> 首次登录，
   CLI 自动发现该账号可见的在线 target 并写回本机路由
-  同步全局和当前项目中已有的 .codex/.agents DoOps 副本；保留 auth/config 等运行态
-  CLI、全部 Skill/docs 和回执任一替换失败时整体恢复；恢复失败保留备份并报告位置
+  同步全局和当前项目中已有的 .codex/.agents/.claude/.cursor DoOps 副本；保留 auth/config 等运行态
+  升级到自包含 Skill 包时自动清理目标 Skill 目录遗留的旧版 docs/，不再残留大体积人类手册
+  CLI（含 Windows .exe）、全部 Skill 和回执任一替换失败时整体恢复；恢复失败保留备份并报告位置
   四个 --target-* 全给时按 name 新增或更新 canonical config 中的对应 target，保留其它 targets 和 llm 配置
 
 Skill 维护规则:
-  权威源码在 doops.sh 仓库 skills/doops/SKILL.md
-  install.sh 从下载 CLI 内嵌 commit 的本地 Git 对象读取 skill/docs，不复制当前工作区
-  本地缺少对应提交时先获取该发布提交再重试；安装器不会自动 fetch 或混装其它版本
+  权威源码在 doops.sh 仓库 skills/doops/
+  install.sh 优先校验并解包同版本 doops-skill.tar.gz（验证 sha256 与 MANIFEST release/commit）；
+  解压 doops-skill.tar.gz 后直接运行 scripts/install.sh 且同级 MANIFEST 匹配时，自动复用本地 skills/；
+  仅对尚未包含 MANIFEST 的历史旧 tag 回退到同 commit 本地 Git 对象读取
 
 连接模式:
   推荐 Gateway 登录模式：只提供 --target-gateway
-    安装后执行 doops login --gateway <url>（或 --token-stdin 导入 token）；
+    安装后执行 doops login --gateway <gateway-url>（或 --token-stdin 导入 token）；
     首次登录自动发现并写回该账号可见的 target 路由，操作员不需要知道 cluster/instance。
     该模式要求发布 CLI 支持 --gateway；旧版本会给出显式路由的提示。
   显式路由模式：--target-name + --target-gateway + --target-cluster + --target-instance
@@ -61,20 +66,26 @@ Skill 维护规则:
 EOF
 }
 
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CLI_OUT="${HOME}/.local/bin/doops"
 PROJECT_PATH="$(pwd)"
 RELEASE_TAG=""
+FROM_DIR=""
 CLI_TEMP_DIR=""
-RELEASE_SOURCE_DIR=""
+RELEASE_SKILL_DIR=""
+RELEASE_DOCS_DIR=""
 RELEASE_COMMIT=""
 RELEASE_ARTIFACT=""
 RELEASE_SHA256=""
+SKILL_ARTIFACT=""
+SKILL_SHA256=""
 SKILL_DESTINATIONS=()
 SKILL_STAGES=()
 CLI_STAGE=""
 RECEIPT_STAGE=""
 CLI_REPLACED=false
+CLI_EXE_REPLACED=false
 RECEIPT_REPLACED=false
 SKILLS_STARTED=0
 INSTALL_COMMITTED=false
@@ -105,7 +116,7 @@ restore_install_path() {
 }
 
 cleanup_install() {
-  local status="$?" stage index destination recovery_failed=false
+  local status="$?" stage index destination item recovery_failed=false
   trap - EXIT
   if [[ "${status}" -ne 0 && "${INSTALL_COMMITTED}" != true ]]; then
     if [[ "${RECEIPT_REPLACED}" == true ]]; then
@@ -114,9 +125,13 @@ cleanup_install() {
     for ((index=SKILLS_STARTED-1; index>=0; index--)); do
       destination="${SKILL_DESTINATIONS[index]}"
       stage="${SKILL_STAGES[index]}"
-      restore_install_path "${destination}/docs" "${stage}/previous-docs" || recovery_failed=true
-      restore_install_path "${destination}/SKILL.md" "${stage}/previous-SKILL.md" || recovery_failed=true
+      for item in docs references agents SKILL.md; do
+        restore_install_path "${destination}/${item}" "${stage}/previous-${item}" || recovery_failed=true
+      done
     done
+    if [[ "${CLI_EXE_REPLACED}" == true ]]; then
+      restore_install_path "${CLI_OUT}.exe" "${CLI_STAGE}/previous-cli.exe" || recovery_failed=true
+    fi
     if [[ "${CLI_REPLACED}" == true ]]; then
       restore_install_path "${CLI_OUT}" "${CLI_STAGE}/previous-cli" || recovery_failed=true
     fi
@@ -150,12 +165,18 @@ add_skill_destination() {
 }
 
 stage_skill_destinations() {
-  local root destination stage item
+  local root ide_dir destination stage item sub
   add_skill_destination "${SKILL_DEST}"
   add_skill_destination "${HOME}/.agent/skills/doops"
   for root in "${HOME}" "${PROJECT_PATH}"; do
     for destination in "${root}/.codex/skills/doops" "${root}/.agents/skills/doops"; do
       if [[ -e "${destination}" || -L "${destination}" ]]; then
+        add_skill_destination "${destination}"
+      fi
+    done
+    for ide_dir in "${root}/.claude" "${root}/.cursor"; do
+      destination="${ide_dir}/skills/doops"
+      if [[ -e "${destination}" || -L "${destination}" || -d "${ide_dir}/skills" ]]; then
         add_skill_destination "${destination}"
       fi
     done
@@ -166,30 +187,38 @@ stage_skill_destinations() {
       exit 1
     fi
     if [[ -d "${destination}/SKILL.md" ]] ||
-      { [[ -e "${destination}/SKILL.md" ]] && [[ ! -f "${destination}/SKILL.md" ]] && [[ ! -L "${destination}/SKILL.md" ]]; } ||
-      { [[ -e "${destination}/docs" ]] && [[ ! -d "${destination}/docs" ]] && [[ ! -L "${destination}/docs" ]]; }; then
+      { [[ -e "${destination}/SKILL.md" ]] && [[ ! -f "${destination}/SKILL.md" ]] && [[ ! -L "${destination}/SKILL.md" ]]; }; then
       echo "Skill files have an unexpected type: ${destination}" >&2
       exit 1
     fi
+    for sub in agents references docs; do
+      if [[ -e "${destination}/${sub}" ]] && [[ ! -d "${destination}/${sub}" ]] && [[ ! -L "${destination}/${sub}" ]]; then
+        echo "Skill files have an unexpected type: ${destination}" >&2
+        exit 1
+      fi
+    done
     mkdir -p "${destination}"
     stage="$(mktemp -d "${destination}/.doops-install.XXXXXX")"
     SKILL_STAGES+=("${stage}")
-    if [[ -f "${RELEASE_SOURCE_DIR}/skills/doops/SKILL.md" ]]; then
-      cp "${RELEASE_SOURCE_DIR}/skills/doops/SKILL.md" "${stage}/SKILL.md"
-    else
-      cp "${RELEASE_SOURCE_DIR}/backend/skills/SKILL.md" "${stage}/SKILL.md"
+    cp "${RELEASE_SKILL_DIR}/SKILL.md" "${stage}/SKILL.md"
+    if [[ -d "${RELEASE_SKILL_DIR}/agents" ]]; then
+      cp -R "${RELEASE_SKILL_DIR}/agents" "${stage}/agents"
     fi
-    mkdir "${stage}/docs"
-    cp "${RELEASE_SOURCE_DIR}"/backend/docs/*.md "${stage}/docs/"
-    # Releases predating inventory have no migrations directory in their commit.
-    if [[ -d "${RELEASE_SOURCE_DIR}/backend/docs/migrations" ]]; then
-      mkdir "${stage}/docs/migrations"
-      cp "${RELEASE_SOURCE_DIR}/backend/docs/migrations/"{machine_inventory,cluster_inventory,inventory_node_links}.sql "${stage}/docs/migrations/"
-      if [[ -f "${RELEASE_SOURCE_DIR}/backend/docs/migrations/agent_resource_sync.sql" ]]; then
-        cp "${RELEASE_SOURCE_DIR}/backend/docs/migrations/agent_resource_sync.sql" "${stage}/docs/migrations/"
+    if [[ -d "${RELEASE_SKILL_DIR}/references" ]]; then
+      cp -R "${RELEASE_SKILL_DIR}/references" "${stage}/references"
+    fi
+    if [[ -n "${RELEASE_DOCS_DIR}" && -d "${RELEASE_DOCS_DIR}" ]]; then
+      mkdir "${stage}/docs"
+      cp "${RELEASE_DOCS_DIR}"/*.md "${stage}/docs/"
+      if [[ -d "${RELEASE_DOCS_DIR}/migrations" ]]; then
+        mkdir "${stage}/docs/migrations"
+        cp "${RELEASE_DOCS_DIR}/migrations/"{machine_inventory,cluster_inventory,inventory_node_links}.sql "${stage}/docs/migrations/"
+        if [[ -f "${RELEASE_DOCS_DIR}/migrations/agent_resource_sync.sql" ]]; then
+          cp "${RELEASE_DOCS_DIR}/migrations/agent_resource_sync.sql" "${stage}/docs/migrations/"
+        fi
       fi
     fi
-    for item in SKILL.md docs; do
+    for item in SKILL.md agents references docs; do
       if [[ -e "${destination}/${item}" || -L "${destination}/${item}" ]]; then
         cp -a "${destination}/${item}" "${stage}/previous-${item}"
       fi
@@ -198,21 +227,25 @@ stage_skill_destinations() {
 }
 
 install_skills() {
-  local index destination stage
+  local index destination stage sub
   for ((index=0; index<${#SKILL_DESTINATIONS[@]}; index++)); do
     destination="${SKILL_DESTINATIONS[index]}"
     stage="${SKILL_STAGES[index]}"
     SKILLS_STARTED=$((index+1))
     # Moving replaces a development link itself, never its source checkout.
     mv -f "${stage}/SKILL.md" "${destination}/SKILL.md"
-    if [[ -e "${destination}/docs" || -L "${destination}/docs" ]]; then
-      mv "${destination}/docs" "${stage}/replaced-docs"
-    fi
-    if ! mv "${stage}/docs" "${destination}/docs"; then
-      echo "Failed to install Skill docs: ${destination}" >&2
-      exit 1
-    fi
-    echo "  Skill and docs installed from ${RELEASE_COMMIT}: ${destination}"
+    for sub in agents references docs; do
+      if [[ -e "${destination}/${sub}" || -L "${destination}/${sub}" ]]; then
+        mv "${destination}/${sub}" "${stage}/replaced-${sub}"
+      fi
+      if [[ -d "${stage}/${sub}" ]]; then
+        if ! mv "${stage}/${sub}" "${destination}/${sub}"; then
+          echo "Failed to install Skill ${sub}: ${destination}" >&2
+          exit 1
+        fi
+      fi
+    done
+    echo "  Skill installed from ${RELEASE_COMMIT}: ${destination}"
   done
 }
 
@@ -227,6 +260,14 @@ write_install_receipt() {
     "sha256=${RELEASE_SHA256}"
     "commit=${RELEASE_COMMIT}"
     "skill_commit=${RELEASE_COMMIT}"
+  )
+  if [[ -n "${SKILL_ARTIFACT}" ]]; then
+    receipt_lines+=("skill_artifact=${SKILL_ARTIFACT}")
+  fi
+  if [[ -n "${SKILL_SHA256}" ]]; then
+    receipt_lines+=("skill_sha256=${SKILL_SHA256}")
+  fi
+  receipt_lines+=(
     "contract=doops.sh/cli-contract/v3"
     "source=${RELEASE_SOURCE}"
     "path=${CLI_OUT}"
@@ -276,27 +317,144 @@ detect_host_platform() {
   printf '%s-%s\n' "${os}" "${arch}"
 }
 
-stage_release_sources() {
+read_manifest_field() {
+  local file="$1" key="$2"
+  awk -F= -v k="${key}" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "${file}"
+}
+
+verify_skill_tree_safe() {
+  local dir="$1"
+  if [[ ! -f "${dir}/SKILL.md" || -L "${dir}/SKILL.md" ]]; then
+    echo "Skill bundle is missing regular skills/SKILL.md: ${dir}" >&2
+    return 1
+  fi
+  if [[ -n "$(find "${dir}" \( -type l -o ! \( -type f -o -type d \) \) 2>/dev/null)" ]]; then
+    echo "Skill bundle contains unsupported symlink or special file under ${dir}" >&2
+    return 1
+  fi
+}
+
+validate_skill_archive_entries() {
+  local archive="$1" entry line first_char entry_count=0
+  while IFS= read -r entry; do
+    [[ -n "${entry}" ]] || continue
+    entry_count=$((entry_count + 1))
+    case "${entry}" in
+      /*|..|../*|*/..|*/../*)
+        echo "Unsafe tar entry in doops-skill.tar.gz: ${entry}" >&2
+        return 1
+        ;;
+    esac
+  done < <(tar -tzf "${archive}")
+  if [[ "${entry_count}" -eq 0 ]]; then
+    echo "Empty doops-skill.tar.gz archive" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] || continue
+    first_char="${line:0:1}"
+    if [[ "${first_char}" != "-" && "${first_char}" != "d" ]]; then
+      echo "Unsafe non-regular entry in doops-skill.tar.gz: ${line}" >&2
+      return 1
+    fi
+  done < <(tar -tvzf "${archive}")
+}
+
+# Unpack and verify doops-skill.tar.gz.
+# Return codes:
+#   0 -> valid self-contained bundle with matching MANIFEST (RELEASE_SKILL_DIR set)
+#   2 -> legacy bundle without MANIFEST (caller may fall back to git if available)
+#   1 -> tampered / unsafe / mismatched bundle (caller must fail closed)
+stage_skill_bundle_archive() {
+  local archive="$1" expected_release="$2" expected_commit="$3"
+  local unpacked manifest m_release m_commit m_contract
+  validate_skill_archive_entries "${archive}" || return 1
+  unpacked="${CLI_TEMP_DIR}/skill-bundle"
+  rm -rf "${unpacked}"
+  mkdir -p "${unpacked}"
+  if ! tar -xzf "${archive}" -C "${unpacked}"; then
+    echo "Failed to unpack doops-skill.tar.gz" >&2
+    return 1
+  fi
+  if [[ -n "$(find "${unpacked}" \( -type l -o ! \( -type f -o -type d \) \) 2>/dev/null)" ]]; then
+    echo "Unpacked doops-skill.tar.gz contains symlink or special file" >&2
+    return 1
+  fi
+  manifest="${unpacked}/MANIFEST"
+  if [[ ! -f "${manifest}" ]]; then
+    return 2
+  fi
+  m_release="$(read_manifest_field "${manifest}" "release")"
+  m_commit="$(read_manifest_field "${manifest}" "commit")"
+  m_contract="$(read_manifest_field "${manifest}" "contract")"
+  if [[ "${m_release}" != "${expected_release}" || "${m_commit}" != "${expected_commit}" || "${m_contract}" != "doops.sh/cli-contract/v3" ]]; then
+    echo "Skill bundle MANIFEST mismatch: got release=${m_release} commit=${m_commit} contract=${m_contract}, expected release=${expected_release} commit=${expected_commit} contract=doops.sh/cli-contract/v3" >&2
+    return 1
+  fi
+  verify_skill_tree_safe "${unpacked}/skills" || return 1
+  RELEASE_SKILL_DIR="${unpacked}/skills"
+  RELEASE_DOCS_DIR=""
+  return 0
+}
+
+try_stage_local_unpacked_bundle() {
+  local expected_release="$1" expected_commit="$2"
+  local manifest="${REPO_ROOT}/MANIFEST" m_release m_commit m_contract
+  [[ -f "${manifest}" && -d "${REPO_ROOT}/skills" ]] || return 1
+  m_release="$(read_manifest_field "${manifest}" "release")"
+  m_commit="$(read_manifest_field "${manifest}" "commit")"
+  m_contract="$(read_manifest_field "${manifest}" "contract")"
+  if [[ "${m_release}" != "${expected_release}" || "${m_commit}" != "${expected_commit}" || "${m_contract}" != "doops.sh/cli-contract/v3" ]]; then
+    return 1
+  fi
+  verify_skill_tree_safe "${REPO_ROOT}/skills" || return 1
+  RELEASE_SKILL_DIR="${REPO_ROOT}/skills"
+  RELEASE_DOCS_DIR=""
+  return 0
+}
+
+stage_release_sources_from_git() {
   local commit="$1" repository_root archive staged
   repository_root="$(cd "${REPO_ROOT}/.." && pwd)"
   if ! command -v git >/dev/null 2>&1; then
-    echo "git is required to stage Skill sources from the release commit" >&2
+    echo "git is required to stage Skill sources from the release commit when doops-skill.tar.gz is unavailable" >&2
     exit 1
   fi
   if ! git -C "${repository_root}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "Installer source is not inside a git worktree; cannot resolve release Skill sources" >&2
+    echo "Installer source is not inside a git worktree and no verified doops-skill.tar.gz is available" >&2
     exit 1
   fi
   if ! git -C "${repository_root}" cat-file -e "${commit}^{commit}" >/dev/null 2>&1; then
     echo "Release commit ${commit} is unavailable in local git objects" >&2
     exit 1
   fi
-  local skill_source_path=""
+
+  archive="${CLI_TEMP_DIR}/release-sources.tar"
+  staged="${CLI_TEMP_DIR}/release-sources"
+  mkdir -p "${staged}"
+
   if git -C "${repository_root}" cat-file -e "${commit}:skills/doops/SKILL.md" >/dev/null 2>&1; then
-    skill_source_path="skills/doops/SKILL.md"
-  elif git -C "${repository_root}" cat-file -e "${commit}:backend/skills/SKILL.md" >/dev/null 2>&1; then
-    skill_source_path="backend/skills/SKILL.md"
-  else
+    if ! git -C "${repository_root}" archive \
+      --format=tar \
+      --output="${archive}" \
+      "${commit}" \
+      -- \
+      skills/doops; then
+      echo "Failed to stage Skill sources from release commit ${commit}" >&2
+      exit 1
+    fi
+    if ! tar -xf "${archive}" -C "${staged}"; then
+      echo "Failed to unpack Skill sources from release commit ${commit}" >&2
+      exit 1
+    fi
+    verify_skill_tree_safe "${staged}/skills/doops" || exit 1
+    RELEASE_SKILL_DIR="${staged}/skills/doops"
+    RELEASE_DOCS_DIR=""
+    return
+  fi
+
+  # Legacy commit layout (<repo>/backend/skills/SKILL.md + backend/docs/*.md).
+  if ! git -C "${repository_root}" cat-file -e "${commit}:backend/skills/SKILL.md" >/dev/null 2>&1; then
     echo "Release commit ${commit} is missing skills/doops/SKILL.md" >&2
     exit 1
   fi
@@ -305,16 +463,12 @@ stage_release_sources() {
     echo "Release commit ${commit} is missing backend/docs/*.md" >&2
     exit 1
   fi
-
-  archive="${CLI_TEMP_DIR}/release-sources.tar"
-  staged="${CLI_TEMP_DIR}/release-sources"
-  mkdir -p "${staged}"
   if ! git -C "${repository_root}" archive \
     --format=tar \
     --output="${archive}" \
     "${commit}" \
     -- \
-    "${skill_source_path}" \
+    backend/skills/SKILL.md \
     backend/docs; then
     echo "Failed to stage Skill sources from release commit ${commit}" >&2
     exit 1
@@ -323,15 +477,16 @@ stage_release_sources() {
     echo "Failed to unpack Skill sources from release commit ${commit}" >&2
     exit 1
   fi
-  if [[ ! -f "${staged}/${skill_source_path}" ]]; then
-    echo "Release commit ${commit} is missing ${skill_source_path}" >&2
+  if [[ ! -f "${staged}/backend/skills/SKILL.md" ]]; then
+    echo "Release commit ${commit} is missing backend/skills/SKILL.md" >&2
     exit 1
   fi
   if ! compgen -G "${staged}/backend/docs/*.md" >/dev/null; then
     echo "Release commit ${commit} is missing backend/docs/*.md" >&2
     exit 1
   fi
-  RELEASE_SOURCE_DIR="${staged}"
+  RELEASE_SKILL_DIR="${staged}/backend/skills"
+  RELEASE_DOCS_DIR="${staged}/backend/docs"
 }
 
 sha256_file() {
@@ -349,8 +504,9 @@ sha256_file() {
 }
 
 install_cli() {
-  local platform artifact checksums expected actual candidate replacement receipt_dir receipt
+  local platform artifact checksums expected actual candidate replacement replacement_exe receipt_dir receipt
   local identity release commit contract validation_output
+  local skill_expected skill_actual skill_archive unpack_status
   platform="$(detect_host_platform)"
   if [[ "${platform}" == unsupported-* ]]; then
     cat >&2 <<EOF
@@ -365,21 +521,6 @@ EOF
     echo "--version is required; CLI releases are immutable release assets." >&2
     exit 1
   fi
-  # Checksums and identity markers must travel over https; loopback http stays
-  # available for local verification only.
-  case "${RELEASE_ASSET_BASE}" in
-    https://*) ;;
-    http://127.0.0.1:*|http://localhost:*) ;;
-    *)
-      echo "DOOPS_RELEASE_ASSET_BASE must be an https URL (loopback http is accepted for tests)" >&2
-      exit 1
-      ;;
-  esac
-
-  if ! command -v curl >/dev/null 2>&1; then
-    echo "curl is required to download CLI release assets" >&2
-    exit 1
-  fi
 
   artifact="doops-${platform}"
   CLI_TEMP_DIR="$(mktemp -d)"
@@ -388,13 +529,48 @@ EOF
   trap 'exit 143' TERM
   checksums="${CLI_TEMP_DIR}/checksums.txt"
   candidate="${CLI_TEMP_DIR}/${artifact}"
+  skill_archive="${CLI_TEMP_DIR}/doops-skill.tar.gz"
 
-  curl --fail --location --silent --show-error \
-    --output "${checksums}" \
-    "${RELEASE_ASSET_BASE}/${RELEASE_TAG}/checksums.txt"
-  curl --fail --location --silent --show-error \
-    --output "${candidate}" \
-    "${RELEASE_ASSET_BASE}/${RELEASE_TAG}/${artifact}"
+  if [[ -n "${FROM_DIR}" ]]; then
+    if [[ ! -d "${FROM_DIR}" ]]; then
+      echo "--from-dir does not exist or is not a directory: ${FROM_DIR}" >&2
+      exit 1
+    fi
+    FROM_DIR="$(cd "${FROM_DIR}" && pwd)"
+    RELEASE_SOURCE="dir:${FROM_DIR}"
+    for required_file in checksums.txt "${artifact}" doops-skill.tar.gz; do
+      if [[ ! -f "${FROM_DIR}/${required_file}" ]]; then
+        echo "Offline release directory is missing ${required_file}: ${FROM_DIR}" >&2
+        exit 1
+      fi
+    done
+    cp "${FROM_DIR}/checksums.txt" "${checksums}"
+    cp "${FROM_DIR}/${artifact}" "${candidate}"
+    cp "${FROM_DIR}/doops-skill.tar.gz" "${skill_archive}"
+  else
+    # Checksums and identity markers must travel over https; loopback http stays
+    # available for local verification only.
+    case "${RELEASE_ASSET_BASE}" in
+      https://*) ;;
+      http://127.0.0.1:*|http://localhost:*) ;;
+      *)
+        echo "DOOPS_RELEASE_ASSET_BASE must be an https URL (loopback http is accepted for tests)" >&2
+        exit 1
+        ;;
+    esac
+
+    if ! command -v curl >/dev/null 2>&1; then
+      echo "curl is required to download CLI release assets" >&2
+      exit 1
+    fi
+
+    curl --fail --location --silent --show-error \
+      --output "${checksums}" \
+      "${RELEASE_ASSET_BASE}/${RELEASE_TAG}/checksums.txt"
+    curl --fail --location --silent --show-error \
+      --output "${candidate}" \
+      "${RELEASE_ASSET_BASE}/${RELEASE_TAG}/${artifact}"
+  fi
 
   expected="$(awk -v file="${artifact}" '$2 == file { print $1 }' "${checksums}")"
   if [[ -z "${expected}" ]]; then
@@ -424,7 +600,54 @@ EOF
     exit 1
   fi
 
-  stage_release_sources "${commit}"
+  # Resolve Skill bundle by priority:
+  #   1. --from-dir offline bundle (mandatory doops-skill.tar.gz + checksum + MANIFEST)
+  #   2. Standalone unpacked bundle (sibling MANIFEST matching release+commit)
+  #   3. Online doops-skill.tar.gz from RELEASE_ASSET_BASE (checksum + MANIFEST)
+  #   4. Legacy tag fallback via local git objects (only when no MANIFEST bundle exists)
+  skill_expected="$(awk -v file="doops-skill.tar.gz" '$2 == file { print $1 }' "${checksums}")"
+  if [[ -n "${FROM_DIR}" ]]; then
+    if [[ -z "${skill_expected}" ]]; then
+      echo "Release checksum is missing for doops-skill.tar.gz in ${RELEASE_TAG}" >&2
+      exit 1
+    fi
+    skill_actual="$(sha256_file "${skill_archive}")"
+    if [[ "${skill_actual}" != "${skill_expected}" ]]; then
+      echo "Release checksum mismatch for doops-skill.tar.gz in ${RELEASE_TAG}" >&2
+      exit 1
+    fi
+    if ! stage_skill_bundle_archive "${skill_archive}" "${RELEASE_TAG}" "${commit}"; then
+      echo "Offline doops-skill.tar.gz verification failed for ${RELEASE_TAG}" >&2
+      exit 1
+    fi
+    SKILL_ARTIFACT="doops-skill.tar.gz"
+    SKILL_SHA256="${skill_actual}"
+  elif try_stage_local_unpacked_bundle "${RELEASE_TAG}" "${commit}"; then
+    SKILL_ARTIFACT="doops-skill.tar.gz"
+    SKILL_SHA256="${skill_expected:-unpacked}"
+  elif [[ -n "${skill_expected}" ]]; then
+    curl --fail --location --silent --show-error \
+      --output "${skill_archive}" \
+      "${RELEASE_ASSET_BASE}/${RELEASE_TAG}/doops-skill.tar.gz"
+    skill_actual="$(sha256_file "${skill_archive}")"
+    if [[ "${skill_actual}" != "${skill_expected}" ]]; then
+      echo "Release checksum mismatch for doops-skill.tar.gz in ${RELEASE_TAG}" >&2
+      exit 1
+    fi
+    unpack_status=0
+    stage_skill_bundle_archive "${skill_archive}" "${RELEASE_TAG}" "${commit}" || unpack_status=$?
+    if [[ "${unpack_status}" -eq 0 ]]; then
+      SKILL_ARTIFACT="doops-skill.tar.gz"
+      SKILL_SHA256="${skill_actual}"
+    elif [[ "${unpack_status}" -eq 2 ]]; then
+      echo "  Legacy doops-skill.tar.gz without MANIFEST; falling back to local git commit ${commit}" >&2
+      stage_release_sources_from_git "${commit}"
+    else
+      exit 1
+    fi
+  else
+    stage_release_sources_from_git "${commit}"
+  fi
 
   if ! validation_output="$(DOOPS_CONFIG= "${candidate}" list 2>&1)"; then
     echo "Existing doops config rejected by release CLI:" >&2
@@ -443,12 +666,27 @@ EOF
     echo "CLI install path has an unexpected type: ${CLI_OUT}" >&2
     exit 1
   fi
+  if [[ "${platform}" == windows-* ]]; then
+    if [[ -d "${CLI_OUT}.exe" ]] ||
+      { [[ -e "${CLI_OUT}.exe" ]] && [[ ! -f "${CLI_OUT}.exe" ]] && [[ ! -L "${CLI_OUT}.exe" ]]; }; then
+      echo "CLI Windows install path has an unexpected type: ${CLI_OUT}.exe" >&2
+      exit 1
+    fi
+  fi
   CLI_STAGE="$(mktemp -d "$(dirname "${CLI_OUT}")/.doops-install.XXXXXX")"
   replacement="${CLI_STAGE}/doops"
   install -m 0755 "${candidate}" "${replacement}"
   if [[ -e "${CLI_OUT}" || -L "${CLI_OUT}" ]]; then
     cp -a "${CLI_OUT}" "${CLI_STAGE}/previous-cli"
   fi
+  if [[ "${platform}" == windows-* ]]; then
+    replacement_exe="${CLI_STAGE}/doops.exe"
+    install -m 0755 "${candidate}" "${replacement_exe}"
+    if [[ -e "${CLI_OUT}.exe" || -L "${CLI_OUT}.exe" ]]; then
+      cp -a "${CLI_OUT}.exe" "${CLI_STAGE}/previous-cli.exe"
+    fi
+  fi
+
   receipt_dir="${HOME}/.local/share/doops"
   receipt="${receipt_dir}/install.txt"
   if [[ -d "${receipt}" ]] ||
@@ -462,22 +700,29 @@ EOF
   if [[ -e "${receipt}" || -L "${receipt}" ]]; then
     cp -a "${receipt}" "${RECEIPT_STAGE}/previous-receipt"
   fi
+
   CLI_REPLACED=true
   if ! mv -f "${replacement}" "${CLI_OUT}"; then
     rm -f "${replacement}"
     echo "Failed to replace CLI at ${CLI_OUT}" >&2
     exit 1
   fi
-  echo "  CLI installed from release assets: ${RELEASE_ASSET_BASE}/${RELEASE_TAG}/${artifact}"
+  if [[ -n "${FROM_DIR}" ]]; then
+    echo "  CLI installed from offline directory: ${FROM_DIR}/${artifact}"
+  else
+    echo "  CLI installed from release assets: ${RELEASE_ASSET_BASE}/${RELEASE_TAG}/${artifact}"
+  fi
   echo "  CLI installed to ${CLI_OUT}"
   if [[ "${platform}" == windows-* ]]; then
     # Git Bash executes the extensionless PE binary directly; PowerShell and
     # CMD resolve commands through PATHEXT, so they need a .exe companion.
-    if cp -f "${CLI_OUT}" "${CLI_OUT}.exe"; then
-      echo "  PowerShell/CMD entry installed to ${CLI_OUT}.exe"
-    else
-      echo "  warning: could not install ${CLI_OUT}.exe; Git Bash still works via ${CLI_OUT}" >&2
+    CLI_EXE_REPLACED=true
+    if ! mv -f "${replacement_exe}" "${CLI_OUT}.exe"; then
+      rm -f "${replacement_exe}"
+      echo "Failed to replace Windows CLI at ${CLI_OUT}.exe" >&2
+      exit 1
     fi
+    echo "  PowerShell/CMD entry installed to ${CLI_OUT}.exe"
   fi
 }
 
@@ -489,6 +734,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --version)
       RELEASE_TAG="${2:-}"
+      shift 2
+      ;;
+    --from-dir)
+      FROM_DIR="${2:-}"
       shift 2
       ;;
     --target-name)
@@ -596,11 +845,10 @@ cat <<EOF
 Installed paths:
   CLI:    ${CLI_OUT}
   Skill:  ${SKILL_DEST}/SKILL.md
-  Docs:   ${SKILL_DEST}/docs/
   Config: ${CANONICAL_CONFIG_FILE}
 
-Agent deployment was not changed. See:
-  ${SKILL_DEST}/docs/CLUSTER_INSTALL_GUIDE.md
+Agent deployment was not changed. Full operator documentation lives in the
+Gateway Web console (/docs) and repository backend/docs/CLUSTER_INSTALL_GUIDE.md.
 This installer uses the canonical config; DOOPS_CONFIG overrides are not used.
 
 If ~/.local/bin is not in PATH, run:
