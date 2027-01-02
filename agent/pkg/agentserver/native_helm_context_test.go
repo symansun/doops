@@ -2,6 +2,8 @@ package agentserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -64,5 +66,50 @@ func TestCleanupNativeHelmCredentialRemovesAllMatchingContexts(t *testing.T) {
 		if record.Namespace == namespace && record.CredentialID == credentialID && record.GrantID == grantID {
 			t.Fatalf("matching native Helm context survived cleanup: %#v", record)
 		}
+	}
+}
+
+func TestAnnotateAnonymousHelmChartRejectionNamesTheMissingCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		in        error
+		anonymous bool
+		want      string
+	}{
+		{"anonymous 401", errors.New("helm_artifact_http_401"), true, "helm_chart_requires_credential"},
+		{"anonymous 403", errors.New("helm_artifact_http_403"), true, "helm_chart_requires_credential"},
+		{"authenticated 401", errors.New("helm_artifact_http_401"), false, "helm_artifact_http_401"},
+		{"authenticated 403", errors.New("helm_artifact_http_403"), false, "helm_artifact_http_403"},
+		{"anonymous 404", errors.New("helm_artifact_http_404"), true, "helm_artifact_http_404"},
+		{"anonymous 500", errors.New("helm_artifact_http_500"), true, "helm_artifact_http_500"},
+		{"unreachable", errors.New("helm_repository_unavailable"), true, "helm_repository_unavailable"},
+		{"invalid chart", errors.New("helm_chart_invalid"), true, "helm_chart_invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := annotateAnonymousHelmChartRejection(tc.in, tc.anonymous)
+			if !strings.Contains(got.Error(), tc.want) {
+				t.Fatalf("error = %q, want it to contain %q", got.Error(), tc.want)
+			}
+			if !errors.Is(got, tc.in) {
+				t.Fatalf("annotation dropped the original error: %v", got)
+			}
+			if !strings.Contains(got.Error(), tc.in.Error()) {
+				t.Fatalf("error = %q, want it to keep %q", got.Error(), tc.in.Error())
+			}
+		})
+	}
+	if annotateAnonymousHelmChartRejection(nil, true) != nil {
+		t.Fatal("nil must stay nil")
+	}
+}
+
+func TestAnonymousHelmChartCategoryIsStable(t *testing.T) {
+	err := annotateAnonymousHelmChartRejection(fmt.Errorf("helm_artifact_http_401"), true)
+	category := strings.SplitN(err.Error(), ":", 2)[0]
+	if category != "helm_chart_requires_credential" {
+		t.Fatalf("category = %q, want helm_chart_requires_credential", category)
+	}
+	if !ValidCredentialErrorCategory(category) {
+		t.Fatalf("category %q is not a stable error category", category)
 	}
 }
