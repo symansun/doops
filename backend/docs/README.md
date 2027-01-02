@@ -27,16 +27,14 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | --- | --- | --- |
 | [DoOps 用户手册](USER_MANUAL.md) | 面向运维、开发与管理员的统一上手手册（概念、10 分钟入门、控制台、CLI 速查与排错 FAQ） | 现行权威 |
 | [集群接入指南](CLUSTER_INSTALL_GUIDE.md) | 安装 CLI/Skill、首次登录发现目标及 Agent 接入入口选择 | 现行权威 |
-| [统一运维工作台](UNIFIED_OPERATIONS_WORKBENCH.md) | Web、CLI 与各领域 Skill 的统一身份、授权矩阵与执行边界 | 现行权威 |
 | [Web 控制台指南](DOOPS_WEBUI.md) | AI 交互终端、AI 助手协同、资产登记、巡检中心与平台管理页 | 现行权威 |
 
 ### 二、日常使用与领域能力
 
 | 文档 | 用途 | 状态 |
 | --- | --- | --- |
-| [CLI 使用指南](DOOPS_USAGE_GUIDE.md) | 命令选择、session 工作区、代码同步、后台任务、DoSql/DoWeb 与管理命令 | 现行权威 |
+| [CLI 使用指南](DOOPS_USAGE_GUIDE.md) | 命令选择、session 工作区、代码同步、后台任务、DoSql/网站运维与管理命令 | 现行权威 |
 | [自然语言业务发布](NATURAL_LANGUAGE_DEPLOYMENT.md) | `ask --apply` 结构化 Helm 交付契约、凭据隔离与实测回读验收 | 现行权威 |
-| [DoWeb 工作台集成](DOWEB_INTEGRATION.md) | SiteSpec 驱动的 Nginx 配置渲染、校验、重载、健康检查与回滚 | 现行权威 |
 | [业务能力包编写与接入](SKILL_INTEGRATION_GUIDE.md) | 编写团队专属 `SKILL.md`，固化发布规范与排障 SOP | 现行权威 |
 | [全栈场景化插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md) | 5 套内置场景包、8 个内置功能插件、14 个内置 L2 声明式 `plugin.yaml` Skill 与外部 `.zip` 插件热插拔规范 | 权威架构规范 |
 | [全量能力包与官方外部插件产品矩阵](design/SKILL_PRODUCT_DESIGN_MATRIX.md) | 14 个核心内置能力包与官方外部插件（`dodns` / `doemail`）的工作台视图、操作与报告设计 | 权威架构规范 |

@@ -60,7 +60,7 @@ namespaced 资源显式带 `namespace`；`nodes` 这类集群级资源不带虚�
 ## 发布：`mcp_doops_helm`
 
 - `ask --apply` 已传递变更授权，沿用目标和范围，不增加 Helm 字段或逐对象重复确认。
-  用户明确给出的原生 Helm 命令也可由上层经 `doops exec` 执行，保留其独立终态和审计。
+  用户明确给出的原生 Helm 命令也可由上层经受审计命令执行入口执行，保留其独立终态和审计。
 - `upgrade-install`：`release`、`namespace`、`chart`（HTTPS `.tgz`，或 `asset_source=workspace`
   时的 session 相对路径）；可选 `value_files`、`set_strings`、`timeout`、`atomic`、
   `take_ownership`。values 合并沿用 Helm 原生语义；`set_strings` 的字符串使用

@@ -38,13 +38,14 @@
 | 场景 / 能力 | 入口与边界 |
 |---|---|
 | 全局资产与凭据元数据只读检索 | `mcp_doops_inventory_search`（零明文密钥；无命中即用户权限内无此资源，不跨权探测） |
+| 监控概览、巡检历史与脱敏告警（只读） | `mcp_doops_monitor_read`（在当前登录用户授权范围内只读查询监控概览、历史运行与脱敏告警明细） |
 | 文件库运维文档（只读） | `mcp_doops_kb_read`（`list`/`search`/`read`；引用注明文档路径） |
 | 跨主机 SSH 排查与授权命令执行 | `mcp_doops_ssh_exec`（Gateway 验权并注入受管 SSH 凭据，支持 `sudo`，自动脱敏审计） |
 | 依赖受管 `opaqueSecret` 的 Skill 脚本 | **必须**走 `mcp_doops_skill_exec`（`skill`/`script`/`args`/`credentials`），由 Gateway 一次性注入 `0600` `DOOPS_CRED_FILE_*` 并用完粉碎。**严禁**在 `Bash` 裸跑此类脚本；凭据缺失或拒权时立即停止汇报具体凭据名与原因，严禁翻查 Secret、`/tmp`、`/root/.do-agent/data.db` 或 `/root/.doops/audit/` 绕行 |
 | K8s 只读与日常运维 | 优先 `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`namespaces_list`/`resources_list`/`resources_get`/`helm_list`）或 `Bash`（`/app/skills/k8s/scripts/*` 及只读 `kubectl`/`helm`）；明确授权的日常运维经受审计 `Bash` 执行并回读 |
 | Helm 正式发布 / 回滚 / 卸载（`--apply`） | `mcp_doops_helm`（`upgrade-install`/`rollback`/`uninstall`），保留可信存证 |
 | 专项运维 Skill | 容器态 `docker-runtime`；JVM `java-ops`；中间件 `middleware-ops`；虚机发布 `vm-deploy`；Nginx `nginx-ops`；接入新 Agent `agent-onboard`；安全基线 `security-baseline`；CrowdSec `crowdsec-admin`（安全 Skill 只产出证据与变更计划，策略/封禁交回受审计入口） |
-| **凭据边界 / 控制面职责** | 不读取或导出 Secret 明文、原始 kubeconfig、主机凭据文件，不向用户索要明文密码。平台托管凭据增改轮换吊销、用户/Grant/Token 管理、签发 `enrollment_token`、登记台账均属控制面，交回上层 `doops credential`/`doops admin` 或控制台（严禁拆解 `doops-agent`/`doops-gateway` Deployment 猜测安装）；Agent 自身升级交回上层 `doops -session <s> upgrade --target <t> --image <ref>` |
+| **凭据边界 / 控制面职责** | 不读取或导出 Secret 明文、原始 kubeconfig、主机凭据文件，不向用户索要明文密码。平台托管凭据增改轮换吊销、用户/Grant/Token 管理、签发 `enrollment_token`、登记台账均属控制面，交回上层凭据/平台管理入口或控制台（严禁拆解 `doops-agent`/`doops-gateway` Deployment 猜测安装）；Agent 自身升级交回上层独立升级控制器入口 |
 
 缺少本层工具时，返回上层写清 target/session、已查事实、错误类别、未完成事项、所需现有入口与非秘密参数；只有必需事实、权限或执行能力确实无法取得时才报告阻塞，不把「联系管理员」当作唯一结果。
 
@@ -69,8 +70,8 @@
 
 # 认证错误怎么判断
 
-- `gateway_auth_missing|invalid|expired|revoked`（`auth_domain=gateway`）：上层核对 Gateway 并通过 `doops login --gateway <url>`（自动化 `--token-stdin`）恢复。
+- `gateway_auth_missing|invalid|expired|revoked`（`auth_domain=gateway`）：交回上层核对 Gateway 并重新登录或导入有效用户令牌恢复。
 - `gateway_auth_invalid_expiry`：Gateway 管理员修复过期元数据并重签 token；`gateway_auth_user_disabled`：核查禁用原因（重登无效）；`gateway_auth_unavailable`：排查 Gateway 鉴权存储故障；`edge_enrollment_auth_failed`：边缘 enrollment token 问题。
-- `credential_*` / `dosql_database_binding_missing`：上层先 `doops -session <s> credential list --target <t>` 复用既有绑定；确缺数据库绑定时从工作负载及 `secretKeyRef` 读 namespace 与键名后经 `credential configure --use database --from-secret <secret> --keys <实际键名>` 补齐并续跑，不索要密码。
-- `helm_chart_requires_credential` / `credential_reference_ambiguous`：核对 Chart origin 与既有 `helmPull` 绑定，缺失时经 `credential configure --type helmRepository --use helmPull` 补齐后重跑；同源多候选无法区分时列出候选资源名。
+- `credential_*` / `dosql_database_binding_missing`：交回上层先核对当前目标已有凭据绑定；确缺数据库绑定时从工作负载及 `secretKeyRef` 读 namespace 与键名，交回上层凭据管理入口以 Secret 导入方式补齐 `use=database` 绑定后继续，不索要密码。
+- `helm_chart_requires_credential` / `credential_reference_ambiguous`：核对 Chart origin 与既有 `helmPull` 绑定，缺失时交回上层凭据管理入口补齐 `helmRepository`/`helmPull` 绑定后重跑；同源多候选无法区分时列出候选资源名。
 - 业务返回 401：仅当 Gateway 已放行且 Agent 用受管凭据访问该服务时属业务凭据问题；裸 `401 Unauthorized` 先查 Gateway token 与请求路径。

@@ -69,9 +69,9 @@ Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/mo
 
 运行时引用凭据只要求该 target 的 grant，不要求额外凭据权限或逐用户绑定。
 目标视图也继承操作权限；返回无 payload 的目标绑定元数据。创建、轮换、吊销仍检查 owner/admin。
-`skill=dosql` 请求直接用服务器保存的 database 绑定解析 namespace/version，不运行 scope 规划 prompt。
-DoSql 的自动绑定、`sql_credential` 选择和字段组合以
-[DoSql 参数契约](#dosql-参数契约) 为准。
+`doops sql` 与 DoSql 插件请求通过 Gateway `POST /v1/targets/{cluster}/{instance}/skills/dosql/run`
+按次注入一次性 `0600` `DOOPS_CRED_FILE_DB` 凭据租约，详情见
+[目标 Skill 脚本执行](#目标-skill-脚本执行post-v1targetsclusterinstanceskillsslugrun)。
 缺少版本、目标绑定、格式不合法或目标离线分别返回真实错误类别，不合并为 `credential_invalid`。
 
 CLI `credential configure` 顺序调用既有的 managed list/create、payload/import-secret、
@@ -1044,16 +1044,25 @@ Gateway 持有 Agent RPC、lease 与审计直到真实终态；`detach` 在转�
 - `GET /v1/background-tasks/<audit_id>` → 任务视图加 `output`（最后 64 KiB 脱敏输出）；不存在、非本人或授权失效返回 `404 {"error":"background_task_not_found"}`
 - `POST /v1/background-tasks/<audit_id>/cancel` → 运行中返回 `202 {"audit_id":N,"cancel_requested":true}`（仅 ACK，等待真实终态）；已终态返回 `409 {"error":"background_task_finished"}`
 
-### 跨环境数据库差异对比（`POST /v1/sql/compare`）
+### 目标 Skill 脚本执行（`POST /v1/targets/{cluster}/{instance}/skills/{slug}/run`）
 
-Gateway 作为无数据库直连权限的中立控制面，统一编排两个 DoOps 目标之间（支持网络完全隔离的跨集群/跨机房目标）以及离线快照文件（`dosql.bundle/v1` `SchemaBundle`）的数据库差异对比。对比方向固定为：`source` 为基准期望环境，`target` 为待核对/待补齐环境，生成的 `sync_sql` 用于把 `target` 同步到 `source`，绝不自动执行写入。
+向指定在线目标确定性执行已同步到 `/root/.agent/skills/<slug>/scripts/` 下的单个脚本（不经 Shell 拼接），支持按次申请受管 `opaqueSecret` / `database` 凭据租约，以 `0600` 临时文件 `DOOPS_CRED_FILE_<KEY>` 注入单次子进程并在退出后覆零销毁（同时对 stdout/stderr 执行多编码秘密脱敏）。`doops sql` 与 `doops skill run` 均走该接口。
 
-- **双目标最小权限与凭据隔离**：调用方必须同时对所有在线端点（`source` 与/或 `target`）拥有目标访问授权（`UserCanUseTarget`），任一端无权即 fail-closed 返回 `403 target_forbidden` 且不触达任一 Agent。每个在线目标的数据库凭据仅在各自节点独立解析与物化，严禁跨目标透传连接串、密码或凭据绑定；每端采集调用都携带调用方身份记入审计事件并共享同一个 `correlation_id`。
-- **三层比对范围（`scopes`）**：默认执行 `["migrations", "schema"]`（传入 `options.data_tables` 时自动加入 `"data"`）：
-  1. `migrations`：只读识别并比对 `dosql_schema_migrations`、`flyway_schema_history`、`databasechangelog`、`schema_migrations` 与 `alembic_version` 迁移账本（落后、超前、分叉、校验和不一致与失败记录）。
-  2. `schema`：通过 `dosqlir` 对 MySQL 5.7/8.0 与 PostgreSQL 做规范化结构比对（表、列、主键、索引含前缀与部分索引、外键、视图、触发器、字符集与排序规则，自动忽略整型显示宽度与自增计数器噪音，检测类型缩窄与疑似列重命名，按 5 阶段拓扑依赖生成 DDL，默认以 `-- [DESTRUCTIVE]` 注释保护高危破坏语句）。
-  3. `data`：面向配置表/字典表的分布式行级比对（仅两端均在线时可用）。Gateway 通过 `data_probe` / `data_chunk_checksums` / `data_key_digests` / `data_rows_by_keys` 只读下推至各自 Agent：≤20,000 行采用 2-RTT 主键摘要，更大表自动切换 $k$-ary Merkle 分片二分；支持单整型键、字符串键与复合自然键（`key_columns`）及 `ignore_columns`；疑似密码/令牌/密钥列自动脱敏为 `[REDACTED]`；默认仅生成幂等 `UPSERT`，仅在 `options.include_deletes=true` 时生成 `DELETE`。
-- **离线快照与旧版 Agent 降级**：`source` 或 `target` 可传入 `bundle`（`doops sql --mode inspect --out <file>` 导出）实现空隙网络对比；若某侧 Agent 版本低于 `v0.3.85`，`schema` 对比自动兼容旧版 `inspect` 结构并输出中文能力降级提示，`data` 对比返回 `502 agent_datadiff_unsupported`。
+- 鉴权：要求已登录用户 token（`401`）且具备 `(cluster, instance)` target grant（`403 target_forbidden`）；调用 `platform_admin` 级系统 Skill 另需平台管理员权限（`403`）。
+- 请求体：`{"session_id":"...","script":"scripts/dosql-read","args":[...],"credentials":{"DB":"orders-ro"},"env":{...},"timeout_seconds":60}`（`timeout_seconds` 范围 `5..180`；禁止覆盖 `PATH`/`HOME`/`NODE_OPTIONS`/`PYTHONPATH`/`DOOPS_*` 等受保护环境变量）。
+- 响应体：`{"ok":true,"skill":"dosql","script":"scripts/dosql-read","exit_code":0,"duration_ms":120,"redacted_secret_hits":0,"truncated":false,"stdout":"...","stderr":""}`。
+
+### 平台与目标侧 Skill 查询（`GET /v1/skills?target=<cluster>/<instance>`）
+
+返回当前登录账号可见的平台 Skill 列表 `skills[]`（自动按 `platform_admin` 权限过滤）。传入可选 `?target=<cluster>/<instance>` 时，Gateway 同步触发目标 Agent 内部只读探测（`doops_skills_inspect`），在响应中附带 `agent_skills_root` 与 `agent_skills[]`（该目标 `/root/.agent/skills/` 实际已装载的全部镜像内置与平台同步 Skill 摘要）。
+
+### 共享隧道与端口预览桥接（`/v1/tunnels/*`）
+
+当 Gateway 配置了 `DOOPS_TUNNEL_GATEWAY_URL` 与 `DOOPS_TUNNEL_GATEWAY_SECRET` 时，按 DoOps 目标授权边界代理访问 `tunnel-gateway` 控制面（L7 端口在线预览 + L4 SNI 边缘路由）：
+
+- `GET /v1/tunnels/status?cluster=<c>&instance=<i>`：查询目标隧道在线状态与已发现本地端口（要求目标 grant）。
+- `POST /v1/tunnels/preview-grant`：为已授权目标端口签发短期预览访问授权链接（要求目标 grant）。
+- `POST /v1/tunnels/agent-token`、`GET /v1/tunnels/activity`、`GET/POST/DELETE /v1/tunnels/edge-routes[/<hostname>]`、`DELETE /v1/tunnels/<tunnelId>`：签发 `tunnel-agent` 令牌、查看活跃隧道、维护 L4 SNI 边缘路由及清理隧道（仅平台管理员）。
 
 ### 终端单次 AI 命令生成（`POST /v1/terminal/ai`）
 
@@ -1098,17 +1107,9 @@ Gateway 作为无数据库直连权限的中立控制面，统一编排两个 Do
 
 ### `doops_agent_prompt`
 
-The unified DoWeb domain uses `skill=doweb` and the same target/session and
-Gateway account. `mcp_doops_web_read` accepts only `render`, `check`,
-`config-get`, `domain-list` and `site-list`. The latter returns `{ "sites": [...] }` with the site ID, domain, current/previous release and update time from each DoWeb release record. The mutating `mcp_doops_web` requires
-a runtime-authorized apply, with no additional confirmation field. A read tool cannot stand in for
-mutation evidence. The deterministic `doops_web` RPC maps reads to `ask` and
-mutations to `exec`; website writes hold a target-wide lease because Nginx
-activation/reload is shared. See `DOWEB_INTEGRATION.md` for parameters and mounts.
-
-向目标 AI agent 下发诊断、运维或发布任务。发布任务使用
+向目标 AI agent 下发诊断、运维、网站（`skill=nginx-ops`）或 Helm 发布任务。发布或受控变更任务使用
 `operation=apply`，并明确 target、release、namespace 和 Chart；镜像、原因和业务验收按任务需要提供。
-DoOps 不把业务信息转换成全局发布门禁。
+DoOps 不把业务信息转换成全局发布门禁。网站变更使用 `skill=nginx-ops` 驱动云上 Nginx/OpenResty 变更闭环并持有 `nginx:<cluster>/<instance>` 资源锁。
 
 参数：
 
@@ -1116,7 +1117,7 @@ DoOps 不把业务信息转换成全局发布门禁。
 {
   "session_id": "diagnose_20260514",
   "instruction": "检查目标节点磁盘和容器运行时状态，只返回诊断结果，不修改资源。",
-  "skill": "doweb",
+  "skill": "nginx-ops",
   "model": "openai/gpt-5.4"
 }
 ```
@@ -1136,63 +1137,10 @@ DoOps 不把业务信息转换成全局发布门禁。
 适用于诊断、信息收集和用户明确要求的运维或发布任务。需要凭据时，CLI 只传递
 `--credential <resource-name>` 的 metadata-only 引用；Gateway 在绑定用户、target 和
 session 后按 `cluster/instance/use` 授权和物化，namespace、workload、image、Helm 和
-required keys 只作为执行元数据。普通发布使用 `operation=apply`；DoSql 使用下面的
-自动绑定契约。CLI 用户应优先使用 `doops sql`，它会设置正确的 DoSql skill/tool boundary。
-通用 `ask` 不会自动注入 DoSql 工具，也不能附带数据库凭据。payload 永远不进入 prompt、日志或返回事件。
-Helm、Kubernetes 和 DoWeb 的明确变更请求都不要求额外的 `confirm` 字段。
-Gateway target grant、只读工具边界和运行时 apply 授权保持有效。Helm 的成功、失败和凭据 origin 边界见
+required keys 只作为执行元数据。确定性数据库操作优先使用 `doops sql`（经 `POST /v1/targets/{cluster}/{instance}/skills/dosql/run` 执行，详见 [CLI 日常使用指南](DOOPS_USAGE_GUIDE.md)）。
+payload 永远不进入 prompt、日志或返回事件。
+Helm、Kubernetes 和网站变更请求都不要求额外的 `confirm` 字段；Gateway target grant、只读工具边界和运行时 apply 授权保持有效。Helm 的成功、失败和凭据 origin 边界见
 [`NATURAL_LANGUAGE_DEPLOYMENT.md`](NATURAL_LANGUAGE_DEPLOYMENT.md)。
-
-#### DoSql 参数契约
-
-DoSql 请求使用 `skill=dosql`。自然语言 query、plan、discover 都是 `operation=ask`；
-query 使用 `credential_mode=auto`，plan 和 discover 不连接数据库，CLI 不传凭据模式。
-只读/规划会话注入 `mcp_dosql_read`（`discover / query / inspect / diff / datadiff / status / versions / history / lint`）；
-`operation=apply` 会话额外注入 `mcp_dosql_exec`（`apply / migrate / backfill / lint`）。
-确定性直连变更提供原样 `sql`（或 `sql_action=migrate|backfill`）并设置 `operation=apply` 和
-`credential_mode=auto`，直调 Agent Go 引擎（详见 DOSQL_ENGINE_SPEC.md）。
-
-自动模式按资源 ID 绑定当前 target 上全部 active 的 database 凭据；Agent 用
-`sql_database` 匹配库名。`sql_credential`（资源名或 ID）收窄为一个已绑定凭据，
-要求 `skill=dosql` + `credential_mode=auto`，否则返回 `-32602`。
-未绑定返回 `dosql_credential_not_bound`，同名多 owner 返回 `credential_reference_ambiguous`。
-DoSql 的非空 `credential_refs` 返回 `-32602 dosql_credential_refs_unsupported`；
-`credential_bindings` 只能由 Gateway 注入。CLI 的 `--credential` 只用于 `--sql/--file`，
-映射为 `sql_credential`。
-
-以下是 `doops_agent_prompt` 的 arguments 示例。自然语言只读查询：
-
-```json
-{
-  "session_id": "db-query",
-  "skill": "dosql",
-  "operation": "ask",
-  "credential_mode": "auto",
-  "instruction": "只读查询 orders 数据库中 orders 表的行数。"
-}
-```
-
-已明确授权的原样 SQL 变更，选择目标上绑定的迁移账号：
-
-```json
-{
-  "session_id": "db-change",
-  "skill": "dosql",
-  "operation": "apply",
-  "credential_mode": "auto",
-  "sql_credential": "orders-migrate",
-  "sql_database": "orders",
-  "sql": "UPDATE orders SET status = 'paid' WHERE id = 1",
-  "sql_verification": "SELECT status FROM orders WHERE id = 1",
-  "instruction": "原样执行本次已授权的订单状态更新，并返回验证结果。"
-}
-```
-
-原样只读 SQL 使用 `operation=ask` + `sql` + `credential_mode=auto`。
-`sql_dry_run=true` 仅适用于可回滚的 apply 批次；MySQL/Oracle 隐式提交 DDL 与 MongoDB
-非事务操作拒绝 dry-run。事务、混批限制及回读验收见
-[使用指南](DOOPS_USAGE_GUIDE.md#dosql-直接执行-sql)。已有明确授权不需要每次重复批准；
-目标、数据库或变更范围不清或超出授权时才补充确认。
 
 组件对话的结构化事件消费者先发送 `mode=metadata`。支持本协议的 Agent 返回
 `event_schema=doops.sh/acp-events/v1` 和 `event_formats=["acp"]`。模型尚未下发时也返回
@@ -1323,9 +1271,7 @@ socket。镜像构建使用 CLI 的通用 `image build`，高级场景仍可通�
 
 ### `doops_database_inventory`
 
-返回当前 target 上可识别的数据库实例。它调用与 `mcp_dosql_read operation=discover`
-相同的非 Secret Kubernetes 元数据扫描，不读取 Secret，不连接数据库，也不把结果存成
-第二份资产库。没有 kubectl 的节点返回 `dosql_discovery_unavailable`。
+返回当前 target 上可识别的数据库实例（基于非 Secret Kubernetes 元数据扫描），不读取 Secret，不连接数据库，也不把结果存成第二份资产库。没有 kubectl 的节点返回 `dosql_discovery_unavailable`。
 
 参数：
 
@@ -1337,8 +1283,7 @@ socket。镜像构建使用 CLI 的通用 `image build`，高级场景仍可通�
 `engine`、`port`、`database_name` 和 `status`。缺少库名的候选状态为
 `needs_database_name_or_credential`，调用方必须由用户补充，不能猜测。
 
-需要该 target 的 grant（审计动作记为 `info`）。只读查询仍走 `doops_agent_prompt`
-的 `skill=dosql`，变更仍走 `doops sql --mode apply`。
+需要该 target 的 grant（审计动作记为 `info`）。确定性只读查询与受控变更统一通过 `doops sql`（经 `POST /v1/targets/{cluster}/{instance}/skills/dosql/run`）执行。
 
 ### `doops_check_deployment`
 

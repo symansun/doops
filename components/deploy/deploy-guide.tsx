@@ -590,7 +590,7 @@ export function DeployGuide() {
           </span>
         </Link>
         <Link
-          href="/docs/workbench"
+          href="/docs/usage-guide"
           className="card-surface card-interactive group flex flex-col items-end gap-1 p-4 text-right"
         >
           <span className="inline-flex items-center gap-1 font-mono text-2xs text-muted-foreground">
@@ -598,7 +598,7 @@ export function DeployGuide() {
             <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
           </span>
           <span className="text-sm font-semibold text-foreground group-hover:text-accent">
-            统一运维工作台
+            CLI 命令手册
           </span>
         </Link>
       </nav>

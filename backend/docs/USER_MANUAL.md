@@ -43,7 +43,7 @@ DoOps 没有繁琐的按钮级权限树，权限只分两层：**目标授权（
 | **运行版本核验 / 升级 Agent** | 按已授权目标[核对运行版本](DOOPS_WEBUI.md#只读核验运行版本) | 可核验运行版本，另可管理 Agent 首次接入与升级 |
 | **自动化与巡检** | 「定时任务」**只读**；可发起即时巡检、查看授权目标执行记录、管理**本人**后台任务（`exec --bg`） | 可**新建 / 编辑 / 启停 / 删除 / 立即执行**全局定时任务 |
 | **资产登记（机器 / K8s / 业务系统）** | 查看授权范围资产；在 K8s 中可登记/发现待接入集群并操作授权集群工作负载 | 新增/批量导入机器与登录凭据、绑定宿主诊断、确认写入挖掘标签、导入/维护全局集群与业务系统 |
-| **数据库 / 网站 / 镜像** | 授权目标上完整使用（Web 数据库严格只读，支持跨环境对比；写入走 CLI `doops sql --mode apply`） | 同左 |
+| **数据库 / 网站 / 镜像** | 授权目标上完整使用（Web 数据库只读查询与探查；CLI 通过 `doops sql --mode inspect\|explore\|query\|execute\|migrate\|schema_diff` 执行） | 同左 |
 | **受管凭据** | 查看目标可用凭据；创建和管理**本人 `personal` 个人凭据**与个人凭据组 | 创建管理 **`platform` 平台凭据**（含 `modelProvider` 模型服务）、平台凭据组、他人凭据及从 Secret 导入 |
 | **监控中心 / 审计** | 查看本人授权目标的态势、机器资源、Agent 运行状态与**本人审计记录** | 查看**全网**态势、全网资源、配置**持久化阈值告警规则**、查看全员调用/Token 排行与**全局审计** |
 | **能力配置（场景 / 能力包 / 工具服务）** | 场景配置与工具服务**只读**；可上传/编辑/删除**本人自定义能力包** | 切换 5 套场景包、启停插件、安装/卸载 `.zip` 外部插件、管理系统能力包与全部外部工具服务 |
@@ -253,19 +253,19 @@ CLI 适合习惯终端、编写自动化脚本、CI/CD 流水线，以及配合 
    - 可执行文件：`~/.local/bin/doops`（Windows 另带 `~/.local/bin/doops.exe`）
    - 路由配置：`~/.agent/skills/doops/config.json`（仅存路由，绝不存密码或 Token；可用环境变量 `DOOPS_CONFIG` 临时切到隔离配置文件）
    - 登录态与历史：`~/.agent/skills/doops/auth.json`、`history.jsonl`、`sessions.json`（均与 `config.json` 同目录）
-2. **全局参数必须在子命令之前**：
+2. **全局参数推荐放在子命令之前**：
    ```bash
    doops [-verbose] [-session <会话名>] <子命令> [子命令参数...]
    ```
-   > 正确：`doops -session ops exec --target prod --cmd 'hostname'`
-   > 错误：`doops exec -session ops --target prod --cmd 'hostname'`
+   > 推荐：`doops -session ops exec --target prod --cmd 'hostname'`
+   > 说明：`exec`/`ssh`/`ask`/`sql`/`skill run`/`web`/`push`/`pull`/`clean`/`upgrade`/`check` 也兼容在子命令后传 `--session <会话名>`；`k8s`/`capabilities`/`credential` 等命令必须把 `-session` 放在子命令之前，因此统一前置最稳妥。
 3. **`-session <会话名>` 的作用**：
    - 指定任务上下文和目标上的远端工作区 `/root/ws/<会话名>`；
    - 省略时 CLI 会自动生成 `ses_<16位hex>` 并打印到 stderr，后续复用同名即可继续在同一工作区操作；
-   - 例外：`pull` 必须传入已有会话名，否则不知道拉哪个工作区；`clean` 必须显式指定 `-session` 或 `--workspace`。
+   - 例外：`pull` 必须传入已有会话名，否则不知道拉哪个工作区；`clean` 必须显式指定 `-session` 或 `--workspace`；`credential preflight` 需显式传入 `-session`；控制面 HTTP 命令（`search`/`asset`/`machines`/`monitor`/`admin`/`export`/`diff`/`apply`）不消费 `-session`。
 4. **管道脚本加 `--raw`（或 `--quiet`）**：
    - `exec`、`ssh`、`k8s` 均支持 `--raw` / `--quiet`，可彻底关闭彩色横幅与进度心跳，让 stdout 保持字节级纯净（错误和 `-verbose` 走 stderr），方便直接接 `jq` 或 `python`。
-5. **随时查内置场景命令**：忘了顺序时直接运行 `doops guide`（或指定主题：`doops guide onboard|diagnose|release|credential|database|upgrade|user|files`），CLI 会按当前安装版本打印精确命令序列。
+5. **随时查内置场景命令**：忘了顺序时直接运行 `doops guide`（或指定主题：`doops guide onboard|diagnose|release|credential|assets|upgrade|user|files`），CLI 会按当前安装版本打印精确命令序列。
 
 ---
 
@@ -348,66 +348,52 @@ doops -session ops k8s --target <t> scale deployment/api --replicas 3 -n apps
 
 ---
 
-### 4.5 DoSql 多引擎数据库治理与跨环境对比
+### 4.5 DoSql 多引擎数据库治理（`doops sql`）
 
-支持 PostgreSQL、MySQL（含 MariaDB / TiDB）、Oracle、SQL Server 与 MongoDB。**必须使用 `doops sql` 入口**，Gateway 自动绑定目标上已激活的 `use=database` 凭据（多库用 `--database` 选，同库多账号用 `--credential` 选）。
+支持 **MySQL**、**PostgreSQL**（兼容 Kingbase / OpenGauss）与 **MongoDB**，底层通过零宿主机 DB CLI 依赖的静态协议引擎 `dosql-engine` 经 Gateway `skill_exec` 执行，将 `--credential <凭据名>` 指定的受管 `database`/`opaque` 凭据按次物化为 `0600` 临时文件并用完粉碎。除 `--mode inspect` 与 `--mode migrate --dry-run` 外均必传 `--credential`；`--file` 与 `--dir` 为**目标 Agent 上的远端路径**（可先用 `doops push` 同步到 `/root/ws/<session>/`）。
 
 ```bash
-# 1. 自然语言发现集群数据库 / 规划变更（只读，不改动数据）
-doops -session db sql --target <t> --mode discover
-doops -session db sql --target <t> --mode plan --database orders --request '为 orders 表新增索引并评估锁表风险'
+# 1. 健康体检与结构只读探查（支持 --keywords 过滤表名/注释，支持 --json 结构化输出）
+doops -session db sql --target <t> --credential <cred> --mode inspect --json
+doops -session db sql --target <t> --credential <cred> --mode explore --keywords user,order --max-rows 200
 
-# 2. 原样只读查询（不经过模型，直连 Go 引擎）
-doops -session db sql --target <t> --mode query --database orders --sql 'SELECT count(*) FROM orders'
+# 2. 只读查询（真 SQL 词法门禁 + 数据库只读事务，拒绝写语句与 DDL）
+doops -session db sql --target <t> --credential <cred> --database orders --mode query \
+  --sql 'SELECT count(*) FROM orders'
 
-# 3. 门禁预检（检查 Policy-as-Code 规则与事务分段）
-doops -session db sql --target <t> --mode lint --database orders --file change.sql
+# 3. 受控 DML/DDL 执行：先 --dry-run 预演，确认后去掉 --dry-run 正式执行
+# 默认拦截无 WHERE 的 UPDATE/DELETE（需 --allow-unsafe-dml）与 DROP/TRUNCATE（需 --allow-destructive）
+doops -session db sql --target <t> --credential <cred> --database orders --mode execute \
+  --file /root/ws/db/change.sql --dry-run
+doops -session db sql --target <t> --credential <cred> --database orders --mode execute \
+  --file /root/ws/db/change.sql
 
-# 4. 事务变更：先 --dry-run 演练并验证，核对无误后去掉 --dry-run 正式提交
-# （注意：SQL 内不要手写 BEGIN/COMMIT/ROLLBACK，事务由 DoSql 统一管理）
-doops -session db sql --target <t> --mode apply --database orders \
-  --file change.sql --verify 'SELECT count(*) FROM orders WHERE status IS NULL' --dry-run
-doops -session db sql --target <t> --mode apply --database orders \
-  --file change.sql --verify 'SELECT count(*) FROM orders WHERE status IS NULL'
+# 4. 版本化迁移（--dry-run 严格零 DDL 校验校验和与账本；正式执行写入 _dosql_schema_migrations）
+doops -session db sql --target <t> --credential <cred> --database orders --mode migrate \
+  --dir /root/ws/db/migrations --dry-run
+doops -session db sql --target <t> --credential <cred> --database orders --mode migrate \
+  --dir /root/ws/db/migrations
 
-# 5. 跨环境（哪怕网络完全隔离）数据库对比与同步 SQL 生成
-doops -session db sql --mode diff \
-  --from-target prod --from-db orders \
-  --to-target staging --to-db orders \
-  --out-sql sync.sql --fail-on-drift
-
-# 6. 空隙网络离线快照导出与本地离线对比（零凭据）
-doops -session db sql --target prod --mode inspect --database orders --out prod.bundle.json
-doops sql --mode diff --from-file prod.bundle.json --to-file staging.bundle.json --out-sql sync.sql
-
-# 7. 跨环境单表行级数据比对（敏感列自动脱敏，默认只生成 UPSERT）
-doops -session db sql --mode datadiff \
-  --from-target prod --source orders \
-  --target staging --database orders \
-  --table sys_dict --key-column id --generate-fix
-
-# 8. 项目级迁移治理（本地初始化 .dosql/ 目录 → 打包已提交变更 → 幂等迁移）
-doops sql --mode init
-doops -session db sql --target dev --mode pack --database orders --desc add_status --all-sessions
-doops -session db sql --target prod --mode status --database orders
-doops -session db sql --target prod --mode migrate --database orders --release-tag v1.0.0
+# 5. 实时结构与目标侧基准 SQL 文件只读比对
+doops -session db sql --target <t> --credential <cred> --database orders --mode schema_diff \
+  --file /root/ws/db/schema.sql
 ```
 
 ---
 
-### 4.6 DoWeb 站点、文件同步、镜像与凭据
+### 4.6 网站 / Nginx（`nginx-ops`）、文件同步、镜像与凭据
 
 ```bash
-# 1. DoWeb 站点巡检 / 发布计划 / 受控发布
+# 1. 网站 / Nginx 巡检、规划与受控发布（通过云上 nginx-ops AI 会话执行）
 doops -session web web --target <t> --mode check --request '只读检查站点 example.com 的 Nginx 配置与 TLS 证书'
 doops -session web web --target <t> --mode plan --request '规划 example.com 静态资源更新与回滚方案'
 
-# 2. 代码与目录同步（小文本用 read/write 相对路径；大文件与目录用 push/pull）
-doops -session work push --target <t> --src .                                  # 上传当前目录到 /root/ws/work
-doops -session work pull --storage gateway --target <t> --dest ./remote-out    # 拉回远端最新生成的产物
-doops -session work read --target <t> --path notes/status.txt                  # 读小文本（相对路径）
-doops -session work write --target <t> --path notes/status.txt --content 'ok'  # 写小文本（相对路径）
-doops -session work clean --target <t> --workspace work                        # 清理指定远端工作区
+# 2. 代码与目录同步（默认 --storage cos；直接读写当前远端工作区加 --storage gateway）
+doops -session work push --target <t> --src .                                                      # 默认经 COS 同步到 /root/ws/work
+doops -session work pull --storage gateway --target <t> --dest ./remote-out                        # 拉回远端最新生成的产物
+doops -session work read --storage gateway --target <t> --path notes/status.txt                    # 直接读远端工作区小文本（相对路径）
+doops -session work write --storage gateway --target <t> --path notes/status.txt --content 'ok'    # 直接写远端工作区小文本（相对路径）
+doops -session work clean --target <t> --workspace work                                            # 清理指定远端工作区
 
 # 3. 通用 OCI 镜像构建、复制与同步（私有仓库认证自动走受管凭据）
 doops -session img image build --target <t> --context /root/ws/img --output image --image registry.example.com/app:v1 --push

@@ -33,7 +33,7 @@
 | Agent | 在目标网络内执行工具调用并返回证据 | 只有出站长连接；本地不建数据库；不持有 Gateway 用户 token |
 | Web 控制台、CLI | 两种入口，共用一次 Gateway 登录 | 浏览器 token 在 HttpOnly 会话里，页面不自行判定权限 |
 
-依据：[隧道文档](../DOOPS_GATEWAY_TUNNEL.md)、[统一运维工作台](../UNIFIED_OPERATIONS_WORKBENCH.md)、
+依据：[隧道文档](../DOOPS_GATEWAY_TUNNEL.md)、[用户手册](../USER_MANUAL.md)、
 仓库 `AGENTS.md` 的 Canonical Architecture。
 
 ### 2.2 授权与身份

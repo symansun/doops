@@ -252,7 +252,7 @@ function buildFooterColumns(showGitHubLinks: boolean) {
         : [
             { label: "技术深度博客", href: "/blog" },
             { label: "用户手册与 FAQ", href: "/docs/user-manual" },
-            { label: "工作台能力指南", href: "/docs/workbench" },
+            { label: "CLI 命令手册", href: "/docs/usage-guide" },
           ],
     },
   ]

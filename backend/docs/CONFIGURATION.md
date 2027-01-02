@@ -241,9 +241,7 @@ Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时�
 | `DO_AGENT_MAX_SUBAGENTS_PER_RUN` | `12` | 单次顶层会话允许派生的只读子 Agent 总次数上限（`0` 关闭），防止异常循环反复派生子助手。 |
 | `DO_AGENT_ROLE_MODEL_OPS_EXPLORER` | 空（沿用主会话模型） | 可选只读子 Agent `ops-explorer` 的模型路由覆盖（模型中立，支持 `settings.json` 中已配置的模型别名或 `provider/model`；配置不可用时安全回退主会话模型，详见 [MODEL_STANDARDS.md](MODEL_STANDARDS.md)）。 |
 | `DO_AGENT_ROLE_MODEL_OPS_VERIFIER` | 空（沿用主会话模型） | 可选只读独立核验子 Agent `ops-verifier` 的模型路由覆盖（行为同上，不可用时安全回退主会话模型）。 |
-| `DOSQL_NODE` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 Node 路径（现行默认走原生 Go 引擎）。 |
-| `DOSQL_SCRIPT` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 DoSql 脚本路径。 |
-| `KUBECTL` | `kubectl` | 覆盖 DoSql / Agent 调用 `kubectl` 的二进制路径。 |
+| `KUBECTL` | `kubectl` | 覆盖 Agent 调用 `kubectl` 的二进制路径。 |
 | `DOOPS_TUNNEL_GATEWAY_URL` | 空 | 统一 `tunnel-gateway` 控制面地址（如 `http://tunnel-gateway.doops.svc.cluster.local:8095`），启用后支持 L7 在线端口预览与 L4 SNI 边缘路由管理。 |
 | `DOOPS_TUNNEL_GATEWAY_SECRET` | 空 | DoOps Gateway 访问 `tunnel-gateway` 控制面的共享密钥（仅服务端使用，绝不返回客户端）。 |
 | `DOOPS_TUNNEL_AGENT_TOKEN_FILE` | 空 | 预览令牌文件路径，未指定时使用 `/run/secrets/doops-tunnel/token`。Helm 须同时设置 `tunnelPreview.gatewayUrl` 和 `tunnelPreview.agentTokenSecret`，或同时省略。Secret 只读挂载为 `0400`。显式路径缺失、文件不可读或为空均导致启动失败。 |
@@ -328,8 +326,7 @@ Gateway 的 `DOOPS_DOAPP_CONFIG` 指向只读 JSON 配置文件。未配置时�
 | `DO_AGENT_MUTATION_AUTHORITY_SECRET`、`DO_AGENT_MUTATION_AUTHORITY_TOKEN`、`DO_AGENT_SHELL`、`DO_AGENT_BASH_WAIT_FOR_EXIT` | `sandbox-entrypoint.sh` / Agent | Agent 进程与 `doops-shell` 之间的本地变更鉴权密钥、短期令牌与受控 Shell 包装参数；容器启动自动生成 64 位随机十六进制密钥并从通用环境清除导出。 |
 | `DOOPS_UPGRADE_*`（含 `DOOPS_UPGRADE_OPERATION_ID`、`DOOPS_UPGRADE_IMAGE`、`DOOPS_UPGRADE_DIGEST`、`DOOPS_UPGRADE_REPOSITORY`、`DOOPS_UPGRADE_TAG`、`DOOPS_UPGRADE_RELEASE`、`DOOPS_UPGRADE_NAMESPACE`、`DOOPS_UPGRADE_WORKLOAD`、`DOOPS_UPGRADE_REVISION`、`DOOPS_UPGRADE_BASELINE`、`DOOPS_UPGRADE_KUBECONFIG_SOURCE`、`DOOPS_UPGRADE_EXPECTED_RELEASE_COMMIT`、`DOOPS_UPGRADE_VERIFICATION_STAGE`、`DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE`、`DOOPS_UPGRADE_ROLLBACK_OUTCOME`） | `doops upgrade` 控制器 Job | 独立 Kubernetes 升级/预检/回滚 Job 的只读执行上下文，由升级控制器自动拼装。 |
 | `DOOPS_SKILL_DIR`、`DOOPS_SKILL_SLUG`、`DOOPS_TARGET_CLUSTER`、`DOOPS_TARGET_INSTANCE`、`DOOPS_MACHINE_ID`、`DOOPS_RUN_ID`、`DOOPS_CATALOG_DATABASES`、`DOOPS_CATALOG_IMAGES`、`DOOPS_INSPECT_URLS`、`DOOPS_INSPECT_DOMAINS`、`DOOPS_IMAGE_REGISTRY_SOURCES`、`DOOPS_IMAGE_MACHINE_HINTS`、`DOOPS_REGISTRY_AUTHFILE`、`DOOPS_PLUGIN_*`、`DOOPS_INPUT_*`、`DOOPS_SEC_PROC_ROOT`、`DOOPS_SEC_ETC_ROOT`、`DOOPS_SEC_VAR_ROOT`、`DOOPS_SEC_ROOT_HOME`、`DOOPS_SEC_OPT_ROOT`、`DOOPS_SEC_SYSTEMD_ROOTS`、`DOOPS_SEC_CHECK_DOCKER`、`DOOPS_HOST_PROC_ROOT`、`DOOPS_DISCOVERY_NGINX_DIRS` | Gateway 巡检调度器 / Skill 沙箱测试 | 运行系统 Skill 或插件巡检脚本时，由 Gateway 按当前目标授权目录、SSH 机器上下文（`DOOPS_MACHINE_ID`）、运行上下文与受控输入自动单引号安全注入（其中 `DOOPS_IMAGE_REGISTRY_SOURCES`/`DOOPS_IMAGE_MACHINE_HINTS`/`DOOPS_REGISTRY_AUTHFILE` 仅在 `image-registry-discovery` 执行期间按授权上下文注入，绝不落库明文凭据；`DOOPS_SEC_*_ROOT` / `DOOPS_SEC_ROOT_HOME`、`DOOPS_HOST_PROC_ROOT` 与 `DOOPS_DISCOVERY_NGINX_DIRS` 仅用于内置巡检包离线契约测试覆盖只读扫描路径，生产默认读取宿主标准路径）。 |
-| `DOOPS_CRED_FILE_*` | Agent `runtime-opaque` 物化器 | 指向一次性 `0600` 运行时凭据文件的临时路径，任务结束后自动覆写粉碎。 |
+| `DOOPS_CRED_FILE_*` | Agent `runtime-opaque` / `skill_exec` 物化器 | 指向一次性 `0600` 运行时凭据文件的临时路径（如 DoSql 的 `DOOPS_CRED_FILE_DB`），任务结束后自动覆写粉碎。 |
 | `DOOPS_GIT_TOKEN_FILE`、`DOOPS_GIT_USERNAME`、`DOOPS_GIT_SECRET` | `doops push` / `doops pull` 与 Agent 凭据探测 | CLI 同步工作区或 Agent 探活 Git 凭据时传递给临时 `GIT_ASKPASS` helper 的一次性令牌路径/内存变量，退出即清理，不落盘、不进日志。 |
 | `DOOPS_SESSION` | Agent Shell 审计钩子 | 标识当前 bash 会话审计日志文件（`/root/.doops/audit/<session>.log`）。 |
-| `DOSQL_DRIVER_SCHEME`、`DOSQL_CONNECTION_URI`、`DOSQL_DATABASE`、`DOSQL_MONGODB_URI`、`DOSQL_MONGODB_DATABASE`、`DOSQL_MONGODB_REQUIRE_READ_ONLY_ROLE`、`DOSQL_MONGODB_OPERATION` | Agent DoSql 运行器 | 内部调用 `dosql-driver` 或数据库子进程时传入的单次物化连接与操作上下文，不落盘、不进 prompt。 |
 | `DOOPS_UPLOAD_OK` | Web 控制台文件上传脚本 | 控制台大文件上传流式回执的内部状态标记字面量，非配置项。 |

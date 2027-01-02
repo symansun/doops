@@ -64,7 +64,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   {
     id: "capabilities",
     title: "核心能力与领域工具",
-    description: "CLI 命令、Web 控制台、Helm 自然语言交付、DoSql 数据治理、DoWeb 与 Skill 扩展。",
+    description: "CLI 命令、Web 控制台、Helm 自然语言交付、DoSql 数据治理、网站运维与 Skill 扩展。",
   },
   {
     id: "architecture-security",
@@ -129,16 +129,6 @@ export const DOCS_CATALOG: DocEntry[] = [
     status: "sop",
     keywords: ["deploy", "agent", "helm", "upgrade", "gitops", "部署", "升级"],
   },
-  {
-    slug: "workbench",
-    sourcePath: "UNIFIED_OPERATIONS_WORKBENCH.md",
-    title: "统一运维工作台架构与边界",
-    shortTitle: "统一运维工作台",
-    description: "Web 控制台、CLI 与各领域 Skill 如何共用唯一 Gateway 身份、授权矩阵与执行证据。",
-    category: "getting-started",
-    status: "authoritative",
-    keywords: ["workbench", "doweb", "architecture", "boundary", "工作台", "授权"],
-  },
 
   // Capabilities
   {
@@ -146,7 +136,7 @@ export const DOCS_CATALOG: DocEntry[] = [
     sourcePath: "DOOPS_USAGE_GUIDE.md",
     title: "CLI 日常使用指南",
     shortTitle: "CLI 命令手册",
-    description: "命令选择、session 工作区、代码同步（COS / Git）、后台任务、DoSql/DoWeb 与管理员命令详解。",
+    description: "命令选择、session 工作区、代码同步（COS / Git）、后台任务、DoSql/网站运维与管理员命令详解。",
     category: "capabilities",
     status: "authoritative",
     keywords: ["cli", "exec", "ask", "push", "pull", "sql", "k8s", "ssh", "命令"],
@@ -170,16 +160,6 @@ export const DOCS_CATALOG: DocEntry[] = [
     category: "capabilities",
     status: "authoritative",
     keywords: ["helm", "apply", "release", "cicd", "kubernetes", "发布", "交付"],
-  },
-  {
-    slug: "doweb",
-    sourcePath: "DOWEB_INTEGRATION.md",
-    title: "DoWeb 站点交付与工作台集成",
-    shortTitle: "DoWeb 站点交付",
-    description: "基于 SiteSpec 的 Nginx 配置渲染、校验、平滑重载、健康检查与自动回滚流程。",
-    category: "capabilities",
-    status: "authoritative",
-    keywords: ["doweb", "nginx", "website", "tls", "sitespec", "网站"],
   },
   {
     slug: "skill-integration",

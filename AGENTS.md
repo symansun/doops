@@ -19,8 +19,8 @@ DoOps architecture, security, release, and verification boundaries.
 | Agent entrypoint | `backend/agent/cmd/agent/` | Imports `internal/server`, which drives `internal/dispatcher` |
 | Edge / Preview tunnel gateway | `backend/tunnel-gateway/` | Builds `tunnel-agent` binary and `/v1/tunnels/` shared tunnel server bridged by `tunnel_gateway_bridge.go` |
 | CLI | `backend/cli/cmd/doops/` | Separate Go module named `doops` |
-| Agent-side skills | `skills/agent/` | Copied into the Agent image (`/app/skills`); includes `dosql/` and `doweb/` |
-| Operator Skill | `skills/doops/SKILL.md` + `backend/docs/*.md` | Installed into projects by `backend/scripts/install.sh` |
+| Agent-side skills | `skills/agent/` | Copied into the Agent image (`/app/skills`); includes `k8s/`, `nginx-ops/`, `shell/`, `dosecurity/`, etc. (`dosql` lives in `plugins/dosql/`) |
+| Operator Skill | `skills/doops/` (`SKILL.md` + `references/*.md` + `agents/openai.yaml`) | Self-contained local Operator Skill package installed into projects by `backend/scripts/install.sh` |
 | Helm Charts | `backend/deploy/helm/` | Runtime assets only |
 | Release scripts | `backend/scripts/` | Python contract tests live in `backend/test/` |
 | Web console | `app/`, `components/`, `lib/` (Next.js) | Built from `Dockerfile.web`; UI primitives live in `components/ui/` (`components.json`) |
@@ -179,19 +179,21 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   `DOOPS_RELEASE_ASSET_BASE` may point the same sha256, identity and contract checks at a mirror.
 - Before replacement, the installer must validate an existing config with the downloaded release
   CLI's own Go parser. Do not maintain a second Python, Node, jq, or shell JSON schema.
-- The canonical Skill source is `skills/doops/SKILL.md`. The installer copies it and
-  `backend/docs/*.md` from the exact commit embedded in the downloaded CLI into
-  the project and global `.agent/skills/doops/` plus existing Codex/Agents copies, never from the
-  current working tree. Missing release source must fail before replacement; the install receipt
-  records `skill_commit` and every `skill_path`. Preserve runtime config/auth when replacing
-  Skill/docs. Installation scope is documented in `backend/docs/CLUSTER_INSTALL_GUIDE.md`.
-  Do not edit installed copies first.
-- Command templates in `skills/doops/SKILL.md` and the operator docs are executed by the
-  contract tests. `backend/test/test_sql_skill_contract.py` extracts backtick spans that start with
-  `doops`, splits them with `shlex`, reads optional flags from `[--flag]`, expands alternatives
-  from `(--a|--b)` and `a|b`, and substitutes `<placeholder>` before running the real CLI. Keep
-  wording and caveats outside the backtick span: text inside it becomes a stray argument and the
-  extracted command fails.
+- The canonical Operator Skill source is `skills/doops/` (`SKILL.md`, `references/*.md`, and
+  `agents/openai.yaml`). It is a self-contained client package; human-oriented manuals live in
+  `backend/docs/*.md` (served via the `/docs` portal) and are not duplicated into `references/`.
+  The installer installs the verified release Skill bundle from the exact commit embedded in the
+  downloaded CLI into the project and global `.agent/skills/doops/` plus existing Codex/Agents
+  copies, never from the current working tree. Missing release source must fail before
+  replacement; the install receipt records `skill_commit` and every `skill_path`. Preserve
+  runtime config/auth when replacing Skill files. Installation scope is documented in
+  `backend/docs/CLUSTER_INSTALL_GUIDE.md`. Do not edit installed copies first.
+- Command templates in `skills/doops/SKILL.md` and the operator docs are verified by
+  `backend/cli/cmd/doops/skill_doc_contract_test.go` (compiling the real CLI and checking inline
+  `doops ...` spans, flags, `doops sql` modes, and `doops guide` topics) and
+  `backend/test/test_doc_links.py` (checking self-contained `SKILL.md` + `references/*.md` links,
+  `backend/docs/` links/anchors, and byte budgets). Keep wording and caveats outside `doops ...`
+  backtick spans: text inside them becomes a stray argument and fails the contract test.
 - One `doops login` is shared by configured targets on the same normalized Gateway URL. Target
   credential listing and use inherit target operation authority; management enforces ownership.
 

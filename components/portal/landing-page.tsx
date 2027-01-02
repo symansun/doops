@@ -617,7 +617,7 @@ pnpm dev`,
                   <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-inset ring-primary/25">
                     <Globe className="size-5" aria-hidden="true" />
                   </span>
-                  <Link href="/docs/doweb" className="font-mono text-2xs text-muted-foreground hover:text-accent">
+                  <Link href="/docs/usage-guide" className="font-mono text-2xs text-muted-foreground hover:text-accent">
                     指南 →
                   </Link>
                 </div>

@@ -1,12 +1,12 @@
 ---
 name: agent-onboard
-description: 指导新 DoOps Agent 接入（K8s Helm / 独立 Linux 宿主机）与集群资产登记；禁反拆自身容器，已有 Agent 升级走 doops upgrade
+description: 指导新 DoOps Agent 接入（K8s Helm / 独立 Linux 宿主机）与集群资产登记；禁反拆自身容器，已有 Agent 升级交由上层独立升级控制器
 ---
 
 # DoOps Agent 接入与集群资产登记规范
 
 当用户要求「在全新集群/主机上初装 DoOps Agent」「把新集群注册成集群资产」「接入新节点」时，严格遵循本规范。
-**反触发边界**：已有 Agent 升级或故障恢复走上层 `doops upgrade`（独立控制器 Job，见 `BUILD_DEPLOY_SOP.md`，严禁重跑初装覆盖或从 Agent 自身进程替换自身）；运维侧 CLI/Skill 安装走 `backend/scripts/install.sh`；普通业务应用部署走 `k8s` / `vm-deploy`。
+**反触发边界**：已有 Agent 升级或故障恢复交回上层独立升级控制器（K8s Job 或独立宿主控制器，见 `BUILD_DEPLOY_SOP.md`，严禁重跑初装覆盖或从 Agent 自身进程替换自身）；运维侧客户端工具安装由上层按集群接入指南完成；普通业务应用部署走 `k8s` / `vm-deploy`。
 
 ## 一、核心边界与防越权红线（先判断，禁止盲目探索）
 
@@ -29,7 +29,7 @@ description: 指导新 DoOps Agent 接入（K8s Helm / 独立 Linux 宿主机）
    - 控制台 **平台管理 → 首次接入** 提供接入步骤说明与 **「K8s 受限权限 Helm Values 生成器」**（生成按命名空间 RBAC 隔离的 `values.yaml` 片段）；**控制台页面不会直接签发或显示明文接入令牌**。生产环境由平台管理员经控制面签发目标专属 `DOOPS_AGENT_ENROLL_TOKEN`，在目标集群创建 K8s Secret 并通过 `gateway.enrollmentTokenSecret` 挂载至 `/run/secrets/doops-enrollment/token`。
 2. **在目标集群按审查后的 GitOps / Helm 流程初装**（确认切换至目标集群 `kubeconfig`，切勿误装到当前集群）：
    - 标准 Chart：`backend/deploy/helm/doops-agent`，配合审查后的 `-f values.yaml`（设置 `kubeconfig.source=serviceAccount`、`gateway.enrollmentTokenSecret` 与固定 `image.digest`）执行 `helm upgrade --install`。
-   - **安装验收**：确认目标 Pod `1/1 Running` 与实际 `imageID`，在控制台 **监控中心 → Agent 连接与用量** 确认目标在线且状态显示「已注册」，并由上层 CLI 核验 `doops targets --target <t>`（`ENROLLED=YES`）与 `doops capabilities --target <t>`。
+   - **安装验收**：确认目标 Pod `1/1 Running` 与实际 `imageID`，在控制台 **监控中心 → Agent 连接与用量** 确认目标在线且状态显示「已注册」，并由上层核验目标在线登记状态（`ENROLLED=YES`）及所需协议能力就绪。
 3. **登记为集群资产**：
    - 在控制台 **资产台账 → 集群资产** 点击 **「登记待接入集群」** 预登记，或点击 **「从 Agent 导入」**（普通用户为「从 Agent 发现」）关联刚刚上线的 Agent 目标（`cluster/instance`）并自动发现命名空间。
 

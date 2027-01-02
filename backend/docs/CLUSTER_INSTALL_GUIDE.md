@@ -11,7 +11,7 @@ Agent 镜像升级当作同一件事。下列脚本都在 `backend/scripts/` 下
 写 `bash backend/scripts/...`，在 `backend/` 目录内执行时写 `bash scripts/...`；
 根目录的 `scripts/install.sh` 是转发入口，两种写法等价。
 
-接入已有 Gateway 时，先确认其版本及持久库。新建库自带 `agent_status.mode`、`agent_status.kubernetes_available`。升级存量 Gateway 时，由维护者在启动新版前用对应引擎的 SQL 预检并显式补齐缺列；安装或升级 Agent 不会修改控制面的数据库。执行和回读步骤见 [存量 Gateway 的 Agent 能力列迁移](DOOPS_GATEWAY_TUNNEL.md#存量-gateway-的-agent-能力列迁移)。
+接入已有 Gateway 时，先确认其版本及 MongoDB 控制面连接正常；Gateway 启动时会自动幂等初始化全部规范集合与索引（含 `targets` 中的 `mode`/`kubernetes_available` 元数据），安装或升级 Agent 不会修改控制面数据库。详见 [Gateway 隧道与执行生命周期](DOOPS_GATEWAY_TUNNEL.md)。
 
 | 当前状态 | 使用入口 | 前提 |
 | :--- | :--- | :--- |
@@ -53,7 +53,7 @@ doops -session preflight exec --target <自动发现的 target> --cmd hostname
 
 登录支持账号密码交互，不必另外找管理员签发 token。已有登录不要重建隔离配置：
 `DOOPS_CONFIG` 会改变配置及相邻 `auth.json` 的位置，单独 `doops add` 只添加路由，
-不会复制登录态。Agent 免 token 注册不等于操作员免登录访问。
+不会复制登录态。Agent 接入认证与操作员登录认证相互独立。
 
 ### 操作员客户端安装（git、CLI、Skill）
 
@@ -244,11 +244,12 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
    若控制台经服务端代理登录 Gateway，给控制台和 Gateway 配置同一个
    `DOOPS_CONSOLE_FORWARD_SECRET`（Helm/Secret 注入），并按控制台前面的代理层数设置
    `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS`；否则所有控制台用户共享同一个登录限流桶。
-   Gateway 默认对尚未确认过 enrollment 的新 target 开放免密钥注册并允许凭据下发；
-   如 Gateway 开启了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` / `-require-agent-enrollment`
-   （或该 target 已有已确认的 enrollment），则须先签发 enrollment token 并通过
+   Gateway 默认开启强制注册校验（`DOOPS_REQUIRE_AGENT_ENROLLMENT=1` / `-require-agent-enrollment` 默认 `true`）：
+   必须先由管理员在 Gateway 签发该 target 专属的 enrollment token，并通过
    `values.gateway.enrollmentTokenSecret` 注入，否则无 token 的 Agent 会被拒绝（`401`），
-   `doops targets` 也不会出现它。未完成 Gateway 注册与验收前，不宣称 target 已可用。
+   `doops targets` 也不会出现它（仅当 Gateway 显式以 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0` /
+   `-allow-open-agent-registration=true` 启动过渡迁移模式时，未登记新 target 才可临时免密钥接入）。
+   未完成 Gateway 注册与验收前，不宣称 target 已可用。
 
 初装完成后，Agent 生命周期切换统一通过授权、受审计的 Gateway：
 在线且支持新协议的目标使用 `doops upgrade`；旧协议首升、收编、重装和恢复
@@ -285,17 +286,17 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
 ## 空服务器 Docker 首装
 
 支持使用 systemd 的 Ubuntu/Debian，amd64/arm64（所选发布镜像必须包含对应架构）。
-这是首次安装入口，不用于覆盖已有容器。Gateway 默认要求 enrollment token，必须传入 `--enroll-token-file`
-即可直接连入；若目标 Gateway 开启了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 或希望锁定该 target 身份，
-先在 Gateway 执行 `doops-gateway enroll create -cluster <cluster> -instance <instance>`，
-把输出的明文写入仅 root 可读的文件（含 `DOOPS_AGENT_ENROLL_TOKEN=<token>`），用
-`--enroll-token-file` 传入。以下命令从仓库根执行，Unicom 示例：
+这是首次安装入口，不用于覆盖已有容器。Gateway 默认强制要求 enrollment token（`DOOPS_REQUIRE_AGENT_ENROLLMENT=1`）：
+先在 Gateway 主机执行 `doops-gateway enroll create -cluster <cluster> -instance <instance>`，
+把输出的明文写入仅 root 可读的 `0600` 文件（如 `/root/agent-enrollment.env`，含
+`DOOPS_AGENT_ENROLL_TOKEN=<token>`），再通过 `--enroll-token-file` 传入（严禁把令牌明文直接写进命令行参数）。以下命令从仓库根执行，示例：
 
 ```bash
 sudo bash backend/scripts/bootstrap-host-agent.sh \
   --version v1.3.48 \
   --gateway https://doops.l8ai.cn \
-  --cluster doops-unicom --instance unicom-1
+  --cluster doops-unicom --instance unicom-1 \
+  --enroll-token-file /root/agent-enrollment.env
 ```
 
 `v1.3.48` 是明确示例版本，不表示动态最新版。服务器上不放模型配置：Agent 连上

@@ -125,6 +125,24 @@ RETIRED_GUIDANCE = (
     "生产环境建议升级成 K8s/DaemonSet 或容器模式",
 )
 
+# Retired DoSql v1 / DoWeb v1 symbols and inverted Agent enrollment default wording.
+# Scanned across active operator manuals, local Skill/references, and cloud/plugin SKILL.md
+# (excluding historical backend/docs/design/ specs). Uses regex patterns so exact retired
+# identifiers like `mcp_dosql_exec` do not collide with valid v2 names like `mcp_dosql_execute`.
+RETIRED_V1_SKILL_AND_ENROLLMENT_PATTERNS = (
+    ("mcp_doops_web_read", re.compile(r"\bmcp_doops_web_read\b")),
+    ("mcp_doops_web", re.compile(r"\bmcp_doops_web\b")),
+    ("doweb_mjs_path", re.compile(re.escape("/app/skills/doweb/scripts/doweb.mjs"))),
+    ("DOWEB_INTEGRATION.md", re.compile(r"\bDOWEB_INTEGRATION\.md\b")),
+    ("DOSQL_ENGINE_SPEC.md", re.compile(r"\bDOSQL_ENGINE_SPEC\.md\b")),
+    ("mcp_dosql_read", re.compile(r"\bmcp_dosql_read\b")),
+    ("mcp_dosql_exec", re.compile(r"\bmcp_dosql_exec\b")),
+    ("doops sql --mode apply", re.compile(r"\bdoops\s+sql\s+--mode\s+apply\b")),
+    ("doops guide database", re.compile(r"\bdoops\s+guide\s+database\b")),
+    ("inverted_enrollment_tunnel", re.compile(re.escape("Agent 注册默认**开放**"))),
+    ("inverted_enrollment_install", re.compile(re.escape("默认对尚未确认过 enrollment 的新 target 开放免密钥注册"))),
+)
+
 SOURCE_SUFFIXES = {".go", ".sh", ".py", ".mjs", ".js", ".ts", ".tsx", ".yaml", ".yml", ".json", ".md", ".tpl"}
 
 
@@ -149,10 +167,25 @@ def _code_and_contract_files():
 
 def _guidance_files():
     yield ROOT / "skills" / "doops" / "SKILL.md"
+    yield from _files(ROOT / "skills" / "doops" / "references", {".md"})
     yield BACKEND / "README.md"
     yield ROOT / "README.md"
     yield from _files(BACKEND / "docs", {".md"})
     yield from _files(ROOT / "skills" / "agent", {".md"})
+
+
+def _active_operator_and_skill_files():
+    yield ROOT / "skills" / "doops" / "SKILL.md"
+    yield from _files(ROOT / "skills" / "doops" / "references", {".md"})
+    yield BACKEND / "README.md"
+    yield ROOT / "README.md"
+    for path in sorted((BACKEND / "docs").glob("*.md")):
+        if path.is_file():
+            yield path
+    yield from _files(ROOT / "skills" / "agent", {".md"})
+    for path in sorted((ROOT / "plugins").glob("*/SKILL.md")):
+        if path.is_file():
+            yield path
 
 
 def _hits(paths, needles):
@@ -198,6 +231,16 @@ def test_retired_identifiers_do_not_reappear():
 
 def test_retired_guidance_does_not_reappear():
     assert _hits(_guidance_files(), RETIRED_GUIDANCE) == []
+
+
+def test_retired_v1_skills_and_inverted_enrollment_guidance_do_not_reappear():
+    hits = []
+    for path in _active_operator_and_skill_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for label, pattern in RETIRED_V1_SKILL_AND_ENROLLMENT_PATTERNS:
+            if pattern.search(text):
+                hits.append(f"{path.relative_to(ROOT)}: {label}")
+    assert hits == []
 
 
 def test_public_repo_does_not_leak_private_deploy_endpoints():

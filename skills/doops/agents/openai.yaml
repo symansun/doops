@@ -1,0 +1,7 @@
+interface:
+  display_name: "DoOps CLI"
+  short_description: "Operate registered clusters, hosts, databases, and assets via doops CLI"
+  default_prompt: "Use $doops to inspect or operate a registered DoOps Gateway target via ~/.local/bin/doops."
+
+policy:
+  allow_implicit_invocation: true

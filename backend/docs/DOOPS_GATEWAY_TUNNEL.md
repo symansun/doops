@@ -195,39 +195,32 @@ bash scripts/deploy-gateway.sh \
 控制面采用 MongoDB 副本集 + 单活可靠部署：
 
 - MongoDB 副本集（启用 TLS 与事务）：保存用户、token、权限、受管凭据、审计、目标、资产与巡检记录（11 个规范集合）。
-- Agent 注册默认**开放**（针对尚未确认过 enrollment token 的 target）：新 Agent 只需提供
-  `cluster/instance` 即可直接接入 Gateway，并在开放模式下正常接收模型与受管凭据下发。
-- 需要开启强制注册密钥校验时，可在 Gateway 宿主机 `/etc/doops-gateway.env` 设置
-  `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`，或以启动参数 `-require-agent-enrollment` 启动
-  （部署脚本对应 `--require-agent-enrollment`；兼容旧开关
-  `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=0` / `-allow-open-agent-registration=false`）。
-  开启后，所有 Agent 都必须携带该 target 的 enrollment token 才能连接，且未登记会话不会收到任何凭据。
-- 若希望保持开放注册，仅禁止向未登记 Agent 投递或物化受管凭据，可单独设置
+- Agent 注册默认**强制校验 enrollment token**（`-require-agent-enrollment` 默认 `true`，等价 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`）：所有 Agent 必须携带该 target 的 enrollment token 才能连接，未登记会话被拒绝（`401`）且不会收到任何凭据。
+- 仅在受控内网迁移过渡期需要临时允许未登记新 target 免密钥注册时，才可在 Gateway 宿主机 `/etc/doops-gateway.env` 显式设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0`（或启动参数 `-allow-open-agent-registration=true`）；即便开启开放迁移模式，只要某个 target 已完成 enrollment 确认，该 target 后续仍必须携带 enrollment token。
+- 在显式开放迁移模式下，若需禁止向未登记 Agent 投递或物化受管凭据，可单独设置
   `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1` 或 `-require-enrolled-credential-delivery`
   （部署脚本 `--require-enrolled-credential-delivery`；兼容旧开关
   `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=0`）。此时未登记目标显式使用凭据返回
   `409 credential_target_unenrolled`（审计类别同名）。
 - 为指定 target 签发注册密钥：在 Gateway 主机执行
-  `doops-gateway enroll create -cluster <cluster> -instance <instance>`（MySQL 后端须先加载
+  `doops-gateway enroll create -cluster <cluster> -instance <instance>`（须先加载
   `/etc/doops-gateway.env`）。明文只出现在该命令的标准输出里。把 token 放到该 Agent 的环境变量
-  `DOOPS_AGENT_ENROLL_TOKEN`（Helm 用可选的 `gateway.enrollmentTokenSecret` 引用 Secret 注入；
+  `DOOPS_AGENT_ENROLL_TOKEN`（Helm 用 `gateway.enrollmentTokenSecret` 引用 Secret 注入；
   不要放在 `-enroll-token` 命令行参数里，参数会出现在进程列表和 Pod spec 中）。
-  token 本身即可完成首次连接并确认该 target，之后**即使 Gateway 保持显式开放注册**，
+  token 本身即可完成首次连接并确认该 target，之后**即使 Gateway 显式开启开放迁移模式**，
   该已确认 target 的后续连接也必须携带其 enrollment token，防止被无 token 连接顶替。
   不要使用 Gateway user token 或受管凭据。
 - 带 token 的连接始终验证：token 无效、已吊销，或属于另一个 target 时返回 `401`
   （`code=agent_enrollment_auth_failed`），**不会**回退为开放注册。不带 token 且该 target
-  已有已确认的 enrollment，或 Gateway 开启了 `-require-agent-enrollment` /
-  `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 时同样返回 `401`。enrollment 存储不可用时返回 `503`。
+  已有已确认的 enrollment，或 Gateway 处于默认严格模式（`-require-agent-enrollment` /
+  `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`）时同样返回 `401`。enrollment 存储不可用时返回 `503`。
   同一 `cluster/instance` 的无 token 连接永远不能替换一个已确认 target 的在线会话。
-- 只用 `cluster/instance` 连接的无 token Agent 被视为**未 enrollment**：`GET /v1/targets`
+- 仅在显式开启开放迁移模式时，才可能存在只用 `cluster/instance` 连接的无 token Agent（视为**未 enrollment**）：`GET /v1/targets`
   与 `doops targets` 把它标为 `enrolled=false`（CLI 显示 `NO (not enrolled)` 并提示可通过
-  `doops-gateway enroll create` 绑定身份）。在默认开放模式下它可正常接收模型和受管凭据；
-  启用 `-require-agent-enrollment` 或 `-require-enrolled-credential-delivery` 后，它不会收到凭据，
-  显式使用凭据返回 `409 credential_target_unenrolled`。
-- 切换为严格模式顺序：给每个 target `enroll create` → 把 token 写入 Secret → Agent 单独一个 Helm revision
-  注入 token → 确认重连且 `doops-gateway enroll list` 显示 `enforced=true` → 开启
-  `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`（或部署时传 `--require-agent-enrollment`）。
+  `doops-gateway enroll create` 绑定身份）；若同时启用了 `-require-enrolled-credential-delivery`，它不会收到凭据，显式使用凭据返回 `409 credential_target_unenrolled`。
+- 从开放迁移模式收拢回默认严格模式顺序：给每个 target `enroll create` → 把 token 写入 Secret → Agent 单独一个 Helm revision
+  注入 token → 确认重连且 `doops-gateway enroll list` 显示 `enforced=true` → 恢复默认
+  `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`（移除 `-allow-open-agent-registration`）。
 
 ### Agent enrollment 迁移与恢复
 
