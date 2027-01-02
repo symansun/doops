@@ -83,7 +83,7 @@ func TestPluginCatalogJSONInSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal catalog: %v", err)
 	}
-	jsonPath := filepath.Join("..", "..", "..", "..", "lib", "plugins", "builtin-catalog.json")
+	jsonPath := filepath.Join("..", "..", "..", "..", "web", "lib", "plugins", "builtin-catalog.json")
 	if *updatePluginCatalogJSON {
 		if err := os.MkdirAll(filepath.Dir(jsonPath), 0o755); err != nil {
 			t.Fatalf("mkdir lib/plugins: %v", err)
@@ -124,7 +124,7 @@ func TestBuiltinL2ManifestsJSONInSync(t *testing.T) {
 		t.Fatalf("marshal builtin L2 manifests: %v", err)
 	}
 	want := append(raw, '\n')
-	jsonPath := filepath.Join("..", "..", "..", "..", "lib", "plugins", "builtin-l2-manifests.json")
+	jsonPath := filepath.Join("..", "..", "..", "..", "web", "lib", "plugins", "builtin-l2-manifests.json")
 	if *updatePluginCatalogJSON {
 		if err := os.MkdirAll(filepath.Dir(jsonPath), 0o755); err != nil {
 			t.Fatalf("mkdir lib/plugins: %v", err)

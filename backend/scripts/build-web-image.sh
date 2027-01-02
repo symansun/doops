@@ -24,7 +24,7 @@ docker build \
   --build-arg DOOPS_SOURCE_COMMIT="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.revision="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.version="${DOOPS_IMAGE_TAG}" \
-  -f "${REPO_ROOT}/../Dockerfile.web" \
+  -f "${REPO_ROOT}/../web/Dockerfile" \
   -t "${WEB_IMAGE}" \
   "${REPO_ROOT}/.."
 

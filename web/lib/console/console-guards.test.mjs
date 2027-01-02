@@ -92,12 +92,12 @@ test("public portal routes share the unified PortalContainer width contract with
 })
 
 test("whole-site frontend enforces shadcn/ui framework tokens: zero arbitrary px classes, zero bare/hex Tailwind colors, zero legacy CSS primitives, and zero raw tables or form tags", () => {
-  const repoRoot = fileURLToPath(new URL("../..", import.meta.url))
-  assert.ok(existsSync(join(repoRoot, "components.json")), "shadcn/ui components.json must exist")
-  assert.ok(!existsSync(join(repoRoot, "components/ui/modal.tsx")), "duplicate legacy modal.tsx must remain removed")
+  const webRoot = fileURLToPath(new URL("../..", import.meta.url))
+  assert.ok(existsSync(join(webRoot, "components.json")), "shadcn/ui components.json must exist")
+  assert.ok(!existsSync(join(webRoot, "components/ui/modal.tsx")), "duplicate legacy modal.tsx must remain removed")
 
-  const globalsCss = readFileSync(join(repoRoot, "app/globals.css"), "utf8")
-  const consoleCss = readFileSync(join(repoRoot, "app/console/console.css"), "utf8")
+  const globalsCss = readFileSync(join(webRoot, "app/globals.css"), "utf8")
+  const consoleCss = readFileSync(join(webRoot, "app/console/console.css"), "utf8")
   assert.doesNotMatch(globalsCss, /--text-(?:xs|sm|base|lg|xl):/, "app/globals.css must preserve Tailwind v4 standard rem typography scale")
   assert.match(globalsCss, /--sidebar-primary:/, "app/globals.css must define OKLCH shadcn sidebar tokens")
   assert.doesNotMatch(consoleCss, /#[0-9a-fA-F]{3,8}\b/, "app/console/console.css must not hardcode hex colors")
@@ -113,7 +113,7 @@ test("whole-site frontend enforces shadcn/ui framework tokens: zero arbitrary px
     return out
   }
 
-  const files = [...walkTsx(join(repoRoot, "app")), ...walkTsx(join(repoRoot, "components"))]
+  const files = [...walkTsx(join(webRoot, "app")), ...walkTsx(join(webRoot, "components"))]
   assert.ok(files.length > 100, `expected >100 tsx files, got ${files.length}`)
 
   const pxRe = /(?:^|[\s"'`])((?:[a-z0-9-]+:)*[a-z-]+-\[[^\]]*px[^\]]*\])/g
@@ -127,7 +127,7 @@ test("whole-site frontend enforces shadcn/ui framework tokens: zero arbitrary px
 
   const violations = []
   for (const file of files) {
-    const rel = file.slice(repoRoot.length)
+    const rel = file.slice(webRoot.length)
     const content = readFileSync(file, "utf8")
     const isUiPrimitive = rel.startsWith("components/ui/")
     const pxHits = [...content.matchAll(pxRe)].map((m) => m[1])
@@ -228,7 +228,8 @@ test("DEMO_L2_MANIFESTS uses generated builtin-l2-manifests.json as single sourc
 // baseline entry the code no longer needs also fails so the list only shrinks.
 // ---------------------------------------------------------------------------
 
-const repoRoot = fileURLToPath(new URL("../..", import.meta.url))
+const webRoot = fileURLToPath(new URL("../..", import.meta.url))
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url))
 
 function assertShrinkOnly(label, actual, baseline) {
   const added = [...actual].filter((k) => !baseline.has(k)).sort()
@@ -263,21 +264,21 @@ test("G5 SkillPluginHost freeze extends to lib/plugin-workbench.ts and the evide
 })
 
 test("G5 builtin Skill slugs are not hardcoded in new frontend sources", () => {
-  const skillsRoot = join(repoRoot, "backend/agent/internal/server/skills_builtin")
+  const skillsRoot = join(repoRoot, "backend/agent/internal/builtinskills/skills_builtin")
   const slugs = readdirSync(skillsRoot).filter((name) => !name.startsWith("_") && statSync(join(skillsRoot, name)).isDirectory())
   assert.ok(slugs.length >= 5, "builtin skill discovery is broken")
   // ARCHITECTURE_CONVERGENCE_RFC 第 2 批已清零：前端源码统一由 BUILTIN_L2_MANIFESTS 声明式元数据派生，零硬编码内置 Skill slug。
   const baseline = new Map()
   const actual = new Set()
   const walk = (dir) => {
-    for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules") walk(rel)
         continue
       }
       if (!/\.(ts|tsx|mjs)$/.test(entry.name) || /\.test\.(mjs|ts)$/.test(entry.name)) continue
-      const content = readFileSync(join(repoRoot, rel), "utf8")
+      const content = readFileSync(join(webRoot, rel), "utf8")
       for (const slug of slugs) {
         if (new RegExp(`["'\`]${slug}["'\`]`).test(content)) actual.add(`${rel}#${slug}`)
       }
@@ -297,7 +298,7 @@ test("G5 BFF app/api Gateway paths and the assets whitelist match registered Gat
   const servesStatic = (path) => exact.has(path) || prefixes.some((p) => path.startsWith(p))
   const servesHead = (head) => servesStatic(head) || routes.some((r) => r.startsWith(head))
 
-  const assetsRoute = readFileSync(join(repoRoot, "app/api/assets/[kind]/route.ts"), "utf8")
+  const assetsRoute = readFileSync(join(webRoot, "app/api/assets/[kind]/route.ts"), "utf8")
   const whitelistMatch = assetsRoute.match(/const endpoints = new Set\(\[([^\]]+)\]\)/)
   assert.ok(whitelistMatch, "app/api/assets/[kind]/route.ts whitelist must stay a literal Set")
   const whitelist = new Set([...whitelistMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]))
@@ -313,14 +314,14 @@ test("G5 BFF app/api Gateway paths and the assets whitelist match registered Gat
 
   const violations = []
   const walk = (dir) => {
-    for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`
       if (entry.isDirectory()) {
         walk(rel)
         continue
       }
       if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\./.test(entry.name)) continue
-      const content = readFileSync(join(repoRoot, rel), "utf8")
+      const content = readFileSync(join(webRoot, rel), "utf8")
       for (const m of content.matchAll(/"(\/v1\/[^"]*)"/g)) {
         if (!servesStatic(m[1])) violations.push(`${rel}: ${m[1]}`)
       }
@@ -336,7 +337,7 @@ test("G5 BFF app/api Gateway paths and the assets whitelist match registered Gat
 test("whole-site frontend prevents page-element matryoshka nesting (zero double-wrapped tables, zero card-in-card/filterbar/emptystate, and depth <= 1)", () => {
   const walkTsx = (dir) => {
     const out = []
-    for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules") out.push(...walkTsx(rel))
@@ -396,7 +397,7 @@ test("whole-site frontend prevents page-element matryoshka nesting (zero double-
   const violations = []
 
   for (const rel of files) {
-    const src = readFileSync(join(repoRoot, rel), "utf8")
+    const src = readFileSync(join(webRoot, rel), "utf8")
     const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 
     // Collect local helper components/functions that render a non-excluded full box
@@ -645,7 +646,7 @@ test("core console panels unify on TanStack <DataTable> with sticky right action
   ]
   const rawTableViolations = []
   for (const rel of unifiedPanels) {
-    const src = readFileSync(join(repoRoot, rel), "utf8")
+    const src = readFileSync(join(webRoot, rel), "utf8")
     if (!/<DataTable\b/.test(src)) rawTableViolations.push(`${rel}: missing <DataTable>`)
     if (/<Table\b/.test(src)) rawTableViolations.push(`${rel}: fell back to raw <Table> instead of <DataTable>`)
   }
@@ -653,7 +654,7 @@ test("core console panels unify on TanStack <DataTable> with sticky right action
 
   const unboundedTruncateViolations = []
   for (const rel of unifiedPanels) {
-    const src = readFileSync(join(repoRoot, rel), "utf8")
+    const src = readFileSync(join(webRoot, rel), "utf8")
     const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const visitNode = (node, inTable) => {
       let nextInTable = inTable
@@ -695,7 +696,7 @@ test("raw SQL literals are completely absent across Web sources (zero exemptions
   const violations = []
   let scanned = 0
   const walk = (dir) => {
-    for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules") walk(rel)
@@ -704,7 +705,7 @@ test("raw SQL literals are completely absent across Web sources (zero exemptions
       if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\./.test(entry.name)) continue
       scanned++
       if (allowedSqlModules.has(rel)) continue
-      const src = readFileSync(join(repoRoot, rel), "utf8")
+      const src = readFileSync(join(webRoot, rel), "utf8")
       const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
       const checkText = (node, text) => {
         if (isRawSql(text)) {
@@ -770,7 +771,7 @@ test("console top-level views unify padding and max-width through <ConsolePage> 
   ]
   const pageViolations = []
   for (const rel of unifiedViews) {
-    const src = readFileSync(join(repoRoot, rel), "utf8")
+    const src = readFileSync(join(webRoot, rel), "utf8")
     if (!/<ConsolePage\b/.test(src)) {
       pageViolations.push(`${rel}: missing <ConsolePage> root wrapper`)
     }
@@ -786,27 +787,27 @@ test("console top-level views unify padding and max-width through <ConsolePage> 
 })
 
 test("frontend components, lib, and BFF terminal routes stay organized in domain subdirectories with unified suffixes", () => {
-  const flatComponents = readdirSync(join(repoRoot, "components"), { withFileTypes: true }).filter((e) => !e.isDirectory())
+  const flatComponents = readdirSync(join(webRoot, "components"), { withFileTypes: true }).filter((e) => !e.isDirectory())
   assert.deepEqual(
     flatComponents.map((e) => e.name),
     [],
     "components/ root must contain only domain subdirectories (zero flat files)",
   )
 
-  const flatLib = readdirSync(join(repoRoot, "lib"), { withFileTypes: true }).filter((e) => !e.isDirectory())
+  const flatLib = readdirSync(join(webRoot, "lib"), { withFileTypes: true }).filter((e) => !e.isDirectory())
   assert.deepEqual(
     flatLib.map((e) => e.name),
     [],
     "lib/ root must contain only domain subdirectories (zero flat files)",
   )
 
-  const apiEntries = readdirSync(join(repoRoot, "app/api")).filter((name) => name.startsWith("terminal-"))
+  const apiEntries = readdirSync(join(webRoot, "app/api")).filter((name) => name.startsWith("terminal-"))
   assert.deepEqual(apiEntries, [], "terminal BFF routes must nest under app/api/terminal/* instead of flat app/api/terminal-*")
 
   const nonTsxComponents = []
   const legacySuffixComponents = []
   const walkComponents = (dir) => {
-    for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
       const rel = `${dir}/${entry.name}`
       if (entry.isDirectory()) {
         walkComponents(rel)

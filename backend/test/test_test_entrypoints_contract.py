@@ -7,9 +7,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_JSON = ROOT / "package.json"
-TEST_ROOTS = (ROOT / "lib", ROOT / "plugins", ROOT / "skills")
-TEST_PATH = re.compile(r"(?<!\S)(?:lib|plugins|skills)/[^\s]+\.test\.mjs")
+WEB_ROOT = ROOT / "web"
+PACKAGE_JSON = WEB_ROOT / "package.json"
+TEST_ROOTS = (WEB_ROOT / "lib", ROOT / "plugins", ROOT / "skills")
+TEST_PATH = re.compile(r"(?<!\S)(?:lib|\.\./(?:plugins|skills))/[^\s]+\.test\.mjs")
 
 
 def _declared_test_files() -> list[str]:
@@ -17,7 +18,9 @@ def _declared_test_files() -> list[str]:
     declared: list[str] = []
     for name, command in package.get("scripts", {}).items():
         if name.startswith("test:"):
-            declared.extend(TEST_PATH.findall(command))
+            for raw in TEST_PATH.findall(command):
+                resolved = (WEB_ROOT / raw).resolve()
+                declared.append(resolved.relative_to(ROOT).as_posix())
     return declared
 
 

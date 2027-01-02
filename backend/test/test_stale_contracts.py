@@ -203,7 +203,7 @@ def _public_sanitize_files():
     yield ROOT / ".cnb.yml"
     for name in ("agent", "cli", "deploy", "gateway", "scripts", "tunnel-gateway"):
         yield from _files(BACKEND / name, SOURCE_SUFFIXES | {".txt"})
-    for name in ("app", "components", "lib", "plugins", "skills"):
+    for name in ("web", "plugins", "skills"):
         yield from _files(ROOT / name)
     yield from _files(BACKEND / "docs", {".md"})
     yield BACKEND / "README.md"

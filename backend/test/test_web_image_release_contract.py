@@ -16,7 +16,7 @@ def test_web_image_release_builds_smokes_and_pushes_immutable_image():
     assert ': "${DOOPS_SOURCE_COMMIT:?DOOPS_SOURCE_COMMIT is required}"' in script
     assert "DOOPS_IMAGE_TAG is required" in script
     assert 'WEB_IMAGE="${DOOPS_IMAGE_REGISTRY}/${DOOPS_IMAGE_REPOSITORY}/web:${DOOPS_IMAGE_TAG}"' in script
-    assert '-f "${REPO_ROOT}/../Dockerfile.web"' in script
+    assert '-f "${REPO_ROOT}/../web/Dockerfile"' in script
     assert '--label org.opencontainers.image.revision="${DOOPS_SOURCE_COMMIT}"' in script
     assert '--label org.opencontainers.image.version="${DOOPS_IMAGE_TAG}"' in script
     assert "DOOPS_CONSOLE_ALLOWED_GATEWAYS=https://doops.invalid" in script

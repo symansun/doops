@@ -13,6 +13,7 @@
 // Body images use `../images/x.png` (relative to the language directory) and are
 // served by `app/blog/images/[...path]/route.ts`.
 
+import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -52,9 +53,14 @@ const NON_ARTICLE_FILE = /^(?:readme|index)\.md$/i
 const LIST_ITEM = /^\s*-\s+(.*)$/
 const FIELD_PAIR = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/
 
-/** `blog/` for a checkout or an installed console image. */
-export function blogRoot(root: string = process.cwd()): string {
-  return join(root, "blog")
+/** `blog/` for a checkout (from repo root or `web/`) or an installed console image. */
+export function blogRoot(root?: string): string {
+  const base = root ?? process.cwd()
+  const direct = join(base, "blog")
+  if ((root === undefined || root === process.cwd()) && !existsSync(direct) && existsSync(join(base, "..", "blog"))) {
+    return join(base, "..", "blog")
+  }
+  return direct
 }
 
 /**
@@ -196,7 +202,7 @@ function buildMeta(
 }
 
 /** Article files of one language, newest first (ties broken by slug). */
-export async function listPosts(lang: BlogLang, root: string = process.cwd()): Promise<BlogPostMeta[]> {
+export async function listPosts(lang: BlogLang, root?: string): Promise<BlogPostMeta[]> {
   const directory = join(blogRoot(root), lang)
   let entries: string[]
   try {
@@ -220,13 +226,13 @@ export async function listPosts(lang: BlogLang, root: string = process.cwd()): P
 }
 
 /** Slugs published for one language; used for static params and the switcher. */
-export async function listPostSlugs(lang: BlogLang, root: string = process.cwd()): Promise<string[]> {
+export async function listPostSlugs(lang: BlogLang, root?: string): Promise<string[]> {
   const posts = await listPosts(lang, root)
   return posts.map((post) => post.slug)
 }
 
 /** Slugs grouped by language, so the switcher can stay on the same article. */
-export async function slugMap(root: string = process.cwd()): Promise<Record<BlogLang, string[]>> {
+export async function slugMap(root?: string): Promise<Record<BlogLang, string[]>> {
   const grouped = await Promise.all(BLOG_LANGS.map(async (lang) => [lang, await listPostSlugs(lang, root)] as const))
   return Object.fromEntries(grouped) as Record<BlogLang, string[]>
 }
@@ -238,7 +244,7 @@ export async function slugMap(root: string = process.cwd()): Promise<Record<Blog
 export async function getPost(
   lang: BlogLang,
   slug: string,
-  root: string = process.cwd(),
+  root?: string,
 ): Promise<BlogPost | null> {
   const directory = join(blogRoot(root), lang)
   const wanted = slug.trim()

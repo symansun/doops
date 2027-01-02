@@ -44,9 +44,9 @@ jobs:
           sarif_file: 'trivy-fs-results.sarif'
           category: 'trivy-fs'
 
-      - name: Build web image from Dockerfile.web
+      - name: Build web image from web/Dockerfile
         run: |
-          docker build -f Dockerfile.web \
+          docker build -f web/Dockerfile \
             --build-arg DOOPS_RELEASE_TAG=ci \
             --build-arg DOOPS_SOURCE_COMMIT=${{ github.sha }} \
             -t docker.io/symansun/doops-web:${{ github.sha }} .

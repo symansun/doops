@@ -6,6 +6,7 @@
 // (for example the figure design doc), and those must never be reachable from
 // the public web.
 
+import { existsSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { extname, join, resolve, sep } from "node:path"
 
@@ -19,7 +20,9 @@ export const dynamic = "force-dynamic"
 // why the filesystem calls below carry turbopackIgnore hints: without them the
 // file tracer cannot prove the subfolder, warns about tracing the whole project,
 // and copies every repository file into .next/standalone.
-const IMAGE_ROOT = join(process.cwd(), "blog", "images")
+const IMAGE_ROOT = existsSync(join(process.cwd(), "blog", "images"))
+  ? join(process.cwd(), "blog", "images")
+  : join(process.cwd(), "..", "blog", "images")
 
 const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",

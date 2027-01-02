@@ -124,10 +124,12 @@ jobs:
             backend/gateway/go.sum
 
       - name: Enable pnpm
+        working-directory: web
         run: corepack enable
 
       - name: Resolve pnpm store directory
         id: pnpm-store
+        working-directory: web
         shell: bash
         run: echo "dir=$(pnpm store path)" >> "$GITHUB_OUTPUT"
 
@@ -135,31 +137,36 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-store.outputs.dir }}
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
           restore-keys: |
             pnpm-store-${{ runner.os }}-
 
       - name: Cache Next.js build
         uses: actions/cache@v4
         with:
-          path: .next/cache
-          key: next-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'next.config.*') }}
+          path: web/.next/cache
+          key: next-cache-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}-${{ hashFiles('web/app/**', 'web/components/**', 'web/lib/**', 'web/next.config.*') }}
           restore-keys: |
-            next-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-cache-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}-
 
       - name: Install web dependencies
+        working-directory: web
         run: pnpm install --frozen-lockfile
 
       - name: Test gateway proxy policy
+        working-directory: web
         run: pnpm test:gateway-policy
 
       - name: Test web console
+        working-directory: web
         run: pnpm test:console
 
       - name: Typecheck web console
+        working-directory: web
         run: pnpm exec tsc --noEmit
 
       - name: Build web console
+        working-directory: web
         run: pnpm build
 
   contract-tests:

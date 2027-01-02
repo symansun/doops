@@ -1,8 +1,12 @@
 .git
 .next
+**/.next
 node_modules
+**/node_modules
 tsconfig.tsbuildinfo
+**/tsconfig.tsbuildinfo
 next-env.d.ts
+**/next-env.d.ts
 .pytest_cache
 __pycache__
 *.pyc

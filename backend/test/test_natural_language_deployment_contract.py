@@ -7,7 +7,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
 CLI = BACKEND / "cli" / "cmd" / "doops" / "main.go"
-CI_GUIDE = ROOT / "components" / "deploy" / "cicd-guide.tsx"
+CI_GUIDE = ROOT / "web" / "components" / "deploy" / "cicd-guide.tsx"
 
 
 def _server_implementation():

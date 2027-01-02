@@ -37,7 +37,7 @@ export async function generateMetadata({ params }: DocPageProps): Promise<Metada
 export default async function DocDetailPage({ params }: DocPageProps) {
   const { slug } = await params
   const { showGitHubLinks } = readPortalPublicConfig()
-  const loaded = await loadDocBySlug(slug, process.cwd(), { showGitHubLinks })
+  const loaded = await loadDocBySlug(slug, undefined, { showGitHubLinks })
   if (!loaded) notFound()
 
   const { entry, headingTitle, body, toc, readingMinutes, prev, next } = loaded

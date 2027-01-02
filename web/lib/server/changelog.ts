@@ -7,6 +7,7 @@
 // that strips it) still renders the console; the dialog has no notes and its
 // entry stays disabled instead of failing the page.
 
+import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -14,15 +15,21 @@ import { parseChangelog, type ChangelogRelease } from "../console/changelog.ts"
 
 export const CHANGELOG_FILENAME = "CHANGELOG.md"
 
-export async function loadChangelogMarkdown(root: string = process.cwd()): Promise<string | null> {
+export async function loadChangelogMarkdown(root?: string): Promise<string | null> {
+  const base = root ?? process.cwd()
+  const direct = join(base, CHANGELOG_FILENAME)
+  const target =
+    (root === undefined || root === process.cwd()) && !existsSync(direct) && existsSync(join(base, "..", CHANGELOG_FILENAME))
+      ? join(base, "..", CHANGELOG_FILENAME)
+      : direct
   try {
-    return await readFile(join(root, CHANGELOG_FILENAME), "utf8")
+    return await readFile(target, "utf8")
   } catch {
     return null
   }
 }
 
-export async function loadChangelogReleases(root: string = process.cwd()): Promise<ChangelogRelease[]> {
+export async function loadChangelogReleases(root?: string): Promise<ChangelogRelease[]> {
   const markdown = await loadChangelogMarkdown(root)
   if (!markdown) return []
   return parseChangelog(markdown).releases

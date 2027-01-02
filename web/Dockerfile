@@ -18,7 +18,7 @@ FROM node:24-alpine AS deps
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/.npmrc ./
 RUN pnpm install --frozen-lockfile
 
 FROM node:24-alpine AS builder
@@ -26,16 +26,16 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
 COPY --from=deps /app/node_modules ./node_modules
-COPY app ./app
-COPY components ./components
-COPY lib ./lib
+COPY web/app ./app
+COPY web/components ./components
+COPY web/lib ./lib
 # The console reads its release log at build time (lib/server/changelog.ts).
 COPY CHANGELOG.md ./CHANGELOG.md
 # Blog articles are prerendered from blog/ at build time (lib/portal/blog.ts).
 COPY blog ./blog
 # Product documentation pages are prerendered from backend/docs/ (lib/portal/docs.ts).
 COPY backend/docs ./backend/docs
-COPY next.config.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml postcss.config.mjs tsconfig.json ./
+COPY web/next.config.mjs web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/postcss.config.mjs web/tsconfig.json ./
 RUN pnpm build
 
 FROM node:24-alpine AS runner
@@ -56,7 +56,7 @@ COPY --from=go-builder /out/doops-gateway /usr/local/bin/doops-gateway
 COPY --from=go-builder /out/tunnel-gateway /usr/local/bin/tunnel-gateway
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
-COPY public ./public
+COPY web/public ./public
 # The console prerenders the release log, but keep the file in the runtime image
 # so a future dynamic /console keeps working with the same cwd contract.
 COPY --from=builder /app/CHANGELOG.md ./CHANGELOG.md

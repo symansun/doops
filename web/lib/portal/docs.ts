@@ -2,6 +2,7 @@
 // Reads authoritative Markdown directly from `backend/docs/` (copied into the
 // Docker image by Dockerfile.web) so the web portal never drifts from repo truth.
 
+import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -31,8 +32,13 @@ export interface LoadedDoc {
 const FRONT_MATTER_OPEN = /^---[ \t]*\r?\n/
 const FRONT_MATTER_CLOSE = /^---[ \t]*(?:\r?\n|$)/m
 
-export function docsRoot(root: string = process.cwd()): string {
-  return join(root, "backend", "docs")
+export function docsRoot(root?: string): string {
+  const base = root ?? process.cwd()
+  const direct = join(base, "backend", "docs")
+  if ((root === undefined || root === process.cwd()) && !existsSync(direct) && existsSync(join(base, "..", "backend", "docs"))) {
+    return join(base, "..", "backend", "docs")
+  }
+  return direct
 }
 
 function stripFrontMatter(markdown: string): string {
@@ -58,7 +64,7 @@ function stripLeadingHeading(markdown: string): { heading: string | null; body: 
 
 export async function loadDocBySlug(
   slug: string,
-  root: string = process.cwd(),
+  root?: string,
   options?: { showGitHubLinks?: boolean },
 ): Promise<LoadedDoc | null> {
   const entry = findDocBySlug(slug)
@@ -104,8 +110,9 @@ function toPlainSearchText(markdown: string): string {
 
 const searchIndexCache = new Map<string, Promise<DocSearchEntry[]>>()
 
-export function buildDocsSearchIndex(root: string = process.cwd()): Promise<DocSearchEntry[]> {
-  const cached = searchIndexCache.get(root)
+export function buildDocsSearchIndex(root?: string): Promise<DocSearchEntry[]> {
+  const cacheKey = root ?? process.cwd()
+  const cached = searchIndexCache.get(cacheKey)
   if (cached) return cached
 
   const pending = Promise.all(
@@ -129,6 +136,6 @@ export function buildDocsSearchIndex(root: string = process.cwd()): Promise<DocS
       }
     }),
   )
-  searchIndexCache.set(root, pending)
+  searchIndexCache.set(cacheKey, pending)
   return pending
 }
