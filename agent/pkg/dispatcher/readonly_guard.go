@@ -79,8 +79,10 @@ func CheckReadOnlyArgv(argv []string) error {
 	if len(argv) == 0 {
 		return readOnlyBlocked("empty command", "")
 	}
-	if blockedFile, blocked := InspectShellCredentialFileRead("", argv); blocked {
-		return &BlockedError{Rule: RuleDenyCredFileRead, Hint: hintDenyCredFileRead, Matched: blockedFile}
+	if GuardPolicyFromEnv().Enabled(RuleDenyCredFileRead) {
+		if blockedFile, blocked := InspectShellCredentialFileRead("", argv); blocked {
+			return &BlockedError{Rule: RuleDenyCredFileRead, Hint: hintDenyCredFileRead, Matched: blockedFile}
+		}
 	}
 	return checkReadOnlyArgvDepth(argv, strings.Join(argv, " "), 0)
 }
@@ -93,12 +95,15 @@ func checkReadOnlyShellDepth(command string, depth int) error {
 	if depth > 4 {
 		return readOnlyBlocked("nested shell depth exceeded", trimmed)
 	}
-	if denied := checkCredentialFileReadGuard(trimmed); denied != nil {
-		return denied
+	policy := GuardPolicyFromEnv()
+	if policy.Enabled(RuleDenyCredFileRead) {
+		if denied := checkCredentialFileReadGuard(trimmed); denied != nil {
+			return denied
+		}
 	}
 	if denied := checkK8SShellASTWithPolicy(trimmed, GuardPolicy{
 		RuleDenyK8SMutationReadOnly: true,
-		RuleDenyK8SSecretRead:       true,
+		RuleDenyK8SSecretRead:       policy.Enabled(RuleDenyK8SSecretRead),
 	}); denied != nil {
 		return denied
 	}
@@ -245,7 +250,7 @@ func checkReadOnlyArgvDepth(argv []string, rawCommand string, depth int) error {
 		words := commandWords(argv[idx:])
 		if denied := checkK8SCommandGuardWithPolicy(rawCommand, words, GuardPolicy{
 			RuleDenyK8SMutationReadOnly: true,
-			RuleDenyK8SSecretRead:       true,
+			RuleDenyK8SSecretRead:       GuardPolicyFromEnv().Enabled(RuleDenyK8SSecretRead),
 		}); denied != nil {
 			return denied
 		}

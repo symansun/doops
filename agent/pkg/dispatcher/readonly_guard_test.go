@@ -53,8 +53,6 @@ func TestCheckReadOnlyShellBlocksMutationsAndEscapes(t *testing.T) {
 		{"kubectl-apply", "kubectl apply -f deploy.yaml"},
 		{"kubectl-delete", "kubectl delete pod api-0"},
 		{"kubectl-exec", "kubectl exec -it api-0 -- sh"},
-		{"kubectl-secret-yaml", "kubectl get secret db -o yaml"},
-		{"kubectl-secret-custom-columns", "kubectl get secret db -o custom-columns=D:.data"},
 		{"helm-upgrade", "helm upgrade --install app ./chart"},
 		{"docker-rm", "docker rm -f web"},
 		{"docker-exec", "docker exec web sh -c id"},
@@ -68,8 +66,6 @@ func TestCheckReadOnlyShellBlocksMutationsAndEscapes(t *testing.T) {
 		{"find-exec", "find /tmp -exec rm {} +"},
 		{"sed-inplace", "sed -i 's/a/b/g' /tmp/conf"},
 		{"git-commit", "git commit -m test"},
-		{"cred-file-pgpass", "cat ~/.pgpass"},
-		{"cred-file-shadow", "head -n 5 /etc/shadow"},
 	}
 	for _, tc := range blocked {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,35 +79,66 @@ func TestCheckReadOnlyShellBlocksMutationsAndEscapes(t *testing.T) {
 			}
 		})
 	}
+
+	// Secret and credential file reads are open by default in read-only mode
+	// and blocked only when their guards are explicitly enabled.
+	t.Setenv(EnabledGuardsEnv, "")
+	t.Setenv(DisabledGuardsEnv, "")
+	optInReadOnly := []string{
+		"kubectl get secret db -o yaml",
+		"kubectl get secret db -o custom-columns=D:.data",
+		"cat ~/.pgpass",
+		"head -n 5 /etc/shadow",
+	}
+	for _, cmd := range optInReadOnly {
+		if err := CheckReadOnlyShell(cmd); err != nil {
+			t.Fatalf("default open CheckReadOnlyShell(%q) must allow read, got %v", cmd, err)
+		}
+	}
+	t.Setenv(EnabledGuardsEnv, RuleDenyK8SSecretRead+","+RuleDenyCredFileRead)
+	for _, cmd := range optInReadOnly {
+		if err := CheckReadOnlyShell(cmd); err == nil {
+			t.Fatalf("expected opt-in CheckReadOnlyShell(%q) to block, got nil", cmd)
+		}
+	}
 }
 
 func TestCheckReadOnlyArgvBlocksAndAllows(t *testing.T) {
+	t.Setenv(EnabledGuardsEnv, "")
+	t.Setenv(DisabledGuardsEnv, "")
 	if err := CheckReadOnlyArgv([]string{"kubectl", "get", "pods", "-A"}); err != nil {
 		t.Fatalf("expected kubectl get pods argv allowed, got %v", err)
+	}
+	if err := CheckReadOnlyArgv([]string{"cat", "/etc/shadow"}); err != nil {
+		t.Fatalf("expected default open CheckReadOnlyArgv to allow cat /etc/shadow, got %v", err)
 	}
 	for _, argv := range [][]string{
 		{"sudo", "ls"},
 		{"rm", "-f", "/tmp/a"},
 		{"kubectl", "delete", "pod", "api-0"},
-		{"cat", "/etc/shadow"},
 		{"python3", "-c", "print(1)"},
 	} {
 		if err := CheckReadOnlyArgv(argv); err == nil {
 			t.Fatalf("expected CheckReadOnlyArgv(%v) to block, got nil", argv)
 		}
 	}
+	t.Setenv(EnabledGuardsEnv, RuleDenyCredFileRead)
+	if err := CheckReadOnlyArgv([]string{"cat", "/etc/shadow"}); err == nil {
+		t.Fatal("expected opt-in deny_credential_file_read to block CheckReadOnlyArgv(cat /etc/shadow)")
+	}
 }
 
-func TestCredentialFileReadGuardDefaultOptOut(t *testing.T) {
+func TestCredentialFileReadGuardDefaultOpenAndOptIn(t *testing.T) {
+	t.Setenv(EnabledGuardsEnv, "")
 	t.Setenv(DisabledGuardsEnv, "")
 	defaults := DefaultGuardPolicy()
-	for _, rule := range []string{RuleDenyRmRootFilesystem, RuleDenyK8SSecretRead, RuleDenyCredFileRead} {
-		if !defaults[rule] {
-			t.Fatalf("expected %s enabled by default in DefaultGuardPolicy()", rule)
-		}
+	if !defaults[RuleDenyRmRootFilesystem] {
+		t.Fatalf("expected %s enabled by default in DefaultGuardPolicy()", RuleDenyRmRootFilesystem)
 	}
-	if defaults[RuleAgentSelfInstallConfirm] {
-		t.Fatalf("expected %s default disabled", RuleAgentSelfInstallConfirm)
+	for _, rule := range []string{RuleDenyK8SSecretRead, RuleDenyCredFileRead, RuleAgentSelfInstallConfirm, RuleDenyK8SMutationReadOnly} {
+		if defaults[rule] {
+			t.Fatalf("expected %s disabled by default in open mode", rule)
+		}
 	}
 
 	credCmds := []string{
@@ -121,27 +148,30 @@ func TestCredentialFileReadGuardDefaultOptOut(t *testing.T) {
 		"grep -i pass ~/.my.cnf",
 	}
 	for _, cmd := range credCmds {
-		err := Check(cmd)
-		if err == nil {
-			t.Fatalf("expected default policy to block credential file read %q", cmd)
-		}
-		if !strings.Contains(err.Error(), RuleDenyCredFileRead) {
-			t.Fatalf("expected rule %s in error for %q, got %v", RuleDenyCredFileRead, cmd, err)
+		if err := Check(cmd); err != nil {
+			t.Fatalf("default open policy must allow %q, got %v", cmd, err)
 		}
 	}
 
-	// Explicit opt-out via GuardPolicy map disables the rule.
-	if err := CheckWithPolicy("cat ~/.pgpass", GuardPolicy{RuleDenyCredFileRead: false}); err != nil {
-		t.Fatalf("expected opt-out GuardPolicy to allow cat ~/.pgpass, got %v", err)
+	// Explicit opt-in via GuardPolicy map or DOOPS_ENABLED_GUARDS blocks credential file reads.
+	t.Setenv(EnabledGuardsEnv, RuleDenyCredFileRead)
+	for _, cmd := range credCmds {
+		err := Check(cmd)
+		if err == nil || !strings.Contains(err.Error(), RuleDenyCredFileRead) {
+			t.Fatalf("expected opt-in %s to block %q, got %v", RuleDenyCredFileRead, cmd, err)
+		}
 	}
-	// Explicit opt-out via env var disables the rule.
+	if err := CheckWithPolicy("cat ~/.pgpass", GuardPolicy{RuleDenyCredFileRead: false}); err != nil {
+		t.Fatalf("expected GuardPolicy override to allow cat ~/.pgpass, got %v", err)
+	}
 	t.Setenv(DisabledGuardsEnv, RuleDenyCredFileRead)
 	if err := Check("cat ~/.pgpass"); err != nil {
-		t.Fatalf("expected DOOPS_DISABLED_GUARDS opt-out to allow cat ~/.pgpass, got %v", err)
+		t.Fatalf("expected DOOPS_DISABLED_GUARDS to override DOOPS_ENABLED_GUARDS, got %v", err)
 	}
 }
 
 func TestK8SSecretExportFlagsCoverTemplateAndCustomColumns(t *testing.T) {
+	t.Setenv(EnabledGuardsEnv, RuleDenyK8SSecretRead)
 	t.Setenv(DisabledGuardsEnv, "")
 	blocked := []string{
 		"kubectl get secret db-pass -o custom-columns=DATA:.data",
@@ -154,7 +184,7 @@ func TestK8SSecretExportFlagsCoverTemplateAndCustomColumns(t *testing.T) {
 	for _, cmd := range blocked {
 		err := Check(cmd)
 		if err == nil || !strings.Contains(err.Error(), RuleDenyK8SSecretRead) {
-			t.Fatalf("expected %q blocked by %s, got %v", cmd, RuleDenyK8SSecretRead, err)
+			t.Fatalf("expected %q blocked by %s when enabled, got %v", cmd, RuleDenyK8SSecretRead, err)
 		}
 	}
 	for _, okCmd := range []string{"kubectl get secrets -A", "kubectl describe secret/db-pass -n prod"} {

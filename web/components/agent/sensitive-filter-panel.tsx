@@ -411,7 +411,7 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
           <section className="rounded-lg border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
               <div>
-                <h3 className="text-sm font-semibold">内置安全拦截策略（默认全部放行，按需开启）</h3>
+                <h3 className="text-sm font-semibold">内置安全拦截策略（默认开放，按需开启）</h3>
                 <p className="text-xs text-muted-foreground">
                   平台仅提供推荐建议，不强制写死拦截；开启后由 Gateway 对新提交的命令立即生效并记入审计。
                 </p>

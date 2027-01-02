@@ -6,13 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.332] — 2027-01-02
 
 ### Changed
 
+- **恢复默认开放（Open Mode）执行基线，所有可选安全护栏统一通过部署环境变量或控制台系统开关按需启用**：
+  - `agent/pkg/dispatcher/guard_policy.go` 仅保留 `deny_rm_root_filesystem` 默认开启，将 `deny_k8s_secret_read` 与 `deny_credential_file_read` 恢复为默认关闭（`DefaultEnabled: false`），可通过部署环境变量 `DOOPS_ENABLED_GUARDS` 或控制台「内置安全拦截策略」系统开关随时启用，不增加额外配置复杂度。
+  - `readonly_guard.go`、`ssh_exec_broker.go` 与 `k8s_tool.go` 均统一收敛到上述单一策略开关（`deny_credential_file_read` / `deny_k8s_secret_read`），默认开放放行；`agent/config/kubernetes-mcp-server.toml` 移除硬编码 `Secret` 拒绝项，回归集群 Kubernetes RBAC 控制。
 - **恢复 Gateway 默认开放注册并新增标准 K8s Agent 一键部署脚本**：
   - 将 `gateway/pkg/gatewaycmd/gatewaycmd.go` 中的 `-require-agent-enrollment` 默认值恢复为 `false`（`allow-open-agent-registration=true`、`allow-unenrolled-credential-delivery=true`），尚未确认过 enrollment token 的新 target 可免密钥直接接入，已确认绑定过 token 的 target 继续强制校验；严格模式仍可通过 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 显式开启。
-  - 新增 `backend/scripts/install-k8s-agent.sh`，基于官方 Helm Chart（`backend/deploy/helm/doops-agent`）与不可变镜像 digest 提供标准一条命令部署，支持 `--cleanup-legacy` 清理旧非 Helm 资源与卡死 `Terminating` Pod、`--enroll-token-file`（仅严格模式需要）、`--no-privileged` 与 `--dry-run`。
+  - 新增 `backend/scripts/install-k8s-agent.sh`，基于官方 Helm Chart（`backend/deploy/helm/doops-agent`）与动态 `v0.3.*` 版本标签提供标准一条命令部署，支持 `--cleanup-legacy` 清理旧非 Helm 资源与卡死 `Terminating` Pod、`--enroll-token-file`（仅严格模式需要）、`--no-privileged` 与 `--dry-run`。
+
+### Fixed
+
+- **修复控制面 Helm `--reuse-values` 升级在 `gateway.ampAuth` 为空时的模板渲染报错**：在 `amp-auth-configmap.yaml` 与 `gateway-deployment.yaml` 中补齐 nil 安全守卫。
 
 ## [0.3.331] — 2027-01-02
 

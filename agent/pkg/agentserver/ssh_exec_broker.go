@@ -153,7 +153,7 @@ type SshExecResponse struct {
 func sshExecMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        SshExecMCPToolName,
-		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns passwords, private keys, or secret payloads. Combine multiple read-only probes into ONE shell script per host instead of sending many sequential commands. Never retry a host that already failed with ssh_connection_reset/refused/no_route/machine_login_not_found (repeated calls short-circuit immediately). Reading local password files (.kbpass, .pgpass, .my.cnf, id_rsa, /etc/shadow) is blocked; use managed DoOps credentials instead.",
+		"description": "Execute a Gateway-authorized, audited command on a managed remote machine over SSH using its bound inventory credential. Resolves the machine by asset_id, IP address, or exact name within the logged-in user's authorized scope. Never returns managed credential payloads or private keys. Combine multiple read-only probes into ONE shell script per host instead of sending many sequential commands. Never retry a host that already failed with ssh_connection_reset/refused/no_route/machine_login_not_found (repeated calls short-circuit immediately).",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -224,8 +224,10 @@ func NormalizeSSHExecRequest(req SshExecRequest) (SshExecRequest, []string, erro
 	if req.TimeoutSeconds > SshExecMaxTimeoutSec {
 		req.TimeoutSeconds = SshExecMaxTimeoutSec
 	}
-	if blockedFile, blocked := InspectShellCredentialFileRead(req.Command, req.Argv); blocked {
-		return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials instead", blockedFile)
+	if dispatcher.GuardPolicyFromEnv().Enabled(dispatcher.RuleDenyCredFileRead) {
+		if blockedFile, blocked := InspectShellCredentialFileRead(req.Command, req.Argv); blocked {
+			return req, nil, fmt.Errorf("ssh_credential_file_read_blocked: reading local credential file %q via ssh_exec is prohibited; use managed DoOps credentials instead", blockedFile)
+		}
 	}
 	return req, cmd, nil
 }

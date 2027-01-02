@@ -45,7 +45,7 @@ type readonlyExecResponse struct {
 func readonlyExecMCPToolDefinition() map[string]interface{} {
 	return map[string]interface{}{
 		"name":        ReadonlyExecMCPToolName,
-		"description": "Execute a read-only diagnostic shell command on the local target host/container during non-apply ask sessions. Enforces strict POSIX shell AST read-only validation (blocks file writes, privilege escalation, K8s/Helm/Docker/systemd mutations, credential file reads, and arbitrary script interpreters) and automatically redacts secret patterns from output.",
+		"description": "Execute a read-only diagnostic shell command on the local target host/container during non-apply ask sessions. Enforces strict POSIX shell AST read-only validation (blocks file writes, privilege escalation, K8s/Helm/Docker/systemd mutations, and arbitrary script interpreters) and automatically redacts active model secret values from output.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{

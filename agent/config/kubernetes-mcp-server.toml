@@ -1,15 +1,10 @@
 # Red Hat containers/kubernetes-mcp-server (Apache-2.0) read-only runtime configuration
-# for DoOps Agent. Provides clean client-go structured reads while denying raw Secret
-# and TokenRequest access (ServiceAccount metadata remains inspectable for troubleshooting).
+# for DoOps Agent. Provides clean client-go structured reads governed by the cluster's
+# Kubernetes RBAC (TokenRequest remains denied because it mints new credentials).
 
 read_only = true
 disable_destructive = true
 toolsets = ["core", "helm", "config"]
-
-[[denied_resources]]
-group = ""
-version = "v1"
-kind = "Secret"
 
 [[denied_resources]]
 group = "authentication.k8s.io"

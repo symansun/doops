@@ -90,25 +90,27 @@ def test_shell_guard_policy_blocks_selected_commands_before_execution(wrapper, t
     (tmp_path / ".bash_profile").write_text(f'export PATH="{tmp_path}:$PATH"\n')
     env = {"PATH": f"{tmp_path}:{os.defpath}", "HOME": str(tmp_path)}
 
-    # Default opt-out baseline blocks K8s Secret export and `rm -rf /` before
-    # execution, while optional rules such as `agent_self_install_confirm` stay
-    # opt-in unless explicitly enabled.
+    # Default open mode blocks only `rm -rf /`; K8s Secret export and package
+    # installs are allowed unless explicitly enabled via DOOPS_ENABLED_GUARDS.
     marker = tmp_path / "started"
     stub = tmp_path / "rm"
     stub.write_text("#!/bin/sh\n: > started\nexit 17\n")
     stub.chmod(0o755)
 
-    for command, rule in (
-        (["rm", "-rf", "/"], "deny_rm_root_filesystem"),
-        (["kubectl", "get", "secret", "db", "-o", "yaml"], "deny_k8s_secret_read"),
-    ):
-        result = subprocess.run(
-            [wrapper, "--argv", *command],
-            cwd=tmp_path, env={**env, "PATH": str(tmp_path)}, text=True, capture_output=True,
-        )
-        assert result.returncode == 1
-        assert f"blocked_command({rule})" in result.stderr
-        assert not marker.exists()
+    root_res = subprocess.run(
+        [wrapper, "--argv", "rm", "-rf", "/"],
+        cwd=tmp_path, env={**env, "PATH": str(tmp_path)}, text=True, capture_output=True,
+    )
+    assert root_res.returncode == 1
+    assert "blocked_command(deny_rm_root_filesystem)" in root_res.stderr
+    assert not marker.exists()
+
+    secret_res = subprocess.run(
+        [wrapper, "-c", "kubectl get secret db -o yaml"],
+        cwd=tmp_path, env=env, text=True, capture_output=True,
+    )
+    assert secret_res.returncode == 0
+    assert secret_res.stdout.strip() == "kubectl:get secret db -o yaml"
 
     install_res = subprocess.run(
         [wrapper, "-c", "apt-get install -y jq"],
@@ -117,16 +119,16 @@ def test_shell_guard_policy_blocks_selected_commands_before_execution(wrapper, t
     assert install_res.returncode == 0
     assert install_res.stdout.strip() == "apt-get:install -y jq"
 
-    # Explicit opt-out via DOOPS_DISABLED_GUARDS allows the disabled rule.
-    secret_res = subprocess.run(
-        [wrapper, "-c", "kubectl get secret db -o yaml"],
+    # Explicit deploy-time opt-in via DOOPS_ENABLED_GUARDS blocks K8s Secret export before execution.
+    opt_in_res = subprocess.run(
+        [wrapper, "--argv", "kubectl", "get", "secret", "db", "-o", "yaml"],
         cwd=tmp_path,
-        env={**env, "DOOPS_DISABLED_GUARDS": "deny_k8s_secret_read"},
+        env={**env, "PATH": str(tmp_path), "DOOPS_ENABLED_GUARDS": "deny_k8s_secret_read"},
         text=True,
         capture_output=True,
     )
-    assert secret_res.returncode == 0
-    assert secret_res.stdout.strip() == "kubectl:get secret db -o yaml"
+    assert opt_in_res.returncode == 1
+    assert "blocked_command(deny_k8s_secret_read)" in opt_in_res.stderr
 
 
 def test_cancel_targets_original_bash_pid(wrapper, tmp_path):

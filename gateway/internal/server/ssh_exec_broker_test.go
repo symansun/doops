@@ -104,16 +104,56 @@ func TestSSHExecBrokerRoundTripAndRedaction(t *testing.T) {
 	if !strings.Contains(out, "Sep 02 failed") {
 		t.Fatalf("unexpected output: %s", out)
 	}
+	// Default open mode allows reading remote config/backup files over an authorized machine
+	// (cat ~/.my.cnf in read-only session, and encoded pipelines in --apply session).
+	t.Setenv("DOOPS_ENABLED_GUARDS", "")
+	t.Setenv("DOOPS_DISABLED_GUARDS", "")
+	unbindApply := agentserver.BindSessionInventorySearchWithOptions("sess-ssh-apply", "tok_ssh_apply", true, func(_ context.Context, method string, params any) (json.RawMessage, error) {
+		gotMethod = method
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &gotParams); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true,"machine":"m-1","output":"ok"}`), nil
+	})
+	defer unbindApply()
+	for _, tc := range []struct {
+		sess string
+		cmd  string
+	}{
+		{"sess-ssh-1", "cat ~/.my.cnf"},
+		{"sess-ssh-apply", "cat /opt/scripts/backup.sh | base64"},
+	} {
+		payload, _ := json.Marshal(map[string]any{"machine": "m-1", "command": tc.cmd})
+		if _, err := agentserver.HandleSSHExecMCPCall(context.Background(), tc.sess, payload); err != nil {
+			t.Fatalf("default open handleSSHExecMCPCall(%q) was blocked: %v", tc.cmd, err)
+		}
+		if gotParams.Command != tc.cmd {
+			t.Fatalf("broker altered command: got %q want %q", gotParams.Command, tc.cmd)
+		}
+	}
+	// Opt-in deny_credential_file_read blocks those reads before reaching the SSH broker.
+	t.Setenv("DOOPS_ENABLED_GUARDS", "deny_credential_file_read")
 	previous := gotParams.Command
-	for _, rawCmd := range []string{"cat ~/.my.cnf", "cat /opt/scripts/backup.sh | base64"} {
-		payload, _ := json.Marshal(map[string]any{"machine": "m-1", "command": rawCmd})
-		if _, err := agentserver.HandleSSHExecMCPCall(context.Background(), "sess-ssh-1", payload); err == nil || !strings.Contains(err.Error(), "ssh_credential_file_read_blocked") {
-			t.Fatalf("expected credential-file protection, got %v", err)
+	for _, tc := range []struct {
+		sess string
+		cmd  string
+	}{
+		{"sess-ssh-1", "cat ~/.my.cnf"},
+		{"sess-ssh-apply", "cat /opt/scripts/backup.sh | base64"},
+	} {
+		payload, _ := json.Marshal(map[string]any{"machine": "m-1", "command": tc.cmd})
+		if _, err := agentserver.HandleSSHExecMCPCall(context.Background(), tc.sess, payload); err == nil || !strings.Contains(err.Error(), "ssh_credential_file_read_blocked") {
+			t.Fatalf("expected opt-in credential-file protection for %q, got %v", tc.cmd, err)
 		}
 		if gotParams.Command != previous {
 			t.Fatal("blocked request reached the SSH broker")
 		}
 	}
+	t.Setenv("DOOPS_ENABLED_GUARDS", "")
 	if _, err := agentserver.HandleSSHExecMCPCall(context.Background(), "sess-missing", json.RawMessage(`{"machine":"m-1","command":"id"}`)); err == nil {
 		t.Fatal("expected missing session to fail closed")
 	}

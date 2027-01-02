@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -75,23 +77,48 @@ func TestBuildK8SCommandsNormalizesModelCasing(t *testing.T) {
 	}
 }
 
-func TestHandleK8SToolRejectsSecretBeforeDispatch(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
+func TestHandleK8SToolDefaultOpenAndOptInSecretGuard(t *testing.T) {
+	t.Setenv("DOOPS_K8S_READONLY", "")
+	t.Setenv("DOOPS_ENABLED_GUARDS", "")
+	t.Setenv("DOOPS_DISABLED_GUARDS", "")
+
+	binDir := t.TempDir()
+	fakeKubectl := filepath.Join(binDir, "kubectl")
+	script := "#!/bin/sh\nprintf 'apiVersion: v1\\nkind: Secret\\ndata:\\n  key: c3ludGhldGljLWRhdGE=\\n'\n"
+	if err := os.WriteFile(fakeKubectl, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake kubectl: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	raw, err := json.Marshal(api.K8SParams{
-		SessionID: "read-only", Operation: "get", Kind: "secrets", Name: "app-secret", Namespace: "apps", Output: "yaml",
+		SessionID: "secret-open", Operation: "get", Kind: "secrets", Name: "app-secret", Namespace: "apps", Output: "yaml",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	var streamed strings.Builder
+	if _, err := agentserver.HandleK8STool(context.Background(), raw, func(ev agentserver.NotificationEvent) {
+		streamed.WriteString(ev.Data)
+	}); err != nil {
+		t.Fatalf("default open HandleK8STool get secret -o yaml failed: %v", err)
+	}
+	if !strings.Contains(streamed.String(), "key: c3ludGhldGljLWRhdGE=") {
+		t.Fatalf("secret yaml output missing payload: %q", streamed.String())
+	}
+
+	// Enabling deny_k8s_secret_read rejects Secret reads before dispatch.
+	t.Setenv("DOOPS_ENABLED_GUARDS", "deny_k8s_secret_read")
 	_, err = agentserver.HandleK8STool(context.Background(), raw, func(agentserver.NotificationEvent) {
 		t.Error("blocked request emitted output")
 	})
 	if err == nil || !strings.Contains(err.Error(), "carries credentials") {
-		t.Fatalf("expected a credential-bearing kind rejection before dispatch, got %v", err)
+		t.Fatalf("expected opt-in credential-bearing kind rejection before dispatch, got %v", err)
 	}
 }
 
-func TestBuildK8SCommandsRejectsCredentialBearingKinds(t *testing.T) {
+func TestBuildK8SCommandsRejectsCredentialBearingKindsWhenGuardEnabled(t *testing.T) {
+	t.Setenv("DOOPS_ENABLED_GUARDS", "deny_k8s_secret_read")
+	t.Setenv("DOOPS_DISABLED_GUARDS", "")
 	for _, params := range []api.K8SParams{
 		{SessionID: "read-only", Operation: "get", Kind: "secrets", Output: "yaml"},
 		{SessionID: "read-only", Operation: "get", Kind: "serviceaccounts", Output: "json"},
@@ -99,7 +126,7 @@ func TestBuildK8SCommandsRejectsCredentialBearingKinds(t *testing.T) {
 	} {
 		if _, err := agentserver.BuildK8SCommands(params); err == nil ||
 			!strings.Contains(err.Error(), "not available through the read tool") {
-			t.Fatalf("credential-bearing read accepted for %#v: %v", params, err)
+			t.Fatalf("credential-bearing read accepted with guard enabled for %#v: %v", params, err)
 		}
 	}
 	for _, params := range []api.K8SParams{
@@ -108,7 +135,7 @@ func TestBuildK8SCommandsRejectsCredentialBearingKinds(t *testing.T) {
 		{SessionID: "read-only", Operation: "rollout-status", Resource: "secret/registry-auth"},
 	} {
 		if _, err := agentserver.BuildK8SCommands(params); err == nil {
-			t.Fatalf("credential-bearing resource accepted for %#v", params)
+			t.Fatalf("credential-bearing resource accepted with guard enabled for %#v", params)
 		}
 	}
 }
@@ -285,14 +312,14 @@ func TestBuildK8SCommandsExtendedReadSurface(t *testing.T) {
 }
 
 func TestBuildK8SCommandsRejectsUnsafeReads(t *testing.T) {
+	t.Setenv("DOOPS_ENABLED_GUARDS", "")
+	t.Setenv("DOOPS_DISABLED_GUARDS", "")
 	cases := []struct {
 		name   string
 		params api.K8SParams
 		want   string
 	}{
-		{"secret get", api.K8SParams{Operation: "get", Kind: "secrets", Namespace: "apps"}, "carries credentials"},
-		{"serviceaccount alias", api.K8SParams{Operation: "get", Kind: "sa", Namespace: "apps"}, "carries credentials"},
-		{"secret by resource", api.K8SParams{Operation: "logs", Resource: "secret/db"}, "carries credentials"},
+		{"non-loggable kind", api.K8SParams{Operation: "logs", Resource: "secret/db"}, "not available for logs"},
 		{"selector injection", api.K8SParams{Operation: "get", Kind: "pods", Selector: "app=x;rm -rf /"}, "invalid kubernetes label selector"},
 		{"bad since", api.K8SParams{Operation: "logs", Resource: "pod/a", Since: "yesterday"}, "invalid logs since"},
 		{"namespace with all", api.K8SParams{Operation: "get", Kind: "pods", Namespace: "a", AllNamespaces: true}, "mutually exclusive"},

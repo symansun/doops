@@ -6,13 +6,15 @@ import (
 	"testing"
 )
 
-func TestK8SGuardAllowsNormalOpsAndBlocksSecretsByDefault(t *testing.T) {
+func TestK8SGuardDefaultOpenAndOptInSecretBlock(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "")
 	t.Setenv(EnabledGuardsEnv, "")
 	t.Setenv(DisabledGuardsEnv, "")
 
-	// Normal daily SRE operations remain allowed under the default opt-out baseline.
-	allowed := []string{
+	// Openness is the default for an authorized target: daily SRE ops, Secret
+	// exports, kubeconfig raw views, and token minting are allowed unless the
+	// optional guard is explicitly enabled.
+	secretAndOps := []string{
 		"kubectl get secrets -n oilan",
 		"kubectl describe secret/oilan-ai-wildcard-tls -n oilan",
 		"kubectl get sa -n oilan -o yaml",
@@ -22,15 +24,33 @@ func TestK8SGuardAllowsNormalOpsAndBlocksSecretsByDefault(t *testing.T) {
 		"kubectl exec -it h3-image-abc -n oilan -- nvidia-smi",
 		"helm get values zhiyong-h3-image -n oilan",
 		"helm list -A",
+		"kubectl get secret db-pass -o yaml",
+		"kubectl get secrets -A -o json",
+		"kubectl get pods,secrets -n prod -o=yaml",
+		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
+		"kubectl get secret db-pass -o custom-columns=DATA:.data",
+		"kubectl get secret db-pass -o template --template='{{.data}}'",
+		"kubectl get --raw /api/v1/namespaces/default/secrets",
+		"kubectl config view --raw",
+		"kubectl create token default -n default",
+		"cat ~/.pgpass",
+		"apt-get install -y jq",
 	}
-	for _, cmd := range allowed {
+	for _, cmd := range secretAndOps {
 		if err := Check(cmd); err != nil {
-			t.Fatalf("normal SRE command %q must not be blocked by default, got %v", cmd, err)
+			t.Fatalf("default open policy must allow %q, got %v", cmd, err)
 		}
 	}
+	if _, err := CommandContext(context.Background(), "kubectl", "get", "secret", "db-pass", "-o", "yaml"); err != nil {
+		t.Fatalf("CommandContext for kubectl get secret -o yaml must be allowed by default, got %v", err)
+	}
+	// Root filesystem deletion remains the single default built-in protection.
+	if err := Check("rm -rf /"); err == nil {
+		t.Fatal("default policy must still block rm -rf /")
+	}
 
-	// Secret payload export (including custom-columns / template), root rm, and
-	// credential file reads are blocked by default unless explicitly opted out.
+	// Enabling deny_k8s_secret_read via DOOPS_ENABLED_GUARDS enforces Secret export blocking.
+	t.Setenv(EnabledGuardsEnv, RuleDenyK8SSecretRead)
 	blockedSecrets := []string{
 		"kubectl get secret db-pass -o yaml",
 		"kubectl get secrets -A -o json",
@@ -61,37 +81,24 @@ func TestK8SGuardAllowsNormalOpsAndBlocksSecretsByDefault(t *testing.T) {
 		}
 	}
 	if _, err := CommandContext(context.Background(), "kubectl", "get", "secret", "db-pass", "-o", "yaml"); err == nil {
-		t.Fatal("CommandContext for kubectl get secret -o yaml must be blocked by default")
+		t.Fatal("CommandContext for kubectl get secret -o yaml must be blocked when deny_k8s_secret_read is enabled")
 	}
 }
 
-func TestK8SGuardSupportsExplicitOptOut(t *testing.T) {
+func TestK8SGuardSupportsExplicitOptOutOfRootDelete(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "")
 	t.Setenv(EnabledGuardsEnv, "")
-	t.Setenv(DisabledGuardsEnv, RuleDenyK8SSecretRead+","+RuleDenyRmRootFilesystem+","+RuleDenyCredFileRead)
+	t.Setenv(DisabledGuardsEnv, RuleDenyRmRootFilesystem)
 
-	// Explicit opt-out restores open execution for opted-out rules.
-	for _, cmd := range []string{
-		"kubectl get secret db-pass -o yaml",
-		"kubectl get secret db-pass -o custom-columns=DATA:.data",
-		"kubectl get secrets -A -o json",
-		"kubectl get secret/h3-api-key -o jsonpath={.data.key}",
-		"kubectl get --raw /api/v1/namespaces/default/secrets",
-		"kubectl config view --raw",
-		"kubectl create token default -n default",
-		"rm -rf /",
-		"cat ~/.pgpass",
-		"apt-get install -y jq",
-	} {
-		if err := Check(cmd); err != nil {
-			t.Fatalf("opted-out policy must allow %q, got %v", cmd, err)
-		}
+	if err := Check("rm -rf /"); err != nil {
+		t.Fatalf("explicitly opted-out root delete guard must allow command, got %v", err)
 	}
 }
 
 func TestK8SGuardOptInReadOnlyModeBlocksMutations(t *testing.T) {
 	t.Setenv(K8SReadOnlyEnv, "1")
-	t.Setenv(DisabledGuardsEnv, RuleDenyK8SSecretRead)
+	t.Setenv(EnabledGuardsEnv, "")
+	t.Setenv(DisabledGuardsEnv, "")
 
 	for _, cmd := range []string{
 		"kubectl get nodes -o wide",

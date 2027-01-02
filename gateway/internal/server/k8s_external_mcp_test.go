@@ -49,17 +49,17 @@ func TestK8SExternalMCPConfigContainsReadOnlyAndDeniedCredentials(t *testing.T) 
 	if topLevel["read_only"] != "true" || topLevel["disable_destructive"] != "true" {
 		t.Fatalf("expected read_only=true and disable_destructive=true, got %#v", topLevel)
 	}
-	hasSecret, hasTokenRequest := false, false
+	hasTokenRequest := false
 	for _, res := range deniedResources {
 		if strings.EqualFold(res["kind"], "Secret") {
-			hasSecret = true
+			t.Fatalf("kubernetes-mcp-server.toml must not hard-deny Secret reads in default open mode: %#v", res)
 		}
 		if strings.EqualFold(res["kind"], "TokenRequest") {
 			hasTokenRequest = true
 		}
 	}
-	if !hasSecret || !hasTokenRequest {
-		t.Fatalf("expected Secret and TokenRequest in denied_resources, got %#v", deniedResources)
+	if !hasTokenRequest {
+		t.Fatalf("expected TokenRequest in denied_resources, got %#v", deniedResources)
 	}
 }
 

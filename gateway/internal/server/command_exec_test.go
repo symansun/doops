@@ -101,16 +101,12 @@ func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *tes
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Default Opt-Out baseline blocks `kubectl get secret -o yaml`.
-	if _, _, _, err := agentserver.ExecuteRawCommand(context.Background(), "kubectl get secret db-pass -o yaml"); err == nil || !strings.Contains(err.Error(), "deny_k8s_secret_read") {
-		t.Fatalf("expected default Opt-Out baseline to block kubectl get secret -o yaml, got %v", err)
-	}
-
-	// Explicit Opt-Out allows the command; default stream redacts both KV passwords and active model secrets.
-	t.Setenv("DOOPS_DISABLED_GUARDS", "deny_k8s_secret_read")
+	// Default open baseline allows `kubectl get secret -o yaml`; default stream redacts KV passwords and active model secrets.
+	t.Setenv("DOOPS_ENABLED_GUARDS", "")
+	t.Setenv("DOOPS_DISABLED_GUARDS", "")
 	cmd, stdout, stderr, err := agentserver.ExecuteRawCommand(context.Background(), "kubectl get secret db-pass -o yaml")
 	if err != nil {
-		t.Fatalf("executeRawCommand with opt-out must succeed, got %v", err)
+		t.Fatalf("executeRawCommand in default open mode must succeed, got %v", err)
 	}
 	var defaultOut strings.Builder
 	if err := agentserver.WaitCommandStreams(context.Background(), cmd, stdout, stderr, func(ev agentserver.NotificationEvent) {
@@ -125,7 +121,7 @@ func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *tes
 	// Raw output mode preserves generic KV payload while still scrubbing high-confidence & active model secrets.
 	cmdRaw, stdoutRaw, stderrRaw, err := agentserver.ExecuteRawCommand(context.Background(), "kubectl get secret db-pass -o yaml")
 	if err != nil {
-		t.Fatalf("executeRawCommand (raw) with opt-out must succeed, got %v", err)
+		t.Fatalf("executeRawCommand (raw) in default open mode must succeed, got %v", err)
 	}
 	var rawOut strings.Builder
 	if err := agentserver.WaitCommandStreamsWithMode(context.Background(), cmdRaw, stdoutRaw, stderrRaw, func(ev agentserver.NotificationEvent) {
@@ -139,6 +135,12 @@ func TestExecuteRawCommandStreamsSecretDataAndScrubsOnlyActiveModelSecret(t *tes
 	}
 	if strings.Contains(got, modelKeyCanary) {
 		t.Fatalf("active model key canary leaked into raw exec stream: %q", got)
+	}
+
+	// Opt-in guard blocks `kubectl get secret -o yaml` when enabled at deploy time.
+	t.Setenv("DOOPS_ENABLED_GUARDS", "deny_k8s_secret_read")
+	if _, _, _, err := agentserver.ExecuteRawCommand(context.Background(), "kubectl get secret db-pass -o yaml"); err == nil || !strings.Contains(err.Error(), "deny_k8s_secret_read") {
+		t.Fatalf("expected opt-in deny_k8s_secret_read to block kubectl get secret -o yaml, got %v", err)
 	}
 }
 

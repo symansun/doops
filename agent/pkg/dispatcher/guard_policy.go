@@ -49,18 +49,18 @@ var builtinGuardCatalog = []GuardRuleMeta{
 	{
 		ID:             RuleDenyK8SSecretRead,
 		Label:          "拦截导出 K8s Secret 明文与 Token",
-		Description:    "拦截 `kubectl get secret -o yaml/json/jsonpath/go-template/template/custom-columns`、`kubectl --raw` 访问 `/secrets`/`/token`/`config` 及 `kubectl create token`；不影响 `get secrets`、`describe secret` 等元数据查看。",
-		Recommendation: "strongly_recommended",
-		DefaultEnabled: true,
-		RiskNote:       "关闭后命令回显的 base64 Secret 或 Token 可能进入审计日志及 AI 模型上下文；跨服务复用凭据推荐走「凭据中心 → 导入 Secret」私有控制通道。",
+		Description:    "拦截 `kubectl get secret -o yaml/json/jsonpath/go-template/template/custom-columns`、`kubectl --raw` 访问 `/secrets`/`/token`/`config`、`kubectl create token` 以及 `doops k8s` 读取 Secret；不影响 `get secrets`、`describe secret` 等元数据查看。",
+		Recommendation: "recommended",
+		DefaultEnabled: false,
+		RiskNote:       "开启后将阻止通过 Shell 或 `doops k8s` 导出 K8s Secret 明文；跨服务复用凭据推荐走「凭据中心 → 导入 Secret」私有控制通道。",
 	},
 	{
 		ID:             RuleDenyCredFileRead,
 		Label:          "拦截读取本地明文凭据文件",
-		Description:    "通过 POSIX Shell AST 拦截读取 `.pgpass`/`.kbpass`/`.my.cnf`/`id_rsa`/`/etc/shadow`/`/.docker/config.json`/`/.kube/config` 等常见明文凭据文件及编码转储管道。",
-		Recommendation: "strongly_recommended",
-		DefaultEnabled: true,
-		RiskNote:       "关闭后允许直接通过 Shell/SSH 读取常见本地明文凭据文件；推荐统一使用 DoOps 托管凭据中心。",
+		Description:    "通过 POSIX Shell AST 拦截 Shell/SSH 读取 `.pgpass`/`.kbpass`/`.my.cnf`/`id_rsa`/`/etc/shadow`/`/.docker/config.json`/`/.kube/config` 等常见明文凭据文件及编码转储管道。",
+		Recommendation: "recommended",
+		DefaultEnabled: false,
+		RiskNote:       "开启后将阻止通过 Shell/SSH 直接读取常见本地凭据文件；跨主机凭据管理推荐统一使用 DoOps 托管凭据中心。",
 	},
 	{
 		ID:             RuleAgentSelfInstallConfirm,
@@ -113,7 +113,9 @@ func (p GuardPolicy) Enabled(id string) bool {
 	return p[id]
 }
 
-// DefaultGuardPolicy returns the default opt-out security baseline policy.
+// DefaultGuardPolicy returns the default open baseline policy: only root
+// filesystem deletion (`rm -rf /`) is enabled by default; all other built-in
+// guards are opt-in via deployment env or console system switches.
 func DefaultGuardPolicy() GuardPolicy {
 	out := make(GuardPolicy, len(builtinGuardCatalog))
 	for _, item := range builtinGuardCatalog {

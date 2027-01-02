@@ -54,8 +54,10 @@ var (
 		"limitrange": true, "limitranges": true, "resourcequota": true, "resourcequotas": true, "quota": true,
 		"customresourcedefinition": true, "customresourcedefinitions": true, "crd": true, "crds": true,
 		"lease": true, "leases": true,
+		"secret": true, "secrets": true,
+		"serviceaccount": true, "serviceaccounts": true, "sa": true,
 	}
-	// Secrets and ServiceAccount tokens carry credentials and stay out of the read tool.
+	// Secrets and ServiceAccount tokens are denied when deny_k8s_secret_read is explicitly enabled.
 	k8sCredentialKinds = map[string]bool{
 		"secret": true, "secrets": true, "serviceaccount": true, "serviceaccounts": true, "sa": true,
 		"token": true, "tokenrequest": true, "tokenrequests": true,
@@ -181,9 +183,11 @@ func BuildK8SCommands(params api.K8SParams) ([]k8sCommand, error) {
 	if params.AllNamespaces && params.Namespace != "" {
 		return nil, fmt.Errorf("all_namespaces and namespace are mutually exclusive")
 	}
-	for _, kind := range []string{params.Kind, k8sResourceKind(params.Resource)} {
-		if k8sCredentialKinds[kind] {
-			return nil, fmt.Errorf("kubernetes kind %q is not available through the read tool: it carries credentials", kind)
+	if dispatcher.GuardPolicyFromEnv().Enabled(dispatcher.RuleDenyK8SSecretRead) {
+		for _, kind := range []string{params.Kind, k8sResourceKind(params.Resource)} {
+			if k8sCredentialKinds[kind] {
+				return nil, fmt.Errorf("kubernetes kind %q is not available through the read tool: it carries credentials", kind)
+			}
 		}
 	}
 	if params.Tail < 0 || params.Tail > 10000 {
