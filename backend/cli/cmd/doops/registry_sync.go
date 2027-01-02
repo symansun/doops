@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 )
@@ -20,11 +19,11 @@ func runRegistryCommand(args []string, sessionName string, servers []Server, con
 		return fmt.Errorf("用法: doops registry sync --target <target> --source-registry <registry/path> --target-registry <registry/path> --tag <tag> [--source-authfile <remote-path>] [--target-authfile <remote-path>] --image <name> (可重复)")
 	}
 	registryFlags := flag.NewFlagSet("registry sync", flag.ContinueOnError)
-	registryFlags.SetOutput(os.Stdout)
-	var target, sourceRegistry, targetRegistry, tag, sourceAuthfile, targetAuthfile string
+	var target, subSession, sourceRegistry, targetRegistry, tag, sourceAuthfile, targetAuthfile string
 	var timeoutSeconds int
 	var images stringListFlag
 	registryFlags.StringVar(&target, "target", "", "Configured Gateway target")
+	registryFlags.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
 	registryFlags.StringVar(&sourceRegistry, "source-registry", "", "Source registry/repository prefix")
 	registryFlags.StringVar(&targetRegistry, "target-registry", "", "Target registry/repository prefix")
 	registryFlags.StringVar(&tag, "tag", "", "Immutable release tag")
@@ -32,22 +31,22 @@ func runRegistryCommand(args []string, sessionName string, servers []Server, con
 	registryFlags.StringVar(&targetAuthfile, "target-authfile", "", "Remote target registry authfile path (default: the authfile the Gateway delivered to the target)")
 	registryFlags.IntVar(&timeoutSeconds, "timeout", 600, "Timeout per copy/inspect operation in seconds")
 	registryFlags.Var(&images, "image", "Image name without registry/tag (repeatable)")
-	if err := registryFlags.Parse(args[1:]); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(registryFlags, args[1:], stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
-	// Help must work without a session or config, so these checks follow parsing.
-	sessionName = resolveSession(sessionName)
+	if strings.TrimSpace(subSession) != "" && strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(subSession)
+	}
 	if configErr != nil {
 		return configErr
 	}
 	if target == "" || sourceRegistry == "" || targetRegistry == "" || tag == "" || len(images) == 0 {
-		return fmt.Errorf("registry sync requires --target, --source-registry, --target-registry, --tag and at least one --image")
+		return &exitCodeError{code: 2, err: fmt.Errorf("registry sync requires --target, --source-registry, --target-registry, --tag and at least one --image")}
 	}
 	if timeoutSeconds <= 0 {
-		return fmt.Errorf("--timeout must be positive")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--timeout must be positive")}
 	}
 	for name, value := range map[string]string{
 		"--source-registry": sourceRegistry,
@@ -68,6 +67,7 @@ func runRegistryCommand(args []string, sessionName string, servers []Server, con
 	if server == nil {
 		return errTargetNotFound(servers, target)
 	}
+	sessionName = resolveSession(sessionName)
 	client := NewMCPClient(*server, NewSessionStore(), sessionName, false)
 	client.Token = mustResolveToken(*server)
 	defer client.Close()

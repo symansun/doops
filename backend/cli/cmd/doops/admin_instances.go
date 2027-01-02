@@ -99,8 +99,7 @@ func GatewayAdminInstanceDelete(gateway, adminToken, cluster, instance string) (
 
 func runAdminInstances(args []string, servers []Server, configErr error) {
 	if err := runAdminInstancesWithWriter(args, servers, configErr, os.Stdout); err != nil {
-		fmt.Printf("Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
 	}
 }
 
@@ -138,14 +137,12 @@ func runAdminInstanceList(args []string, servers []Server, configErr error, stdo
 	var target string
 	var includeHistory bool
 	fs := flag.NewFlagSet("admin instance list", flag.ContinueOnError)
-	fs.SetOutput(stdout)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.BoolVar(&includeHistory, "include-history", false, "Include offline history and archived instances")
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(fs, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	gateway, token, err := resolveCredentialGateway(target, servers, configErr)
 	if err != nil {
@@ -169,15 +166,13 @@ func runAdminInstanceArchive(args []string, servers []Server, configErr error, s
 	}
 	var target, cluster, instance string
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stdout)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&cluster, "cluster", "", "Target cluster name")
 	fs.StringVar(&instance, "instance", "", "Target instance name")
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(fs, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if strings.TrimSpace(cluster) == "" || strings.TrimSpace(instance) == "" {
 		return fmt.Errorf("--cluster and --instance are required")
@@ -198,15 +193,13 @@ func runAdminInstanceArchive(args []string, servers []Server, configErr error, s
 func runAdminInstanceDelete(args []string, servers []Server, configErr error, stdout io.Writer) error {
 	var target, cluster, instance string
 	fs := flag.NewFlagSet("admin instance delete", flag.ContinueOnError)
-	fs.SetOutput(stdout)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&cluster, "cluster", "", "Offline target cluster name to decommission")
 	fs.StringVar(&instance, "instance", "", "Offline target instance name to decommission")
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(fs, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if strings.TrimSpace(cluster) == "" || strings.TrimSpace(instance) == "" {
 		return fmt.Errorf("--cluster and --instance are required")

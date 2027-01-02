@@ -12,13 +12,132 @@ import (
 )
 
 var (
-	fencedCodeBlockRe = regexp.MustCompile("(?s)```.*?```")
+	fencedCodeBlockRe = regexp.MustCompile("(?s)```([A-Za-z0-9_-]*)\\n(.*?)```")
 	inlineCodeSpanRe  = regexp.MustCompile("`([^`]+)`")
 	guideTopicsSpanRe = regexp.MustCompile(`^doops\s+guide\s+<([^>]+)>$`)
 	guideSingleRe     = regexp.MustCompile(`^doops\s+guide\s+([a-z][a-z0-9-]*)\b`)
 	sqlModeValuesRe   = regexp.MustCompile(`--mode\s+([a-z0-9_|\\]+)`)
 	validWordRe       = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
+
+func extractFencedShellDoopsLines(markdown string) []string {
+	matches := fencedCodeBlockRe.FindAllStringSubmatch(markdown, -1)
+	var out []string
+	for _, m := range matches {
+		lang := strings.ToLower(strings.TrimSpace(m[1]))
+		if lang != "" && lang != "bash" && lang != "sh" && lang != "shell" && lang != "zsh" {
+			continue
+		}
+		lines := strings.Split(m[2], "\n")
+		for i := 0; i < len(lines); i++ {
+			line := strings.TrimSpace(lines[i])
+			if !docShellLine.MatchString(line) {
+				continue
+			}
+			joined := line
+			for strings.HasSuffix(joined, `\`) && i+1 < len(lines) {
+				i++
+				joined = strings.TrimSuffix(joined, `\`) + " " + strings.TrimSpace(lines[i])
+			}
+			if idx := strings.Index(joined, " #"); idx >= 0 {
+				joined = strings.TrimSpace(joined[:idx])
+			}
+			out = append(out, joined)
+		}
+	}
+	return out
+}
+
+func parseSkillDocInvocations(raw string) []docInvocation {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(raw), "doops")
+	if !ok {
+		return nil
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return nil
+	}
+	rest = docQuoted.ReplaceAllString(rest, "")
+	for _, stop := range []string{" -- ", " | ", " && ", " ; ", "; ", " 2>", " >"} {
+		if i := strings.Index(rest, stop); i >= 0 {
+			rest = rest[:i]
+		}
+	}
+	rest = strings.TrimSuffix(rest, " --")
+
+	words := strings.Fields(rest)
+	var wordChoices [][]string
+	for i := 0; i < len(words); i++ {
+		w := strings.Trim(words[i], "[]()`,.")
+		if w == "-session" || w == "--session" {
+			i++
+			continue
+		}
+		if docGlobalFlags[w] {
+			continue
+		}
+		if strings.HasPrefix(w, "-") || strings.HasPrefix(w, "<") {
+			break
+		}
+		alts := strings.Split(strings.ReplaceAll(w, `\|`, "|"), "|")
+		validAlts := make([]string, 0, len(alts))
+		for _, a := range alts {
+			a = strings.Trim(strings.TrimSpace(a), "[]()<>`,.")
+			if validWordRe.MatchString(a) {
+				validAlts = append(validAlts, a)
+			}
+		}
+		if len(validAlts) == 0 {
+			break
+		}
+		wordChoices = append(wordChoices, validAlts)
+	}
+	if len(wordChoices) == 0 {
+		return nil
+	}
+
+	// Expand Cartesian product of subcommand alternatives (capped for safety).
+	paths := [][]string{{}}
+	for _, choices := range wordChoices {
+		next := make([][]string, 0, len(paths)*len(choices))
+		for _, prefix := range paths {
+			for _, choice := range choices {
+				cand := append(append([]string(nil), prefix...), choice)
+				next = append(next, cand)
+			}
+		}
+		paths = next
+		if len(paths) > 32 {
+			paths = paths[:32]
+			break
+		}
+	}
+
+	var flags []string
+	for _, token := range docFlagToken.FindAllStringSubmatch(rest, -1) {
+		flagName := strings.TrimLeft(token[1], "-")
+		if docGlobalFlags["-"+flagName] {
+			continue
+		}
+		flags = append(flags, token[1])
+	}
+
+	seen := map[string]bool{}
+	var results []docInvocation
+	for _, p := range paths {
+		depth := skillDocSubcommandDepth(p)
+		if len(p) > depth+1 {
+			p = p[:depth+1]
+		}
+		key := strings.Join(p, " ")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		results = append(results, docInvocation{path: p, flags: flags})
+	}
+	return results
+}
 
 func repoRootFromDoopsCLI(t *testing.T) string {
 	t.Helper()
@@ -123,7 +242,7 @@ func skillDocSubcommandDepth(words []string) int {
 			switch words[1] {
 			case "release", "policy", "rollout":
 				return 2
-			case "status":
+			case "status", "discover":
 				return 1
 			}
 		}
@@ -169,11 +288,9 @@ func runCompiledCLIHelp(t *testing.T, binary, home string, path []string) (strin
 func TestSkillDocCommandsAndGuidesMatchCompiledCLI(t *testing.T) {
 	root := repoRootFromDoopsCLI(t)
 	skillPath := filepath.Join(root, "skills", "doops", "SKILL.md")
-	rawBytes, err := os.ReadFile(skillPath)
-	if err != nil {
-		t.Fatalf("read SKILL.md: %v", err)
+	if _, err := os.Stat(skillPath); err != nil {
+		t.Fatalf("stat SKILL.md: %v", err)
 	}
-	content := string(rawBytes)
 
 	binary := buildDoopsCLIBinary(t)
 	home := t.TempDir()
@@ -191,65 +308,108 @@ func TestSkillDocCommandsAndGuidesMatchCompiledCLI(t *testing.T) {
 		return text
 	}
 
-	spans := extractInlineDoopsSpans(content)
-	if len(spans) < 25 {
-		t.Fatalf("expected >= 25 inline doops command spans in SKILL.md, got %d", len(spans))
+	docFiles := []string{skillPath}
+	refsDir := filepath.Join(root, "skills", "doops", "references")
+	if entries, err := os.ReadDir(refsDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
+				docFiles = append(docFiles, filepath.Join(refsDir, entry.Name()))
+			}
+		}
 	}
 
 	seenPaths := map[string]bool{}
 	var guideTopicsFromSkill []string
 
-	for _, span := range spans {
-		if strings.Contains(span, "\n") {
-			t.Errorf("SKILL.md contains broken multiline doops backtick span: %q", span)
-			continue
+	checkInvocations := func(docLabel, span string) {
+		invs := parseSkillDocInvocations(span)
+		if len(invs) == 0 {
+			t.Errorf("%s: failed to parse doops command template: %q", docLabel, span)
+			return
 		}
-		if strings.Contains(span, " #") || strings.HasPrefix(span, "#") {
-			t.Errorf("SKILL.md contains shell comment/prose inside doops backtick span: %q", span)
-			continue
-		}
+		for _, inv := range invs {
+			pathKey := strings.Join(inv.path, " ")
+			seenPaths[pathKey] = true
 
-		if m := guideTopicsSpanRe.FindStringSubmatch(span); m != nil {
-			for _, topic := range strings.Split(m[1], "|") {
-				topic = strings.TrimSpace(topic)
-				if topic == "" {
-					continue
-				}
-				guideTopicsFromSkill = append(guideTopicsFromSkill, topic)
-				cmd := exec.Command(binary, "guide", topic)
-				cmd.Env = append(os.Environ(), "HOME="+home, "DOOPS_CONFIG="+filepath.Join(home, "config.json"))
-				out, err := cmd.CombinedOutput()
-				if err != nil || strings.TrimSpace(string(out)) == "" {
-					t.Errorf("SKILL.md lists phantom or broken guide topic %q: err=%v out=%q", topic, err, string(out))
+			text := getHelp(inv.path)
+			lower := strings.ToLower(text)
+			if strings.Contains(lower, "unknown command") || strings.Contains(lower, "unknown "+inv.path[0]+" subcommand") {
+				t.Errorf("%s references unknown CLI command `doops %s` (from %q):\n%s", docLabel, pathKey, span, text)
+				continue
+			}
+			for _, fl := range inv.flags {
+				name := strings.TrimLeft(fl, "-")
+				flagRe := regexp.MustCompile(`(?m)(^\s+-` + regexp.QuoteMeta(name) + `\b|--` + regexp.QuoteMeta(name) + `\b|[\s\[|]-` + regexp.QuoteMeta(name) + `\b)`)
+				if !flagRe.MatchString(text) {
+					t.Errorf("%s span %q uses flag %s not advertised by `doops %s -h`", docLabel, span, fl, pathKey)
 				}
 			}
-			continue
-		}
 
-		inv, ok := parseSkillDocInvocation(span)
-		if !ok {
-			t.Errorf("failed to parse doops command template in SKILL.md: %q", span)
-			continue
-		}
-		pathKey := strings.Join(inv.path, " ")
-		seenPaths[pathKey] = true
-
-		text := getHelp(inv.path)
-		lower := strings.ToLower(text)
-		if strings.Contains(lower, "unknown command") || strings.Contains(lower, "unknown "+inv.path[0]+" subcommand") {
-			t.Errorf("SKILL.md references unknown CLI command `doops %s` (from %q):\n%s", pathKey, span, text)
-			continue
-		}
-		for _, fl := range inv.flags {
-			name := strings.TrimLeft(fl, "-")
-			flagRe := regexp.MustCompile(`(?m)(^\s+-` + regexp.QuoteMeta(name) + `\b|--` + regexp.QuoteMeta(name) + `\b|[\s\[|]-` + regexp.QuoteMeta(name) + `\b)`)
-			if !flagRe.MatchString(text) {
-				t.Errorf("SKILL.md span %q uses flag %s not advertised by `doops %s -h`", span, fl, pathKey)
+			if inv.path[0] == "sql" {
+				verifySQLModesInTemplate(t, span)
 			}
 		}
+	}
 
-		if inv.path[0] == "sql" {
-			verifySQLModesInTemplate(t, span)
+	for _, docFile := range docFiles {
+		docBytes, err := os.ReadFile(docFile)
+		if err != nil {
+			t.Fatalf("read %s: %v", docFile, err)
+		}
+		docContent := string(docBytes)
+		relLabel, _ := filepath.Rel(root, docFile)
+
+		spans := extractInlineDoopsSpans(docContent)
+		if docFile == skillPath && len(spans) < 25 {
+			t.Fatalf("expected >= 25 inline doops command spans in SKILL.md, got %d", len(spans))
+		}
+
+		for _, span := range spans {
+			if strings.Contains(span, "\n") {
+				t.Errorf("%s contains broken multiline doops backtick span: %q", relLabel, span)
+				continue
+			}
+			if strings.Contains(span, " #") || strings.HasPrefix(span, "#") {
+				t.Errorf("%s contains shell comment/prose inside doops backtick span: %q", relLabel, span)
+				continue
+			}
+
+			if m := guideTopicsSpanRe.FindStringSubmatch(span); m != nil {
+				for _, topic := range strings.Split(m[1], "|") {
+					topic = strings.TrimSpace(topic)
+					if topic == "" {
+						continue
+					}
+					if docFile == skillPath {
+						guideTopicsFromSkill = append(guideTopicsFromSkill, topic)
+					}
+					cmd := exec.Command(binary, "guide", topic)
+					cmd.Env = append(os.Environ(), "HOME="+home, "DOOPS_CONFIG="+filepath.Join(home, "config.json"))
+					out, err := cmd.CombinedOutput()
+					if err != nil || strings.TrimSpace(string(out)) == "" {
+						t.Errorf("%s lists phantom or broken guide topic %q: err=%v out=%q", relLabel, topic, err, string(out))
+					}
+				}
+				continue
+			}
+
+			checkInvocations(relLabel, span)
+		}
+
+		for _, fencedLine := range extractFencedShellDoopsLines(docContent) {
+			checkInvocations(relLabel+" (fenced)", fencedLine)
+		}
+	}
+
+	// Ensure every guide scenario step and note command matches the compiled CLI.
+	for scenarioName, scenario := range guideScenarios {
+		for _, step := range scenario.steps {
+			if idx := strings.Index(step, " #"); idx >= 0 {
+				step = strings.TrimSpace(step[:idx])
+			}
+			if idx := strings.Index(step, "doops "); idx >= 0 {
+				checkInvocations("guide:"+scenarioName, step[idx:])
+			}
 		}
 	}
 

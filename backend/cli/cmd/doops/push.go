@@ -328,16 +328,16 @@ func workspaceCheckoutProofCommand(workspacePath, sessionID, expectedCommit stri
 		`%s; ready_file="$ws_dir/.doops-ready"; manifest_file="$ws_dir/%s"; `+
 			`if [ -f "$ready_file" ] && [ -f "$manifest_file" ]; then `+
 			`ready=$(tr -d '\r\n' < "$ready_file"); `+
-			`bare=$(git --git-dir=%q rev-parse master 2>/dev/null); `+
-			`tree=$(git --git-dir=%q rev-parse %q 2>/dev/null); `+
+			`bare=$(git --git-dir=%s rev-parse master 2>/dev/null); `+
+			`tree=$(git --git-dir=%s rev-parse %s 2>/dev/null); `+
 			`checkout=$(git hash-object "$manifest_file" 2>/dev/null); `+
 			`printf 'ready:%%s\nbare:%%s\ntree:%%s\ncheckout:%%s\n' "$ready" "$bare" "$tree" "$checkout"; `+
 			`exit 0; fi; exit 3`,
 		remoteWorkspaceDirShellSetup(workspacePath, sessionID),
 		workspaceSourceManifestPath,
-		bareRepository,
-		bareRepository,
-		expectedCommit+":"+workspaceSourceManifestPath,
+		shellQuote(bareRepository),
+		shellQuote(bareRepository),
+		shellQuote(expectedCommit+":"+workspaceSourceManifestPath),
 	)
 }
 

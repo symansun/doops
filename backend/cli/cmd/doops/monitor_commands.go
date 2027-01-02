@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -67,17 +66,15 @@ func runMonitorCommand(args []string, servers []Server, configErr error, out io.
 
 func runMonitorOverview(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor overview", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	win := f.String("range", "", "Optional time window (1h, 6h, 24h, 7d)")
 	cluster := f.String("cluster", "", "Optional cluster filter")
 	kind := f.String("kind", "", "Optional asset kind filter (vm, physical, k8s, container, app, database)")
 	tag := f.String("tag", "", "Optional machine tag filter")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -129,17 +126,15 @@ func runMonitorRunsCommand(args []string, servers []Server, configErr error, out
 
 func runMonitorRunsList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor runs list", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	status := f.String("status", "", "Optional status filter (ok, warning, critical, error, running)")
 	boundTarget := f.String("bound-target", "", "Optional target filter (<cluster>/<instance>)")
 	scheduleID := f.String("schedule-id", "", "Optional schedule ID filter")
 	limit := f.Int("limit", 20, "Maximum runs to return")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -284,15 +279,13 @@ func fetchMonitorRunDetail(gateway, token, runID string) (map[string]any, error)
 
 func runMonitorRunsGet(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor runs get", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Monitor run ID")
 	failedOnly := f.Bool("failed-only", false, "Return only non-passing items and extracted failed checks")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -341,7 +334,6 @@ func isMonitorRunTerminal(status string) bool {
 
 func runMonitorRunsTrigger(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor runs trigger", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var skills stringListFlag
 	f.Var(&skills, "skill", "Inspection skill slug to execute (repeatable, e.g. inspect-app-web)")
@@ -355,11 +347,10 @@ func runMonitorRunsTrigger(args []string, servers []Server, configErr error, out
 	retestRun := f.String("retest-run", "", "Retest failed items from a prior run ID")
 	wait := f.Bool("wait", false, "Wait for the triggered run to reach a terminal status")
 	waitTimeout := f.Duration("wait-timeout", 120*time.Second, "Maximum duration to wait when --wait is set")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -522,13 +513,11 @@ func findMonitorSchedule(schedules []cliMonitorSchedule, id string) (cliMonitorS
 
 func runMonitorScheduleList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor schedule list", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -546,16 +535,14 @@ func runMonitorScheduleList(args []string, servers []Server, configErr error, ou
 
 func runMonitorScheduleToggle(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor schedule toggle", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Monitor schedule ID")
 	enabledArg := f.String("enabled", "", "Target state: true or false")
 	dryRun := f.Bool("dry-run", false, "Preview toggle without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -621,15 +608,13 @@ func runMonitorScheduleToggle(args []string, servers []Server, configErr error, 
 
 func runMonitorScheduleDelete(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor schedule delete", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Monitor schedule ID")
 	dryRun := f.Bool("dry-run", false, "Preview deletion without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -703,7 +688,6 @@ func runMonitorRuleCommand(args []string, servers []Server, configErr error, out
 
 func runMonitorRuleList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor rule list", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	boundTarget := f.String("bound-target", "", "Target <cluster>/<instance>")
 	assetType := f.String("type", "", "Asset type (machine, os, kernel, process, container, app, database, namespace)")
@@ -712,11 +696,10 @@ func runMonitorRuleList(args []string, servers []Server, configErr error, out io
 	metric := f.String("metric", "", "Metric name")
 	namespace := f.String("namespace", "", "Optional namespace")
 	win := f.String("range", "1h", "Time window (1h, 6h, 24h, 7d)")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -765,7 +748,6 @@ func runMonitorRuleList(args []string, servers []Server, configErr error, out io
 
 func runMonitorRuleSet(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor rule set", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	boundTarget := f.String("bound-target", "", "Target <cluster>/<instance>")
 	assetType := f.String("type", "", "Asset type")
@@ -777,11 +759,10 @@ func runMonitorRuleSet(args []string, servers []Server, configErr error, out io.
 	thresholdArg := f.String("threshold", "", "Alert threshold numeric value")
 	duration := f.Int("duration", 0, "Sustained duration in seconds (1-604800)")
 	dryRun := f.Bool("dry-run", false, "Preview rule update without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -848,7 +829,6 @@ func runMonitorRuleSet(args []string, servers []Server, configErr error, out io.
 
 func runMonitorRuleDelete(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor rule delete", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	boundTarget := f.String("bound-target", "", "Target <cluster>/<instance>")
 	assetType := f.String("type", "", "Asset type")
@@ -858,11 +838,10 @@ func runMonitorRuleDelete(args []string, servers []Server, configErr error, out 
 	namespace := f.String("namespace", "", "Optional namespace")
 	deviceID := f.String("device-id", "", "Optional device ID")
 	dryRun := f.Bool("dry-run", false, "Preview rule deletion without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

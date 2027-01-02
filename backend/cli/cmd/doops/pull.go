@@ -15,12 +15,16 @@ func Pull(server Server, dest, sessionID string) error {
 }
 
 func pullWorkspace(server Server, dest, sessionID, storage, credential, token, commit string) error {
+	return pullWorkspaceWithForce(server, dest, sessionID, storage, credential, token, commit, false)
+}
+
+func pullWorkspaceWithForce(server Server, dest, sessionID, storage, credential, token, commit string, force bool) error {
 	mode, err := normalizeStorageMode(storage)
 	if err != nil {
 		return err
 	}
 	if mode == "cos" {
-		return pullCOS(server, dest, sessionID, credential, token, commit, nil)
+		return pullCOSWithForce(server, dest, sessionID, credential, token, commit, force, nil)
 	}
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("session ID 必传：请通过 -session 指定要拉取的远端工作区")
@@ -31,6 +35,9 @@ func pullWorkspace(server Server, dest, sessionID, storage, credential, token, c
 	absDest, err := filepath.Abs(dest)
 	if err != nil {
 		return fmt.Errorf("解析目标路径失败: %v", err)
+	}
+	if err := checkPullDestinationSafe(absDest, force); err != nil {
+		return err
 	}
 
 	token, err = ResolveToken(server)
@@ -58,10 +65,42 @@ func pullWorkspace(server Server, dest, sessionID, storage, credential, token, c
 	}
 	fmt.Printf("✅ 远端快照已生成: %s\n", snapshotCommit)
 
-	if err := pullGitWorkspace(gitURL, token, absDest, snapshotCommit); err != nil {
+	if err := pullGitWorkspaceWithForce(gitURL, token, absDest, snapshotCommit, force); err != nil {
 		return err
 	}
 	fmt.Printf("✅ 已拉取远端工作区到本地: %s\n", absDest)
+	return nil
+}
+
+// checkPullDestinationSafe rejects symlink targets and refuses to overwrite an
+// existing non-empty directory or Git repository unless --force is specified.
+func checkPullDestinationSafe(dest string, force bool) error {
+	info, err := os.Lstat(dest)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("检查目标路径失败: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("拒绝拉取到符号链接路径: %s", dest)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("目标路径已存在且不是目录: %s", dest)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, ".git")); err == nil {
+		if !force {
+			return fmt.Errorf("目标目录已是 Git 仓库，为防 reset --hard 破坏本地提交拒绝覆盖: %s（请指定新目录或显式传 --force）", dest)
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		return fmt.Errorf("读取目标目录失败: %v", err)
+	}
+	if len(entries) > 0 && !force {
+		return fmt.Errorf("目标目录已存在且非空: %s（请指定新目录或显式传 --force）", dest)
+	}
 	return nil
 }
 
@@ -121,8 +160,15 @@ func shellQuote(value string) string {
 }
 
 func pullGitWorkspace(gitURL, token, dest, commit string) error {
+	return pullGitWorkspaceWithForce(gitURL, token, dest, commit, false)
+}
+
+func pullGitWorkspaceWithForce(gitURL, token, dest, commit string, force bool) error {
 	if !validWorkspaceCommit(commit) {
 		return fmt.Errorf("invalid pull snapshot commit")
+	}
+	if err := checkPullDestinationSafe(dest, force); err != nil {
+		return err
 	}
 	gitEnv, cleanupGitAuth, err := prepareGitAuthEnvironment(token)
 	if err != nil {
@@ -131,23 +177,8 @@ func pullGitWorkspace(gitURL, token, dest, commit string) error {
 	defer cleanupGitAuth()
 
 	existingRepo := false
-	if info, err := os.Stat(dest); err == nil {
-		if !info.IsDir() {
-			return fmt.Errorf("目标路径已存在且不是目录: %s", dest)
-		}
-		if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil {
-			existingRepo = true
-		} else {
-			entries, err := os.ReadDir(dest)
-			if err != nil {
-				return fmt.Errorf("读取目标目录失败: %v", err)
-			}
-			if len(entries) > 0 {
-				return fmt.Errorf("目标目录已存在且非空，也不是 Git 仓库: %s", dest)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("检查目标路径失败: %v", err)
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil {
+		existingRepo = true
 	}
 
 	if !existingRepo {

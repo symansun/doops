@@ -10,9 +10,9 @@ func requireConfig(err error) {
 	if err == nil {
 		return
 	}
-	fmt.Printf("Error: no doops node config found: %v\n", err)
-	fmt.Println("First login (discovers visible targets): doops login --gateway <gateway-url>")
-	fmt.Println("To pin a route first: doops add --name <name> --gateway <gateway-url> --cluster <cluster> --instance <instance>")
+	fmt.Fprintf(os.Stderr, "Error: no doops node config found: %v\n", err)
+	fmt.Fprintln(os.Stderr, "First login (discovers visible targets): doops login --gateway <gateway-url>")
+	fmt.Fprintln(os.Stderr, "To pin a route first: doops add --name <name> --gateway <gateway-url> --cluster <cluster> --instance <instance>")
 	os.Exit(1)
 }
 
@@ -34,7 +34,7 @@ func ResolveToken(server Server) (string, error) {
 func mustResolveToken(server Server) string {
 	token, err := ResolveToken(server)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	return token

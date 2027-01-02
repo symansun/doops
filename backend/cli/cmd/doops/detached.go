@@ -53,10 +53,14 @@ func (c *MCPClient) ExecBg(command string, target ...string) error {
 	if err := c.RequireGatewayProtocol("detachedBackground"); err != nil {
 		return err
 	}
-	return c.callDetached("doops_bg", map[string]interface{}{
+	args := map[string]interface{}{
 		"command": command,
 		"detach":  true,
-	}, targetName)
+	}
+	if c.RawOutput {
+		args["raw_output"] = true
+	}
+	return c.callDetached("doops_bg", args, targetName)
 }
 
 func (c *MCPClient) detachedFollowUp(target string, auditID int64) {
@@ -137,13 +141,15 @@ func (c *MCPClient) callDetached(toolName string, arguments map[string]interface
 							if !endsWithNewline {
 								fmt.Println()
 							}
-							fmt.Println(chunk)
+							fmt.Println(scrubLocalToken(chunk, c.Token))
 							endsWithNewline = true
 							continue
 						}
-						fmt.Print(chunk)
+						fmt.Print(scrubLocalToken(chunk, c.Token))
 						endsWithNewline = strings.HasSuffix(chunk, "\n")
-						streamedAny = true
+						if kind != "progress" {
+							streamedAny = true
+						}
 						if kind == "assistant_delta" {
 							streamedAnswer = true
 						}
@@ -159,19 +165,22 @@ func (c *MCPClient) callDetached(toolName string, arguments map[string]interface
 					if !hasContent && !hasStructured && !toolResultIsError(result) {
 						return executionOutcomeUnknownError()
 					}
-					for _, item := range contentList {
-						m, ok := item.(map[string]interface{})
-						text, textOK := m["text"].(string)
-						if ok && m["type"] == "text" && textOK {
-							if printFinalResult(toolName, streamedAny, streamedAnswer) {
-								if !endsWithNewline {
+					suppressFinalText := c.RawOutput && (isCommandRawOutputTool(toolName) || toolName == "doops_bg" || isStreamedCommandResult(result))
+					if !suppressFinalText {
+						for _, item := range contentList {
+							m, ok := item.(map[string]interface{})
+							text, textOK := m["text"].(string)
+							if ok && m["type"] == "text" && textOK {
+								if printFinalResult(toolName, streamedAny, streamedAnswer) {
+									if !endsWithNewline {
+										fmt.Println()
+									}
+									fmt.Println(scrubLocalToken(text, c.Token))
+									endsWithNewline = true
+								} else if !endsWithNewline {
 									fmt.Println()
+									endsWithNewline = true
 								}
-								fmt.Println(text)
-								endsWithNewline = true
-							} else if !endsWithNewline {
-								fmt.Println()
-								endsWithNewline = true
 							}
 						}
 					}
@@ -180,7 +189,7 @@ func (c *MCPClient) callDetached(toolName string, arguments map[string]interface
 						for _, item := range contentList {
 							if m, ok := item.(map[string]interface{}); ok && m["type"] == "text" {
 								if text, ok := m["text"].(string); ok && text != "" {
-									errMsg = text
+									errMsg = scrubLocalToken(text, c.Token)
 									break
 								}
 							}
@@ -191,7 +200,7 @@ func (c *MCPClient) callDetached(toolName string, arguments map[string]interface
 					code, _ := rpcErr["code"].(float64)
 					data, _ := rpcErr["data"].(map[string]interface{})
 					printManifestWarning(data)
-					return &gatewayRPCError{Code: code, Message: fmt.Sprint(rpcErr["message"]), Data: data}
+					return &gatewayRPCError{Code: code, Message: scrubLocalToken(fmt.Sprint(rpcErr["message"]), c.Token), Data: data}
 				} else {
 					return executionOutcomeUnknownError()
 				}

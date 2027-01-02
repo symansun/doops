@@ -35,22 +35,29 @@ func gatewayAdminRequest(method, gateway, token, endpoint string, query url.Valu
 		return nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body, maxAdminHTTPResponseBytes, "gateway "+endpoint+" response")
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, decodeGatewayHTTPError("gateway "+endpoint, resp, respBody)
+		httpErr := decodeGatewayHTTPError("gateway "+endpoint, resp, respBody)
+		if scrubbed := scrubLocalToken(httpErr.Error(), token); scrubbed != httpErr.Error() {
+			return nil, fmt.Errorf("%s", scrubbed)
+		}
+		return nil, httpErr
 	}
 	return respBody, nil
 }
 
 func applyTarget(target string, servers []Server, configErr error) (string, string) {
 	if strings.TrimSpace(target) == "" {
-		fmt.Println("Error: --target is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --target is required")
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	return server.Gateway, mustResolveToken(*server)
@@ -58,7 +65,6 @@ func applyTarget(target string, servers []Server, configErr error) (string, stri
 
 func exitOnErr(err error) {
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(writeCLIError(err))
 	}
 }

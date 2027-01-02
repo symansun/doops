@@ -86,9 +86,13 @@ var guideScenarios = map[string]guideScenario{
 	"files": {
 		summary: "move code or files to and from a target",
 		steps: []string{
-			"doops push --target <t> --src <dir>                # lands in /root/ws/<session>",
+			"doops push --target <t> --src <dir>                # lands in /root/ws/<session> (default --storage cos; add --storage gateway without COS)",
 			"doops exec --target <t> --cmd 'cd /root/ws/<session> && <cmd>'",
-			"doops pull --target <t> --dest <dir> -session <session>",
+			"doops pull --target <t> --dest <new-dir> -session <session>   # add --storage gateway to pull live remote workspace without COS",
+		},
+		notes: []string{
+			"push, pull, read, and write all default to --storage cos (requires Gateway COS configuration); pass --storage gateway in environments without COS",
+			"with --storage gateway, read/write operate on relative paths inside /root/ws/<session> (not arbitrary host paths); pull refuses existing non-empty/.git directories unless --force is passed",
 		},
 	},
 	"assets": {
@@ -108,14 +112,14 @@ var guideScenarios = map[string]guideScenario{
 }
 
 func runGuide(args []string, w io.Writer) error {
-	if len(args) == 0 {
+	if len(args) == 0 || isHelpArg(args[0]) {
 		names := make([]string, 0, len(guideScenarios))
 		for name := range guideScenarios {
 			names = append(names, name)
 		}
 		sort.Strings(names)
 		fmt.Fprintln(w, "doops guide <scenario> prints the commands for a task, in order.")
-		fmt.Fprintln(w, "-session is optional everywhere; one is generated and printed when omitted.")
+		fmt.Fprintln(w, "-session is auto-generated when omitted for most commands (explicit -session is required for pull, clean without --workspace, and credential preflight).")
 		fmt.Fprintln(w)
 		for _, name := range names {
 			fmt.Fprintf(w, "  %-11s %s\n", name, guideScenarios[name].summary)

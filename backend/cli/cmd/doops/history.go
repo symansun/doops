@@ -1,13 +1,147 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 )
+
+const (
+	defaultHistoryLimit = 50
+	maxHistoryAllLimit  = 5000
+	maxHistoryLineBytes = 1 << 20 // 1 MiB per JSONL line
+)
+
+const historyUsage = `Usage:
+  doops history [--limit <n>] [--target <t>] [--session <s>] [--json] [--all]
+
+Inspect local CLI operation history (excludes ask/exec plaintext bodies).
+Reads from the tail with a bounded window so large history files never flood stdout.
+
+Flags:
+  --limit <n>     Maximum recent entries to return (default: 50)
+  --target <t>    Filter by target name
+  --session <s>   Filter by session ID
+  --json          Output structured JSON {"entries": [...], "total_returned": N, "truncated": bool}
+  --all           Return up to 5000 matching entries (ignores --limit)
+`
+
+func runHistoryCommand(args []string, out io.Writer) error {
+	return runHistoryCommandFromPath(args, historyLogPath(), out)
+}
+
+func runHistoryCommandFromPath(args []string, historyPath string, out io.Writer) error {
+	if len(args) > 0 && isHelpArg(args[0]) {
+		_, err := fmt.Fprint(out, historyUsage)
+		return err
+	}
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	fs.Usage = func() { _, _ = fmt.Fprint(fs.Output(), historyUsage) }
+	limit := fs.Int("limit", defaultHistoryLimit, "Maximum recent entries to return")
+	target := fs.String("target", "", "Filter by target name")
+	session := fs.String("session", "", "Filter by session ID")
+	jsonOut := fs.Bool("json", false, "Output structured JSON")
+	showAll := fs.Bool("all", false, "Return all matching entries (capped at 5000)")
+	if helpShown, err := parseFlagSetWithHelp(fs, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if fs.NArg() != 0 {
+		return &exitCodeError{code: 2, err: fmt.Errorf("history accepts no positional arguments")}
+	}
+	if !*showAll && *limit < 1 {
+		return &exitCodeError{code: 2, err: fmt.Errorf("--limit must be >= 1")}
+	}
+	capLimit := *limit
+	if *showAll {
+		capLimit = maxHistoryAllLimit
+	}
+
+	f, err := os.Open(historyPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if *jsonOut {
+				return writeJSONOutput(out, map[string]any{
+					"entries":        []HistoryEntry{},
+					"total_returned": 0,
+					"truncated":      false,
+				})
+			}
+			_, err = fmt.Fprintln(out, "No history found.")
+			return err
+		}
+		return err
+	}
+	defer f.Close()
+
+	wantTarget := strings.TrimSpace(*target)
+	wantSession := strings.TrimSpace(*session)
+	ring := make([]HistoryEntry, 0, min(capLimit, 256))
+	totalMatched := 0
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxHistoryLineBytes)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var entry HistoryEntry
+		if json.Unmarshal([]byte(line), &entry) != nil {
+			continue
+		}
+		if wantTarget != "" && !strings.EqualFold(entry.Target, wantTarget) {
+			continue
+		}
+		if wantSession != "" && entry.Session != wantSession {
+			continue
+		}
+		totalMatched++
+		if len(ring) < capLimit {
+			ring = append(ring, entry)
+		} else {
+			copy(ring, ring[1:])
+			ring[len(ring)-1] = entry
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read history: %w", err)
+	}
+	truncated := totalMatched > len(ring)
+
+	if *jsonOut {
+		return writeJSONOutput(out, map[string]any{
+			"entries":        ring,
+			"total_returned": len(ring),
+			"truncated":      truncated,
+		})
+	}
+	if len(ring) == 0 {
+		_, err = fmt.Fprintln(out, "No matching history entries.")
+		return err
+	}
+	for _, entry := range ring {
+		line := fmt.Sprintf("%s\t%s\t%s\t%s", entry.Timestamp, entry.Target, entry.Session, entry.Command)
+		if entry.HistoryResult != nil && entry.HistoryResult.Status != "" {
+			line += "\tstatus=" + entry.HistoryResult.Status
+		}
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+	if truncated {
+		_, _ = fmt.Fprintf(os.Stderr, "[history] showing last %d of %d matching entries (use --limit <n> or --all to view more)\n", len(ring), totalMatched)
+	}
+	return nil
+}
 
 type HistoryEntry struct {
 	Timestamp string `json:"timestamp"`

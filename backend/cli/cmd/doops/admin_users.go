@@ -228,8 +228,12 @@ func GatewayAdminGrantDelete(gateway, adminToken string, id int64) error {
 
 func runAdminUsers(args []string, servers []Server, configErr error) {
 	if len(args) == 0 {
-		printAdminUsersUsage()
-		os.Exit(1)
+		printAdminUsersUsage(os.Stderr)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		printAdminUsersUsage(os.Stdout)
+		return
 	}
 	switch args[0] {
 	case "list":
@@ -243,45 +247,54 @@ func runAdminUsers(args []string, servers []Server, configErr error) {
 	case "delete", "rm":
 		runAdminUserDelete(args[1:], servers, configErr)
 	default:
-		printAdminUsersUsage()
-		os.Exit(1)
+		printAdminUsersUsage(os.Stderr)
+		os.Exit(2)
 	}
 }
 
 func runAdminUserPassword(args []string, servers []Server, configErr error) {
-	var target, userID, userName string
-	var passwordStdin, generatePassword bool
-	fs := flag.NewFlagSet("admin user password", flag.ExitOnError)
+	var target, userID, userName, outFile string
+	var passwordStdin, generatePassword, allowStdoutSecret bool
+	fs := flag.NewFlagSet("admin user password", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&userID, "user-id", "", "Gateway user id")
 	fs.StringVar(&userName, "user", "", "Gateway username")
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read the new password from stdin")
 	fs.BoolVar(&generatePassword, "generate-password", false, "Generate a random password and print it once")
-	fs.Parse(args)
+	fs.StringVar(&outFile, "out-file", "", "Atomically write generated secrets to this 0600 file instead of printing to stdout")
+	fs.BoolVar(&allowStdoutSecret, "allow-stdout-secret", false, "Allow printing secrets to non-TTY stdout without warning")
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(userID) == "" && strings.TrimSpace(userName) == "" {
-		fmt.Println("Error: exactly one of --user-id or --user is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: exactly one of --user-id or --user is required")
+		os.Exit(2)
 	}
 	if strings.TrimSpace(userID) != "" && strings.TrimSpace(userName) != "" {
-		fmt.Println("Error: --user-id and --user are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --user-id and --user are mutually exclusive")
+		os.Exit(2)
 	}
 	if passwordStdin && generatePassword {
-		fmt.Println("Error: --password-stdin and --generate-password are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --password-stdin and --generate-password are mutually exclusive")
+		os.Exit(2)
 	}
 	gateway, token := applyTarget(target, servers, configErr)
 	password, generated, err := readInitialPassword(passwordStdin, generatePassword)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	if err := GatewayAdminUserPassword(gateway, token, userID, userName, password); err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	if generated {
-		_, _ = io.WriteString(os.Stdout, "generated_password="+password+"\n")
+		if err := emitAdminSecrets(os.Stdout, os.Stderr, outFile, allowStdoutSecret, []string{"generated_password=" + password}, nil); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 	fmt.Println("password_updated=true")
 }
@@ -289,18 +302,22 @@ func runAdminUserPassword(args []string, servers []Server, configErr error) {
 func runAdminUserDisable(args []string, servers []Server, configErr error) {
 	var target, userID string
 	var disabled bool
-	fs := flag.NewFlagSet("admin user disable", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin user disable", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&userID, "user-id", "", "Gateway user id")
 	fs.BoolVar(&disabled, "disabled", true, "Whether the user should be disabled")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(userID) == "" {
-		fmt.Println("Error: --user-id is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --user-id is required")
+		os.Exit(2)
 	}
 	gateway, token := applyTarget(target, servers, configErr)
 	if err := GatewayAdminUserDisable(gateway, token, userID, disabled); err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("user_id=%s disabled=%t\n", userID, disabled)
@@ -308,23 +325,27 @@ func runAdminUserDisable(args []string, servers []Server, configErr error) {
 
 func runAdminUserDelete(args []string, servers []Server, configErr error) {
 	var target, userID, userName string
-	fs := flag.NewFlagSet("admin user delete", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin user delete", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&userID, "user-id", "", "Gateway user id")
 	fs.StringVar(&userName, "user", "", "Gateway username")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(userID) == "" && strings.TrimSpace(userName) == "" {
-		fmt.Println("Error: exactly one of --user-id or --user is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: exactly one of --user-id or --user is required")
+		os.Exit(2)
 	}
 	if strings.TrimSpace(userID) != "" && strings.TrimSpace(userName) != "" {
-		fmt.Println("Error: --user-id and --user are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --user-id and --user are mutually exclusive")
+		os.Exit(2)
 	}
 	gateway, token := applyTarget(target, servers, configErr)
 	res, err := GatewayAdminUserDelete(gateway, token, userID, userName)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("user_id=%s deleted=%t\n", res.UserID, res.Deleted)
@@ -332,13 +353,17 @@ func runAdminUserDelete(args []string, servers []Server, configErr error) {
 
 func runAdminUserList(args []string, servers []Server, configErr error) {
 	var target string
-	fs := flag.NewFlagSet("admin user list", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin user list", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	gateway, token := applyTarget(target, servers, configErr)
 	users, err := GatewayAdminUsersList(gateway, token)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	for _, user := range users {
@@ -352,10 +377,10 @@ func runAdminUserList(args []string, servers []Server, configErr error) {
 }
 
 func runAdminUserCreate(args []string, servers []Server, configErr error) {
-	var target, user, label, expires string
-	var passwordStdin, generatePassword bool
+	var target, user, label, expires, outFile string
+	var passwordStdin, generatePassword, allowStdoutSecret bool
 	var grantTargets stringListFlag
-	fs := flag.NewFlagSet("admin user create", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin user create", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&user, "user", "", "New Gateway username")
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read the new user's password from stdin")
@@ -363,34 +388,41 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 	fs.Var(&grantTargets, "grant-target", "Configured target to grant; repeat for multiple exact targets")
 	fs.StringVar(&label, "name", "doops user token", "API key label")
 	fs.StringVar(&expires, "expires", "", "Optional API key TTL, e.g. 720h")
-	fs.Parse(args)
+	fs.StringVar(&outFile, "out-file", "", "Atomically write generated password and API key to this 0600 file instead of printing to stdout")
+	fs.BoolVar(&allowStdoutSecret, "allow-stdout-secret", false, "Allow printing secrets to non-TTY stdout without warning")
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 
 	if strings.TrimSpace(user) == "" {
-		fmt.Println("Error: --user is required")
+		fmt.Fprintln(os.Stderr, "Error: --user is required")
+		fs.SetOutput(os.Stderr)
 		fs.Usage()
-		os.Exit(1)
+		os.Exit(2)
 	}
 	user = strings.TrimSpace(user)
 	if passwordStdin && generatePassword {
-		fmt.Println("Error: --password-stdin and --generate-password are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --password-stdin and --generate-password are mutually exclusive")
+		os.Exit(2)
 	}
 
 	gateway, adminToken := applyTarget(target, servers, configErr)
 	password, generated, err := readInitialPassword(passwordStdin, generatePassword)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
 	users, err := GatewayAdminUsersList(gateway, adminToken)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	for _, existing := range users {
 		if existing.Name == strings.TrimSpace(user) {
-			fmt.Printf("Error: user_exists: Gateway user %q already exists (user_id=%s); refusing duplicate creation\n", user, existing.ID)
+			fmt.Fprintf(os.Stderr, "Error: user_exists: Gateway user %q already exists (user_id=%s); refusing duplicate creation\n", user, existing.ID)
 			os.Exit(1)
 		}
 	}
@@ -401,7 +433,7 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 		Admin:    false,
 	})
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -410,13 +442,13 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 	rollback := func(cause error) {
 		if issuedToken && issued.TokenID != "" {
 			if revokeErr := GatewayAdminTokenRevoke(gateway, adminToken, issued.TokenID); revokeErr != nil {
-				fmt.Printf("Rollback warning: revoke API key %s failed: %v\n", issued.TokenID, revokeErr)
+				fmt.Fprintf(os.Stderr, "Rollback warning: revoke API key %s failed: %v\n", issued.TokenID, revokeErr)
 			}
 		}
 		if disableErr := GatewayAdminUserDisable(gateway, adminToken, created.ID, true); disableErr != nil {
-			fmt.Printf("Rollback warning: disable user %s failed: %v\n", created.ID, disableErr)
+			fmt.Fprintf(os.Stderr, "Rollback warning: disable user %s failed: %v\n", created.ID, disableErr)
 		}
-		fmt.Printf("Error: %v; new user %s was disabled because provisioning did not complete\n", cause, created.ID)
+		fmt.Fprintf(os.Stderr, "Error: %v; new user %s was disabled because provisioning did not complete\n", cause, created.ID)
 		os.Exit(1)
 	}
 
@@ -469,9 +501,6 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 
 	fmt.Printf("user_id=%s\n", created.ID)
 	fmt.Printf("username=%s\n", user)
-	if generated {
-		_, _ = io.WriteString(os.Stdout, "generated_password="+password+"\n")
-	}
 	if len(grantTargets) == 0 {
 		fmt.Println("grant=none warning=user has no target permissions")
 	} else {
@@ -479,8 +508,17 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 	}
 	fmt.Printf("token_type=%s\n", issued.TokenType)
 	fmt.Printf("token_id=%s\n", issued.TokenID)
-	fmt.Printf("token=%s\n", issued.Token)
-	fmt.Println("warning=store this API key now; Gateway only keeps its hash")
+	secretLines := make([]string, 0, 2)
+	if generated {
+		secretLines = append(secretLines, "generated_password="+password)
+	}
+	secretLines = append(secretLines, "token="+issued.Token)
+	if err := emitAdminSecrets(os.Stdout, os.Stderr, outFile, allowStdoutSecret, secretLines, []string{
+		"warning=store this API key now; Gateway only keeps its hash",
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func readInitialPassword(fromStdin, generate bool) (string, bool, error) {
@@ -570,8 +608,12 @@ func verifyCreatedGatewayUser(gateway, adminToken, userID, userName string, gran
 
 func runAdminGrants(args []string, servers []Server, configErr error) {
 	if len(args) == 0 {
-		printAdminGrantsUsage()
-		os.Exit(1)
+		printAdminGrantsUsage(os.Stderr)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		printAdminGrantsUsage(os.Stdout)
+		return
 	}
 	switch args[0] {
 	case "list":
@@ -581,21 +623,25 @@ func runAdminGrants(args []string, servers []Server, configErr error) {
 	case "delete", "rm":
 		runAdminGrantDelete(args[1:], servers, configErr)
 	default:
-		printAdminGrantsUsage()
-		os.Exit(1)
+		printAdminGrantsUsage(os.Stderr)
+		os.Exit(2)
 	}
 }
 
 func runAdminGrantList(args []string, servers []Server, configErr error) {
 	var target, userID string
-	fs := flag.NewFlagSet("admin grant list", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin grant list", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&userID, "user-id", "", "Optional Gateway user id")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	gateway, token := applyTarget(target, servers, configErr)
 	grants, err := GatewayAdminGrantsList(gateway, token, userID)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	for _, grant := range grants {
@@ -606,35 +652,39 @@ func runAdminGrantList(args []string, servers []Server, configErr error) {
 
 func runAdminGrantAdd(args []string, servers []Server, configErr error) {
 	var target, scopeTarget, userID, user string
-	fs := flag.NewFlagSet("admin grant add", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin grant add", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&scopeTarget, "scope-target", "", "Configured target whose exact cluster/instance should be granted")
 	fs.StringVar(&userID, "user-id", "", "Gateway user id")
 	fs.StringVar(&user, "user", "", "Gateway username")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(userID) == "" && strings.TrimSpace(user) == "" {
-		fmt.Println("Error: exactly one of --user-id or --user is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: exactly one of --user-id or --user is required")
+		os.Exit(2)
 	}
 	if strings.TrimSpace(userID) != "" && strings.TrimSpace(user) != "" {
-		fmt.Println("Error: --user-id and --user are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --user-id and --user are mutually exclusive")
+		os.Exit(2)
 	}
 	gateway, token := applyTarget(target, servers, configErr)
 	scope := findServer(servers, scopeTarget)
 	if scope == nil {
-		fmt.Printf("Error: scope target %q not found\n", scopeTarget)
+		fmt.Fprintf(os.Stderr, "Error: scope target %q not found\n", scopeTarget)
 		os.Exit(1)
 	}
 	if gatewayAuthKey(scope.Gateway) != gatewayAuthKey(gateway) {
-		fmt.Println("Error: --scope-target belongs to a different Gateway")
+		fmt.Fprintln(os.Stderr, "Error: --scope-target belongs to a different Gateway")
 		os.Exit(1)
 	}
 	err := GatewayAdminGrantCreate(gateway, token, gatewayAdminGrantRequest{
 		UserID: userID, User: user, Cluster: scope.Cluster, Instance: scope.Instance,
 	})
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("grant_created=true user=%s user_id=%s cluster=%s instance=%s\n",
@@ -644,28 +694,32 @@ func runAdminGrantAdd(args []string, servers []Server, configErr error) {
 func runAdminGrantDelete(args []string, servers []Server, configErr error) {
 	var target string
 	var id int64
-	fs := flag.NewFlagSet("admin grant delete", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin grant delete", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.Int64Var(&id, "id", 0, "Grant id")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	gateway, token := applyTarget(target, servers, configErr)
 	if err := GatewayAdminGrantDelete(gateway, token, id); err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("grant_id=%d deleted=true\n", id)
 }
 
-func printAdminUsersUsage() {
-	fmt.Println("Usage: doops admin user list --target <gateway-target>")
-	fmt.Println("       doops admin user create --target <gateway-target> --user <username> (--password-stdin|--generate-password) [--grant-target <target>] [--name label] [--expires 720h]")
-	fmt.Println("       doops admin user password --target <gateway-target> (--user-id <id>|--user <username>) (--password-stdin|--generate-password)")
-	fmt.Println("       doops admin user disable --target <gateway-target> --user-id <id> [--disabled=true|false]")
-	fmt.Println("       doops admin user delete --target <gateway-target> (--user-id <id>|--user <username>)")
+func printAdminUsersUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: doops admin user list --target <gateway-target>")
+	fmt.Fprintln(w, "       doops admin user create --target <gateway-target> --user <username> (--password-stdin|--generate-password) [--grant-target <target>] [--name label] [--expires 720h] [--out-file <path>] [--allow-stdout-secret]")
+	fmt.Fprintln(w, "       doops admin user password --target <gateway-target> (--user-id <id>|--user <username>) (--password-stdin|--generate-password) [--out-file <path>] [--allow-stdout-secret]")
+	fmt.Fprintln(w, "       doops admin user disable --target <gateway-target> --user-id <id> [--disabled=true|false]")
+	fmt.Fprintln(w, "       doops admin user delete --target <gateway-target> (--user-id <id>|--user <username>)")
 }
 
-func printAdminGrantsUsage() {
-	fmt.Println("Usage: doops admin grant list --target <gateway-target> [--user-id <user-id>]")
-	fmt.Println("       doops admin grant add --target <gateway-target> --scope-target <target> (--user-id <id>|--user <username>)")
-	fmt.Println("       doops admin grant delete --target <gateway-target> --id <grant-id>")
+func printAdminGrantsUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: doops admin grant list --target <gateway-target> [--user-id <user-id>]")
+	fmt.Fprintln(w, "       doops admin grant add --target <gateway-target> --scope-target <target> (--user-id <id>|--user <username>)")
+	fmt.Fprintln(w, "       doops admin grant delete --target <gateway-target> --id <grant-id>")
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -121,17 +120,15 @@ func findBusinessSystem(systems []cliBusinessSystem, assetID string) (cliBusines
 
 func runAssetSystemList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system list", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	urlFilter := f.String("url", "", "Filter by exact canonical website URL (http(s)://host[/path])")
 	domainFilter := f.String("domain", "", "Filter by website domain (case-insensitive)")
 	boundTarget := f.String("bound-target", "", "Filter by bound agent target (<cluster>/<instance>)")
 	query := f.String("q", "", "Case-insensitive substring match against asset_id, name, owner, or website URL/name")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -240,14 +237,12 @@ func runAssetSystemList(args []string, servers []Server, configErr error, out io
 
 func runAssetSystemGet(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system get", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Business system asset_id")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -273,18 +268,16 @@ func runAssetSystemGet(args []string, servers []Server, configErr error, out io.
 
 func runAssetSystemCreate(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system create", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Business system asset_id")
 	name := f.String("name", "", "Business system display name")
 	owner := f.String("owner", "", "Business system owner")
 	inactive := f.Bool("inactive", false, "Create as inactive (default active=true)")
 	dryRun := f.Bool("dry-run", false, "Preview creation without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -352,16 +345,14 @@ func runAssetSystemCreate(args []string, servers []Server, configErr error, out 
 
 func runAssetSystemDelete(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system delete", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Business system asset_id to delete")
 	revFlag := f.Int64("revision", 0, "Expected revision for optimistic locking (auto-read when 0)")
 	dryRun := f.Bool("dry-run", false, "Preview deletion and impact without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -439,7 +430,6 @@ func runAssetSystemDelete(args []string, servers []Server, configErr error, out 
 
 func runAssetSystemWebsiteAdd(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system website-add", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Business system asset_id")
 	siteName := f.String("name", "", "Website display name")
@@ -448,11 +438,10 @@ func runAssetSystemWebsiteAdd(args []string, servers []Server, configErr error, 
 	boundTarget := f.String("bound-target", "", "Optional bound agent target (<cluster>/<instance>)")
 	revFlag := f.Int64("revision", 0, "Expected revision for optimistic locking (auto-read when 0)")
 	dryRun := f.Bool("dry-run", false, "Preview change without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -582,7 +571,6 @@ func runAssetSystemWebsiteAdd(args []string, servers []Server, configErr error, 
 
 func runAssetSystemWebsiteRemove(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset system website-remove", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Business system asset_id (optional when URL matches uniquely)")
 	rawURL := f.String("url", "", "Website URL to remove (http(s)://host[/path])")
@@ -590,11 +578,10 @@ func runAssetSystemWebsiteRemove(args []string, servers []Server, configErr erro
 	revFlag := f.Int64("revision", 0, "Expected revision for optimistic locking (auto-read when 0)")
 	deleteEmpty := f.Bool("delete-empty-system", false, "Also delete the business system if removing this site leaves 0 websites and 0 deployments")
 	dryRun := f.Bool("dry-run", false, "Preview removal and impact without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

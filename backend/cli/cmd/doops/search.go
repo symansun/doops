@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -24,13 +23,12 @@ Note: Searches across the caller's authorized scope via GET /v1/search; credenti
 `
 
 func runSearchCommand(args []string, servers []Server, configErr error, out io.Writer) error {
-	if len(args) > 0 && args[0] == "help" {
+	if len(args) > 0 && isHelpArg(args[0]) {
 		_, err := fmt.Fprint(out, searchUsage)
 		return err
 	}
 	f := flag.NewFlagSet("search", flag.ContinueOnError)
-	f.SetOutput(out)
-	f.Usage = func() { _, _ = fmt.Fprint(out, searchUsage) }
+	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), searchUsage) }
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	query := f.String("q", "", "Search query keyword (may also be passed as positional text)")
 	kinds := f.String("kinds", "", "Comma-separated kinds: machine,cluster,system,website,database,image,repository,credential")
@@ -38,10 +36,12 @@ func runSearchCommand(args []string, servers []Server, configErr error, out io.W
 	instance := f.String("instance", "", "Optional instance filter")
 	limit := f.Int("limit", 25, "Maximum items to return (1..50)")
 	includeRevoked := f.Bool("include-revoked", false, "Include revoked credentials in metadata search")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if err := checkTrailingFlags("search", args, f, false, nil); err != nil {
 		return err
 	}
 	qText := strings.TrimSpace(*query)

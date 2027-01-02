@@ -362,7 +362,10 @@ func GatewayLogin(gateway, username, password, label string) (GatewayAuth, error
 		return GatewayAuth{}, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body, maxAuthHTTPResponseBytes, "gateway login response")
+	if err != nil {
+		return GatewayAuth{}, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return GatewayAuth{}, decodeGatewayHTTPError("gateway login", resp, respBody)
 	}
@@ -392,7 +395,7 @@ func GatewayCurrentAuth(gateway, token, source string) (GatewayAuth, error) {
 		return GatewayAuth{}, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
+	body, err := readLimitedBody(response.Body, maxAuthHTTPResponseBytes, "gateway token validation response")
 	if err != nil {
 		return GatewayAuth{}, err
 	}
@@ -457,7 +460,10 @@ func GatewayAdminTokenCreate(gateway, adminToken string, create gatewayAdminToke
 		return gatewayAdminTokenCreateResponse{}, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body, maxAuthHTTPResponseBytes, "gateway admin token create response")
+	if err != nil {
+		return gatewayAdminTokenCreateResponse{}, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return gatewayAdminTokenCreateResponse{}, decodeGatewayHTTPError("gateway admin token create", resp, respBody)
 	}
@@ -488,7 +494,10 @@ func GatewayAdminTokensList(gateway, adminToken, kind string) ([]gatewayAdminTok
 		return nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body, maxAuthHTTPResponseBytes, "gateway admin token list response")
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, decodeGatewayHTTPError("gateway admin token list", resp, respBody)
 	}
@@ -520,7 +529,10 @@ func GatewayAdminTokenRevoke(gateway, adminToken, id string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body, maxAuthHTTPResponseBytes, "gateway admin token revoke response")
+	if err != nil {
+		return err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return decodeGatewayHTTPError("gateway admin token revoke", resp, respBody)
 	}

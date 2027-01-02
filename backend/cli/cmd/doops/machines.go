@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -140,16 +139,14 @@ func findMachineDetail(machines []cliMachineDetail, assetID string) (cliMachineD
 
 func runMachinesList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines", flag.ContinueOnError)
-	f.SetOutput(out)
-	f.Usage = func() { _, _ = fmt.Fprint(out, machinesUsage) }
+	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), machinesUsage) }
 	target := f.String("target", "", "Configured route selecting the Gateway; lists machines visible to this login")
 	var tags stringListFlag
 	f.Var(&tags, "tag", "Exact tag; repeat for AND matching")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -186,14 +183,12 @@ func runMachinesList(args []string, servers []Server, configErr error, out io.Wr
 
 func runMachinesGet(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines get", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Machine asset_id")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -219,7 +214,6 @@ func runMachinesGet(args []string, servers []Server, configErr error, out io.Wri
 
 func runMachinesUpdate(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines update", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	id := f.String("id", "", "Machine asset_id")
 	revFlag := f.Int64("revision", 0, "Expected revision (auto-read when 0)")
@@ -231,11 +225,10 @@ func runMachinesUpdate(args []string, servers []Server, configErr error, out io.
 	f.Var(&tags, "tag", "Replace tags with these repeatable values")
 	clearTags := f.Bool("clear-tags", false, "Clear all tags")
 	dryRun := f.Bool("dry-run", false, "Preview update without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -340,16 +333,14 @@ func runMachinesUpdate(args []string, servers []Server, configErr error, out io.
 
 func runMachinesDelete(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines delete", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var ids stringListFlag
 	f.Var(&ids, "id", "Machine asset_id to delete (repeatable)")
 	dryRun := f.Bool("dry-run", false, "Preview deletion without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -416,7 +407,6 @@ func runMachinesDelete(args []string, servers []Server, configErr error, out io.
 
 func runMachinesBindCredential(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines bind-credential", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var ids stringListFlag
 	f.Var(&ids, "id", "Machine asset_id (repeatable)")
@@ -425,11 +415,10 @@ func runMachinesBindCredential(args []string, servers []Server, configErr error,
 	sshPort := f.Int("ssh-port", 0, "Optional SSH port (1-65535)")
 	boundTarget := f.String("bound-target", "", "Optional relay agent target (<cluster>/<instance>)")
 	dryRun := f.Bool("dry-run", false, "Preview binding without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -492,16 +481,14 @@ func runMachinesBindCredential(args []string, servers []Server, configErr error,
 
 func runMachinesUnbindCredential(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("machines unbind-credential", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var ids stringListFlag
 	f.Var(&ids, "id", "Machine asset_id (repeatable)")
 	dryRun := f.Bool("dry-run", false, "Preview unbinding without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

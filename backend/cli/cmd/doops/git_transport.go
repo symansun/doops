@@ -162,6 +162,7 @@ func ensureSignalCleanupHandler() {
 			gitAuthCleanupMu.Unlock()
 			terminateGitProcessGroups(pids)
 			for _, dir := range dirs {
+				zeroAndRemoveFile(filepath.Join(dir, "token"))
 				_ = os.RemoveAll(dir)
 			}
 			if value, ok := sig.(syscall.Signal); ok {
@@ -216,8 +217,26 @@ func terminateGitProcessGroups(pids []int) {
 	}
 }
 
+func zeroAndRemoveFile(path string) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		size := info.Size()
+		if size > 0 && size <= 1<<20 {
+			zeros := make([]byte, size)
+			_, _ = f.WriteAt(zeros, 0)
+			_ = f.Sync()
+		}
+		_ = f.Close()
+	}
+	_ = os.Remove(path)
+}
+
 func cleanupSignalDirectory(dir string) {
 	gitAuthCleanupMu.Lock()
+	zeroAndRemoveFile(filepath.Join(dir, "token"))
 	err := os.RemoveAll(dir)
 	delete(signalCleanupDirs, dir)
 	gitAuthCleanupMu.Unlock()

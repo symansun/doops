@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -96,19 +97,24 @@ func findProxyRoute(routes []gatewayProxyRoute, id string) (gatewayProxyRoute, b
 }
 
 func runAdminProxyRoutes(args []string, servers []Server, configErr error) {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		printAdminProxyUsage()
-		if len(args) == 0 {
-			os.Exit(1)
-		}
+	if len(args) == 0 {
+		printAdminProxyUsage(os.Stderr)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		printAdminProxyUsage(os.Stdout)
 		return
 	}
 	switch args[0] {
 	case "list":
 		var target string
-		fs := flag.NewFlagSet("admin proxy list", flag.ExitOnError)
+		fs := flag.NewFlagSet("admin proxy list", flag.ContinueOnError)
 		fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
-		fs.Parse(args[1:])
+		if helpShown, err := parseFlagSetWithHelp(fs, args[1:], os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gateway, token := applyTarget(target, servers, configErr)
 		routes, err := gatewayProxyRoutesList(gateway, token)
 		exitOnErr(err)
@@ -121,44 +127,52 @@ func runAdminProxyRoutes(args []string, servers []Server, configErr error) {
 		runAdminProxySet(args[1:], servers, configErr)
 	case "delete", "rm":
 		var target, id string
-		fs := flag.NewFlagSet("admin proxy delete", flag.ExitOnError)
+		fs := flag.NewFlagSet("admin proxy delete", flag.ContinueOnError)
 		fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 		fs.StringVar(&id, "id", "", "Proxy route id")
-		fs.Parse(args[1:])
+		if helpShown, err := parseFlagSetWithHelp(fs, args[1:], os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if strings.TrimSpace(id) == "" {
-			fmt.Println("Error: --id is required")
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, "Error: --id is required")
+			os.Exit(2)
 		}
 		gateway, token := applyTarget(target, servers, configErr)
 		exitOnErr(gatewayProxyRouteDelete(gateway, token, strings.TrimSpace(id)))
 		fmt.Printf("proxy_route_id=%s deleted=true\n", strings.TrimSpace(id))
 	default:
-		printAdminProxyUsage()
-		os.Exit(1)
+		printAdminProxyUsage(os.Stderr)
+		os.Exit(2)
 	}
 }
 
 func runAdminProxySet(args []string, servers []Server, configErr error) {
 	var target, id, host, scopeTarget, upstream, enabledRaw string
-	fs := flag.NewFlagSet("admin proxy set", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin proxy set", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
 	fs.StringVar(&id, "id", "", "Existing route id; omit to create a route")
 	fs.StringVar(&host, "host", "", "Public hostname served by the Gateway")
 	fs.StringVar(&scopeTarget, "scope-target", "", "Configured target whose cluster/instance receives the traffic")
 	fs.StringVar(&upstream, "upstream", "", "http(s) upstream URL reachable from that Agent")
 	fs.StringVar(&enabledRaw, "enabled", "", "true or false; omit to keep the current value")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 
 	gateway, token := applyTarget(target, servers, configErr)
 	change := proxyRouteChange{Host: host, Upstream: upstream}
 	if strings.TrimSpace(scopeTarget) != "" {
 		scope := findServer(servers, scopeTarget)
 		if scope == nil {
-			fmt.Printf("Error: scope target %q not found\n", scopeTarget)
+			fmt.Fprintf(os.Stderr, "Error: scope target %q not found\n", scopeTarget)
 			os.Exit(1)
 		}
 		if gatewayAuthKey(scope.Gateway) != gatewayAuthKey(gateway) {
-			fmt.Println("Error: --scope-target belongs to a different Gateway")
+			fmt.Fprintln(os.Stderr, "Error: --scope-target belongs to a different Gateway")
 			os.Exit(1)
 		}
 		change.Cluster, change.Instance = scope.Cluster, scope.Instance
@@ -169,8 +183,8 @@ func runAdminProxySet(args []string, servers []Server, configErr error) {
 		value := strings.TrimSpace(enabledRaw) == "true"
 		change.Enabled = &value
 	default:
-		fmt.Println("Error: --enabled must be true or false")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --enabled must be true or false")
+		os.Exit(2)
 	}
 
 	route := mergeProxyRoute(gatewayProxyRoute{}, change)
@@ -179,13 +193,13 @@ func runAdminProxySet(args []string, servers []Server, configErr error) {
 		exitOnErr(err)
 		existing, ok := findProxyRoute(routes, id)
 		if !ok {
-			fmt.Printf("Error: proxy route %q not found\n", id)
+			fmt.Fprintf(os.Stderr, "Error: proxy route %q not found\n", id)
 			os.Exit(1)
 		}
 		route = mergeProxyRoute(existing, change)
 	} else if route.Host == "" || route.Cluster == "" || route.Upstream == "" {
-		fmt.Println("Error: a new route requires --host, --scope-target and --upstream")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: a new route requires --host, --scope-target and --upstream")
+		os.Exit(2)
 	}
 	saved, err := gatewayProxyRouteUpsert(gateway, token, route)
 	exitOnErr(err)
@@ -194,10 +208,10 @@ func runAdminProxySet(args []string, servers []Server, configErr error) {
 		saved.ID, saved.Host, saved.Cluster, saved.Instance, saved.Upstream, enabled)
 }
 
-func printAdminProxyUsage() {
-	fmt.Println("Usage: doops admin proxy list --target <gateway-target>")
-	fmt.Println("       doops admin proxy set --target <gateway-target> --host <hostname> --scope-target <target> --upstream <http-url> [--enabled=true|false]")
-	fmt.Println("       doops admin proxy set --target <gateway-target> --id <route-id> [--host ...] [--scope-target ...] [--upstream ...] [--enabled=true|false]")
-	fmt.Println("       doops admin proxy delete --target <gateway-target> --id <route-id>")
-	fmt.Println("With --id, only the passed fields change; the rest keep their current values.")
+func printAdminProxyUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: doops admin proxy list --target <gateway-target>")
+	fmt.Fprintln(w, "       doops admin proxy set --target <gateway-target> --host <hostname> --scope-target <target> --upstream <http-url> [--enabled=true|false]")
+	fmt.Fprintln(w, "       doops admin proxy set --target <gateway-target> --id <route-id> [--host ...] [--scope-target ...] [--upstream ...] [--enabled=true|false]")
+	fmt.Fprintln(w, "       doops admin proxy delete --target <gateway-target> --id <route-id>")
+	fmt.Fprintln(w, "With --id, only the passed fields change; the rest keep their current values.")
 }

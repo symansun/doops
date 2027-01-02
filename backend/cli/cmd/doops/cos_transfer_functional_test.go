@@ -153,7 +153,7 @@ func TestCOSSnapshotRoundTripPreservesGitExecutableBit(t *testing.T) {
 		if err := json.Unmarshal(transfer.objects["snapshots/"+commit+"/.doops/manifest.json"], &manifest); err != nil {
 			t.Fatal(err)
 		}
-		if err := pullCOS(Server{}, dest, "snapshot-session", "", "synthetic-token", "", transfer); err != nil {
+		if err := pullCOSWithForce(Server{}, dest, "snapshot-session", "", "synthetic-token", "", true, transfer); err != nil {
 			t.Fatal(err)
 		}
 		info, err := os.Stat(filepath.Join(dest, name))
@@ -194,7 +194,7 @@ func TestCOSPullRejectsInvalidExecutableMetadataBeforeWriting(t *testing.T) {
 			transfer := &recordingTransfer{t: t, objects: map[string][]byte{
 				"snapshots/" + commit + "/.doops/manifest.json": []byte(`{"commit":"` + commit + `","files":[{"path":"existing.txt","size":7,"executable":false},{"path":"invalid.txt","size":1` + field + `}]}`),
 			}}
-			err := pullCOS(Server{}, dest, "snapshot-session", "", "synthetic-token", commit, transfer)
+			err := pullCOSWithForce(Server{}, dest, "snapshot-session", "", "synthetic-token", commit, true, transfer)
 			if err == nil || !(strings.Contains(err.Error(), "cos_manifest_invalid") || strings.Contains(err.Error(), "cos_snapshot_permissions_missing")) {
 				t.Fatalf("mode %q error = %v", field, err)
 			}

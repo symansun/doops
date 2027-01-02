@@ -153,15 +153,13 @@ func runSyncWithFetcher(
 	var target string
 	var prune, dryRun bool
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	fs.SetOutput(stdout)
 	fs.StringVar(&target, "target", "", "Configured target that selects the Gateway login; omit to sync every configured Gateway")
 	fs.BoolVar(&prune, "prune", false, "Remove local routes on the synced Gateway(s) that are not currently online/visible")
 	fs.BoolVar(&dryRun, "dry-run", false, "Preview routes that would be added or pruned without writing config")
-	if err := fs.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(fs, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if configErr != nil {
 		if os.IsNotExist(configErr) {

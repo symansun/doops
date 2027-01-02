@@ -68,7 +68,10 @@ func fetchGatewayTargetsWithin(gateway, token string, timeout time.Duration) ([]
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readLimitedBody(resp.Body, maxTargetHTTPResponseBytes, "gateway targets response")
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, decodeGatewayHTTPError("gateway targets", resp, body)
 	}

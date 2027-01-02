@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"time"
 )
 
@@ -32,35 +33,43 @@ func backgroundTaskQuery(server Server) url.Values {
 }
 
 func runTaskCommand(args []string, servers []Server, configErr error, out io.Writer) int {
+	errOut := io.Writer(os.Stderr)
+	if out != os.Stdout {
+		errOut = out
+	}
 	if len(args) == 0 {
-		fmt.Fprintln(out, "Usage: doops task list --target <t>")
-		fmt.Fprintln(out, "       doops task status --target <t> --id <audit-id> [--follow]")
-		fmt.Fprintln(out, "       doops task stop --target <t> --id <audit-id>")
+		fmt.Fprintln(errOut, "Usage: doops task list --target <t>")
+		fmt.Fprintln(errOut, "       doops task status --target <t> --id <audit-id> [--follow]")
+		fmt.Fprintln(errOut, "       doops task stop --target <t> --id <audit-id>")
 		return 2
 	}
 	sub := args[0]
-	if sub == "--help" || sub == "-h" || sub == "help" {
+	if isHelpArg(sub) {
 		fmt.Fprintln(out, "Usage: doops task list --target <t>")
 		fmt.Fprintln(out, "       doops task status --target <t> --id <audit-id> [--follow]")
 		fmt.Fprintln(out, "       doops task stop --target <t> --id <audit-id>")
 		return 0
 	}
 	fs := flag.NewFlagSet("task "+sub, flag.ContinueOnError)
-	fs.SetOutput(out)
 	target := fs.String("target", "", "Configured target the task runs on")
 	id := fs.Int64("id", 0, "Background task audit id")
 	follow := fs.Bool("follow", false, "Poll task output until it reaches a terminal state")
-	if err := fs.Parse(args[1:]); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(fs, args[1:], out); err != nil {
+		if errOut != os.Stderr {
+			fmt.Fprintln(errOut, err)
+		}
 		return 2
+	} else if helpShown {
+		return 0
 	}
 	if *target == "" {
-		fmt.Fprintln(out, "Error: --target is required")
+		fmt.Fprintln(errOut, "Error: --target is required")
 		return 2
 	}
 	requireConfig(configErr)
 	server := findServer(servers, *target)
 	if server == nil {
-		fmt.Fprintln(out, targetNotFound(servers, *target))
+		fmt.Fprintln(errOut, targetNotFound(servers, *target))
 		return 1
 	}
 	token := mustResolveToken(*server)
@@ -70,14 +79,14 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		raw, err := gatewayAdminRequest("GET", server.Gateway, token,
 			"/v1/background-tasks", backgroundTaskQuery(*server), nil)
 		if err != nil {
-			fmt.Fprintln(out, "Error:", err)
+			fmt.Fprintln(errOut, "Error:", err)
 			return 1
 		}
 		var list struct {
 			Tasks []backgroundTaskView `json:"tasks"`
 		}
 		if err := json.Unmarshal(raw, &list); err != nil {
-			fmt.Fprintln(out, "Error:", err)
+			fmt.Fprintln(errOut, "Error:", err)
 			return 1
 		}
 		if len(list.Tasks) == 0 {
@@ -94,14 +103,14 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		return 0
 	case "status":
 		if *id <= 0 {
-			fmt.Fprintln(out, "Error: --id is required")
+			fmt.Fprintln(errOut, "Error: --id is required")
 			return 2
 		}
 		var seen int
 		for {
 			task, err := fetchBackgroundTask(server.Gateway, token, *id)
 			if err != nil {
-				fmt.Fprintln(out, "Error:", err)
+				fmt.Fprintln(errOut, "Error:", err)
 				return 1
 			}
 			if len(task.Output) > seen {
@@ -119,19 +128,19 @@ func runTaskCommand(args []string, servers []Server, configErr error, out io.Wri
 		}
 	case "stop":
 		if *id <= 0 {
-			fmt.Fprintln(out, "Error: --id is required")
+			fmt.Fprintln(errOut, "Error: --id is required")
 			return 2
 		}
 		_, err := gatewayAdminRequest("POST", server.Gateway, token,
 			fmt.Sprintf("/v1/background-tasks/%d/cancel", *id), nil, nil)
 		if err != nil {
-			fmt.Fprintln(out, "Error:", err)
+			fmt.Fprintln(errOut, "Error:", err)
 			return 1
 		}
 		fmt.Fprintln(out, "Stop requested; run task status for the terminal result")
 		return 0
 	default:
-		fmt.Fprintf(out, "unknown task command: %s\n", sub)
+		fmt.Fprintf(errOut, "unknown task command: %s\n", sub)
 		return 2
 	}
 }

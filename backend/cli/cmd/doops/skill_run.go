@@ -14,12 +14,13 @@ import (
 
 const skillUsage = `Usage:
   doops -session <s> skill run --target <t> --skill <slug> --script <scripts/...> \
-    [--session <s>] [--credential KEY=credName]... [--env KEY=VAL]... [--timeout <sec>] [--json] [-- <args...>]
+    [--session <s>] [--apply] [--credential KEY=credName]... [--env KEY=VAL]... [--timeout <sec>] [--json] [-- <args...>]
 
 Subcommands:
   run   Execute a synced Skill script on the target Agent with optional managed
         opaqueSecret/database credentials injected as 0600 DOOPS_CRED_FILE_<KEY> files
         for that single invocation only (no shell interpolation, shredded on exit).
+        Pass --apply when invoking mutating/apply-only skill scripts.
         -session is optional; one is generated and printed to stderr when omitted.
 `
 
@@ -66,11 +67,11 @@ func runSkillCommand(args []string, sessionID string, servers []Server, configEr
 
 func runSkillRunCommand(args []string, sessionID string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("skill run", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured target route (required)")
 	subSession := f.String("session", "", "Session ID (can also be set before subcommand; generated when omitted)")
 	skill := f.String("skill", "", "Synced Skill slug (required)")
 	script := f.String("script", "", "Relative script path under scripts/ (required)")
+	applyFlag := f.Bool("apply", false, "Explicitly authorize mutating/apply-only skill scripts")
 	timeoutSec := f.Int("timeout", 60, "Execution timeout in seconds (5..180)")
 	jsonOut := f.Bool("json", false, "Print full structured JSON response")
 	var creds kvFlagList
@@ -78,11 +79,10 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 	f.Var(&creds, "credential", "Repeatable KEY=credentialName binding (injects DOOPS_CRED_FILE_<KEY>)")
 	f.Var(&envs, "env", "Repeatable KEY=VALUE non-sensitive environment variable")
 
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if strings.TrimSpace(*subSession) != "" && strings.TrimSpace(sessionID) == "" {
 		sessionID = strings.TrimSpace(*subSession)
@@ -140,6 +140,9 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 		"env":             envMap,
 		"timeout_seconds": *timeoutSec,
 	}
+	if *applyFlag {
+		payload["apply"] = true
+	}
 	path := fmt.Sprintf("/v1/targets/%s/%s/skills/%s/run",
 		url.PathEscape(server.Cluster),
 		url.PathEscape(server.Instance),
@@ -162,7 +165,7 @@ func runSkillRunCommand(args []string, sessionID string, servers []Server, confi
 			return err
 		}
 		if !resp.OK {
-			return fmt.Errorf("skill script exited with code %d", resp.ExitCode)
+			return &silentExitError{code: 1}
 		}
 		return nil
 	}

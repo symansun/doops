@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
-	"io"
 	"os"
 	"unicode/utf8"
 )
@@ -28,13 +27,18 @@ func resolveWriteContent(contentFlag, fileFlag string, positional []string, stdi
 		return contentFlag, nil
 	case fileFlag != "":
 		if fileFlag == "-" {
-			data, err := io.ReadAll(stdin)
+			data, err := readLimitedBody(stdin, maxCLIWriteFileBytes, "stdin write content")
 			if err != nil {
 				return "", fmt.Errorf("read stdin failed: %w", err)
 			}
 			return string(data), nil
 		}
-		data, err := os.ReadFile(fileFlag)
+		f, err := os.Open(fileFlag)
+		if err != nil {
+			return "", fmt.Errorf("read %s failed: %w", fileFlag, err)
+		}
+		defer f.Close()
+		data, err := readLimitedBody(f, maxCLIWriteFileBytes, fileFlag)
 		if err != nil {
 			return "", fmt.Errorf("read %s failed: %w", fileFlag, err)
 		}
@@ -44,7 +48,7 @@ func resolveWriteContent(contentFlag, fileFlag string, positional []string, stdi
 	default:
 		stat, err := stdin.Stat()
 		if err == nil && (stat.Mode()&os.ModeCharDevice) == 0 {
-			data, err := io.ReadAll(stdin)
+			data, err := readLimitedBody(stdin, maxCLIWriteFileBytes, "stdin write content")
 			if err != nil {
 				return "", fmt.Errorf("read stdin failed: %w", err)
 			}

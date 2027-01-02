@@ -8,23 +8,28 @@ import (
 )
 
 func runAdminTokensList(args []string, servers []Server, configErr error) {
-	fs := flag.NewFlagSet("admin token list", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin token list", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured gateway target whose token/gateway should be used")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(*target) == "" {
-		fmt.Println("Error: --target is required")
+		fmt.Fprintln(os.Stderr, "Error: --target is required")
+		fs.SetOutput(os.Stderr)
 		fs.Usage()
-		os.Exit(1)
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, *target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, *target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, *target))
 		os.Exit(1)
 	}
 	tokens, err := GatewayAdminTokensList(server.Gateway, mustResolveToken(*server), "user")
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	for _, token := range tokens {
@@ -36,23 +41,28 @@ func runAdminTokensList(args []string, servers []Server, configErr error) {
 
 func runAdminTokenRevoke(args []string, servers []Server, configErr error) {
 	var target, id string
-	fs := flag.NewFlagSet("admin token revoke", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin token revoke", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&id, "id", "", "Token id to revoke")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
-		fmt.Println("Error: --target and --id are required")
+		fmt.Fprintln(os.Stderr, "Error: --target and --id are required")
+		fs.SetOutput(os.Stderr)
 		fs.Usage()
-		os.Exit(1)
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	if err := GatewayAdminTokenRevoke(server.Gateway, mustResolveToken(*server), id); err != nil {
-		fmt.Printf("Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("token_id=%s revoked=true\n", strings.TrimSpace(id))

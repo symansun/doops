@@ -80,6 +80,8 @@ func (c *MCPClient) log(step, msg string) {
 	if c.Verbose {
 		if c.UpgradeOperationID != "" {
 			msg = redactUpgradeText(msg, c.Token)
+		} else {
+			msg = scrubLocalToken(msg, c.Token)
 		}
 		if c.RawOutput {
 			fmt.Fprintf(os.Stderr, "\033[94m[%s]\033[0m %s\n", step, msg)

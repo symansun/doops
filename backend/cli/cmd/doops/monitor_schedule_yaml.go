@@ -577,17 +577,15 @@ func buildScheduleMutationPayload(action, id string, spec normalizedScheduleSpec
 
 func runMonitorScheduleApply(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor schedule apply", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var files stringListFlag
 	f.Var(&files, "f", "YAML file, directory, or '-' for stdin (repeatable)")
 	f.Var(&files, "file", "Alias for -f")
 	dryRun := f.Bool("dry-run", false, "Preview create/update/unchanged plan without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -813,17 +811,15 @@ func scheduleToYAMLDoc(s cliMonitorSchedule, defaults map[string]any) monitorSch
 
 func runMonitorScheduleExport(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("monitor schedule export", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var ids stringListFlag
 	f.Var(&ids, "id", "Filter by schedule ID (repeatable)")
 	skillFilter := f.String("skill", "", "Filter schedules that include this skill slug")
 	outPath := f.String("out", "", "Write YAML to file instead of stdout")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

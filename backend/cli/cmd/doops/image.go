@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"strings"
 )
@@ -30,8 +29,8 @@ func runImageCommand(args []string, sessionName string, servers []Server, config
 
 func runImageBuild(args []string, sessionName string, servers []Server, configErr error, stdout io.Writer) error {
 	flags := flag.NewFlagSet("image build", flag.ContinueOnError)
-	flags.SetOutput(os.Stdout)
 	target := flags.String("target", "", "Configured Gateway target")
+	subSession := flags.String("session", "", "Session ID (can also be set before subcommand)")
 	contextDir := flags.String("context", "", "Remote build context directory")
 	dockerfile := flags.String("dockerfile", "", "Remote Dockerfile path; defaults to <context>/Dockerfile")
 	platform := flags.String("platform", "linux/amd64", "Target platform(s), comma separated")
@@ -39,30 +38,31 @@ func runImageBuild(args []string, sessionName string, servers []Server, configEr
 	outputPath := flags.String("output-path", "", "Remote OCI archive path when --output=oci")
 	image := flags.String("image", "", "Image reference when --output=image")
 	push := flags.Bool("push", false, "Push the image through BuildKit when --output=image")
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
-	sessionName = resolveSession(sessionName)
+	if strings.TrimSpace(*subSession) != "" && strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(*subSession)
+	}
 	if configErr != nil {
 		return configErr
 	}
 	if strings.TrimSpace(*target) == "" || strings.TrimSpace(*contextDir) == "" {
-		return fmt.Errorf("image build requires --target and --context")
+		return &exitCodeError{code: 2, err: fmt.Errorf("image build requires --target and --context")}
 	}
 	if *outputType != "oci" && *outputType != "image" {
-		return fmt.Errorf("--output must be oci or image")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--output must be oci or image")}
 	}
 	if *outputType == "oci" && strings.TrimSpace(*outputPath) == "" {
-		return fmt.Errorf("--output=oci requires --output-path")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--output=oci requires --output-path")}
 	}
 	if *outputType == "image" && strings.TrimSpace(*image) == "" {
-		return fmt.Errorf("--output=image requires --image")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--output=image requires --image")}
 	}
 	if *outputType == "oci" && *push {
-		return fmt.Errorf("--push requires --output=image")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--push requires --output=image")}
 	}
 
 	dockerfilePath := strings.TrimSpace(*dockerfile)
@@ -72,13 +72,14 @@ func runImageBuild(args []string, sessionName string, servers []Server, configEr
 	dockerfileDir := path.Dir(dockerfilePath)
 	dockerfileName := path.Base(dockerfilePath)
 	if dockerfileName == "." || dockerfileName == "/" || dockerfileName == "" {
-		return fmt.Errorf("--dockerfile must name a file")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--dockerfile must name a file")}
 	}
 
 	server := findServer(servers, *target)
 	if server == nil {
 		return errTargetNotFound(servers, *target)
 	}
+	sessionName = resolveSession(sessionName)
 	client := NewMCPClient(*server, NewSessionStore(), sessionName, false)
 	client.Token = mustResolveToken(*server)
 	defer client.Close()
@@ -117,8 +118,8 @@ func buildImageBuildCommand(contextDir, dockerfileDir, dockerfileName, platform,
 
 func runImageCopy(args []string, sessionName string, servers []Server, configErr error, stdout io.Writer) error {
 	flags := flag.NewFlagSet("image copy", flag.ContinueOnError)
-	flags.SetOutput(os.Stdout)
 	target := flags.String("target", "", "Configured Gateway target")
+	subSession := flags.String("session", "", "Session ID (can also be set before subcommand)")
 	source := flags.String("source", "", "Source image reference, including transport")
 	destination := flags.String("destination", "", "Destination image reference, including transport")
 	sourceAuthfile := flags.String("source-authfile", "", "Remote source authfile path")
@@ -126,27 +127,29 @@ func runImageCopy(args []string, sessionName string, servers []Server, configErr
 	all := flags.Bool("all", true, "Copy all image manifests")
 	verify := flags.Bool("verify", true, "Compare source and destination raw manifest digests")
 	timeoutSeconds := flags.Int("timeout", 600, "Timeout per copy/inspect operation in seconds")
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
-	sessionName = resolveSession(sessionName)
+	if strings.TrimSpace(*subSession) != "" && strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(*subSession)
+	}
 	if configErr != nil {
 		return configErr
 	}
 	if strings.TrimSpace(*target) == "" || strings.TrimSpace(*source) == "" || strings.TrimSpace(*destination) == "" {
-		return fmt.Errorf("image copy requires --target, --source and --destination")
+		return &exitCodeError{code: 2, err: fmt.Errorf("image copy requires --target, --source and --destination")}
 	}
 	if *timeoutSeconds <= 0 {
-		return fmt.Errorf("--timeout must be positive")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--timeout must be positive")}
 	}
 
 	server := findServer(servers, *target)
 	if server == nil {
 		return errTargetNotFound(servers, *target)
 	}
+	sessionName = resolveSession(sessionName)
 	client := NewMCPClient(*server, NewSessionStore(), sessionName, false)
 	client.Token = mustResolveToken(*server)
 	defer client.Close()

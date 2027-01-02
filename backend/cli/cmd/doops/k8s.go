@@ -9,6 +9,7 @@ import (
 
 type K8SRequest struct {
 	Target    string
+	Session   string
 	RawOutput bool
 	Payload   map[string]interface{}
 }
@@ -20,7 +21,7 @@ type k8sCaller interface {
 // errK8SHelp tells the caller to print k8sUsage and exit successfully.
 var errK8SHelp = errors.New("k8s help requested")
 
-const k8sUsage = `用法: doops -session <s> k8s --target <t> [--raw|--quiet] <command> [flags]
+const k8sUsage = `用法: doops -session <s> k8s --target <t> [--session <s>] [--raw|--quiet] <command> [flags]
 
 这是常用 Kubernetes 操作的结构化便利入口。CLI 解析参数；Gateway 检查目标授权，Agent 校验操作和值。
 
@@ -76,8 +77,12 @@ func parseK8SRequest(args []string) (K8SRequest, error) {
 
 	req := K8SRequest{
 		Target:    opts["target"],
+		Session:   opts["session"],
 		RawOutput: opts["raw"] == "true" || opts["quiet"] == "true",
 		Payload:   map[string]interface{}{},
+	}
+	if req.RawOutput {
+		req.Payload["raw_output"] = true
 	}
 	addString := func(key, value string) {
 		if strings.TrimSpace(value) != "" {
@@ -236,26 +241,51 @@ func parseK8SFlags(args []string) (map[string]string, []string, error) {
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		switch arg {
-		case "--target", "--namespace", "-n", "--container", "-c", "--output", "-o", "--tail", "--replicas",
+		name, eqVal, hasEq := strings.Cut(arg, "=")
+		switch name {
+		case "--target", "-target", "--session", "-session", "--namespace", "-n", "--container", "-c", "--output", "-o", "--tail", "--replicas",
 			"--timeout", "--for", "--selector", "-l", "--since":
-			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
-				return nil, nil, fmt.Errorf("%s requires a value", arg)
+			var value string
+			if hasEq {
+				value = strings.TrimSpace(eqVal)
+				if value == "" {
+					return nil, nil, fmt.Errorf("%s requires a value", name)
+				}
+			} else {
+				if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
+					return nil, nil, fmt.Errorf("%s requires a value", arg)
+				}
+				value = args[i+1]
+				if len(value) > 1 && value[0] == '-' && (value[1] < '0' || value[1] > '9') {
+					return nil, nil, fmt.Errorf("%s requires a value before %s", arg, value)
+				}
+				i++
 			}
-			value := args[i+1]
-			if len(value) > 1 && value[0] == '-' && (value[1] < '0' || value[1] > '9') {
-				return nil, nil, fmt.Errorf("%s requires a value before %s", arg, value)
-			}
-			opts[k8sFlagName(arg)] = value
-			i++
+			opts[k8sFlagName(name)] = value
 		case "--all-namespaces", "-A":
-			opts["all-namespaces"] = "true"
+			val, err := parseK8SBoolOpt(name, eqVal, hasEq)
+			if err != nil {
+				return nil, nil, err
+			}
+			opts["all-namespaces"] = val
 		case "--previous", "-p":
-			opts["previous"] = "true"
+			val, err := parseK8SBoolOpt(name, eqVal, hasEq)
+			if err != nil {
+				return nil, nil, err
+			}
+			opts["previous"] = val
 		case "--raw", "-raw":
-			opts["raw"] = "true"
+			val, err := parseK8SBoolOpt(name, eqVal, hasEq)
+			if err != nil {
+				return nil, nil, err
+			}
+			opts["raw"] = val
 		case "--quiet", "-quiet":
-			opts["quiet"] = "true"
+			val, err := parseK8SBoolOpt(name, eqVal, hasEq)
+			if err != nil {
+				return nil, nil, err
+			}
+			opts["quiet"] = val
 		default:
 			if strings.HasPrefix(arg, "-") {
 				return nil, nil, fmt.Errorf("unknown k8s flag %s", arg)
@@ -266,11 +296,28 @@ func parseK8SFlags(args []string) (map[string]string, []string, error) {
 	return opts, positional, nil
 }
 
+func parseK8SBoolOpt(name, eqVal string, hasEq bool) (string, error) {
+	if !hasEq {
+		return "true", nil
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(eqVal))
+	if err != nil {
+		return "", fmt.Errorf("invalid boolean value %q for %s", eqVal, name)
+	}
+	return strconv.FormatBool(b), nil
+}
+
 func k8sArgsWantRawOutput(args []string) bool {
 	for _, arg := range args {
-		switch arg {
+		name, eqVal, hasEq := strings.Cut(arg, "=")
+		switch name {
 		case "--raw", "-raw", "--quiet", "-quiet":
-			return true
+			if !hasEq {
+				return true
+			}
+			if b, err := strconv.ParseBool(strings.TrimSpace(eqVal)); err == nil && b {
+				return true
+			}
 		}
 	}
 	return false
@@ -287,6 +334,10 @@ func k8sFlagName(arg string) string {
 		return "output"
 	case "-l":
 		return "selector"
+	case "-target":
+		return "target"
+	case "-session":
+		return "session"
 	}
 	return strings.TrimPrefix(arg, "--")
 }

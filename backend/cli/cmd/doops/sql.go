@@ -42,7 +42,6 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 		return nil, true, err
 	}
 	f := flag.NewFlagSet("sql", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured target route (required)")
 	subSession := f.String("session", "", "Session ID (can also be set before subcommand; generated when omitted)")
 	credential := f.String("credential", "", "Managed database or opaqueSecret credential name")
@@ -60,11 +59,10 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 	timeoutSec := f.Int("timeout", 60, "Execution timeout in seconds (5..180)")
 	jsonOut := f.Bool("json", false, "Print full structured JSON response")
 
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil, true, nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return nil, false, err
+	} else if helpShown {
+		return nil, true, nil
 	}
 	if strings.TrimSpace(*target) == "" {
 		return nil, false, errors.New("--target is required")
@@ -80,7 +78,8 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 	}
 
 	script := "scripts/dosql-read"
-	if cleanMode == "execute" || (cleanMode == "migrate" && !*dryRun) {
+	isApply := cleanMode == "execute" || (cleanMode == "migrate" && !*dryRun)
+	if isApply {
 		script = "scripts/dosql-apply"
 	}
 
@@ -89,6 +88,9 @@ func buildDoSqlSkillRunArgs(args []string, out io.Writer) ([]string, bool, error
 		"--skill", "dosql",
 		"--script", script,
 		"--timeout", strconv.Itoa(*timeoutSec),
+	}
+	if isApply {
+		skillArgs = append(skillArgs, "--apply")
 	}
 	if s := strings.TrimSpace(*subSession); s != "" {
 		skillArgs = append(skillArgs, "--session", s)

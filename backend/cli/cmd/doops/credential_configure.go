@@ -20,11 +20,12 @@ var (
 )
 
 func runCredentialConfigure(args []string, sessionName string, servers []Server, configErr error, stdin io.Reader, stdout io.Writer) error {
-	var target, id, name, resourceScope, credentialType, requiredKeys string
+	var target, subSession, id, name, resourceScope, credentialType, requiredKeys string
 	var fromSecret, keys, keyMap, connectionURI, passwordKey string
 	var scope credentialGrantScope
 	flags := credentialFlagSet("credential configure", stdout)
 	flags.StringVar(&target, "target", "", "Configured Gateway target; supplies cluster and instance")
+	flags.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
 	flags.StringVar(&id, "id", "", "Existing managed credential ID; exclusive with --name, --type and --scope")
 	flags.StringVar(&name, "name", "", "Unique managed credential name to reuse or create")
 	flags.StringVar(&credentialType, "type", "", "Credential type (required with --name)")
@@ -44,7 +45,7 @@ func runCredentialConfigure(args []string, sessionName string, servers []Server,
 	flags.StringVar(&connectionURI, "connection-uri", "", "Passwordless postgres/postgresql/mysql/oracle/mongodb URL with a concrete database path; no query (including an empty ?) or fragment")
 	flags.StringVar(&passwordKey, "password-key", "", "Source password key; must be the sole selected --keys entry with --connection-uri")
 	flags.Usage = func() {
-		fmt.Fprint(stdout, `Usage:
+		fmt.Fprint(flags.Output(), `Usage:
   doops -session <s> credential configure --target <t> [--namespace <ns>] [--use <use>]
     (--id <id> | --name <name> --type <type> --scope <personal|platform>) [scope flags]
 
@@ -72,8 +73,13 @@ Flags:
 `)
 		flags.PrintDefaults()
 	}
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
+	}
+	if strings.TrimSpace(subSession) != "" && strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(subSession)
 	}
 	for _, value := range []*string{&sessionName, &target, &id, &name, &resourceScope, &credentialType,
 		&fromSecret, &keys, &keyMap, &connectionURI, &passwordKey, &scope.Namespace, &scope.Use,
@@ -82,18 +88,18 @@ Flags:
 		*value = strings.TrimSpace(*value)
 	}
 	if flags.NArg() != 0 || target == "" {
-		return fmt.Errorf("--target is required; no positional arguments")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--target is required; no positional arguments")}
+	}
+	if id != "" {
+		if !configureCredentialIDPattern.MatchString(id) || name != "" || credentialType != "" || resourceScope != "" {
+			return &exitCodeError{code: 2, err: fmt.Errorf("--id must be valid and is exclusive with --name, --type and --scope")}
+		}
+	} else if name == "" || credentialType == "" || (resourceScope != "personal" && resourceScope != "platform") {
+		return &exitCodeError{code: 2, err: fmt.Errorf("provide --id OR --name, --type and --scope (personal or platform)")}
 	}
 	sessionName = resolveSession(sessionName)
 	if sessionName == "." || strings.Contains(sessionName, "..") || strings.ContainsAny(sessionName, `/\`) {
 		return fmt.Errorf("invalid -session")
-	}
-	if id != "" {
-		if !configureCredentialIDPattern.MatchString(id) || name != "" || credentialType != "" || resourceScope != "" {
-			return fmt.Errorf("--id must be valid and is exclusive with --name, --type and --scope")
-		}
-	} else if name == "" || credentialType == "" || (resourceScope != "personal" && resourceScope != "platform") {
-		return fmt.Errorf("provide --id OR --name, --type and --scope (personal or platform)")
 	}
 	if scope.Use == "" && credentialType != "" {
 		scope.Use = configureUseForType(credentialType)

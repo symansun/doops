@@ -128,16 +128,20 @@ func runFleetUpgradeCommand(sub string, args []string, servers []Server, configE
 	case "discover":
 		runFleetUpgradeDiscover(args, servers, configErr)
 	default:
-		fmt.Printf("Unknown upgrade subcommand %q (expected status|release|policy|rollout|discover)\n", sub)
-		os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Unknown upgrade subcommand %q (expected status|release|policy|rollout|discover)\n", sub)
+		os.Exit(2)
 	}
 }
 
 func runFleetUpgradeStatus(args []string, servers []Server, configErr error) {
-	fs := flag.NewFlagSet("upgrade status", flag.ExitOnError)
+	fs := flag.NewFlagSet("upgrade status", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured admin Gateway target")
 	asJSON := fs.Bool("json", false, "Print raw JSON response")
-	_ = fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	gw, tok := applyTarget(*target, servers, configErr)
 	raw, err := gatewayAdminRequest("GET", gw, tok, "/v1/admin/upgrades/overview", nil, nil)
 	exitOnErr(err)
@@ -165,18 +169,27 @@ func runFleetUpgradeStatus(args []string, servers []Server, configErr error) {
 }
 
 func runFleetUpgradeRelease(args []string, servers []Server, configErr error) {
+	const usage = "Usage: doops upgrade release <list|add|delete> [flags]\n"
 	if len(args) == 0 {
-		fmt.Println("Usage: doops upgrade release <list|add|delete> [flags]")
-		os.Exit(1)
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		fmt.Fprint(os.Stdout, usage)
+		return
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "list":
-		fs := flag.NewFlagSet("upgrade release list", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade release list", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		raw, err := gatewayAdminRequest("GET", gw, tok, "/v1/admin/upgrades/releases", nil, nil)
 		exitOnErr(err)
@@ -196,7 +209,7 @@ func runFleetUpgradeRelease(args []string, servers []Server, configErr error) {
 		_ = tw.Flush()
 
 	case "add":
-		fs := flag.NewFlagSet("upgrade release add", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade release add", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		version := fs.String("version", "", "Release version (e.g. v0.3.219)")
 		commit := fs.String("commit", "", "Full 40-char git commit SHA")
@@ -205,7 +218,11 @@ func runFleetUpgradeRelease(args []string, servers []Server, configErr error) {
 		channel := fs.String("channel", "stable", "Release channel: stable or canary")
 		notes := fs.String("notes", "", "Optional release summary notes")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		body, _ := json.Marshal(map[string]any{
 			"version":     strings.TrimSpace(*version),
@@ -228,10 +245,14 @@ func runFleetUpgradeRelease(args []string, servers []Server, configErr error) {
 		fmt.Printf("Registered release %s (id=%s commit=%s image=%s)\n", parsed.Release.Version, parsed.Release.ID, shortSHA(parsed.Release.Commit), parsed.Release.AgentImage)
 
 	case "delete":
-		fs := flag.NewFlagSet("upgrade release delete", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade release delete", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		id := fs.String("id", "", "Release ID or version")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		q := url.Values{"id": []string{strings.TrimSpace(*id)}}
 		_, err := gatewayAdminRequest("DELETE", gw, tok, "/v1/admin/upgrades/releases", q, nil)
@@ -239,8 +260,8 @@ func runFleetUpgradeRelease(args []string, servers []Server, configErr error) {
 		fmt.Printf("Deleted release %s\n", strings.TrimSpace(*id))
 
 	default:
-		fmt.Printf("Unknown release action %q (expected list|add|delete)\n", sub)
-		os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Unknown release action %q (expected list|add|delete)\n", sub)
+		os.Exit(2)
 	}
 }
 
@@ -253,18 +274,27 @@ func (m *multiStringFlag) Set(v string) error {
 }
 
 func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
+	const usage = "Usage: doops upgrade policy <list|set|delete> [flags]\n"
 	if len(args) == 0 {
-		fmt.Println("Usage: doops upgrade policy <list|set|delete> [flags]")
-		os.Exit(1)
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		fmt.Fprint(os.Stdout, usage)
+		return
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "list":
-		fs := flag.NewFlagSet("upgrade policy list", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade policy list", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		raw, err := gatewayAdminRequest("GET", gw, tok, "/v1/admin/upgrades/policies", nil, nil)
 		exitOnErr(err)
@@ -284,7 +314,7 @@ func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
 		_ = tw.Flush()
 
 	case "set":
-		fs := flag.NewFlagSet("upgrade policy set", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade policy set", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		cluster := fs.String("cluster", "", "Cluster name")
 		delegate := fs.String("delegate", "", "Same-cluster delegate instance (e.g. admin)")
@@ -293,7 +323,11 @@ func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
 		var overrides multiStringFlag
 		fs.Var(&overrides, "override", "Per-instance override: instance=namespace:workload:mirror_repo:strategy (repeatable)")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		overrideMap, err := parseCLITargetOverrides(overrides)
 		exitOnErr(err)
@@ -314,10 +348,14 @@ func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
 			strings.TrimSpace(*cluster), nonEmptyDash(*delegate), nonEmptyDash(*mirrorRepo), *syncMirror, len(overrideMap))
 
 	case "delete":
-		fs := flag.NewFlagSet("upgrade policy delete", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade policy delete", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		cluster := fs.String("cluster", "", "Cluster name")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		q := url.Values{"cluster": []string{strings.TrimSpace(*cluster)}}
 		_, err := gatewayAdminRequest("DELETE", gw, tok, "/v1/admin/upgrades/policies", q, nil)
@@ -325,8 +363,8 @@ func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
 		fmt.Printf("Deleted cluster upgrade policy for %s\n", strings.TrimSpace(*cluster))
 
 	default:
-		fmt.Printf("Unknown policy action %q (expected list|set|delete)\n", sub)
-		os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Unknown policy action %q (expected list|set|delete)\n", sub)
+		os.Exit(2)
 	}
 }
 
@@ -368,15 +406,20 @@ func parseCLITargetOverrides(entries []string) (map[string]cliFleetTargetOverrid
 }
 
 func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
+	const usage = "Usage: doops upgrade rollout <create|status|resume|cancel|rollback> [flags]\n"
 	if len(args) == 0 {
-		fmt.Println("Usage: doops upgrade rollout <create|status|resume|cancel|rollback> [flags]")
-		os.Exit(1)
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		fmt.Fprint(os.Stdout, usage)
+		return
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
 	case "create":
-		fs := flag.NewFlagSet("upgrade rollout create", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade rollout create", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		releaseID := fs.String("release", "", "Release ID or version from catalog")
 		image := fs.String("image", "", "Explicit image (when --release is omitted)")
@@ -391,7 +434,11 @@ func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
 		allowMissingBaseline := fs.Bool("allow-missing-rollback-baseline", false, "Allow self-upgrade without pullable rollback baseline")
 		waitDone := fs.Bool("wait", false, "Wait until rollout finishes or pauses")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		refs, err := parseCLIRolloutTargets(*targetsArg)
 		exitOnErr(err)
@@ -436,12 +483,16 @@ func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
 		printCLIFleetRollout(parsed.Rollout)
 
 	case "status":
-		fs := flag.NewFlagSet("upgrade rollout status", flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade rollout status", flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		id := fs.String("id", "", "Rollout ID (lists recent rollouts if omitted)")
 		watch := fs.Bool("watch", false, "Poll until rollout reaches terminal/paused state")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		if strings.TrimSpace(*id) == "" {
 			raw, err := gatewayAdminRequest("GET", gw, tok, "/v1/admin/upgrades/rollouts", nil, nil)
@@ -486,12 +537,16 @@ func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
 		printCLIFleetRollout(parsed.Rollout)
 
 	case "resume", "cancel", "rollback":
-		fs := flag.NewFlagSet("upgrade rollout "+sub, flag.ExitOnError)
+		fs := flag.NewFlagSet("upgrade rollout "+sub, flag.ContinueOnError)
 		target := fs.String("target", "", "Configured admin Gateway target")
 		id := fs.String("id", "", "Rollout ID")
 		targetsArg := fs.String("targets", "", "Optional comma-separated cluster/instance targets (rollback only)")
 		asJSON := fs.Bool("json", false, "Print raw JSON")
-		_ = fs.Parse(rest)
+		if helpShown, err := parseFlagSetWithHelp(fs, rest, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		gw, tok := applyTarget(*target, servers, configErr)
 		var body []byte
 		if sub == "rollback" && strings.TrimSpace(*targetsArg) != "" {
@@ -512,19 +567,23 @@ func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
 		printCLIFleetRollout(parsed.Rollout)
 
 	default:
-		fmt.Printf("Unknown rollout action %q (expected create|status|resume|cancel|rollback)\n", sub)
-		os.Exit(1)
+		fmt.Fprintf(os.Stderr, "Unknown rollout action %q (expected create|status|resume|cancel|rollback)\n", sub)
+		os.Exit(2)
 	}
 }
 
 func runFleetUpgradeDiscover(args []string, servers []Server, configErr error) {
-	fs := flag.NewFlagSet("upgrade discover", flag.ExitOnError)
+	fs := flag.NewFlagSet("upgrade discover", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured admin Gateway target")
 	cluster := fs.String("cluster", "", "Target cluster")
 	instance := fs.String("instance", "", "Target instance")
 	delegate := fs.String("delegate", "", "Optional delegate instance override")
 	namespace := fs.String("namespace", "", "Optional target namespace")
-	_ = fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	gw, tok := applyTarget(*target, servers, configErr)
 	body, _ := json.Marshal(map[string]string{
 		"cluster":           strings.TrimSpace(*cluster),

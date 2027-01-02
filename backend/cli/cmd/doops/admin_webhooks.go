@@ -44,8 +44,12 @@ type adminWebhookEndpoint struct {
 
 func runAdminWebhooks(args []string, servers []Server, configErr error) {
 	if len(args) < 1 {
-		adminWebhookUsage()
-		os.Exit(1)
+		adminWebhookUsage(os.Stderr)
+		os.Exit(2)
+	}
+	if isHelpArg(args[0]) {
+		adminWebhookUsage(os.Stdout)
+		return
 	}
 	switch args[0] {
 	case "list":
@@ -65,35 +69,39 @@ func runAdminWebhooks(args []string, servers []Server, configErr error) {
 	case "deliveries":
 		runAdminWebhookDeliveries(args[1:], servers, configErr)
 	default:
-		adminWebhookUsage()
-		os.Exit(1)
+		adminWebhookUsage(os.Stderr)
+		os.Exit(2)
 	}
 }
 
-func adminWebhookUsage() {
-	fmt.Println("Usage: doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
-	fmt.Println("       doops admin webhook list --target <gateway-target>")
-	fmt.Println("       doops admin webhook create --target <gateway-target> --name <name> --url-file <path|-> --event <type>[,<type>...] [--provider generic|dingtalk] [--sign-secret-file <path|->] [--scenario <s1,s2>] [--mutation-only] [--exclude-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--description <text>] [--cluster <cluster>] [--instance <instance>] [--disabled]")
-	fmt.Println("       doops admin webhook show --target <gateway-target> --id <webhook-id>")
-	fmt.Println("       doops admin webhook update --target <gateway-target> --id <webhook-id> [--name <name>] [--provider generic|dingtalk] [--url-file <path|->] [--sign-secret-file <path|->] [--clear-sign-secret] [--event <type>[,<type>...]] [--scenario <s1,s2>] [--mutation-only|--all-operations] [--exclude-internal|--include-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--cluster <cluster>] [--instance <instance>] [--enable|--disable]")
-	fmt.Println("       doops admin webhook delete --target <gateway-target> --id <webhook-id>")
-	fmt.Println("       doops admin webhook rotate-secret --target <gateway-target> --id <webhook-id>")
-	fmt.Println("       doops admin webhook test --target <gateway-target> --id <webhook-id>")
-	fmt.Println("       doops admin webhook deliveries --target <gateway-target> --id <webhook-id> [--limit <n>]")
+func adminWebhookUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
+	fmt.Fprintln(w, "       doops admin webhook list --target <gateway-target>")
+	fmt.Fprintln(w, "       doops admin webhook create --target <gateway-target> --name <name> --url-file <path|-> --event <type>[,<type>...] [--provider generic|dingtalk] [--sign-secret-file <path|->] [--out-file <path>] [--allow-stdout-secret] [--scenario <s1,s2>] [--mutation-only] [--exclude-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--description <text>] [--cluster <cluster>] [--instance <instance>] [--disabled]")
+	fmt.Fprintln(w, "       doops admin webhook show --target <gateway-target> --id <webhook-id>")
+	fmt.Fprintln(w, "       doops admin webhook update --target <gateway-target> --id <webhook-id> [--name <name>] [--provider generic|dingtalk] [--url-file <path|->] [--sign-secret-file <path|->] [--clear-sign-secret] [--event <type>[,<type>...]] [--scenario <s1,s2>] [--mutation-only|--all-operations] [--exclude-internal|--include-internal] [--actor <u1,u2>] [--keyword <text>] [--at-mobile <m1,m2>] [--at-all-on-risk] [--console-url <url>] [--cluster <cluster>] [--instance <instance>] [--enable|--disable]")
+	fmt.Fprintln(w, "       doops admin webhook delete --target <gateway-target> --id <webhook-id>")
+	fmt.Fprintln(w, "       doops admin webhook rotate-secret --target <gateway-target> --id <webhook-id> [--out-file <path>] [--allow-stdout-secret]")
+	fmt.Fprintln(w, "       doops admin webhook test --target <gateway-target> --id <webhook-id>")
+	fmt.Fprintln(w, "       doops admin webhook deliveries --target <gateway-target> --id <webhook-id> [--limit <n>]")
 }
 
 func runAdminWebhookList(args []string, servers []Server, configErr error) {
-	fs := flag.NewFlagSet("admin webhook list", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin webhook list", flag.ContinueOnError)
 	target := fs.String("target", "", "Configured gateway target whose token/gateway should be used")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(*target) == "" {
-		fmt.Println("Error: --target is required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --target is required")
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, *target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, *target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, *target))
 		os.Exit(1)
 	}
 	body, err := GatewayAdminWebhooksList(server.Gateway, mustResolveToken(*server))
@@ -114,9 +122,9 @@ func runAdminWebhookList(args []string, servers []Server, configErr error) {
 
 func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
 	var target, name, provider, urlFile, signSecretFile, events, scenarios, actors, description, cluster, instance string
-	var keyword, atMobiles, consoleURL string
-	var disabled, mutationOnly, excludeInternal, atAllOnRisk bool
-	fs := flag.NewFlagSet("admin webhook create", flag.ExitOnError)
+	var keyword, atMobiles, consoleURL, outFile string
+	var disabled, mutationOnly, excludeInternal, atAllOnRisk, allowStdoutSecret bool
+	fs := flag.NewFlagSet("admin webhook create", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&name, "name", "", "Webhook endpoint name")
 	fs.StringVar(&provider, "provider", "generic", "Webhook channel provider (generic|dingtalk)")
@@ -135,24 +143,30 @@ func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
 	fs.StringVar(&cluster, "cluster", "", "Optional cluster scope")
 	fs.StringVar(&instance, "instance", "", "Optional instance scope")
 	fs.BoolVar(&disabled, "disabled", false, "Create the endpoint disabled")
-	fs.Parse(args)
+	fs.StringVar(&outFile, "out-file", "", "Atomically write signing secret to this 0600 file instead of printing to stdout")
+	fs.BoolVar(&allowStdoutSecret, "allow-stdout-secret", false, "Allow printing signing secret to non-TTY stdout without warning")
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(urlFile) == "" || strings.TrimSpace(events) == "" {
-		fmt.Println("Error: --target, --name, --url-file and --event are required")
-		adminWebhookUsage()
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --target, --name, --url-file and --event are required")
+		adminWebhookUsage(os.Stderr)
+		os.Exit(2)
 	}
 	if strings.TrimSpace(urlFile) == "-" && strings.TrimSpace(signSecretFile) == "-" {
-		fmt.Println("Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
+		os.Exit(2)
 	}
 	if cluster == "" && instance != "" {
-		fmt.Println("Error: --instance requires --cluster")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --instance requires --cluster")
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	rawURL := readAdminWebhookSecretFile("--url-file", urlFile)
@@ -193,19 +207,24 @@ func runAdminWebhookCreate(args []string, servers []Server, configErr error) {
 	}
 	fmt.Printf("id=%s name=%s provider=%s enabled=%t url_host=%s events=%s\n", ep.ID, ep.Name, epProvider, ep.Enabled, ep.URLHost, strings.Join(ep.EventTypes, ","))
 	if ep.Secret != "" {
-		fmt.Printf("secret=%s\n", ep.Secret)
-		fmt.Println("Store the secret now: it is returned only once and is required to verify X-DoOps-Signature.")
+		exitOnErr(emitAdminSecrets(os.Stdout, os.Stderr, outFile, allowStdoutSecret,
+			[]string{"secret=" + ep.Secret},
+			[]string{"Store the secret now: it is returned only once and is required to verify X-DoOps-Signature."},
+		))
 	} else if epProvider == "dingtalk" {
 		fmt.Printf("has_sign_secret=%t\n", ep.HasSignSecret)
 	}
 }
 
 func runAdminWebhookShow(args []string, servers []Server, configErr error) {
-	target, id, _ := adminWebhookTargetID("admin webhook show", args)
+	target, id, ok := adminWebhookTargetID("admin webhook show", args)
+	if !ok {
+		return
+	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	body, err := GatewayAdminWebhookGet(server.Gateway, mustResolveToken(*server), id)
@@ -221,7 +240,7 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 	var target, id, name, provider, urlFile, signSecretFile, events, scenarios, actors, description, cluster, instance string
 	var keyword, atMobiles, consoleURL string
 	var enable, disable, clearSignSecret, mutationOnly, allOperations, excludeInternal, includeInternal, atAllOnRisk bool
-	fs := flag.NewFlagSet("admin webhook update", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin webhook update", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&id, "id", "", "Webhook endpoint id")
 	fs.StringVar(&name, "name", "", "New name")
@@ -245,31 +264,35 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 	fs.StringVar(&instance, "instance", "", "New instance scope")
 	fs.BoolVar(&enable, "enable", false, "Enable the endpoint")
 	fs.BoolVar(&disable, "disable", false, "Disable the endpoint")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
-		fmt.Println("Error: --target and --id are required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --target and --id are required")
+		os.Exit(2)
 	}
 	if strings.TrimSpace(urlFile) == "-" && strings.TrimSpace(signSecretFile) == "-" {
-		fmt.Println("Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --url-file - and --sign-secret-file - cannot both read stdin; pass at least one as a file path")
+		os.Exit(2)
 	}
 	if enable && disable {
-		fmt.Println("Error: --enable and --disable are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --enable and --disable are mutually exclusive")
+		os.Exit(2)
 	}
 	if mutationOnly && allOperations {
-		fmt.Println("Error: --mutation-only and --all-operations are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --mutation-only and --all-operations are mutually exclusive")
+		os.Exit(2)
 	}
 	if excludeInternal && includeInternal {
-		fmt.Println("Error: --exclude-internal and --include-internal are mutually exclusive")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --exclude-internal and --include-internal are mutually exclusive")
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	payload := map[string]any{}
@@ -327,8 +350,8 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 		payload["enabled"] = false
 	}
 	if len(payload) == 0 {
-		fmt.Println("Error: nothing to update")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: nothing to update")
+		os.Exit(2)
 	}
 	body, err := GatewayAdminWebhookUpdate(server.Gateway, mustResolveToken(*server), id, payload)
 	exitOnErr(err)
@@ -340,11 +363,14 @@ func runAdminWebhookUpdate(args []string, servers []Server, configErr error) {
 }
 
 func runAdminWebhookDelete(args []string, servers []Server, configErr error) {
-	target, id, _ := adminWebhookTargetID("admin webhook delete", args)
+	target, id, ok := adminWebhookTargetID("admin webhook delete", args)
+	if !ok {
+		return
+	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	_, err := GatewayAdminWebhookDelete(server.Gateway, mustResolveToken(*server), id)
@@ -353,11 +379,26 @@ func runAdminWebhookDelete(args []string, servers []Server, configErr error) {
 }
 
 func runAdminWebhookRotate(args []string, servers []Server, configErr error) {
-	target, id, _ := adminWebhookTargetID("admin webhook rotate-secret", args)
+	var target, id, outFile string
+	var allowStdoutSecret bool
+	fs := flag.NewFlagSet("admin webhook rotate-secret", flag.ContinueOnError)
+	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
+	fs.StringVar(&id, "id", "", "Webhook endpoint id")
+	fs.StringVar(&outFile, "out-file", "", "Atomically write rotated secret to this 0600 file instead of printing to stdout")
+	fs.BoolVar(&allowStdoutSecret, "allow-stdout-secret", false, "Allow printing rotated secret to non-TTY stdout without warning")
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
+	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
+		fmt.Fprintln(os.Stderr, "Error: --target and --id are required")
+		os.Exit(2)
+	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	body, err := GatewayAdminWebhookRotateSecret(server.Gateway, mustResolveToken(*server), id)
@@ -366,16 +407,22 @@ func runAdminWebhookRotate(args []string, servers []Server, configErr error) {
 		Secret string `json:"secret"`
 	}
 	exitOnErr(json.Unmarshal(body, &out))
-	fmt.Printf("id=%s secret=%s\n", id, out.Secret)
-	fmt.Println("Store the secret now: the previous secret remains valid for 24h.")
+	fmt.Printf("id=%s\n", id)
+	exitOnErr(emitAdminSecrets(os.Stdout, os.Stderr, outFile, allowStdoutSecret,
+		[]string{"secret=" + out.Secret},
+		[]string{"Store the secret now: the previous secret remains valid for 24h."},
+	))
 }
 
 func runAdminWebhookTest(args []string, servers []Server, configErr error) {
-	target, id, _ := adminWebhookTargetID("admin webhook test", args)
+	target, id, ok := adminWebhookTargetID("admin webhook test", args)
+	if !ok {
+		return
+	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	body, err := GatewayAdminWebhookTest(server.Gateway, mustResolveToken(*server), id)
@@ -390,19 +437,23 @@ func runAdminWebhookTest(args []string, servers []Server, configErr error) {
 func runAdminWebhookDeliveries(args []string, servers []Server, configErr error) {
 	var target, id string
 	var limit int
-	fs := flag.NewFlagSet("admin webhook deliveries", flag.ExitOnError)
+	fs := flag.NewFlagSet("admin webhook deliveries", flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&id, "id", "", "Webhook endpoint id")
 	fs.IntVar(&limit, "limit", 20, "Maximum deliveries to show")
-	fs.Parse(args)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return
+	}
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
-		fmt.Println("Error: --target and --id are required")
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error: --target and --id are required")
+		os.Exit(2)
 	}
 	requireConfig(configErr)
 	server := findServer(servers, target)
 	if server == nil || strings.TrimSpace(server.Gateway) == "" {
-		fmt.Println(targetNotFound(servers, target))
+		fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 		os.Exit(1)
 	}
 	body, err := GatewayAdminWebhookDeliveries(server.Gateway, mustResolveToken(*server), id, limit)
@@ -415,17 +466,21 @@ func runAdminWebhookDeliveries(args []string, servers []Server, configErr error)
 	fmt.Println(string(encoded))
 }
 
-func adminWebhookTargetID(name string, args []string) (string, string, *flag.FlagSet) {
+func adminWebhookTargetID(name string, args []string) (string, string, bool) {
 	var target, id string
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 	fs.StringVar(&id, "id", "", "Webhook endpoint id")
-	fs.Parse(args)
-	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
-		fmt.Println("Error: --target and --id are required")
-		os.Exit(1)
+	if helpShown, err := parseFlagSetWithHelp(fs, args, os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		return "", "", false
 	}
-	return target, id, fs
+	if strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
+		fmt.Fprintln(os.Stderr, "Error: --target and --id are required")
+		os.Exit(2)
+	}
+	return target, id, true
 }
 
 func readAdminWebhookSecretFile(flagName, path string) string {
@@ -437,12 +492,12 @@ func readAdminWebhookSecretFile(flagName, path string) string {
 		data, err = os.ReadFile(path)
 	}
 	if err != nil {
-		fmt.Printf("Error: read %s: %v\n", flagName, err)
+		fmt.Fprintf(os.Stderr, "Error: read %s: %v\n", flagName, err)
 		os.Exit(1)
 	}
 	value := strings.TrimSpace(string(data))
 	if value == "" {
-		fmt.Printf("Error: %s is empty\n", flagName)
+		fmt.Fprintf(os.Stderr, "Error: %s is empty\n", flagName)
 		os.Exit(1)
 	}
 	return value

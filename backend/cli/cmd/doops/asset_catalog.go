@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -102,16 +101,14 @@ func findCatalogRecord(records []cliCatalogRow, id string) (cliCatalogRow, bool)
 
 func runAssetCatalogList(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset catalog list", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	kindArg := f.String("kind", "", "Catalog kind (database, image, repository, or plugin:<slug>:<key>)")
 	boundTarget := f.String("bound-target", "", "Filter by bound agent target (<cluster>/<instance>)")
 	query := f.String("q", "", "Case-insensitive substring filter on id, name, environment, or details")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -167,7 +164,6 @@ func runAssetCatalogList(args []string, servers []Server, configErr error, out i
 
 func runAssetCatalogCreate(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset catalog create", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	kindArg := f.String("kind", "", "Catalog kind (database, image, repository, or plugin:<slug>:<key>)")
 	name := f.String("name", "", "Asset display name")
@@ -176,11 +172,10 @@ func runAssetCatalogCreate(args []string, servers []Server, configErr error, out
 	var detailsFlag stringListFlag
 	f.Var(&detailsFlag, "detail", "Repeatable key=value detail field required by the catalog kind")
 	dryRun := f.Bool("dry-run", false, "Preview creation without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -261,7 +256,6 @@ func runAssetCatalogCreate(args []string, servers []Server, configErr error, out
 
 func runAssetCatalogUpdate(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset catalog update", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	kindArg := f.String("kind", "", "Catalog kind")
 	id := f.String("id", "", "Catalog record ID")
@@ -272,11 +266,10 @@ func runAssetCatalogUpdate(args []string, servers []Server, configErr error, out
 	var detailsFlag stringListFlag
 	f.Var(&detailsFlag, "detail", "Repeatable key=value detail field override")
 	dryRun := f.Bool("dry-run", false, "Preview update without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -368,17 +361,15 @@ func runAssetCatalogUpdate(args []string, servers []Server, configErr error, out
 
 func runAssetCatalogDelete(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("asset catalog delete", flag.ContinueOnError)
-	f.SetOutput(out)
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	kindArg := f.String("kind", "", "Catalog kind")
 	id := f.String("id", "", "Catalog record ID to delete")
 	revFlag := f.Int64("revision", 0, "Expected revision (auto-read when 0)")
 	dryRun := f.Bool("dry-run", false, "Preview deletion without writing")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

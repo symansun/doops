@@ -143,6 +143,8 @@ func cosError(err error) error {
 				return fmt.Errorf("cos_snapshot_executable_unsupported: upgrade the Gateway before uploading snapshots")
 			case "cos_agent_snapshot_executable_unsupported":
 				return fmt.Errorf("cos_agent_snapshot_executable_unsupported: upgrade the Agent before syncing snapshots")
+			case "cos_not_configured", "cos_credential_missing", "cos_bucket_unavailable":
+				return fmt.Errorf("%s", withNext(category, "rerun with --storage gateway (local relay, for environments without COS)"))
 			}
 			return fmt.Errorf("%s", category)
 		}
@@ -472,7 +474,71 @@ func runCOSRead(server Server, session, credential, token, relPath string, trans
 	return modeTransfer.PresignGet("files", relPath)
 }
 
+func downloadPresignedIntoRoot(root *os.Root, rawURL, rel string, size int64, executable bool) error {
+	mode := os.FileMode(0o644)
+	if executable {
+		mode = 0o755
+	}
+	cleanRel := filepath.FromSlash(path.Clean(strings.TrimSpace(rel)))
+	if cleanRel == "" || cleanRel == "." || cleanRel == ".." || filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("cos_key_rejected")
+	}
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return fmt.Errorf("cos_object_missing")
+	}
+	resp, err := cosDo(req)
+	if err != nil {
+		return fmt.Errorf("cos_object_missing")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("cos_object_missing")
+	}
+	parent := filepath.Dir(cleanRel)
+	if parent != "." && parent != "" {
+		current := ""
+		for _, component := range strings.Split(parent, string(os.PathSeparator)) {
+			if component == "" || component == "." {
+				continue
+			}
+			current = filepath.Join(current, component)
+			if err := root.Mkdir(current, 0o755); err != nil && !os.IsExist(err) {
+				return err
+			}
+		}
+	}
+	if info, err := root.Lstat(cleanRel); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("cos_key_rejected: refusing to write through symlink %s", cleanRel)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	output, err := root.OpenFile(cleanRel, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	limit := size
+	if limit < 0 {
+		limit = 0
+	}
+	written, err := io.Copy(output, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return fmt.Errorf("cos_object_missing")
+	}
+	if written != size {
+		return fmt.Errorf("cos_size_mismatch")
+	}
+	return output.Chmod(mode)
+}
+
 func pullCOS(server Server, dest, session, credential, token, commit string, transfer cosTransfer) error {
+	return pullCOSWithForce(server, dest, session, credential, token, commit, false, transfer)
+}
+
+func pullCOSWithForce(server Server, dest, session, credential, token, commit string, force bool, transfer cosTransfer) error {
 	if strings.TrimSpace(session) == "" {
 		return fmt.Errorf("session ID 必传：请通过 -session 指定要拉取的远端工作区")
 	}
@@ -482,6 +548,9 @@ func pullCOS(server Server, dest, session, credential, token, commit string, tra
 	absDest, err := filepath.Abs(dest)
 	if err != nil {
 		return fmt.Errorf("解析目标路径失败: %v", err)
+	}
+	if err := checkPullDestinationSafe(absDest, force); err != nil {
+		return err
 	}
 	modeTransfer, closeTransfer, err := ensureCOSTransfer(server, session, token, transfer)
 	if err != nil {
@@ -526,16 +595,17 @@ func pullCOS(server Server, dest, session, credential, token, commit string, tra
 	if err := os.MkdirAll(absDest, 0o755); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(absDest)
+	if err != nil {
+		return fmt.Errorf("open pull destination root: %w", err)
+	}
+	defer root.Close()
 	for _, file := range manifest.Files {
-		target, err := localRelPath(absDest, file.Path)
-		if err != nil {
-			return err
-		}
 		presign, err := modeTransfer.PresignGet("snapshots", commit+"/"+file.Path)
 		if err != nil {
 			return err
 		}
-		if err := downloadPresigned(presign.URL, target, file.Size, *file.Executable); err != nil {
+		if err := downloadPresignedIntoRoot(root, presign.URL, file.Path, file.Size, *file.Executable); err != nil {
 			return err
 		}
 	}

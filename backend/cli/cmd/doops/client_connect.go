@@ -33,7 +33,10 @@ func (c *MCPClient) connect() error {
 
 func (c *MCPClient) connectWithVerification(expectedRelease, requiredProtocol string) (err error) {
 	defer func() {
-		if c.UpgradeOperationID != "" && err != nil {
+		if err == nil {
+			return
+		}
+		if c.UpgradeOperationID != "" {
 			var rpcErr *gatewayRPCError
 			if errors.As(err, &rpcErr) {
 				data, _ := redactUpgradeValue(rpcErr.Data, c.Token).(map[string]interface{})
@@ -42,6 +45,15 @@ func (c *MCPClient) connectWithVerification(expectedRelease, requiredProtocol st
 				})
 			} else {
 				err = errors.New(redactUpgradeText(err.Error(), c.Token))
+			}
+			return
+		}
+		if c.Token != "" {
+			var rpcErr *gatewayRPCError
+			if errors.As(err, &rpcErr) {
+				rpcErr.Message = scrubLocalToken(rpcErr.Message, c.Token)
+			} else if scrubbed := scrubLocalToken(err.Error(), c.Token); scrubbed != err.Error() {
+				err = errors.New(scrubbed)
 			}
 		}
 	}()
@@ -104,7 +116,7 @@ func (c *MCPClient) connectWithVerification(expectedRelease, requiredProtocol st
 	}
 	if err != nil {
 		if resp != nil {
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxWSErrorBodyBytes))
 			_ = resp.Body.Close()
 			httpErr := decodeGatewayHTTPError("gateway /v1/rpc", resp, body)
 			return fmt.Errorf("failed to connect to %s: %w", wsURL, httpErr)
@@ -112,6 +124,7 @@ func (c *MCPClient) connectWithVerification(expectedRelease, requiredProtocol st
 		return fmt.Errorf("failed to connect to gateway /v1/rpc at %s: %v", wsURL, err)
 	}
 
+	conn.SetReadLimit(maxWSReadLimitBytes)
 	c.conn = conn
 
 	// MCP Initialize 握手

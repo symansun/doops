@@ -20,11 +20,12 @@ var (
 )
 
 func main() {
-	verbose := flag.Bool("verbose", false, "Enable verbose logging")
-	sessionName := flag.String("session", "", "Session/Task ID for operation context; generated when omitted")
-	printContract := flag.Bool("contract", false, "Print the machine-readable CLI contract version")
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, `
+	rootFlags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	verbose := rootFlags.Bool("verbose", false, "Enable verbose logging")
+	sessionName := rootFlags.String("session", "", "Session/Task ID for operation context; generated when omitted")
+	printContract := rootFlags.Bool("contract", false, "Print the machine-readable CLI contract version")
+	printRootUsage := func(w io.Writer) {
+		fmt.Fprintf(w, `
 Doops 分布式服务器管理工具 (doops.sh CLI)
 专为 AI Agent 设计的自然语言运维通道。发布请求须明确 target、release、namespace 和 Chart；其它业务信息按任务需要提供。
 
@@ -53,14 +54,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
   machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
   monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
-  skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --credential KEY=credName 临时注入 opaqueSecret/database）
+  skill       在目标 Agent 上以零明文方式运行已同步的 Skill 脚本（支持 --apply 与 --credential KEY=credName 临时注入 opaqueSecret/database）
   sql         通过已安装的 DoSql 插件以零明文凭据执行数据库探查、查询、受控变更与版本迁移（转发至 dosql 插件）
   targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
   capabilities 检查 target Agent 的协议能力
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
   ssh         通过结构化 argv 代理 SSH，避免多层命令引号被远端 shell 重解析（--raw/--quiet 纯输出模式）
   ask         发送自然语言指令，或用 --apply --application-plan FILE 提交已核对的应用部署计划
-  web         通过统一 Gateway/Agent 入口使用 DoWeb 网站 skill
+  web         通过统一 Gateway/Agent 入口调用云上 AI 网站 Skill（nginx-ops 会话，非确定性脚本）
   image       通用 OCI 镜像构建与复制（目标 Agent 执行）
   read        查看目标节点上的小文本文件（不用于下载大文件/二进制）
   write       写入文件到目标服务器
@@ -71,13 +72,13 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   version     查看 DoOps 发布身份（release tag 和精确提交）
   guide       按场景打印有序命令（onboard/diagnose/release/credential/...）
   task        查看或停止自己通过 exec --bg 提交的后台任务 (list/status/stop)
-  history     查看本地操作历史，不含 ask 或 exec 正文
+  history     查看本地操作历史（默认最近 50 条，支持 --limit/--target/--session/--json），不含 ask 或 exec 正文
   session     生成并输出一个新的唯一 Session ID
   push        极速增量推送本地代码到远端沙盒 (固定至 /root/ws/$SESSION)
-  pull        下载已上传的 COS 快照；--storage gateway 获取远端当前工作区
+  pull        下载已上传的 COS 快照；--storage gateway 获取远端当前工作区（已有非空/.git 目录需 --force）
   clean       清理远端节点上的工作区隔离沙盒（未传 --workspace 时默认复用显式 -session）
   admin       gateway 管理命令：用户、target 授权、实例归档/退役、代理路由、Webhook 和 API key
-  upgrade     由独立控制器（K8S Job 或 Docker 兄弟容器）预检、升级或回滚 Agent；记录操作编号与验收证据，--dry-run 只预览
+  upgrade     单目标独立控制器预检/升级/回滚，或 Fleet 批量管理（status|release|policy|rollout|discover）；--dry-run 只预览
   add         添加 gateway target
   remove      仅在 target 确认离线时删除本机 gateway target 配置
   login       登录 Gateway；--gateway <name|url> 指定 Gateway（登录属于 Gateway 而不是 target）；--target 仍可作为别名
@@ -86,7 +87,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 选项:
   -verbose    启用详细日志
-  -session    会话/任务ID (可省略，省略时自动生成并打印到 stderr；复用同名即延续同一工作区)
+  -session    会话/任务ID (多数命令可省略并自动生成到 stderr；pull、无 --workspace 的 clean 与 credential preflight 必须显式提供)
   -contract   输出机器可读的 CLI 契约版本
   -help       显示此帮助信息
 
@@ -100,15 +101,20 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 	  doops -session release-<id> ask --target <target> --apply --msg "在 target <target> 的 namespace apps 安装或升级 release app，使用 chart https://charts.example/app.tgz。"
 `)
 	}
-	flag.Parse()
+	rootFlags.Usage = func() { printRootUsage(rootFlags.Output()) }
+	if helpShown, err := parseFlagSetWithHelp(rootFlags, os.Args[1:], os.Stdout); err != nil {
+		os.Exit(writeCLIError(err))
+	} else if helpShown {
+		os.Exit(0)
+	}
 	if *printContract {
 		fmt.Println(cliContractVersion)
 		return
 	}
 
-	args := flag.Args()
+	args := rootFlags.Args()
 	if len(args) == 0 {
-		flag.Usage()
+		printRootUsage(os.Stdout)
 		os.Exit(0)
 	}
 
@@ -121,59 +127,78 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 	switch command {
 	case "registry":
 		if err := runRegistryCommand(cmdArgs, *sessionName, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "version":
+		if len(cmdArgs) > 0 && isHelpArg(cmdArgs[0]) {
+			fmt.Println("Usage: doops version\n\nPrint the DoOps CLI release tag and exact build commit.")
+			return
+		}
 		fmt.Printf("release=%s commit=%s\n", cliBuildVersion, cliBuildCommit)
 
 	case "capabilities":
-		var target, required string
-		capabilitiesFlag := flag.NewFlagSet("capabilities", flag.ExitOnError)
+		var target, required, subSession string
+		capabilitiesFlag := flag.NewFlagSet("capabilities", flag.ContinueOnError)
 		capabilitiesFlag.StringVar(&target, "target", "", "Configured Gateway target")
 		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, nativeSSH, executionLifecycle, managedSudo")
-		capabilitiesFlag.Parse(cmdArgs)
+		capabilitiesFlag.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
+		if helpShown, err := parseFlagSetWithHelp(capabilitiesFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
+		if strings.TrimSpace(subSession) != "" && strings.TrimSpace(*sessionName) == "" {
+			*sessionName = strings.TrimSpace(subSession)
+		}
 		if target == "" || required == "" {
-			fmt.Println("Error: --target and --require are required")
+			fmt.Fprintln(os.Stderr, "Error: --target and --require are required")
+			capabilitiesFlag.SetOutput(os.Stderr)
 			capabilitiesFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		if err := validateRequiredProtocol(required); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(2)
 		}
-		*sessionName = resolveSession(*sessionName)
 		requireConfig(configErr)
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 		token := mustResolveToken(*server)
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
 		client.Token = token
 		defer client.Close()
 		if err := client.RequireProtocol(required); err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("target=%s protocol=%s status=ready\n", target, required)
 
 	case "session":
+		if len(cmdArgs) > 0 && isHelpArg(cmdArgs[0]) {
+			fmt.Println("Usage: doops session\n\nGenerate and print a new unique Session ID.")
+			return
+		}
 		fmt.Println(newSessionID())
 		os.Exit(0)
 
 	case "sync":
 		if err := runSync(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "list":
 		var showStatus bool
-		listFlag := flag.NewFlagSet("list", flag.ExitOnError)
+		listFlag := flag.NewFlagSet("list", flag.ContinueOnError)
 		listFlag.BoolVar(&showStatus, "status", false, "Query configured Gateways to show online/offline status for each local route")
-		listFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(listFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if configErr != nil {
 			if os.IsNotExist(configErr) {
 				fmt.Println("No doops nodes configured.")
@@ -181,7 +206,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 				fmt.Println("To pin a route first: doops add --name <name> --gateway <gateway-url> --cluster <cluster> --instance <instance>")
 				return
 			}
-			fmt.Printf("Error loading config: %v\n", configErr)
+			fmt.Fprintf(os.Stderr, "Error loading config: %v\n", configErr)
 			os.Exit(1)
 		}
 		var err error
@@ -191,84 +216,82 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			err = printServerList(os.Stdout, servers)
 		}
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "task":
 		os.Exit(runTaskCommand(cmdArgs, servers, configErr, os.Stdout))
 	case "export":
 		if err := runStateExportCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "diff":
 		if err := runStateApplyCommand(cmdArgs, servers, configErr, os.Stdout, true); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "apply":
 		if err := runStateApplyCommand(cmdArgs, servers, configErr, os.Stdout, false); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "search":
 		if err := runSearchCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "asset":
 		if err := runAssetCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "monitor":
 		if err := runMonitorCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "skill":
 		if err := runSkillCommand(cmdArgs, *sessionName, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "sql":
 		if err := runSQLCommand(cmdArgs, *sessionName, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "machines":
 		if err := runMachines(cmdArgs, servers, configErr, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 	case "targets":
-		var target string
+		var target, subSession string
 		var admission bool
-		targetsFlag := flag.NewFlagSet("targets", flag.ExitOnError)
+		targetsFlag := flag.NewFlagSet("targets", flag.ContinueOnError)
 		targetsFlag.StringVar(&target, "target", "", "Configured target to query")
 		targetsFlag.BoolVar(&admission, "admission", false, "Read live do-agent turn permits and queues")
-		targetsFlag.Parse(cmdArgs)
+		targetsFlag.StringVar(&subSession, "session", "", "Session ID for --admission probe (can also be set before subcommand)")
+		if helpShown, err := parseFlagSetWithHelp(targetsFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
+		if strings.TrimSpace(subSession) != "" && strings.TrimSpace(*sessionName) == "" {
+			*sessionName = strings.TrimSpace(subSession)
+		}
 		if target == "" {
-			fmt.Println("Error: --target is required")
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			targetsFlag.SetOutput(os.Stderr)
 			targetsFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		requireConfig(configErr)
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
 		token := mustResolveToken(*server)
 		targets, err := fetchGatewayTargets(server.Gateway, token)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		targets = filterGatewayTargets(targets, server.Cluster, server.Instance)
 		if len(targets) == 0 {
-			fmt.Println(gatewayTargetUnavailableMessage(server.Cluster, server.Instance))
+			fmt.Fprintln(os.Stderr, gatewayTargetUnavailableMessage(server.Cluster, server.Instance))
 			os.Exit(1)
 		}
 		printTargets(os.Stdout, targets)
@@ -282,12 +305,26 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 				err = printAdmissionStatus(os.Stdout, result)
 			}
 			if err != nil {
-				fmt.Printf("Error reading do-agent admission: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error reading do-agent admission: %v\n", err)
 				os.Exit(1)
 			}
 		}
 
 	case "admin":
+		printAdminUsage := func(w io.Writer) {
+			fmt.Fprintln(w, "Usage: doops admin user <list|create|password|disable|delete> ...")
+			fmt.Fprintln(w, "       doops admin grant <list|add|delete> ...")
+			fmt.Fprintln(w, "       doops admin instance <list|archive|unarchive|delete> ...")
+			fmt.Fprintln(w, "       doops admin proxy <list|set|delete> ...")
+			fmt.Fprintln(w, "       doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
+			fmt.Fprintln(w, "Usage: doops admin token create --target <gateway-target> --user <username> [--name label] [--expires 720h] [--save-as target] [--out-file <path>] [--allow-stdout-secret]")
+			fmt.Fprintln(w, "       doops admin token list --target <gateway-target>")
+			fmt.Fprintln(w, "       doops admin token revoke --target <gateway-target> --id <token-id>")
+		}
+		if len(cmdArgs) >= 1 && isHelpArg(cmdArgs[0]) {
+			printAdminUsage(os.Stdout)
+			return
+		}
 		if len(cmdArgs) >= 1 && cmdArgs[0] == "user" {
 			runAdminUsers(cmdArgs[1:], servers, configErr)
 			return
@@ -308,16 +345,22 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			runAdminWebhooks(cmdArgs[1:], servers, configErr)
 			return
 		}
+		if len(cmdArgs) >= 1 && cmdArgs[0] == "token" && (len(cmdArgs) == 1 || isHelpArg(cmdArgs[1])) {
+			printTokenUsage := func(w io.Writer) {
+				fmt.Fprintln(w, "Usage: doops admin token create --target <gateway-target> --user <username> [--name label] [--expires 720h] [--save-as target] [--out-file <path>] [--allow-stdout-secret]")
+				fmt.Fprintln(w, "       doops admin token list --target <gateway-target>")
+				fmt.Fprintln(w, "       doops admin token revoke --target <gateway-target> --id <token-id>")
+			}
+			if len(cmdArgs) >= 2 && isHelpArg(cmdArgs[1]) {
+				printTokenUsage(os.Stdout)
+				return
+			}
+			printTokenUsage(os.Stderr)
+			os.Exit(2)
+		}
 		if len(cmdArgs) < 2 {
-			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
-			fmt.Println("       doops admin grant <list|add|delete> ...")
-			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
-			fmt.Println("       doops admin proxy <list|set|delete> ...")
-			fmt.Println("       doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
-			fmt.Println("Usage: doops admin token create --target <gateway-target> --user <username> [--name label] [--expires 720h] [--save-as target]")
-			fmt.Println("       doops admin token list --target <gateway-target>")
-			fmt.Println("       doops admin token revoke --target <gateway-target> --id <token-id>")
-			os.Exit(1)
+			printAdminUsage(os.Stderr)
+			os.Exit(2)
 		}
 		if cmdArgs[0] == "token" && cmdArgs[1] == "list" {
 			runAdminTokensList(cmdArgs[2:], servers, configErr)
@@ -328,51 +371,53 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			return
 		}
 		if cmdArgs[0] != "token" || cmdArgs[1] != "create" {
-			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
-			fmt.Println("       doops admin grant <list|add|delete> ...")
-			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
-			fmt.Println("       doops admin proxy <list|set|delete> ...")
-			fmt.Println("       doops admin webhook <list|create|show|update|delete|rotate-secret|test|deliveries> ...")
-			fmt.Println("Usage: doops admin token create --target <gateway-target> --user <username> [--name label] [--expires 720h] [--save-as target]")
-			fmt.Println("       doops admin token list --target <gateway-target>")
-			fmt.Println("       doops admin token revoke --target <gateway-target> --id <token-id>")
-			os.Exit(1)
+			printAdminUsage(os.Stderr)
+			os.Exit(2)
 		}
-		var target, user, label, expires, saveAs string
-		adminFlag := flag.NewFlagSet("admin token create", flag.ExitOnError)
+		var target, user, label, expires, saveAs, outFile string
+		var allowStdoutSecret bool
+		adminFlag := flag.NewFlagSet("admin token create", flag.ContinueOnError)
 		adminFlag.StringVar(&target, "target", "", "Configured gateway target whose token/gateway should be used")
 		adminFlag.StringVar(&user, "user", "", "Gateway user name to issue a token for")
 		adminFlag.StringVar(&label, "name", "", "Token label")
 		adminFlag.StringVar(&expires, "expires", "", "Optional token TTL, e.g. 720h")
 		adminFlag.StringVar(&saveAs, "save-as", "", "Optional configured target name to cache the issued token for")
-		adminFlag.Parse(cmdArgs[2:])
+		adminFlag.StringVar(&outFile, "out-file", "", "Atomically write issued token to this 0600 file instead of printing to stdout")
+		adminFlag.BoolVar(&allowStdoutSecret, "allow-stdout-secret", false, "Allow printing issued token to non-TTY stdout without warning")
+		if helpShown, err := parseFlagSetWithHelp(adminFlag, cmdArgs[2:], os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if strings.TrimSpace(target) == "" {
-			fmt.Println("Error: --target is required")
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			adminFlag.SetOutput(os.Stderr)
 			adminFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		requireConfig(configErr)
 		server := findServer(servers, target)
 		if server == nil || strings.TrimSpace(server.Gateway) == "" {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
 		gateway := server.Gateway
 		token := mustResolveToken(*server)
 		if strings.TrimSpace(user) == "" {
-			fmt.Println("Error: --user is required")
+			fmt.Fprintln(os.Stderr, "Error: --user is required")
+			adminFlag.SetOutput(os.Stderr)
 			adminFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		saveGateway := ""
 		if strings.TrimSpace(saveAs) != "" {
 			saveServer := findServer(servers, saveAs)
 			if saveServer == nil || strings.TrimSpace(saveServer.Gateway) == "" {
-				fmt.Println(targetNotFound(servers, saveAs))
+				fmt.Fprintln(os.Stderr, targetNotFound(servers, saveAs))
 				os.Exit(1)
 			}
 			if gatewayAuthKey(saveServer.Gateway) != gatewayAuthKey(gateway) {
-				fmt.Println("Error: --save-as target belongs to a different gateway")
+				fmt.Fprintln(os.Stderr, "Error: --save-as target belongs to a different gateway")
 				os.Exit(1)
 			}
 			saveGateway = saveServer.Gateway
@@ -383,62 +428,65 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			Expires: expires,
 		})
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		fmt.Printf("token_type=%s\n", issued.TokenType)
 		if issued.Username != "" {
 			fmt.Printf("username=%s\n", issued.Username)
 		}
 		fmt.Printf("token_id=%s\n", issued.TokenID)
-		fmt.Printf("token=%s\n", issued.Token)
-		fmt.Println("warning=store this token now; gateway only keeps its hash")
+		if err := emitAdminSecrets(os.Stdout, os.Stderr, outFile, allowStdoutSecret,
+			[]string{"token=" + issued.Token},
+			[]string{"warning=store this token now; gateway only keeps its hash"},
+		); err != nil {
+			os.Exit(writeCLIError(err))
+		}
 		if saveGateway != "" {
 			auth, err := LoadAuth()
 			if err != nil {
-				fmt.Printf("Error loading credentials: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error loading credentials: %v\n", err)
 				os.Exit(1)
 			}
 			credential, err := issued.credential(issued.Token, "admin-token")
 			if err != nil {
-				fmt.Printf("Error validating issued token metadata: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error validating issued token metadata: %v\n", err)
 				os.Exit(1)
 			}
 			auth.SetGatewayRecord(saveGateway, credential)
 			if err := auth.Save(); err != nil {
-				fmt.Printf("Error saving issued token: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error saving issued token: %v\n", err)
 				os.Exit(1)
 			}
 			fmt.Printf("Cached issued token for gateway %s\n", gatewayAuthKey(saveGateway))
 		}
 
 	case "k8s":
-		rawRequested := k8sArgsWantRawOutput(cmdArgs)
-		errOut := commandErrorWriter(rawRequested)
 		req, err := buildK8SRequest(cmdArgs)
 		if errors.Is(err, errK8SHelp) {
 			fmt.Println(k8sUsage)
 			os.Exit(0)
 		}
 		if err != nil {
-			fmt.Fprintf(errOut, "Error: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(2)
 		}
-		errOut = commandErrorWriter(req.RawOutput)
+		if strings.TrimSpace(req.Session) != "" && strings.TrimSpace(*sessionName) == "" {
+			*sessionName = strings.TrimSpace(req.Session)
+		}
 		if configErr != nil {
-			printConfigError(errOut, configErr)
+			printConfigError(os.Stderr, configErr)
 			os.Exit(1)
 		}
 		server := findServer(servers, req.Target)
 		if server == nil {
-			fmt.Fprintln(errOut, targetNotFound(servers, req.Target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, req.Target))
 			os.Exit(1)
 		}
 
 		*sessionName = resolveSession(*sessionName)
 		token, err := ResolveToken(*server)
 		if err != nil {
-			fmt.Fprintf(errOut, "Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
@@ -448,7 +496,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 		msg, err := runK8SRequest(client, req)
 		if err != nil {
-			fmt.Fprintf(errOut, "Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		if msg != "" && !req.RawOutput {
@@ -458,20 +506,17 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "credential":
 		if err := runCredentialCommand(cmdArgs, *sessionName, servers, configErr, os.Stdin, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "web":
 		if err := runWebCommand(cmdArgs, *sessionName, servers, configErr, ss, *verbose); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "image":
 		if err := runImageCommand(cmdArgs, *sessionName, servers, configErr, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "exec", "ssh", "ask", "write", "read", "info":
@@ -485,7 +530,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var sshOptions stringListFlag
 		var subSession string
 		var apply, background, rawOutput, quietOutput, sudoMode bool
-		subFlag := flag.NewFlagSet(command, flag.ExitOnError)
+		subFlag := flag.NewFlagSet(command, flag.ContinueOnError)
 		subFlag.StringVar(&target, "target", "", "Target server name")
 		subFlag.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
 
@@ -530,13 +575,24 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.StringVar(&credentialName, "credential", "", "Ignored for cos; COS settings come from the Gateway")
 		}
 
-		subFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(subFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if command == "ask" {
 			var err error
 			applicationPlan, err = readAskApplicationPlan(subFlag, applicationPlanFiles, apply)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
+				os.Exit(2)
+			}
+			if err := checkTrailingFlags("ask", cmdArgs, subFlag, false, nil); err != nil {
+				os.Exit(writeCLIError(err))
+			}
+		} else if command == "exec" || command == "ssh" {
+			if err := checkTrailingFlags(command, cmdArgs, subFlag, true, nil); err != nil {
+				os.Exit(writeCLIError(err))
 			}
 		}
 
@@ -557,98 +613,96 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 		rawMode := (command == "exec" || command == "ssh") && (rawOutput || quietOutput)
-		errOut := commandErrorWriter(rawMode)
-
-		*sessionName = resolveSession(*sessionName)
 
 		if (command == "exec" || command == "ssh") && (strings.TrimSpace(sudoUser) != "" || strings.TrimSpace(sudoCredential) != "") {
 			sudoMode = true
 		}
 		if (command == "exec" || command == "ssh") && sudoMode {
 			if err := validateCLISudoUser(sudoUser); err != nil {
-				fmt.Fprintf(errOut, "Error: %v\n", err)
-				os.Exit(1)
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(2)
 			}
 			if command == "exec" && background {
-				fmt.Fprintln(errOut, "Error: --sudo cannot be combined with --bg")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --sudo cannot be combined with --bg")
+				os.Exit(2)
 			}
 			if command == "ssh" && len(positionalArgs) == 0 {
-				fmt.Fprintln(errOut, "Error: --sudo requires a remote command")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --sudo requires a remote command")
+				os.Exit(2)
 			}
 		}
 
 		if target == "" {
-			fmt.Fprintln(errOut, "Error: --target 必传，请指定目标服务器名称。")
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, "Error: --target 必传，请指定目标服务器名称。")
+			os.Exit(2)
 		}
 		if configErr != nil {
-			printConfigError(errOut, configErr)
+			printConfigError(os.Stderr, configErr)
 			os.Exit(1)
 		}
 
 		// 指令/命令校验 (支持位置参数提取后)
 		if command == "ask" && applicationPlan == nil && strings.TrimSpace(msgStr) == "" {
-			fmt.Println(withNext("Error: ask needs an instruction", "doops ask --target "+target+" --msg '<what to do>'", "doops guide diagnose"))
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, withNext("Error: ask needs an instruction", "doops ask --target "+target+" --msg '<what to do>'", "doops guide diagnose"))
+			os.Exit(2)
 		}
 		if command == "ask" && len(credentialRefs) != 0 && !apply {
-			fmt.Println(withNext("Error: --credential is materialized only for a change task; add --apply", "doops ask --target "+target+" --apply --credential <name> --msg '<change>'"))
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, withNext("Error: --credential is materialized only for a change task; add --apply", "doops ask --target "+target+" --apply --credential <name> --msg '<change>'"))
+			os.Exit(2)
 		}
 		if command == "exec" && strings.TrimSpace(cmdStr) == "" {
-			fmt.Fprintln(errOut, withNext("Error: exec needs a command", "doops exec --target "+target+" --cmd '<cmd>'"))
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, withNext("Error: exec needs a command", "doops exec --target "+target+" --cmd '<cmd>'"))
+			os.Exit(2)
 		}
 		if command == "ssh" {
 			if strings.TrimSpace(sshHost) == "" && strings.TrimSpace(sshMachine) == "" {
-				fmt.Fprintln(errOut, "Error: --host 或 --machine 至少传一个。用法: doops ssh --target <t> (--host <user@host> [--credential <name>] | --machine <asset-id>) -- <cmd>")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --host 或 --machine 至少传一个。用法: doops ssh --target <t> (--host <user@host> [--credential <name>] | --machine <asset-id>) -- <cmd>")
+				os.Exit(2)
 			}
 			if strings.TrimSpace(credentialName) != "" && strings.TrimSpace(sshMachine) != "" {
-				fmt.Fprintln(errOut, "Error: --credential 与 --machine 不能同时指定，请二选一")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --credential 与 --machine 不能同时指定，请二选一")
+				os.Exit(2)
 			}
 			if sshPort < 0 || sshPort > 65535 {
-				fmt.Fprintln(errOut, "Error: --port 必须在 1..65535 之间")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --port 必须在 1..65535 之间")
+				os.Exit(2)
 			}
 			normalizedOptions, err := normalizeSSHOptions(sshOptions)
 			if err != nil {
-				fmt.Fprintf(errOut, "Error: %v\n", err)
-				os.Exit(1)
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(2)
 			}
 			if (strings.TrimSpace(credentialName) != "" || strings.TrimSpace(sshMachine) != "") && sshOptionsContainBatchMode(normalizedOptions) {
-				fmt.Fprintln(errOut, "Error: BatchMode=yes 会禁用密码认证，使用 --credential 或 --machine 时请去掉 BatchMode=yes")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: BatchMode=yes 会禁用密码认证，使用 --credential 或 --machine 时请去掉 BatchMode=yes")
+				os.Exit(2)
 			}
 			sshOptions = normalizedOptions
 		}
 		if command == "read" && strings.TrimSpace(path) == "" {
-			fmt.Println(withNext("Error: read needs --path (small text files; use pull for large or binary files)", "doops read --target "+target+" --path <remote-file>"))
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, withNext("Error: read needs --path (small text files; use pull for large or binary files)", "doops read --target "+target+" --path <remote-file>"))
+			os.Exit(2)
 		}
 		if command == "write" && strings.TrimSpace(path) == "" {
-			fmt.Println(withNext("Error: write needs --path", "doops write --target "+target+" --path <remote-file> --file <local-file>"))
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, withNext("Error: write needs --path", "doops write --target "+target+" --path <remote-file> --file <local-file>"))
+			os.Exit(2)
 		}
 		storageMode, storageErr := normalizeStorageMode(storageMode)
 		if storageErr != nil && (command == "read" || command == "write") {
-			fmt.Printf("Error: %v\n", storageErr)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", storageErr)
+			os.Exit(2)
 		}
 
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Fprintln(errOut, targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
 		token, err := ResolveToken(*server)
 		if err != nil {
-			fmt.Fprintf(errOut, "Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
 		client.Token = token
@@ -663,16 +717,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 		if command == "exec" && background {
 			if err := client.ExecBg(cmdStr, server.Name); err != nil {
-				var detached *detachedExitError
-				if errors.As(err, &detached) {
-					os.Exit(detached.code)
-				}
-				if rawMode {
-					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				} else {
-					fmt.Printf("Error: %v\n", err)
-				}
-				os.Exit(1)
+				os.Exit(writeCLIError(err))
 			}
 			RecordHistory(server.Name, *sessionName, "exec --bg")
 			break
@@ -685,6 +730,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		case "exec":
 			toolName = "doops_shell"
 			arguments["command"] = cmdStr
+			if rawMode {
+				arguments["raw_output"] = true
+			}
 			if sudoMode {
 				arguments["sudo"] = true
 				if strings.TrimSpace(sudoUser) != "" {
@@ -696,6 +744,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 		case "ssh":
 			toolName = "doops_ssh"
+			if rawMode {
+				arguments["raw_output"] = true
+			}
 			if strings.TrimSpace(sshHost) != "" {
 				arguments["host"] = strings.TrimSpace(sshHost)
 			}
@@ -729,8 +780,8 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			} else {
 				instruction, err := appendConversationReferences(msgStr, []string(databaseRefs), []string(repositoryRefs))
 				if err != nil {
-					fmt.Printf("Error: %v\n", err)
-					os.Exit(1)
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+					os.Exit(2)
 				}
 				arguments["instruction"] = instruction
 				if modelStr != "" {
@@ -746,13 +797,13 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		case "write":
 			content, err := resolveWriteContent(contentStr, fileStr, subFlag.Args(), os.Stdin)
 			if err != nil {
-				fmt.Printf("Error: %v\n", err)
-				os.Exit(1)
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(2)
 			}
 			if storageMode == "cos" {
 				result, err := runCOSWrite(*server, *sessionName, credentialName, token, path, []byte(content), nil)
 				if err != nil {
-					fmt.Printf("Error: %v\n", err)
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 					os.Exit(1)
 				}
 				fmt.Printf("storage: cos\nbucket: %s\nkey: %s\npresigned_get: %s\n", result.Bucket, result.Key, result.URL)
@@ -770,7 +821,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			if storageMode == "cos" {
 				result, err := runCOSRead(*server, *sessionName, credentialName, token, path, nil)
 				if err != nil {
-					fmt.Printf("Error: %v\n", err)
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 					os.Exit(1)
 				}
 				fmt.Printf("storage: cos\nbucket: %s\nkey: %s\npresigned_get: %s\n", result.Bucket, result.Key, result.URL)
@@ -789,19 +840,19 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 		if toolName == "doops_ssh" {
 			if err := client.RequireProtocol("structuredSSH"); err != nil {
-				fmt.Fprintf(errOut, "Error: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
 			if strings.TrimSpace(credentialName) != "" || strings.TrimSpace(sshMachine) != "" {
 				if err := client.RequireProtocol("nativeSSH"); err != nil {
-					fmt.Fprintf(errOut, "Error: %v\n", err)
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 					os.Exit(1)
 				}
 			}
 		}
 		if (toolName == "doops_ssh" || toolName == "doops_shell") && sudoMode {
 			if err := client.RequireProtocol("managedSudo"); err != nil {
-				fmt.Fprintf(errOut, "Error: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
 		}
@@ -809,7 +860,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			if command == "ask" && apply {
 				err = askCredentialNext(err, target)
 			}
-			fmt.Fprintf(errOut, "Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -817,64 +868,62 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "guide":
 		if err := runGuide(cmdArgs, os.Stdout); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "history":
-		historyPath := historyLogPath()
-
-		data, err := os.ReadFile(historyPath)
-		if err != nil {
-			fmt.Println("No history found.")
-			return
+		if err := runHistoryCommand(cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
 		}
-		fmt.Println("--- Command History ---")
-		fmt.Print(string(data))
 
 	case "login":
 		var target, gateway, username, label string
 		var tokenStdin bool
-		loginFlag := flag.NewFlagSet("login", flag.ExitOnError)
+		loginFlag := flag.NewFlagSet("login", flag.ContinueOnError)
 		loginFlag.StringVar(&gateway, "gateway", "", "Gateway URL (also accepts a configured route name). When used alone, discovers visible online targets")
 		loginFlag.StringVar(&target, "target", "", "Backward-compatible alias: resolve this target's Gateway and log in there")
 		loginFlag.BoolVar(&tokenStdin, "token-stdin", false, "Validate and import a Gateway token from stdin without issuing another token")
 		loginFlag.StringVar(&username, "username", "", "Gateway username")
 		loginFlag.StringVar(&label, "name", "", "Token label for password login")
-		loginFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(loginFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 
 		resolvedGateway, server, err := resolveLoginGateway(target, gateway, servers, configErr)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			loginFlag.SetOutput(os.Stderr)
 			loginFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		gateway = resolvedGateway
 		auth, err := LoadAuth()
 		if err != nil {
-			fmt.Printf("Error loading credentials: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error loading credentials: %v\n", err)
 			os.Exit(1)
 		}
 		previous := auth.GetGatewayRecord(gateway)
 		var credential GatewayAuth
 		if tokenStdin {
 			if strings.TrimSpace(username) != "" {
-				fmt.Println("Error: --token-stdin cannot be combined with --username")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: --token-stdin cannot be combined with --username")
+				os.Exit(2)
 			}
 			data, err := io.ReadAll(io.LimitReader(os.Stdin, 16*1024))
 			if err != nil {
-				fmt.Printf("Error reading gateway token from stdin: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error reading gateway token from stdin: %v\n", err)
 				os.Exit(1)
 			}
 			token := strings.TrimSpace(string(data))
 			if token == "" {
-				fmt.Println("Error: gateway token from stdin is empty")
-				os.Exit(1)
+				fmt.Fprintln(os.Stderr, "Error: gateway token from stdin is empty")
+				os.Exit(2)
 			}
 			credential, err = GatewayCurrentAuth(gateway, token, "token-stdin")
 			if err != nil {
-				fmt.Printf("Error validating gateway token: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error validating gateway token: %v\n", err)
 				os.Exit(1)
 			}
 		} else {
@@ -886,7 +935,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			bytePassword, err := term.ReadPassword(int(syscall.Stdin))
 			fmt.Println()
 			if err != nil {
-				fmt.Printf("Error reading password: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error reading password: %v\n", err)
 				os.Exit(1)
 			}
 			if label == "" {
@@ -894,26 +943,26 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 			issued, err := GatewayLogin(gateway, username, string(bytePassword), label)
 			if err != nil {
-				fmt.Printf("Error logging in to gateway: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error logging in to gateway: %v\n", err)
 				os.Exit(1)
 			}
 			credential = issued
 		}
 		auth.SetGatewayRecord(gateway, credential)
 		if err := auth.Save(); err != nil {
-			fmt.Printf("Error saving credentials: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error saving credentials: %v\n", err)
 			os.Exit(1)
 		}
 		if server == nil {
 			live, err := fetchGatewayTargets(gateway, credential.Token)
 			if err != nil {
-				fmt.Printf("Error: gateway login succeeded but target discovery failed: %v\n", err)
-				fmt.Println("Gateway login is saved. Check Gateway target discovery and retry once the target list is available.")
+				fmt.Fprintf(os.Stderr, "Error: gateway login succeeded but target discovery failed: %v\n", err)
+				fmt.Fprintln(os.Stderr, "Gateway login is saved. Check Gateway target discovery and retry once the target list is available.")
 				os.Exit(1)
 			}
 			routes, err := persistVisibleGatewayRoutes(servers, gateway, live)
 			if err != nil {
-				fmt.Printf("Error: gateway login succeeded but saving discovered targets failed: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Error: gateway login succeeded but saving discovered targets failed: %v\n", err)
 				os.Exit(1)
 			}
 			discovered := len(routes) - len(servers)
@@ -942,32 +991,37 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "logout":
 		var target, gateway string
-		logoutFlag := flag.NewFlagSet("logout", flag.ExitOnError)
+		logoutFlag := flag.NewFlagSet("logout", flag.ContinueOnError)
 		logoutFlag.StringVar(&target, "target", "", "Configured target name")
 		logoutFlag.StringVar(&gateway, "gateway", "", "Gateway URL when no local target is configured")
-		logoutFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(logoutFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 
 		resolvedGateway, _, err := resolveLoginGateway(target, gateway, servers, configErr)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			logoutFlag.SetOutput(os.Stderr)
 			logoutFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		auth, err := LoadAuth()
 		if err != nil {
-			fmt.Printf("Error loading credentials: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error loading credentials: %v\n", err)
 			os.Exit(1)
 		}
 		auth.RemoveGateway(resolvedGateway)
 		if err := auth.Save(); err != nil {
-			fmt.Printf("Error saving credentials: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error saving credentials: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("Removed local login for gateway %s; Gateway token was not revoked\n", gatewayAuthKey(resolvedGateway))
 
 	case "add":
 		var name, aliases, use, gateway, cluster, instance string
-		addFlag := flag.NewFlagSet("add", flag.ExitOnError)
+		addFlag := flag.NewFlagSet("add", flag.ContinueOnError)
 		addFlag.StringVar(&name, "name", "", "Node name (required)")
 		addFlag.StringVar(&aliases, "aliases", "", "Comma separated aliases, e.g. demo,prod,staging")
 		addFlag.StringVar(&aliases, "alias", "", "Comma separated aliases, e.g. demo,prod,staging")
@@ -976,20 +1030,25 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		addFlag.StringVar(&cluster, "cluster", "", "Gateway cluster name (required)")
 		addFlag.StringVar(&instance, "instance", "", "Gateway agent instance name (required)")
 
-		addFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(addFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 
 		name = strings.TrimSpace(name)
 		gateway = strings.TrimSpace(gateway)
 		cluster = strings.TrimSpace(cluster)
 		instance = strings.TrimSpace(instance)
 		if name == "" || gateway == "" || cluster == "" || instance == "" {
-			fmt.Println("Error: --name, --gateway, --cluster, and --instance are all required and must be non-empty.")
+			fmt.Fprintln(os.Stderr, "Error: --name, --gateway, --cluster, and --instance are all required and must be non-empty.")
+			addFlag.SetOutput(os.Stderr)
 			addFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		if configErr != nil {
 			if !os.IsNotExist(configErr) {
-				fmt.Printf("Error loading config: %v\n", configErr)
+				fmt.Fprintf(os.Stderr, "Error loading config: %v\n", configErr)
 				os.Exit(1)
 			}
 			servers = nil
@@ -1013,18 +1072,18 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 		}
 		if conflict := findAliasConflict(servers, newServer); conflict != "" {
-			fmt.Printf("Error: alias/name conflict with existing target '%s'.\n", conflict)
+			fmt.Fprintf(os.Stderr, "Error: alias/name conflict with existing target '%s'.\n", conflict)
 			os.Exit(1)
 		}
 		if conflict := findRouteConflict(servers, newServer); conflict != "" {
-			fmt.Printf("Error: gateway route %s/%s is already configured as target '%s'.\n", newServer.Cluster, newServer.Instance, conflict)
+			fmt.Fprintf(os.Stderr, "Error: gateway route %s/%s is already configured as target '%s'.\n", newServer.Cluster, newServer.Instance, conflict)
 			os.Exit(1)
 		}
 		if !updated {
 			servers = append(servers, newServer)
 		}
 		if err := saveServers(servers); err != nil {
-			fmt.Printf("Error saving config: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error saving config: %v\n", err)
 			os.Exit(1)
 		}
 		if updated {
@@ -1034,16 +1093,24 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 	case "remove", "rm":
-		var target string
-		removeFlag := flag.NewFlagSet("remove", flag.ExitOnError)
+		var target, subSession string
+		removeFlag := flag.NewFlagSet("remove", flag.ContinueOnError)
 		removeFlag.StringVar(&target, "target", "", "Configured Gateway target to remove")
-		removeFlag.Parse(cmdArgs)
-		if strings.TrimSpace(target) == "" {
-			fmt.Println("Error: --target is required")
-			removeFlag.Usage()
-			os.Exit(1)
+		removeFlag.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
+		if helpShown, err := parseFlagSetWithHelp(removeFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
 		}
-		*sessionName = resolveSession(*sessionName)
+		if strings.TrimSpace(subSession) != "" && strings.TrimSpace(*sessionName) == "" {
+			*sessionName = strings.TrimSpace(subSession)
+		}
+		if strings.TrimSpace(target) == "" {
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			removeFlag.SetOutput(os.Stderr)
+			removeFlag.Usage()
+			os.Exit(2)
+		}
 		requireConfig(configErr)
 		index := -1
 		for i, candidate := range servers {
@@ -1053,27 +1120,28 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 		}
 		if index < 0 {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 		server := servers[index]
 		token := mustResolveToken(server)
 		online, err := probeGatewayTarget(server, token, *sessionName)
 		if err != nil {
-			fmt.Printf("Error: cannot verify target is offline; refusing to remove '%s': %v\n", target, err)
+			fmt.Fprintf(os.Stderr, "Error: cannot verify target is offline; refusing to remove '%s': %v\n", target, err)
 			os.Exit(1)
 		}
 		if online {
-			fmt.Printf("Error: target %s/%s is online; refusing to remove '%s'.\n", server.Cluster, server.Instance, target)
+			fmt.Fprintf(os.Stderr, "Error: target %s/%s is online; refusing to remove '%s'.\n", server.Cluster, server.Instance, target)
 			os.Exit(1)
 		}
 		remaining, removed, err := removeServer(servers, target)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		if err := saveServers(remaining); err != nil {
-			fmt.Printf("Error saving config: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error saving config: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("Removed offline Gateway target '%s' (%s/%s).\n", removed.Name, removed.Cluster, removed.Instance)
@@ -1083,7 +1151,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var dryRun bool
 		var pushSession string
 		var storageMode, credentialName string
-		pushFlag := flag.NewFlagSet("push", flag.ExitOnError)
+		pushFlag := flag.NewFlagSet("push", flag.ContinueOnError)
 		pushFlag.StringVar(&target, "target", "", "Target server name")
 		pushFlag.StringVar(&src, "src", ".", "Local source directory")
 		pushFlag.StringVar(&dest, "dest", "", "Remote destination (用于推导 session 隔离标识)")
@@ -1091,7 +1159,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		pushFlag.StringVar(&pushSession, "session", "", "Session ID (can also be set before subcommand)")
 		pushFlag.StringVar(&storageMode, "storage", "cos", "Storage mode: cos (default, preserves Git executable bits; requires snapshot-capable Gateway/Agent) or gateway (local relay)")
 		pushFlag.StringVar(&credentialName, "credential", "", "Ignored for cos; COS settings come from the Gateway")
-		pushFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(pushFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 
 		// 子命令中的 -session 回填全局值
 		if pushSession != "" && *sessionName == "" {
@@ -1099,22 +1171,23 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 		if target == "" {
-			fmt.Println("Error: --target is required")
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			pushFlag.SetOutput(os.Stderr)
 			pushFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		requireConfig(configErr)
 
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
 
 		storageMode, storageErr := normalizeStorageMode(storageMode)
 		if storageErr != nil {
-			fmt.Printf("Error: %v\n", storageErr)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", storageErr)
+			os.Exit(2)
 		}
 		if storageMode == "cos" {
 			token := mustResolveToken(*server)
@@ -1135,89 +1208,102 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var target, dest string
 		var pullSession string
 		var storageMode, credentialName, commit string
-		pullFlag := flag.NewFlagSet("pull", flag.ExitOnError)
+		var force bool
+		pullFlag := flag.NewFlagSet("pull", flag.ContinueOnError)
 		pullFlag.StringVar(&target, "target", "", "Target server name")
 		pullFlag.StringVar(&dest, "dest", "", "Local destination directory (default: ./<session>)")
 		pullFlag.StringVar(&pullSession, "session", "", "Session ID (can also be set before subcommand)")
 		pullFlag.StringVar(&storageMode, "storage", "cos", "Storage mode: cos (default, uploaded snapshot with executable metadata) or gateway (current remote workspace)")
 		pullFlag.StringVar(&credentialName, "credential", "", "Ignored for cos; COS settings come from the Gateway")
 		pullFlag.StringVar(&commit, "commit", "", "Snapshot commit to pull; only used by the default cos mode")
-		pullFlag.Parse(cmdArgs)
+		pullFlag.BoolVar(&force, "force", false, "Allow overwriting an existing non-empty directory or Git repository")
+		if helpShown, err := parseFlagSetWithHelp(pullFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 
 		if pullSession != "" && *sessionName == "" {
 			*sessionName = pullSession
 		}
 		if target == "" {
-			fmt.Println("Error: --target is required")
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			pullFlag.SetOutput(os.Stderr)
 			pullFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		if *sessionName == "" {
-			fmt.Println("Error: -session 必传，请指定要拉取的远端工作区")
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, "Error: -session 必传，请指定要拉取的远端工作区")
+			os.Exit(2)
 		}
 		requireConfig(configErr)
 
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
 		storageMode, storageErr := normalizeStorageMode(storageMode)
 		if storageErr != nil {
-			fmt.Printf("Error: %v\n", storageErr)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", storageErr)
+			os.Exit(2)
 		}
 		if storageMode == "gateway" && strings.TrimSpace(commit) != "" {
-			fmt.Println("Error: --commit is only valid with --storage cos")
-			os.Exit(1)
+			fmt.Fprintln(os.Stderr, "Error: --commit is only valid with --storage cos")
+			os.Exit(2)
 		}
 		if storageMode == "cos" {
 			token := mustResolveToken(*server)
-			if err := pullWorkspace(*server, dest, *sessionName, "cos", credentialName, token, commit); err != nil {
-				fmt.Printf("Error: %v\n", err)
+			if err := pullWorkspaceWithForce(*server, dest, *sessionName, "cos", credentialName, token, commit, force); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
 			RecordHistory(server.Name, *sessionName, fmt.Sprintf("cos pull -> %s", dest))
 			break
 		}
-		if err := Pull(*server, dest, *sessionName); err != nil {
-			fmt.Printf("Error: %v\n", err)
+		if err := pullWorkspaceWithForce(*server, dest, *sessionName, "gateway", "", "", "", force); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		RecordHistory(server.Name, *sessionName, fmt.Sprintf("pull -> %s", dest))
 
 	case "clean":
 		var target, workspace, cleanSession string
-		cleanFlag := flag.NewFlagSet("clean", flag.ExitOnError)
+		cleanFlag := flag.NewFlagSet("clean", flag.ContinueOnError)
 		cleanFlag.StringVar(&target, "target", "", "Target server name")
 		cleanFlag.StringVar(&workspace, "workspace", "", "Workspace name to clean (defaults to explicit -session when omitted)")
 		cleanFlag.StringVar(&cleanSession, "session", "", "Session ID (can also be set before subcommand)")
-		cleanFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(cleanFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if cleanSession != "" && *sessionName == "" {
 			*sessionName = cleanSession
 		}
 
 		if target == "" {
-			fmt.Println("Error: --target is required")
+			fmt.Fprintln(os.Stderr, "Error: --target is required")
+			cleanFlag.SetOutput(os.Stderr)
 			cleanFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		resolvedWorkspace, err := resolveCleanWorkspace(workspace, *sessionName)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			cleanFlag.SetOutput(os.Stderr)
 			cleanFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		workspace = resolvedWorkspace
-		*sessionName = resolveSession(*sessionName)
 		requireConfig(configErr)
 
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 
 		token := mustResolveToken(*server)
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
@@ -1225,7 +1311,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		defer client.Close()
 
 		if err := Clean(client, workspace); err != nil {
-			fmt.Printf("Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 		RecordHistory(server.Name, *sessionName, fmt.Sprintf("clean workspace=%s", workspace))
@@ -1237,7 +1323,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 		var target, image, mode, namespace, workload, container, release, upgradeSession, sourceCommit, ciURL string
 		var dryRun, rollback, allowMissingRollbackBaseline bool
-		upgradeFlag := flag.NewFlagSet("upgrade", flag.ExitOnError)
+		upgradeFlag := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 		upgradeFlag.StringVar(&target, "target", "", "Configured Gateway target")
 		upgradeFlag.StringVar(&image, "image", "", "doops-agent image, repository:tag or repository@sha256:<digest>")
 		upgradeFlag.StringVar(&mode, "mode", "auto", "Agent upgrade mode: auto, k8s, or docker (auto detects Helm K8s or standalone Docker; external SSH hosts may also use backend/scripts/release-host-agent.sh)")
@@ -1251,22 +1337,39 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		upgradeFlag.BoolVar(&dryRun, "dry-run", false, "Preview parameters only; does not verify live release, mounts or permissions, or create a Job")
 		upgradeFlag.BoolVar(&rollback, "rollback", false, "Restore the previous verified revision and check its recorded release commit")
 		upgradeFlag.BoolVar(&allowMissingRollbackBaseline, "allow-missing-rollback-baseline", false, "Proceed when the image an automatic rollback would restore is gone from the registry; the automatic rollback can then not restore the backup")
-		upgradeFlag.Parse(cmdArgs)
+		upgradeFlag.Usage = func() {
+			w := upgradeFlag.Output()
+			fmt.Fprintln(w, "Usage:")
+			fmt.Fprintln(w, "  doops [-session <s>] upgrade --target <t> (--image <ref> | --rollback) [flags]   Single-target Agent upgrade/rollback")
+			fmt.Fprintln(w, "  doops upgrade status   --target <admin-t> [--json]                               Fleet version matrix & overview")
+			fmt.Fprintln(w, "  doops upgrade release  <list|add|delete> --target <admin-t> [flags]              Manage release catalog")
+			fmt.Fprintln(w, "  doops upgrade policy   <list|set|delete> --target <admin-t> [flags]              Manage cluster upgrade policies")
+			fmt.Fprintln(w, "  doops upgrade rollout  <create|status|resume|cancel|rollback> --target <admin-t> Manage staged fleet rollouts")
+			fmt.Fprintln(w, "  doops upgrade discover --target <admin-t> --cluster <c> --instance <i> [flags]   Discover workload via delegate")
+			fmt.Fprintln(w, "\nSingle-target flags:")
+			upgradeFlag.PrintDefaults()
+		}
+		if helpShown, err := parseFlagSetWithHelp(upgradeFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if upgradeSession != "" && *sessionName == "" {
 			*sessionName = upgradeSession
 		}
-		*sessionName = resolveSession(*sessionName)
 		if target == "" || (image == "" && !rollback) {
-			fmt.Println("Error: --target is required; also provide --image unless using --rollback")
+			fmt.Fprintln(os.Stderr, "Error: --target is required; also provide --image unless using --rollback")
+			upgradeFlag.SetOutput(os.Stderr)
 			upgradeFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
 		requireConfig(configErr)
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 		if err := UpgradeAgents(*server, UpgradeOptions{
 			Image:                        image,
 			Mode:                         mode,
@@ -1281,36 +1384,40 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			CIURL:                        ciURL,
 			AllowMissingRollbackBaseline: allowMissingRollbackBaseline,
 		}, *verbose); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 
 	case "check":
 		var target, deployment, namespace, image, checkSession string
-		checkFlag := flag.NewFlagSet("check", flag.ExitOnError)
+		checkFlag := flag.NewFlagSet("check", flag.ContinueOnError)
 		checkFlag.StringVar(&target, "target", "", "Target server name")
 		checkFlag.StringVar(&deployment, "deployment", "", "Deployment name (e.g. openwork)")
 		checkFlag.StringVar(&namespace, "namespace", "default", "Kubernetes namespace (e.g. apps)")
 		checkFlag.StringVar(&image, "image", "", "Image name (e.g. registry.example.com/apps/demo)")
 		checkFlag.StringVar(&checkSession, "session", "", "Session ID (can also be set before subcommand)")
-		checkFlag.Parse(cmdArgs)
+		if helpShown, err := parseFlagSetWithHelp(checkFlag, cmdArgs, os.Stdout); err != nil {
+			os.Exit(writeCLIError(err))
+		} else if helpShown {
+			return
+		}
 		if checkSession != "" && *sessionName == "" {
 			*sessionName = checkSession
 		}
 
 		if target == "" || deployment == "" || image == "" {
-			fmt.Println("Error: --target, --deployment and --image are required")
+			fmt.Fprintln(os.Stderr, "Error: --target, --deployment and --image are required")
+			checkFlag.SetOutput(os.Stderr)
 			checkFlag.Usage()
-			os.Exit(1)
+			os.Exit(2)
 		}
-		*sessionName = resolveSession(*sessionName)
 		requireConfig(configErr)
 
 		server := findServer(servers, target)
 		if server == nil {
-			fmt.Println(targetNotFound(servers, target))
+			fmt.Fprintln(os.Stderr, targetNotFound(servers, target))
 			os.Exit(1)
 		}
+		*sessionName = resolveSession(*sessionName)
 
 		token := mustResolveToken(*server)
 		client := NewMCPClient(*server, ss, *sessionName, *verbose)
@@ -1318,22 +1425,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		defer client.Close()
 
 		if err := CheckDeployment(client, namespace, deployment, image); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			os.Exit(writeCLIError(err))
 		}
 		RecordHistory(server.Name, *sessionName, fmt.Sprintf("check %s/%s", namespace, deployment))
 
 	default:
-		fmt.Println(unknownCommand(command))
+		fmt.Fprintln(os.Stderr, unknownCommand(command))
 		os.Exit(1)
 	}
-}
-
-func commandErrorWriter(rawMode bool) io.Writer {
-	if rawMode {
-		return os.Stderr
-	}
-	return os.Stdout
 }
 
 func printConfigError(out io.Writer, err error) {

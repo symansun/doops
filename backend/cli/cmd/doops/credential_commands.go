@@ -146,22 +146,28 @@ var retiredCredentialVerifyFlags = []string{
 
 func runCredentialVerify(args []string, sessionName string, servers []Server, configErr error, stdout io.Writer) error {
 	args = dropRetiredCredentialVerifyFlags(args, stdout)
-	var target, id, versionID string
+	var target, subSession, id, versionID string
 	flags := credentialFlagSet("credential verify", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
+	flags.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
 	flags.StringVar(&id, "id", "", "Credential ID")
 	flags.StringVar(&versionID, "version-id", "", "Staged credential version ID; every binding on the target is verified with its stored scope")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
+	}
+	if strings.TrimSpace(subSession) != "" && strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(subSession)
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" || strings.TrimSpace(versionID) == "" {
-		return fmt.Errorf("--target, --id and --version-id are required")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--target, --id and --version-id are required")}
 	}
-	sessionName = resolveSession(sessionName)
 	gateway, token, cluster, instance, err := resolveCredentialListTarget(target, servers, configErr)
 	if err != nil {
 		return err
 	}
+	sessionName = resolveSession(sessionName)
 	if strings.ContainsAny(cluster+instance, "*?") {
 		return fmt.Errorf("--target must resolve an exact cluster/instance")
 	}
@@ -214,8 +220,10 @@ func runCredentialGrantRevoke(args []string, servers []Server, configErr error, 
 	flags.StringVar(&grantID, "grant-id", "", "Credential grant ID")
 	flags.BoolVar(&forceOffline, "force-offline", false, "Platform admin only: finalize revocation for an offline/decommissioned target without remote Secret cleanup")
 	flags.StringVar(&reason, "reason", "", "Required audit reason when --force-offline is set")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(id) == "" || strings.TrimSpace(grantID) == "" {
 		return fmt.Errorf("--id and --grant-id are required")
@@ -261,8 +269,10 @@ func runCredentialBundleCreate(args []string, servers []Server, configErr error,
 	var target string
 	flags := credentialFlagSet("credential bundle-create", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("credential bundle-create accepts no positional arguments")
@@ -296,8 +306,10 @@ func runCredentialBundleGet(args []string, servers []Server, configErr error, st
 	flags := credentialFlagSet("credential bundle-get", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
 	flags.StringVar(&name, "name", "", "Credential bundle name")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(name) == "" {
 		return fmt.Errorf("--name is required")
@@ -330,8 +342,10 @@ func runCredentialCreate(args []string, servers []Server, configErr error, stdou
 	flags.StringVar(&name, "name", "", "Credential name")
 	flags.StringVar(&scope, "scope", "", "Credential scope: personal or platform")
 	flags.StringVar(&credentialType, "type", "", "Credential type")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(name) == "" || strings.TrimSpace(scope) == "" || strings.TrimSpace(credentialType) == "" {
 		return fmt.Errorf("--name, --scope and --type are required")
@@ -369,8 +383,10 @@ func runCredentialList(args []string, servers []Server, configErr error, stdout 
 	flags := credentialFlagSet("credential list", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
 	flags.StringVar(&view, "view", "target", "Credential view: target or managed")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("credential list accepts no positional arguments")
@@ -448,8 +464,10 @@ func runCredentialPut(args []string, servers []Server, configErr error, stdin io
 	flags := credentialFlagSet("credential put", stdout)
 	flags.StringVar(&target, "target", "", "Configured gateway target")
 	flags.StringVar(&id, "id", "", "Credential ID")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(id) == "" {
 		return fmt.Errorf("--id is required")
@@ -503,8 +521,10 @@ func runCredentialGrant(args []string, servers []Server, configErr error, stdout
 	flags.StringVar(&helmRelease, "helm-release", "", "Optional Helm execution metadata")
 	flags.StringVar(&helmChart, "helm-chart", "", "Optional Helm execution metadata")
 	flags.StringVar(&requiredKeys, "required-keys", "", "Optional Secret keys")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(target) == "" || strings.TrimSpace(id) == "" {
 		return fmt.Errorf("--target and --id are required")
@@ -570,8 +590,10 @@ func runCredentialPromote(args []string, servers []Server, configErr error, stdo
 	flags.StringVar(&target, "target", "", "Configured gateway target")
 	flags.StringVar(&id, "id", "", "Credential ID")
 	flags.StringVar(&versionID, "version-id", "", "Credential version ID")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(id) == "" || strings.TrimSpace(versionID) == "" {
 		return fmt.Errorf("--id and --version-id are required")
@@ -603,8 +625,10 @@ func runCredentialRevoke(args []string, servers []Server, configErr error, stdou
 	flags.StringVar(&id, "id", "", "Credential ID")
 	flags.BoolVar(&forceOffline, "force-offline", false, "Platform admin only: finalize revocation for offline/decommissioned targets without remote Secret cleanup")
 	flags.StringVar(&reason, "reason", "", "Required audit reason when --force-offline is set")
-	if err := flags.Parse(args); err != nil {
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(id) == "" {
 		return fmt.Errorf("--id is required")

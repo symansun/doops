@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -16,7 +17,12 @@ const (
 
 func runWebCommand(args []string, sessionName string, servers []Server, configErr error, ss *SessionStore, verbose bool) error {
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
-	flags.SetOutput(nil)
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Usage: doops [-session <s>] web --target <t> [--mode check|plan|apply] --request '<req>' [flags]")
+		fmt.Fprintln(flags.Output(), "Note: Cloud AI Skill session (nginx-ops via doops_agent_prompt), not a deterministic local/plugin script.")
+		fmt.Fprintln(flags.Output(), "\nFlags:")
+		flags.PrintDefaults()
+	}
 	target := flags.String("target", "", "Configured Gateway target")
 	request := flags.String("request", "", "Website deployment or Nginx operation in natural language")
 	mode := flags.String("mode", string(webModeCheck), "Website mode: check, plan, or apply")
@@ -29,18 +35,19 @@ func runWebCommand(args []string, sessionName string, servers []Server, configEr
 	subSession := flags.String("session", "", "Session ID (can also be set before subcommand)")
 	var credentialRefs stringListFlag
 	flags.Var(&credentialRefs, "credential", "Managed credential resource name; repeatable and only valid with --mode apply")
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(flags, args, os.Stdout); err != nil {
+		return err
+	} else if helpShown {
+		return nil
+	}
+	if err := checkTrailingFlags("web", args, flags, false, nil); err != nil {
 		return err
 	}
 	if *subSession != "" && sessionName == "" {
 		sessionName = *subSession
 	}
-	sessionName = resolveSession(sessionName)
 	if strings.TrimSpace(*target) == "" {
-		return fmt.Errorf("--target 必传，请指定 Gateway target")
+		return &exitCodeError{code: 2, err: fmt.Errorf("--target 必传，请指定 Gateway target")}
 	}
 	if strings.TrimSpace(*request) == "" {
 		positional := strings.TrimSpace(strings.Join(flags.Args(), " "))
@@ -49,7 +56,7 @@ func runWebCommand(args []string, sessionName string, servers []Server, configEr
 		}
 	}
 	if strings.TrimSpace(*request) == "" {
-		return fmt.Errorf("%s", withNext("web needs --request", "doops web --target "+*target+" --mode check --request '<site>'"))
+		return &exitCodeError{code: 2, err: fmt.Errorf("%s", withNext("web needs --request", "doops web --target "+*target+" --mode check --request '<site>'"))}
 	}
 	parsedMode, err := parseWebMode(*mode)
 	if err != nil {

@@ -37,17 +37,28 @@ func runCredentialPreflight(
 	configErr error,
 	stdout io.Writer,
 ) error {
-	var manifestPath, target string
+	var manifestPath, target, subSession string
 	flags := credentialFlagSet("credential preflight", stdout)
 	flags.StringVar(&manifestPath, "manifest", defaultDevelopmentCredentialManifest, "Metadata-only development credential manifest")
 	flags.StringVar(&target, "target", "", "Configured gateway target; must match manifest target when both are set")
-	if err := flags.Parse(args); err != nil {
+	flags.StringVar(&subSession, "session", "", "Session ID (required; can also be set before subcommand)")
+	if helpShown, err := parseFlagSetWithHelp(flags, args, stdout); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("credential preflight accepts no positional arguments")
+		return &exitCodeError{code: 2, err: fmt.Errorf("credential preflight accepts no positional arguments")}
 	}
-	sessionName = resolveSession(sessionName)
+	if strings.TrimSpace(sessionName) == "" {
+		sessionName = strings.TrimSpace(subSession)
+	}
+	if strings.TrimSpace(sessionName) == "" {
+		return &exitCodeError{
+			code: 2,
+			err:  fmt.Errorf("%s", withNext("-session (or --session) is required for credential preflight", "doops -session <id> credential preflight --manifest "+manifestPath)),
+		}
+	}
 
 	manifest, err := readDevelopmentCredentialManifest(manifestPath)
 	if err != nil {
@@ -101,10 +112,19 @@ func runCredentialPreflight(
 				}
 				continue
 			}
-			if !credentialHasActiveTarget(credential) {
+			switch credentialActiveBindingState(credential, requirement.Use) {
+			case "no_active_target_binding":
 				failures++
 				if _, err := fmt.Fprintf(stdout,
 					"credential_ref=%s use=%s credential_id=%s status=no_active_target_binding\n",
+					requirement.CredentialRef, requirement.Use, credential.ID); err != nil {
+					return err
+				}
+				continue
+			case "wrong_use_binding":
+				failures++
+				if _, err := fmt.Fprintf(stdout,
+					"credential_ref=%s use=%s credential_id=%s status=wrong_use_binding\n",
 					requirement.CredentialRef, requirement.Use, credential.ID); err != nil {
 					return err
 				}
@@ -125,13 +145,25 @@ func runCredentialPreflight(
 	return err
 }
 
-func credentialHasActiveTarget(credential credentialResource) bool {
+func credentialActiveBindingState(credential credentialResource, wantUse string) string {
+	hasActive := false
 	for _, grant := range credential.Grants {
-		if grant.State == "active" {
-			return true
+		if grant.State != "active" {
+			continue
+		}
+		hasActive = true
+		effectiveUse := strings.TrimSpace(grant.Scope.Use)
+		if effectiveUse == "" {
+			effectiveUse = configureUseForType(credential.Type)
+		}
+		if effectiveUse == wantUse {
+			return "ready"
 		}
 	}
-	return false
+	if !hasActive {
+		return "no_active_target_binding"
+	}
+	return "wrong_use_binding"
 }
 
 func credentialSupportsUse(credentialType, use string) bool {

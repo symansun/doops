@@ -160,8 +160,8 @@ func TestSaveServersPreservesLLMConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load saved config: %v", err)
 	}
-	if llm.APIKey != "key" || llm.Model != "model" || llm.BaseURL != "https://api.example.com" {
-		t.Fatalf("LLM config changed: %#v", llm)
+	if llm.APIKey != "" || llm.Model != "model" || llm.BaseURL != "https://api.example.com" {
+		t.Fatalf("LLM config changed (expected APIKey scrubbed, model/base_url preserved): %#v", llm)
 	}
 }
 

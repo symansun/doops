@@ -70,14 +70,14 @@ func (ss *SessionStore) Get(target, sessionName string) string {
 }
 
 type LLMConfig struct {
-	APIKey  string `json:"api_key"`
-	Model   string `json:"model"`
-	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key,omitempty"`
+	Model   string `json:"model,omitempty"`
+	BaseURL string `json:"base_url,omitempty"`
 }
 
 type RootConfig struct {
 	Servers []Server  `json:"servers"`
-	LLM     LLMConfig `json:"llm"`
+	LLM     LLMConfig `json:"llm,omitempty"`
 }
 
 // Global variable to hold loaded LLM config, to avoid changing all signatures at once if lazily needed
@@ -89,7 +89,8 @@ func doopsStateDir() string {
 
 func ensureDoopsStateDir() string {
 	dir := doopsStateDir()
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.Chmod(dir, 0o700)
 	return dir
 }
 
@@ -173,6 +174,10 @@ func saveServers(servers []Server) error {
 		return fmt.Errorf("refuse invalid Gateway config: %w", err)
 	}
 
+	// Do not persist plaintext LLM.APIKey in local config.json; model provider
+	// secrets belong in Gateway-managed credentials.
+	currentLLM.APIKey = ""
+
 	root := RootConfig{
 		Servers: normalizeServersForSave(servers),
 		LLM:     currentLLM,
@@ -183,11 +188,41 @@ func saveServers(servers []Server) error {
 		return err
 	}
 
-	os.MkdirAll(filepath.Dir(configPath), 0755)
-	if err := os.WriteFile(configPath, data, 0600); err != nil {
+	dir := filepath.Dir(configPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(configPath, 0600)
+	_ = os.Chmod(dir, 0o700)
+	tmp, err := os.CreateTemp(dir, ".config-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, configPath); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func normalizeServersForSave(servers []Server) []Server {

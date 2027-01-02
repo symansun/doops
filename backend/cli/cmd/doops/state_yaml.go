@@ -59,7 +59,7 @@ var (
 	validCredTypes     = map[string]bool{
 		"opaque":         true,
 		"gitToken":       true,
-		"dockerRegistry": true,
+		"registry":       true,
 		"tls":            true,
 		"helmRepository": true,
 		"modelProvider":  true,
@@ -464,6 +464,10 @@ func normalizeCredentialYAML(source string, doc credentialYAMLDoc) (normalizedCr
 		return normalizedCredentialSpec{}, fmt.Errorf("%s: invalid spec.scope %q (want platform|personal)", source, scope)
 	}
 	credType := strings.TrimSpace(doc.Spec.Type)
+	if credType == "dockerRegistry" {
+		fmt.Fprintf(os.Stderr, "warning: %s: spec.type \"dockerRegistry\" is deprecated; normalized to \"registry\" (please update manifest)\n", source)
+		credType = "registry"
+	}
 	if !validCredTypes[credType] {
 		return normalizedCredentialSpec{}, fmt.Errorf("%s: invalid spec.type %q", source, credType)
 	}
@@ -993,8 +997,7 @@ func runStateApplyCommand(args []string, servers []Server, configErr error, out 
 		usage = stateDiffUsage
 	}
 	f := flag.NewFlagSet(cmdName, flag.ContinueOnError)
-	f.SetOutput(out)
-	f.Usage = func() { _, _ = fmt.Fprint(out, usage) }
+	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), usage) }
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	var files stringListFlag
 	f.Var(&files, "f", "YAML file, directory, or '-' for stdin (repeatable)")
@@ -1003,11 +1006,10 @@ func runStateApplyCommand(args []string, servers []Server, configErr error, out 
 	if !forceDryRun {
 		f.BoolVar(&dryRunFlag, "dry-run", false, "Preview plan without writing")
 	}
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
@@ -1613,19 +1615,17 @@ func encodeYAMLDocs(docs []any) ([]byte, error) {
 
 func runStateExportCommand(args []string, servers []Server, configErr error, out io.Writer) error {
 	f := flag.NewFlagSet("export", flag.ContinueOnError)
-	f.SetOutput(out)
-	f.Usage = func() { _, _ = fmt.Fprint(out, stateExportUsage) }
+	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), stateExportUsage) }
 	target := f.String("target", "", "Configured route selecting the Gateway")
 	kindArg := f.String("kind", "all", "Resource kinds to export: all or comma-separated credential,machine,system,catalog,schedule")
 	var tags stringListFlag
 	f.Var(&tags, "tag", "Optional tag filter applied to machines (repeatable)")
 	outDir := f.String("out-dir", "", "Write one YAML file per kind into this directory")
 	outFile := f.String("out", "", "Write combined multi-doc YAML into one file (mutually exclusive with --out-dir)")
-	if err := f.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if helpShown, err := parseFlagSetWithHelp(f, args, out); err != nil {
 		return err
+	} else if helpShown {
+		return nil
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")

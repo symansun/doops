@@ -226,10 +226,11 @@ func TestBuildK8SRequestRawAndQuietKeepPayloadClean(t *testing.T) {
 				t.Fatalf("expected RawOutput=true for %s", flagName)
 			}
 			want := map[string]interface{}{
-				"operation": "get",
-				"kind":      "pods",
-				"namespace": "apps",
-				"output":    "json",
+				"operation":  "get",
+				"kind":       "pods",
+				"namespace":  "apps",
+				"output":     "json",
+				"raw_output": true,
 			}
 			if !reflect.DeepEqual(req.Payload, want) {
 				t.Fatalf("payload polluted by CLI flag %s:\n got: %#v\nwant: %#v", flagName, req.Payload, want)
@@ -377,9 +378,9 @@ func TestCLIK8SRawAndQuietSuppressProgressAndTerminalText(t *testing.T) {
 		t.Fatalf("failing k8s --raw err=%v stdout=%q stderr=%q", err, failOut, failErr)
 	}
 
-	// Default non-raw missing target keeps stdout error message for contract compatibility.
-	defaultMissingOut, _, err := run("-session", "k8s-contract", "k8s", "--target", "contract", "get", "pods")
-	if err == nil || !strings.Contains(defaultMissingOut, `target "contract" is not configured`) {
-		t.Fatalf("default k8s missing target contract broken: err=%v stdout=%q", err, defaultMissingOut)
+	// Missing target error goes to stderr (stdout stays clean).
+	defaultMissingOut, defaultMissingErr, err := run("-session", "k8s-contract", "k8s", "--target", "contract", "get", "pods")
+	if err == nil || defaultMissingOut != "" || !strings.Contains(defaultMissingErr, `target "contract" is not configured`) {
+		t.Fatalf("default k8s missing target contract broken: err=%v stdout=%q stderr=%q", err, defaultMissingOut, defaultMissingErr)
 	}
 }

@@ -143,11 +143,11 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 							if !endsWithNewline {
 								fmt.Println()
 							}
-							fmt.Println(chunk)
+							fmt.Println(scrubLocalToken(chunk, c.Token))
 							endsWithNewline = true
 							continue
 						}
-						fmt.Print(chunk)
+						fmt.Print(scrubLocalToken(chunk, c.Token))
 						endsWithNewline = strings.HasSuffix(chunk, "\n")
 						if kind != "progress" {
 							streamedAny = true
@@ -179,7 +179,7 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 									if !endsWithNewline {
 										fmt.Println()
 									}
-									fmt.Println(text)
+									fmt.Println(scrubLocalToken(text, c.Token))
 									endsWithNewline = true
 								} else if !endsWithNewline {
 									fmt.Println()
@@ -194,7 +194,7 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 						for _, item := range contentList {
 							if m, ok := item.(map[string]interface{}); ok && m["type"] == "text" {
 								if text, ok := m["text"].(string); ok && text != "" {
-									errMsg = text
+									errMsg = scrubLocalToken(text, c.Token)
 									break
 								}
 							}
@@ -205,7 +205,7 @@ func (c *MCPClient) Call(toolName string, arguments map[string]interface{}) erro
 					code, _ := rpcErr["code"].(float64)
 					data, _ := rpcErr["data"].(map[string]interface{})
 					printManifestWarning(data)
-					return &gatewayRPCError{Code: code, Message: fmt.Sprint(rpcErr["message"]), Data: data}
+					return &gatewayRPCError{Code: code, Message: scrubLocalToken(fmt.Sprint(rpcErr["message"]), c.Token), Data: data}
 				} else {
 					return executionOutcomeUnknownError()
 				}
@@ -233,17 +233,28 @@ func (c *MCPClient) CallAndCapture(toolName string, arguments map[string]interfa
 
 func (c *MCPClient) callAndCaptureResult(toolName string, arguments map[string]interface{}) (output string, result map[string]interface{}, err error) {
 	defer func() {
-		if c.UpgradeOperationID == "" {
+		if c.UpgradeOperationID != "" {
+			output = redactUpgradeText(output, c.Token)
+			result, _ = redactUpgradeValue(result, c.Token).(map[string]interface{})
+			var rpcErr *gatewayRPCError
+			if errors.As(err, &rpcErr) {
+				data, _ := redactUpgradeValue(rpcErr.Data, c.Token).(map[string]interface{})
+				err = &gatewayRPCError{Code: rpcErr.Code, Message: redactUpgradeText(rpcErr.Message, c.Token), Data: data}
+			} else if err != nil {
+				err = errors.New(redactUpgradeText(err.Error(), c.Token))
+			}
 			return
 		}
-		output = redactUpgradeText(output, c.Token)
-		result, _ = redactUpgradeValue(result, c.Token).(map[string]interface{})
-		var rpcErr *gatewayRPCError
-		if errors.As(err, &rpcErr) {
-			data, _ := redactUpgradeValue(rpcErr.Data, c.Token).(map[string]interface{})
-			err = &gatewayRPCError{Code: rpcErr.Code, Message: redactUpgradeText(rpcErr.Message, c.Token), Data: data}
-		} else if err != nil {
-			err = errors.New(redactUpgradeText(err.Error(), c.Token))
+		if c.Token != "" {
+			output = scrubLocalToken(output, c.Token)
+			var rpcErr *gatewayRPCError
+			if errors.As(err, &rpcErr) {
+				rpcErr.Message = scrubLocalToken(rpcErr.Message, c.Token)
+			} else if err != nil {
+				if scrubbed := scrubLocalToken(err.Error(), c.Token); scrubbed != err.Error() {
+					err = errors.New(scrubbed)
+				}
+			}
 		}
 	}()
 	// 确保连接已建立
@@ -311,6 +322,9 @@ func (c *MCPClient) callAndCaptureResult(toolName string, arguments map[string]i
 						// exclude only that complete control message before joining chunks.
 						if (toolName == "doops_shell" || toolName == "doops_ssh") && kind == "raw" && shellProgressHeartbeatPattern.MatchString(chunk) {
 							continue
+						}
+						if capturedOutput.Len()+len(chunk) > maxCapturedOutputBytes {
+							return capturedOutput.String(), nil, fmt.Errorf("tool output exceeds %d bytes limit", maxCapturedOutputBytes)
 						}
 						capturedOutput.WriteString(chunk)
 					}
@@ -417,7 +431,7 @@ func (c *MCPClient) CallStructured(toolName string, arguments map[string]interfa
 			}
 			if result, ok := msg["result"].(map[string]interface{}); ok {
 				if toolResultIsError(result) {
-					return fmt.Errorf("%s", toolResultText(result, "tool returned an error"))
+					return fmt.Errorf("%s", scrubLocalToken(toolResultText(result, "tool returned an error"), c.Token))
 				}
 				content, found := result["structuredContent"]
 				if !found {
@@ -435,7 +449,7 @@ func (c *MCPClient) CallStructured(toolName string, arguments map[string]interfa
 			if rpcErr, ok := msg["error"].(map[string]interface{}); ok {
 				code, _ := rpcErr["code"].(float64)
 				data, _ := rpcErr["data"].(map[string]interface{})
-				return &gatewayRPCError{Code: code, Message: fmt.Sprint(rpcErr["message"]), Data: data}
+				return &gatewayRPCError{Code: code, Message: scrubLocalToken(fmt.Sprint(rpcErr["message"]), c.Token), Data: data}
 			}
 			return fmt.Errorf("tool %s returned no result", toolName)
 		case <-timeout.C:
