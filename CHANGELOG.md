@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.330] — 2027-01-02
+
+### Changed
+
+- **按 AMP 官方规范重构 Web 端 AMP 登录与授权工作区接入**：
+  - 安装同版本官方 AMP SDK（`@cn.l8ai/amp-auth-react@0.2.4`、`@cn.l8ai/amp-auth@0.2.4`、`@cn.l8ai/amp-auth-vue@0.2.4`、`@cn.l8ai/amp-core@0.2.4`），并在 `web/authz/` 落盘标准 5 件套授权声明文件。
+  - Gateway 新增同源上游代理 `/v1/auth/amp/upstream/*`（未启用 AMP 时 fail-closed 返回 404，拒绝路径穿越与重定向），Web 新增同源 BFF `/api/v1/[...path]`，使官方 AMP SDK 直接运行在标准 `baseUrl: '/api/v1'` 同源契约下且不降级 CSP。
+  - 开启 AMP 插件时由官方 `<AuthzLoginView>` 接管登录页（支持账号密码及飞书/钉钉/CAS 等全部 AMP 登录方式），新增 `/login/callback/[provider]`、`/no-permission` 与 `/workspace`（挂载官方 `<authz-workspace-body>` 授权工作区），登录后自动以 AMP 会话令牌换取 DoOps Gateway HttpOnly 会话并同步 `is_admin` 与目标授权。
+
 ## [0.3.329] — 2027-01-02
 
 ### Fixed
@@ -15,15 +24,6 @@
   - `SelfUpgradeJobManifest` 在 `serviceAccount` 模式下保留原 Agent Pod 的 `nodeSelector`、`tolerations`、`affinity` 并默认补齐 `kubernetes.io/arch`（当前运行架构），避免混合架构集群将自升级 Job 误调度至异构节点。
   - `doops-agent` 启动时将命令行 `-cluster` / `-instance` 参数回填至未设置的 `DOOPS_GATEWAY_CLUSTER` / `DOOPS_GATEWAY_INSTANCE` 环境变量，使按启动参数注册的独立 Docker Agent 支持 `doops upgrade --mode docker`。
   - `backend/scripts/release-host-agent.sh` 兼容纯 Go 原生 SSH 引擎的确定性连接拒绝/主机密钥预检错误输出，确保独立宿主机外部升级验收与回滚逻辑正常通过。
-
-## [0.3.329] — 2027-01-02
-
-### Changed
-
-- **按 AMP 官方规范重构 Web 端 AMP 登录与授权工作区接入**：
-  - 安装同版本官方 AMP SDK（`@cn.l8ai/amp-auth-react@0.2.4`、`@cn.l8ai/amp-auth@0.2.4`、`@cn.l8ai/amp-auth-vue@0.2.4`、`@cn.l8ai/amp-core@0.2.4`），并在 `web/authz/` 落盘标准 5 件套授权声明文件。
-  - Gateway 新增同源上游代理 `/v1/auth/amp/upstream/*`（未启用 AMP 时 fail-closed 返回 404，拒绝路径穿越与重定向），Web 新增同源 BFF `/api/v1/[...path]`，使官方 AMP SDK 直接运行在标准 `baseUrl: '/api/v1'` 同源契约下且不降级 CSP。
-  - 开启 AMP 插件时由官方 `<AuthzLoginView>` 接管登录页（支持账号密码及飞书/钉钉/CAS 等全部 AMP 登录方式），新增 `/login/callback/[provider]`、`/no-permission` 与 `/workspace`（挂载官方 `<authz-workspace-body>` 授权工作区），登录后自动以 AMP 会话令牌换取 DoOps Gateway HttpOnly 会话并同步 `is_admin` 与目标授权。
 
 ## [0.3.328] — 2027-01-02
 
