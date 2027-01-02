@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.326] — 2027-01-02
+
+### Fixed
+
+- **修复 `v0.3.325` CI 门禁阻塞项并正式发布**：格式化 `gateway/internal/server/amp_auth_plugin.go` 并将 `lib/server/amp-auth-route.test.mjs` 纳入 `web/package.json` 的 `test:console` 入口；同时在受管 SSH `Stdin` 流式执行中改用 `session.StdinPipe()` 异步写入，避免远端命令提前退出（如缺 `python3` 返回 exit 127）被 `io.EOF` 掩盖为 `execution_outcome_unknown`（`v0.3.325` 因 `gofmt` 与测试入口契约未通过被 CI 门禁拦截，本次由 `v0.3.326` 正式发布）。
+
 ## [0.3.325] — 2027-01-02
 
 ### Added

@@ -39,22 +39,22 @@ const (
 // loaded from DOOPS_AMP_AUTH_CONFIG. It stays isolated from console UI plugin
 // tables and adds zero MongoDB collections.
 type ampAuthConfig struct {
-	BaseURL              string   `json:"base_url"`
-	AppCode              string   `json:"app_code"`
-	TenantID             string   `json:"tenant_id"`
-	DisplayName          string   `json:"display_name,omitempty"`
-	LocalLoginMode       string   `json:"local_login_mode,omitempty"`
-	TargetGrantMode      string   `json:"target_grant_mode,omitempty"`
-	UserProvisioningMode string   `json:"user_provisioning_mode,omitempty"`
-	AdminPermissions     []string `json:"admin_permissions,omitempty"`
-	AccessPermissions    []string `json:"access_permissions,omitempty"`
-	AdminRoles           []string `json:"admin_roles,omitempty"`
-	AccessRoles          []string `json:"access_roles,omitempty"`
+	BaseURL               string   `json:"base_url"`
+	AppCode               string   `json:"app_code"`
+	TenantID              string   `json:"tenant_id"`
+	DisplayName           string   `json:"display_name,omitempty"`
+	LocalLoginMode        string   `json:"local_login_mode,omitempty"`
+	TargetGrantMode       string   `json:"target_grant_mode,omitempty"`
+	UserProvisioningMode  string   `json:"user_provisioning_mode,omitempty"`
+	AdminPermissions      []string `json:"admin_permissions,omitempty"`
+	AccessPermissions     []string `json:"access_permissions,omitempty"`
+	AdminRoles            []string `json:"admin_roles,omitempty"`
+	AccessRoles           []string `json:"access_roles,omitempty"`
 	TargetResourceField   string   `json:"target_resource_field,omitempty"`
 	UsernamePrefix        string   `json:"username_prefix,omitempty"`
 	MatchExistingUsername *bool    `json:"match_existing_username,omitempty"`
 	TimeoutSeconds        int      `json:"timeout_seconds,omitempty"`
-	AllowInsecureHTTP    bool     `json:"allow_insecure_http,omitempty"`
+	AllowInsecureHTTP     bool     `json:"allow_insecure_http,omitempty"`
 
 	client *http.Client `json:"-"`
 }
