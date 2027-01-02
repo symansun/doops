@@ -396,7 +396,7 @@ func TestHostSecurityPOSIXFallbackNoSignatureInArgv(t *testing.T) {
 }
 
 func TestAgentEntrypointAuditHookPreservesHistoryAndIdempotent(t *testing.T) {
-	entrypointPath := filepath.Join("..", "..", "agent-entrypoint.sh")
+	entrypointPath := filepath.Join("..", "..", "..", "agent", "agent-entrypoint.sh")
 	raw, err := os.ReadFile(entrypointPath)
 	if err != nil {
 		t.Fatalf("read agent-entrypoint.sh: %v", err)

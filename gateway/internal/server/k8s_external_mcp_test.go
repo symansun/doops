@@ -9,7 +9,7 @@ import (
 )
 
 func TestK8SExternalMCPConfigContainsReadOnlyAndDeniedCredentials(t *testing.T) {
-	cfgPath := filepath.Join("..", "..", "config", "kubernetes-mcp-server.toml")
+	cfgPath := filepath.Join("..", "..", "..", "agent", "config", "kubernetes-mcp-server.toml")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", cfgPath, err)

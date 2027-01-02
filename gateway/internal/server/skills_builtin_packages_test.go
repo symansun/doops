@@ -293,8 +293,12 @@ func TestBuiltinSkillUnmodifiedPreUpgradePackageAutoRefreshesOnBoot(t *testing.T
 	if err != nil {
 		t.Fatalf("read embedded inspect.sh: %v", err)
 	}
-	if !strings.Contains(string(embeddedScript), `"series":`) {
-		t.Fatal("expected current inspect-host script to emit series[]")
+	collectScript, err := os.ReadFile(filepath.Join(skillDir, "scripts", "collect.py"))
+	if err != nil {
+		t.Fatalf("read embedded collect.py: %v", err)
+	}
+	if !strings.Contains(string(collectScript), `"series":`) {
+		t.Fatal("expected current inspect-host collect.py to emit series[]")
 	}
 
 	// Simulate an unmodified pre-v0.3.126 Gateway volume: no .builtin-sha256 marker,

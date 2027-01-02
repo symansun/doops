@@ -386,43 +386,38 @@ func TestDoSqlFullStackMCPToGoBrokerToCompiledEngine(t *testing.T) {
 // drivers leaking back into DoOps Core).
 func TestDoSqlDockerfileBinaryPathsAndModuleIsolation(t *testing.T) {
 	repoRoot := dosqlRepoRoot(t)
-	dockerfileBytes, err := os.ReadFile(filepath.Join(repoRoot, "backend", "Dockerfile"))
+	dockerfileBytes, err := os.ReadFile(filepath.Join(repoRoot, "agent", "Dockerfile"))
 	if err != nil {
-		t.Fatalf("read backend/Dockerfile: %v", err)
+		t.Fatalf("read agent/Dockerfile: %v", err)
 	}
 	dockerfile := string(dockerfileBytes)
 
-	// Collect top-level directories under backend/ that `COPY backend /app` creates under /app/.
-	backendEntries, err := os.ReadDir(filepath.Join(repoRoot, "backend"))
-	if err != nil {
-		t.Fatalf("read backend/: %v", err)
-	}
+	// Collect top-level /app/<dir> targets populated by COPY statements in Stage 1.
+	copyAppDirRe := regexp.MustCompile(`(?m)^COPY\s+\S+\s+(/app/[A-Za-z0-9._-]+)\s*$`)
 	appDirs := map[string]bool{}
-	for _, e := range backendEntries {
-		if e.IsDir() {
-			appDirs["/app/"+e.Name()] = true
-		}
+	for _, m := range copyAppDirRe.FindAllStringSubmatch(dockerfile, -1) {
+		appDirs[m[1]] = true
 	}
 
-	// Every `go build ... -o /app/<target>` must NOT collide with an existing /app/<dir> directory!
+	// Every `go build ... -o /app/<target>` must NOT collide with a copied /app/<dir> directory.
 	goBuildOutRe := regexp.MustCompile(`-o\s+(/app/[A-Za-z0-9._/-]+)`)
 	builtTargets := map[string]bool{}
 	for _, m := range goBuildOutRe.FindAllStringSubmatch(dockerfile, -1) {
 		outPath := m[1]
 		if appDirs[outPath] {
-			t.Fatalf("backend/Dockerfile outputs binary to %q which collides with directory copied by `COPY backend /app`", outPath)
+			t.Fatalf("agent/Dockerfile outputs binary to %q which collides with copied directory", outPath)
 		}
 		builtTargets[outPath] = true
 	}
 	if !builtTargets["/app/dosql-engine-bin"] {
-		t.Fatalf("expected backend/Dockerfile to build /app/dosql-engine-bin, found %v", builtTargets)
+		t.Fatalf("expected agent/Dockerfile to build /app/dosql-engine-bin, found %v", builtTargets)
 	}
 
 	// Every `COPY --from=builder /app/<bin> /usr/local/bin/<name>` for dosql-engine must match a built target.
 	copyDosqlRe := regexp.MustCompile(`COPY\s+--from=builder\s+(/app/[A-Za-z0-9._/-]+)\s+/usr/local/bin/dosql-engine`)
 	copyMatch := copyDosqlRe.FindStringSubmatch(dockerfile)
 	if len(copyMatch) < 2 || !builtTargets[copyMatch[1]] {
-		t.Fatalf("backend/Dockerfile COPY --from=builder for dosql-engine does not match any Stage 1 -o target (match=%v built=%v)", copyMatch, builtTargets)
+		t.Fatalf("agent/Dockerfile COPY --from=builder for dosql-engine does not match any Stage 1 -o target (match=%v built=%v)", copyMatch, builtTargets)
 	}
 	for _, gate := range []string{
 		"/usr/local/bin/dosql-engine --version",
@@ -431,28 +426,28 @@ func TestDoSqlDockerfileBinaryPathsAndModuleIsolation(t *testing.T) {
 		"test -x /app/skills/dosql/scripts/dosql-apply",
 	} {
 		if !strings.Contains(dockerfile, gate) {
-			t.Errorf("backend/Dockerfile missing required build-time verification gate: %q", gate)
+			t.Errorf("agent/Dockerfile missing required build-time verification gate: %q", gate)
 		}
 	}
 
 	// Enforce strict module isolation:
-	// 1. backend/dosql-engine/go.mod must NEVER depend on DoOps Core.
-	dosqlGoMod, err := os.ReadFile(filepath.Join(repoRoot, "backend", "dosql-engine", "go.mod"))
+	// 1. agent/dosql-engine/go.mod must NEVER depend on DoOps Core.
+	dosqlGoMod, err := os.ReadFile(filepath.Join(repoRoot, "agent", "dosql-engine", "go.mod"))
 	if err != nil {
-		t.Fatalf("read backend/dosql-engine/go.mod: %v", err)
+		t.Fatalf("read agent/dosql-engine/go.mod: %v", err)
 	}
 	if strings.Contains(string(dosqlGoMod), "github.com/user/doops/agent") || strings.Contains(string(dosqlGoMod), "github.com/user/doops/gateway") {
-		t.Fatalf("backend/dosql-engine/go.mod must not import DoOps Core modules")
+		t.Fatalf("agent/dosql-engine/go.mod must not import DoOps Core modules")
 	}
 
-	// 2. backend/agent/go.mod must NEVER reintroduce SQL DB drivers.
-	agentGoMod, err := os.ReadFile(filepath.Join(repoRoot, "backend", "agent", "go.mod"))
+	// 2. agent/go.mod must NEVER reintroduce SQL DB drivers.
+	agentGoMod, err := os.ReadFile(filepath.Join(repoRoot, "agent", "go.mod"))
 	if err != nil {
-		t.Fatalf("read backend/agent/go.mod: %v", err)
+		t.Fatalf("read agent/go.mod: %v", err)
 	}
 	for _, banned := range []string{"go-sql-driver/mysql", "jackc/pgx", "lib/pq"} {
 		if strings.Contains(string(agentGoMod), banned) {
-			t.Fatalf("backend/agent/go.mod must not reintroduce SQL driver %q; DB drivers belong exclusively in backend/dosql-engine", banned)
+			t.Fatalf("agent/go.mod must not reintroduce SQL driver %q; DB drivers belong exclusively in agent/dosql-engine", banned)
 		}
 	}
 }

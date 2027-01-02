@@ -695,7 +695,7 @@ workload="$DOOPS_UPGRADE_WORKLOAD"
 	env := append([]string{}, os.Environ()...)
 	env = append(env, "PATH="+binDir+":"+os.Getenv("PATH"))
 	env = append(env, "TMPDIR="+t.TempDir())
-	pythonPath, err := filepath.Abs("../..")
+	pythonPath, err := filepath.Abs(filepath.Join("..", "..", "..", "agent"))
 	if err != nil {
 		t.Fatal(err)
 	}

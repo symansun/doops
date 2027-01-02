@@ -684,21 +684,23 @@ func TestCredentialCleanupFailureNamesTheReason(t *testing.T) {
 // renamed category would otherwise silently fall back to outcome_unknown or,
 // worse, a new category reuse an old name with a different meaning.
 func TestCredentialMaterializationUnchangedCategoriesExistInSource(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var source strings.Builder
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "credential_materialization_store.go" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Clean(name))
+	for _, dir := range []string{".", filepath.Join("..", "..", "..", "agent", "pkg", "agentserver")} {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		source.Write(data)
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "credential_materialization_store.go" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.Write(data)
+		}
 	}
 	for category := range credentialMaterializationUnchangedCategories {
 		if !strings.Contains(source.String(), `"`+category+`"`) {

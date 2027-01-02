@@ -49,11 +49,18 @@ func productionGoFiles(t *testing.T, dir string) []string {
 // INT-106. positiveEnvDuration and durationOverride were the two remaining
 // "read the environment on every call, fall back silently on a typo" readers.
 // Both are gone; a call site that comes back must name its file and line here.
+func runtimeSourceDirs(t *testing.T) (string, string) {
+	t.Helper()
+	gatewayDir := packageSourceDir(t)
+	agentDir := filepath.Clean(filepath.Join(gatewayDir, "..", "..", "..", "agent", "pkg", "agentserver"))
+	return gatewayDir, agentDir
+}
+
 func TestRetiredEnvReadersStayOutOfTheSources(t *testing.T) {
-	dir := packageSourceDir(t)
-	files := productionGoFiles(t, dir)
+	dir, agentDir := runtimeSourceDirs(t)
+	files := append(productionGoFiles(t, dir), productionGoFiles(t, agentDir)...)
 	if len(files) <= 50 {
-		t.Fatalf("scanned only %d Go files under %s; the scan is not looking at the package", len(files), dir)
+		t.Fatalf("scanned only %d Go files under %s and %s; the scan is not looking at the packages", len(files), dir, agentDir)
 	}
 	retired := map[string]bool{"positiveEnvDuration": true, "durationOverride": true}
 	var hits []string
@@ -87,14 +94,14 @@ func TestRetiredEnvReadersStayOutOfTheSources(t *testing.T) {
 // fallback this table exists to remove. The mapping below is read out of
 // timeoutSpecs() itself, so a new row is covered without editing the test.
 func TestEveryEnvSpecIsReadThroughTheSnapshot(t *testing.T) {
-	dir := packageSourceDir(t)
-	files := productionGoFiles(t, dir)
+	dir, agentDir := runtimeSourceDirs(t)
+	files := append(productionGoFiles(t, dir), productionGoFiles(t, agentDir)...)
 	if len(files) <= 50 {
-		t.Fatalf("scanned only %d Go files under %s; the scan is not looking at the package", len(files), dir)
+		t.Fatalf("scanned only %d Go files under %s and %s; the scan is not looking at the packages", len(files), dir, agentDir)
 	}
 
 	fset := token.NewFileSet()
-	tablePath := filepath.Join(dir, "timeout_defaults.go")
+	tablePath := filepath.Join(agentDir, "timeout_defaults.go")
 	table, err := parser.ParseFile(fset, tablePath, nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", tablePath, err)
@@ -154,7 +161,10 @@ func TestEveryEnvSpecIsReadThroughTheSnapshot(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "timeouts" {
+			if id, ok := sel.X.(*ast.Ident); ok && (id.Name == "timeouts" || id.Name == "Timeouts") {
+				read[sel.Sel.Name] = true
+			}
+			if outer, ok := sel.X.(*ast.SelectorExpr); ok && outer.Sel.Name == "Timeouts" {
 				read[sel.Sel.Name] = true
 			}
 			return true

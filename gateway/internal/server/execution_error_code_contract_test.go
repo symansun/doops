@@ -17,6 +17,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ var gatewayErrorCodePrefixes = map[int][]string{
 	-32602: {
 		"doagent_apply_mutation_context_invalid",
 		"invalid_skill_slug",
+		"shell_stdin_incompatible_with_sudo",
 		"target_manifest_is_gateway_managed",
 		"target_resource_sync_requires_gateway",
 	},
@@ -94,78 +96,96 @@ type errorCodeLiteral struct {
 	where  string
 }
 
+func errorCodeSourceDirs() []string {
+	return []string{".", filepath.Join("..", "..", "..", "agent", "pkg", "agentserver")}
+}
+
+func isBuildErrorResponseCall(fun ast.Expr) bool {
+	switch expr := fun.(type) {
+	case *ast.Ident:
+		return expr.Name == "buildErrorResponse" || expr.Name == "BuildErrorResponse"
+	case *ast.SelectorExpr:
+		return expr.Sel != nil && (expr.Sel.Name == "buildErrorResponse" || expr.Sel.Name == "BuildErrorResponse")
+	}
+	return false
+}
+
 func gatewayErrorCodeLiterals(t *testing.T) []errorCodeLiteral {
 	t.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool {
-		return !strings.HasSuffix(fi.Name(), "_test.go")
-	}, 0)
-	if err != nil {
-		t.Fatalf("parse the package: %v", err)
+	allFiles := []*ast.File{}
+	for _, dir := range errorCodeSourceDirs() {
+		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", dir, err)
+		}
+		for _, pkg := range pkgs {
+			for _, file := range pkg.Files {
+				allFiles = append(allFiles, file)
+			}
+		}
 	}
 	// Package-level constants such as executionAgentRestartedCode = -32011.
 	constants := map[string]int{}
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			ast.Inspect(file, func(n ast.Node) bool {
-				decl, ok := n.(*ast.GenDecl)
-				if !ok || decl.Tok != token.CONST {
-					return true
-				}
-				for _, spec := range decl.Specs {
-					value, ok := spec.(*ast.ValueSpec)
-					if !ok || len(value.Values) == 0 {
-						continue
-					}
-					if code, ok := errorCodeValue(value.Values[0]); ok {
-						for _, name := range value.Names {
-							constants[name.Name] = code
-						}
-					}
-				}
+	for _, file := range allFiles {
+		ast.Inspect(file, func(n ast.Node) bool {
+			decl, ok := n.(*ast.GenDecl)
+			if !ok || decl.Tok != token.CONST {
 				return true
-			})
-		}
+			}
+			for _, spec := range decl.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok || len(value.Values) == 0 {
+					continue
+				}
+				if code, ok := errorCodeValue(value.Values[0]); ok {
+					for _, name := range value.Names {
+						constants[name.Name] = code
+					}
+				}
+			}
+			return true
+		})
 	}
 	seen := map[string]errorCodeLiteral{}
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 3 {
-					return true
-				}
-				if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "buildErrorResponse" {
-					return true
-				}
-				code, ok := errorCodeArgument(call.Args[1], constants)
-				if !ok {
-					return true
-				}
-				message, ok := call.Args[2].(*ast.BasicLit)
-				if !ok || message.Kind != token.STRING {
-					return true
-				}
-				text, err := strconv.Unquote(message.Value)
-				if err != nil {
-					return true
-				}
-				prefix := text
-				if index := strings.Index(text, ":"); index > 0 {
-					prefix = text[:index]
-				}
-				if !snakeCasePrefix(prefix) {
-					return true
-				}
-				key := strconv.Itoa(code) + "\x00" + prefix
-				if _, duplicate := seen[key]; duplicate {
-					return true
-				}
-				position := fset.Position(call.Pos())
-				seen[key] = errorCodeLiteral{code: code, prefix: prefix, where: position.String()}
+	for _, file := range allFiles {
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 3 {
 				return true
-			})
-		}
+			}
+			if !isBuildErrorResponseCall(call.Fun) {
+				return true
+			}
+			code, ok := errorCodeArgument(call.Args[1], constants)
+			if !ok {
+				return true
+			}
+			message, ok := call.Args[2].(*ast.BasicLit)
+			if !ok || message.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(message.Value)
+			if err != nil {
+				return true
+			}
+			prefix := text
+			if index := strings.Index(text, ":"); index > 0 {
+				prefix = text[:index]
+			}
+			if !snakeCasePrefix(prefix) {
+				return true
+			}
+			key := strconv.Itoa(code) + "\x00" + prefix
+			if _, duplicate := seen[key]; duplicate {
+				return true
+			}
+			position := fset.Position(call.Pos())
+			seen[key] = errorCodeLiteral{code: code, prefix: prefix, where: position.String()}
+			return true
+		})
 	}
 	literals := make([]errorCodeLiteral, 0, len(seen))
 	for _, literal := range seen {
@@ -236,33 +256,35 @@ func ownerPrefix(registered map[int][]string, code int) string {
 func gatewayErrorCodeConstantValues(t *testing.T) map[string]int {
 	t.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool {
-		return !strings.HasSuffix(fi.Name(), "_test.go")
-	}, 0)
-	if err != nil {
-		t.Fatalf("parse the package: %v", err)
-	}
 	constants := map[string]int{}
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			ast.Inspect(file, func(n ast.Node) bool {
-				decl, ok := n.(*ast.GenDecl)
-				if !ok || decl.Tok != token.CONST {
-					return true
-				}
-				for _, spec := range decl.Specs {
-					value, ok := spec.(*ast.ValueSpec)
-					if !ok || len(value.Values) == 0 {
-						continue
+	for _, dir := range errorCodeSourceDirs() {
+		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", dir, err)
+		}
+		for _, pkg := range pkgs {
+			for _, file := range pkg.Files {
+				ast.Inspect(file, func(n ast.Node) bool {
+					decl, ok := n.(*ast.GenDecl)
+					if !ok || decl.Tok != token.CONST {
+						return true
 					}
-					if code, ok := errorCodeValue(value.Values[0]); ok {
-						for _, name := range value.Names {
-							constants[name.Name] = code
+					for _, spec := range decl.Specs {
+						value, ok := spec.(*ast.ValueSpec)
+						if !ok || len(value.Values) == 0 {
+							continue
+						}
+						if code, ok := errorCodeValue(value.Values[0]); ok {
+							for _, name := range value.Names {
+								constants[name.Name] = code
+							}
 						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 		}
 	}
 	return constants
