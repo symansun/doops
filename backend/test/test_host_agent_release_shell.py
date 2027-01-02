@@ -26,7 +26,13 @@ doops() {
     *' capabilities '*) return 0 ;;
     *' ssh '*)
       [[ "$MODE" != ssh ]] || return 1
-      printf '%s\n' 'ssh: connect to host 127.0.0.1 port 1: Connection refused' 'Error: remote error: execution_outcome_unknown'
+      if [[ "$MODE" == native_ssh_refused ]]; then
+        printf '%s\n' 'dial tcp 127.0.0.1:1: connect: connection refused' 'Error: SSH command failed: dial tcp 127.0.0.1:1: connect: connection refused'
+      elif [[ "$MODE" == native_ssh_known_hosts ]]; then
+        printf '%s\n' 'load known_hosts /root/.ssh/known_hosts: open /root/.ssh/known_hosts: no such file or directory' 'Error: SSH command failed: load known_hosts /root/.ssh/known_hosts: open /root/.ssh/known_hosts: no such file or directory'
+      else
+        printf '%s\n' 'ssh: connect to host 127.0.0.1 port 1: Connection refused' 'Error: remote error: execution_outcome_unknown'
+      fi
       return 1 ;;
     *' exec --bg '*)
       [[ "$MODE" != background ]] || return 1
@@ -98,8 +104,9 @@ def test_version_and_capabilities_are_not_functional_acceptance(run_release, mod
     assert "host_release_complete" not in result.stdout
 
 
-def test_release_requires_all_real_execution_probes(run_release):
-    result, calls = run_release("success")
+@pytest.mark.parametrize("mode", ["success", "native_ssh_refused", "native_ssh_known_hosts"])
+def test_release_requires_all_real_execution_probes(run_release, mode):
+    result, calls = run_release(mode)
     assert result.returncode == 0, result.stderr
     assert "host_release_complete" in result.stdout
     assert "--rollback" not in calls

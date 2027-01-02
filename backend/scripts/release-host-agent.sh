@@ -101,8 +101,15 @@ verify_rpc() (
   if output="$(doops -session "$SESSION" ssh --target "$TARGET" --host root@127.0.0.1 --option=Port=1 --option=BatchMode=yes --option=StrictHostKeyChecking=yes --option=ConnectTimeout=3 -- printf "$stdout_marker" 2>&1)"; then
     return 1
   fi
-  grep -F 'connect to host 127.0.0.1 port 1: Connection refused' <<< "$output" >/dev/null || return 1
-  grep -F 'Error: remote error: execution_outcome_unknown' <<< "$output" >/dev/null || return 1
+  if grep -F 'connect to host 127.0.0.1 port 1: Connection refused' <<< "$output" >/dev/null &&
+     grep -F 'Error: remote error: execution_outcome_unknown' <<< "$output" >/dev/null; then
+    :
+  elif grep -F 'Error: SSH command failed:' <<< "$output" >/dev/null &&
+       grep -Eq '(dial tcp 127\.0\.0\.1:1: connect: connection refused|load known_hosts .*: no such file or directory)' <<< "$output"; then
+    :
+  else
+    return 1
+  fi
   output="$(doops -session "$SESSION" exec --target "$TARGET" --cmd "printf '%s\\n' '$stdout_marker'")" || return 1
   grep -Fx "$stdout_marker" <<< "$output" >/dev/null
 )

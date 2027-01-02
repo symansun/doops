@@ -111,16 +111,16 @@ func workloadMatches(requested, live string) error {
 }
 
 type SelfUpgradePod struct {
-	Image              string `json:"-" yaml:"-"`
-	ServiceAccountName string `json:"-" yaml:"-"`
-	RuntimeClassName   string `json:"-" yaml:"-"`
-	NodeName           string `json:"-" yaml:"-"`
-	nodeSelector       map[string]string
-	tolerations        []json.RawMessage
-	affinity           json.RawMessage
-	ImagePullSecrets   []string        `json:"-" yaml:"-"`
-	Mount              JobVolumeMount  `json:"-" yaml:"-"`
-	Volume             json.RawMessage `json:"-" yaml:"-"`
+	Image              string            `json:"-" yaml:"-"`
+	ServiceAccountName string            `json:"-" yaml:"-"`
+	RuntimeClassName   string            `json:"-" yaml:"-"`
+	NodeName           string            `json:"-" yaml:"-"`
+	NodeSelector       map[string]string `json:"-" yaml:"-"`
+	Tolerations        []json.RawMessage `json:"-" yaml:"-"`
+	Affinity           json.RawMessage   `json:"-" yaml:"-"`
+	ImagePullSecrets   []string          `json:"-" yaml:"-"`
+	Mount              JobVolumeMount    `json:"-" yaml:"-"`
+	Volume             json.RawMessage   `json:"-" yaml:"-"`
 }
 
 func (p UpgradeProcess) PodSpec(ctx context.Context, namespace string) (SelfUpgradePod, error) {
@@ -216,9 +216,9 @@ func (p UpgradeProcess) PodSpec(ctx context.Context, namespace string) (SelfUpgr
 		ServiceAccountName: pod.Spec.ServiceAccountName,
 		RuntimeClassName:   pod.Spec.RuntimeClassName,
 		NodeName:           pod.Spec.NodeName,
-		nodeSelector:       pod.Spec.NodeSelector,
-		tolerations:        pod.Spec.Tolerations,
-		affinity:           pod.Spec.Affinity,
+		NodeSelector:       pod.Spec.NodeSelector,
+		Tolerations:        pod.Spec.Tolerations,
+		Affinity:           pod.Spec.Affinity,
 		ImagePullSecrets:   secrets,
 		Mount:              selectedMount,
 		Volume:             volume,

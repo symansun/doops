@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/user/doops/agent/pkg/agentserver"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,7 +36,8 @@ func TestSelfUpgradeJobManifestNodePinningAndTTL(t *testing.T) {
 				TTLSecondsAfterFinished int `json:"ttlSecondsAfterFinished"`
 				Template                struct {
 					Spec struct {
-						NodeName string `json:"nodeName"`
+						NodeName     string            `json:"nodeName"`
+						NodeSelector map[string]string `json:"nodeSelector"`
 					} `json:"spec"`
 				} `json:"template"`
 			} `json:"spec"`
@@ -46,8 +48,47 @@ func TestSelfUpgradeJobManifestNodePinningAndTTL(t *testing.T) {
 		if job.Spec.Template.Spec.NodeName != "" {
 			t.Fatalf("expected unpinned nodeName in serviceAccount mode, got %q", job.Spec.Template.Spec.NodeName)
 		}
+		if got := job.Spec.Template.Spec.NodeSelector["kubernetes.io/arch"]; got != runtime.GOARCH {
+			t.Fatalf("expected default kubernetes.io/arch=%q in serviceAccount mode, got %v", runtime.GOARCH, job.Spec.Template.Spec.NodeSelector)
+		}
 		if job.Spec.TTLSecondsAfterFinished != 24*60*60 {
 			t.Fatalf("expected ttlSecondsAfterFinished=86400, got %d", job.Spec.TTLSecondsAfterFinished)
+		}
+	})
+
+	t.Run("serviceAccount mode preserves explicit nodeSelector and tolerations", func(t *testing.T) {
+		raw, err := agentserver.SelfUpgradeJobManifest("doops-self-upgrade-000000000000000000000003-preflight", "doops", agentserver.SelfUpgradePod{
+			Image:              plan.Image,
+			ServiceAccountName: "doops-agent",
+			NodeName:           "node-a",
+			NodeSelector:       map[string]string{"kubernetes.io/arch": "amd64", "pool": "ops"},
+			Tolerations:        []json.RawMessage{json.RawMessage(`{"operator":"Exists"}`)},
+		}, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var job struct {
+			Spec struct {
+				Template struct {
+					Spec struct {
+						NodeName     string            `json:"nodeName"`
+						NodeSelector map[string]string `json:"nodeSelector"`
+						Tolerations  []json.RawMessage `json:"tolerations"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		}
+		if err := json.Unmarshal(raw, &job); err != nil {
+			t.Fatal(err)
+		}
+		if job.Spec.Template.Spec.NodeName != "" {
+			t.Fatalf("expected unpinned nodeName, got %q", job.Spec.Template.Spec.NodeName)
+		}
+		if job.Spec.Template.Spec.NodeSelector["kubernetes.io/arch"] != "amd64" || job.Spec.Template.Spec.NodeSelector["pool"] != "ops" {
+			t.Fatalf("unexpected nodeSelector: %v", job.Spec.Template.Spec.NodeSelector)
+		}
+		if len(job.Spec.Template.Spec.Tolerations) != 1 {
+			t.Fatalf("expected 1 toleration preserved, got %d", len(job.Spec.Template.Spec.Tolerations))
 		}
 	})
 

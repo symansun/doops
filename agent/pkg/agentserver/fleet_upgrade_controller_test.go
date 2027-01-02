@@ -312,9 +312,9 @@ func TestDelegateMirrorSyncAndCandidateJobManifest(t *testing.T) {
 		SelfUpgradePod{
 			Image:              "old/image@sha256:" + strings.Repeat("1", 64),
 			ServiceAccountName: "doops-admin",
-			nodeSelector:       map[string]string{"kubernetes.io/arch": "amd64"},
-			tolerations:        []json.RawMessage{json.RawMessage(`{"key":"pool-taint","operator":"Equal","value":"p1","effect":"NoSchedule"}`)},
-			affinity:           json.RawMessage(`{"nodeAffinity":{}}`),
+			NodeSelector:       map[string]string{"kubernetes.io/arch": "amd64"},
+			Tolerations:        []json.RawMessage{json.RawMessage(`{"key":"pool-taint","operator":"Equal","value":"p1","effect":"NoSchedule"}`)},
+			Affinity:           json.RawMessage(`{"nodeAffinity":{}}`),
 		},
 		src,
 		[]string{"/app/doops-agent", "upgrade-run", "--action", "apply", "--image", dst},

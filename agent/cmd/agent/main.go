@@ -152,6 +152,7 @@ func main() {
 	if err := validateStartupArgs(*gatewayURL, *cluster, *instance, flag.Args()); err != nil {
 		log.Fatal(err)
 	}
+	propagateAgentIdentityEnv(*cluster, *instance)
 
 	enrollToken, err := consumeAgentEnrollToken(*enrollTokenFlag, *enrollTokenFileFlag)
 	if err != nil {
@@ -207,6 +208,15 @@ func main() {
 	}
 	if err := healthSrv.ListenAndServe(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func propagateAgentIdentityEnv(cluster, instance string) {
+	if strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_CLUSTER")) == "" && strings.TrimSpace(cluster) != "" {
+		_ = os.Setenv("DOOPS_GATEWAY_CLUSTER", strings.TrimSpace(cluster))
+	}
+	if strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_INSTANCE")) == "" && strings.TrimSpace(instance) != "" {
+		_ = os.Setenv("DOOPS_GATEWAY_INSTANCE", strings.TrimSpace(instance))
 	}
 }
 

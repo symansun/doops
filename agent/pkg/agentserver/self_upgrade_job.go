@@ -1,12 +1,14 @@
 package agentserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -276,6 +278,29 @@ func SelfUpgradeJobManifest(jobName, namespace string, pod SelfUpgradePod, plan 
 	}
 	if pod.Volume != nil && pod.NodeName != "" {
 		podSpec["nodeName"] = pod.NodeName
+	} else {
+		// In serviceAccount mode the Job is intentionally unpinned from nodeName
+		// so it can schedule away from a disk-pressured node; preserve the Agent
+		// Pod's scheduling constraints and ensure architecture alignment on mixed
+		// amd64/arm64 clusters so the candidate Job image always matches the node.
+		nodeSelector := make(map[string]string, len(pod.NodeSelector)+1)
+		for k, v := range pod.NodeSelector {
+			if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+				nodeSelector[k] = v
+			}
+		}
+		if _, hasArch := nodeSelector["kubernetes.io/arch"]; !hasArch && runtime.GOARCH != "" {
+			nodeSelector["kubernetes.io/arch"] = runtime.GOARCH
+		}
+		if len(nodeSelector) > 0 {
+			podSpec["nodeSelector"] = nodeSelector
+		}
+		if len(pod.Tolerations) > 0 {
+			podSpec["tolerations"] = pod.Tolerations
+		}
+		if len(bytes.TrimSpace(pod.Affinity)) > 0 && string(bytes.TrimSpace(pod.Affinity)) != "null" {
+			podSpec["affinity"] = pod.Affinity
+		}
 	}
 	manifest := map[string]interface{}{
 		"apiVersion": "batch/v1",

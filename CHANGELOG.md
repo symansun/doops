@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.329] — 2027-01-02
+
+### Fixed
+
+- **补齐 GPU/混合架构/独立 Docker 节点自升级边界**：
+  - `doops-agent` Helm Chart 的 `values.schema.json` 放行 `resources.requests` / `resources.limits` 下的 Kubernetes 扩展资源键（如 `nvidia.com/gpu`，仍强校验值类型为字符串或数字），解除带 GPU 限额节点的自升级预检阻塞。
+  - `SelfUpgradeJobManifest` 在 `serviceAccount` 模式下保留原 Agent Pod 的 `nodeSelector`、`tolerations`、`affinity` 并默认补齐 `kubernetes.io/arch`（当前运行架构），避免混合架构集群将自升级 Job 误调度至异构节点。
+  - `doops-agent` 启动时将命令行 `-cluster` / `-instance` 参数回填至未设置的 `DOOPS_GATEWAY_CLUSTER` / `DOOPS_GATEWAY_INSTANCE` 环境变量，使按启动参数注册的独立 Docker Agent 支持 `doops upgrade --mode docker`。
+  - `backend/scripts/release-host-agent.sh` 兼容纯 Go 原生 SSH 引擎的确定性连接拒绝/主机密钥预检错误输出，确保独立宿主机外部升级验收与回滚逻辑正常通过。
+
 ## [0.3.328] — 2027-01-02
 
 ### Added

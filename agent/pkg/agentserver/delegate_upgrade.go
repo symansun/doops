@@ -466,14 +466,14 @@ func buildDelegateUpgradeJobManifest(jobName, jobNS string, pod SelfUpgradePod, 
 	if len(pullSecrets) > 0 {
 		podSpec["imagePullSecrets"] = pullSecrets
 	}
-	if len(pod.nodeSelector) > 0 {
-		podSpec["nodeSelector"] = pod.nodeSelector
+	if len(pod.NodeSelector) > 0 {
+		podSpec["nodeSelector"] = pod.NodeSelector
 	}
-	if len(pod.tolerations) > 0 {
-		podSpec["tolerations"] = pod.tolerations
+	if len(pod.Tolerations) > 0 {
+		podSpec["tolerations"] = pod.Tolerations
 	}
-	if len(pod.affinity) > 0 && strings.TrimSpace(string(pod.affinity)) != "null" {
-		podSpec["affinity"] = pod.affinity
+	if len(pod.Affinity) > 0 && strings.TrimSpace(string(pod.Affinity)) != "null" {
+		podSpec["affinity"] = pod.Affinity
 	}
 	if pod.Volume != nil {
 		if pinnedNode, err := NodeNameForVolume(pod.Volume, pod.NodeName); err == nil && pinnedNode != "" {
