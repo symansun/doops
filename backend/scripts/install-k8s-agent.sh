@@ -2,21 +2,23 @@
 # Standard one-command Kubernetes installer for doops-agent using the official
 # Helm chart (backend/deploy/helm/doops-agent).
 #
+# By default, installs the latest v0.3.* Helm chart and tracks image tag `latest`
+# with pullPolicy=Always so Pods rescheduled after registry retention prunes old
+# version tags do not get stuck in ImagePullBackOff. Pass --digest explicitly
+# when immutable pinning is required (e.g. air-gapped mirrors or controlled rollouts).
+#
 # Usage (open registration Gateway, no token required):
 #   bash backend/scripts/install-k8s-agent.sh \
 #     --gateway https://doops.example.com \
 #     --cluster my-cluster --instance my-instance
 #
-# Or directly via curl (fetches the matching tag's Helm chart automatically):
-#   curl -fsSL https://raw.githubusercontent.com/symansun/doops/main/backend/scripts/install-k8s-agent.sh | \
-#     bash -s -- --gateway https://doops.example.com --cluster my-cluster --instance my-instance
-#
 # Optional flags:
 #   --namespace <ns>            Target namespace (default: doops-system)
 #   --release <name>            Helm release & workload name (default: doops-agent)
-#   --version <tag>             Chart/image release tag (default: v0.3.329)
+#   --version <tag>             Helm chart git tag (default: latest v0.3.* tag on --repo-url)
 #   --repository <repo>         Container repository (default: docker.cnb.cool/l8ai/ai/doops.sh)
-#   --digest <sha256:...>       Immutable image digest (defaults to the verified digest for v0.3.329)
+#   --image-tag <tag>           Container image tag (default: latest)
+#   --digest <sha256:...>       Optional immutable image digest (switches pullPolicy to IfNotPresent)
 #   --image-pull-secret <name>  Existing imagePullSecret name in target namespace
 #   --enroll-token-file <path>  File containing enrollment token (only needed for locked/strict Gateways)
 #   --cleanup-legacy            Remove non-Helm doops-agent deployment, doops-adopt-run, old entrypoint CM,
@@ -28,9 +30,7 @@
 #   --dry-run                   Render and validate Helm manifests without modifying the cluster
 set -euo pipefail
 
-DEFAULT_VERSION="v0.3.329"
 DEFAULT_REPOSITORY="docker.cnb.cool/l8ai/ai/doops.sh"
-DEFAULT_DIGEST="sha256:062a121b28314d23cc0c104ada7b040e770f7d58b49d6d7032c446c44a68f34e"
 DEFAULT_REPO_URL="https://cnb.cool/l8ai/ai/doops.sh.git"
 
 GATEWAY_URL=""
@@ -38,8 +38,9 @@ CLUSTER=""
 INSTANCE=""
 NAMESPACE="doops-system"
 RELEASE="doops-agent"
-VERSION="$DEFAULT_VERSION"
+VERSION=""
 REPOSITORY="$DEFAULT_REPOSITORY"
+IMAGE_TAG="latest"
 DIGEST=""
 IMAGE_PULL_SECRET=""
 ENROLL_TOKEN_FILE=""
@@ -52,7 +53,7 @@ REPO_URL="$DEFAULT_REPO_URL"
 DRY_RUN=0
 
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -64,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --release) RELEASE="${2:-}"; shift 2 ;;
     --version) VERSION="${2:-}"; shift 2 ;;
     --repository) REPOSITORY="${2:-}"; shift 2 ;;
+    --image-tag) IMAGE_TAG="${2:-}"; shift 2 ;;
     --digest) DIGEST="${2:-}"; shift 2 ;;
     --image-pull-secret) IMAGE_PULL_SECRET="${2:-}"; shift 2 ;;
     --enroll-token-file) ENROLL_TOKEN_FILE="${2:-}"; shift 2 ;;
@@ -86,17 +88,17 @@ done
 [[ "$INSTANCE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid --instance: $INSTANCE" >&2; exit 2; }
 [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid --namespace: $NAMESPACE" >&2; exit 2; }
 [[ "$RELEASE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid --release: $RELEASE" >&2; exit 2; }
-[[ "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "invalid --version: $VERSION" >&2; exit 2; }
+[[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "invalid --image-tag: $IMAGE_TAG" >&2; exit 2; }
 
-if [[ -z "$DIGEST" ]]; then
-  if [[ "$VERSION" == "$DEFAULT_VERSION" ]]; then
-    DIGEST="$DEFAULT_DIGEST"
-  else
-    echo "--digest is required when overriding --version away from $DEFAULT_VERSION" >&2
-    exit 2
-  fi
+if [[ -n "$VERSION" ]]; then
+  [[ "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "invalid --version: $VERSION" >&2; exit 2; }
 fi
-[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "--digest must match sha256:<64-hex>" >&2; exit 2; }
+
+PULL_POLICY="Always"
+if [[ -n "$DIGEST" ]]; then
+  [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "--digest must match sha256:<64-hex>" >&2; exit 2; }
+  PULL_POLICY="IfNotPresent"
+fi
 
 if [[ "$PRIVILEGED" -eq 0 && -z "$RBAC_NAMESPACES" ]]; then
   echo "--rbac-namespaces is required with --no-privileged" >&2
@@ -114,7 +116,7 @@ TMP_DIR="$(mktemp -d)"
 cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 
-# Resolve the Helm chart directory (explicit > current checkout > git clone tag).
+# Resolve the Helm chart directory (explicit > current checkout > latest v0.3.* tag on remote).
 if [[ -z "$CHART_DIR" ]]; then
   SCRIPT_DIR=""
   if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
@@ -124,6 +126,10 @@ if [[ -z "$CHART_DIR" ]]; then
     CHART_DIR="${SCRIPT_DIR}/../deploy/helm/doops-agent"
   else
     command -v git >/dev/null 2>&1 || { echo "git is required to fetch the Helm chart" >&2; exit 1; }
+    if [[ -z "$VERSION" ]]; then
+      VERSION="$(git ls-remote --tags --refs "$REPO_URL" | awk -F/ '{print $NF}' | grep -E '^v0\.3\.[0-9]+$' | sort -V | tail -n 1 || true)"
+      [[ -n "$VERSION" ]] || { echo "failed to resolve latest v0.3.* chart tag from $REPO_URL; pass --version" >&2; exit 1; }
+    fi
     echo "=== fetching doops-agent Helm chart (${VERSION}) ==="
     git clone --depth 1 --branch "$VERSION" "$REPO_URL" "$TMP_DIR/repo"
     CHART_DIR="$TMP_DIR/repo/backend/deploy/helm/doops-agent"
@@ -136,9 +142,9 @@ VALUES_FILE="$TMP_DIR/values.yaml"
   cat <<EOF
 image:
   repository: ${REPOSITORY}
-  tag: ${VERSION}
-  digest: ${DIGEST}
-  pullPolicy: IfNotPresent
+  tag: ${IMAGE_TAG}
+  digest: "${DIGEST}"
+  pullPolicy: ${PULL_POLICY}
 
 workload:
   name: ${RELEASE}
@@ -268,7 +274,7 @@ if [[ -n "$ENROLL_TOKEN_FILE" ]]; then
     --dry-run=client -o yaml | kubectl apply -f -
 fi
 
-echo "=== installing ${RELEASE} (${CLUSTER}/${INSTANCE}) -> ${GATEWAY_URL} ==="
+echo "=== installing ${RELEASE} (${CLUSTER}/${INSTANCE}) -> ${GATEWAY_URL} (image=${REPOSITORY}:${IMAGE_TAG}${DIGEST:+@${DIGEST}}) ==="
 helm upgrade --install "$RELEASE" "$CHART_DIR" \
   -n "$NAMESPACE" --create-namespace \
   -f "$VALUES_FILE"
