@@ -395,3 +395,42 @@ Gateway heartbeat、Agent 版本或容器运行时任一失败，安装都应直
 返回内核信息只证明远程命令通道可用；完成上节全部验收后才能宣布节点接入成功。
 独立 Docker Agent 使用上述正式外部入口；非 Helm K8S 清单或 bind-mount 二进制不能
 借此手工换镜像，也不能让当前 Agent 自行替换自己。
+
+---
+
+## 主机安全软件（EDR / CWPP / WAF）报备与双档位部署指引
+
+DoOps Agent 是受管运维执行代理，具备真实的远程执行、SSH 通道与（默认档位下的）集群/宿主机访问能力。生产环境接入前，建议按本节清单向安全团队完成透明报备与加白，而非隐藏行为。
+
+### 1. Helm 双档位权限选择
+
+| 部署档位 | 适用场景 | Values 文件 | 核心权限差异 |
+|---|---|---|---|
+| **标准全功能运维档位（默认）** | 需要宿主机巡检（`nsenter`）、容器镜像构建（`buildkitd`）、跨命名空间集群运维 | 默认 `values.yaml`（存量升级零变更） | `securityContext.privileged: true`、`hostAccess.enabled: true`（`hostPID` + 只读挂载 `/host`）、`rbac.clusterRole: cluster-admin` |
+| **最小权限合规档位** | 纯业务命名空间应用发布、日志排障、受管 SSH 跳板、强合规受限集群 | `-f backend/deploy/helm/doops-agent/values-least-privilege.yaml` | `securityContext.privileged: false`、`hostAccess.enabled: false`、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、按 `rbac.namespaces` 隔离授权 |
+
+### 2. 安全软件报备清单（加白模板）
+
+向客户/内网安全团队提交报备时，提供以下不可变事实项：
+
+- **不可变镜像标识**：发布流水线产出的固定 digest（`registry/doops-agent@sha256:<digest>`）。
+- **容器内核心可执行文件**（可通过镜像校验输出对应版本 SHA256）：
+  - `/app/doops-agent`：DoOps 执行代理（不含 Gateway 内置巡检脚本与安全特征词库）
+  - `/app/doops-shell`：命令策略校验入口
+  - `/usr/local/bin/tunnel-agent`：可选边缘预览隧道代理
+  - `/usr/local/bin/dosql-engine`：数据库只读/受管协议引擎
+  - `/usr/local/bin/kubernetes-mcp-server`、`/usr/local/bin/do-agent`
+  - `/usr/bin/sshpass`：基础镜像预置的传统运维脚本兼容工具（平台受管 SSH 通道优先走纯 Go `doops_ssh`，并对 `sshpass -p` 口令做全链路脱敏）
+- **合法进程链与网络边界**：
+  - 主进程链：`tini -s -- /app/doops-agent`；可选子进程 `buildkitd`、`do-agent`、`tunnel-agent`；
+  - 网络流向：仅主动单向出站连接配置的 Gateway 地址与端口（HTTPS / WSS），无入站管理端口暴露。
+- **受管落盘路径**：
+  - `/root/.agent/skills/<slug>/`：仅在显式执行巡检或管理员显式绑定目标时按需同步的 Skill 脚本目录（含 `host-security/scripts/rules/*.txt` 等纯文本检测规则）；
+  - `/root/.doops/audit/`：交互会话审计日志（`*.log`）与历史文件（`.bash_history`）；
+  - `/data/doops/`：可选持久化文件库目录。
+- **WAF / IDS 探测报备**：
+  - 若启用 `dosecurity-surface` 暴露面只读巡检，需将探测源出口 IP 与固定请求头 `User-Agent: DoOps-DoSecurity/2.0 (authorized read-only low-speed ...)` 报备至 WAF/IDS 白名单，且仅针对台账已授权资产执行。
+- **受管 SSH 巡检命令形态（三层自适应传输）**：
+  - **首选 SFTP 具名落地模式**（`sshSftpExec`，`doops.sh/ssh-sftp-exec/v1`）：默认 `DOOPS_SSH_SCRIPT_TRANSPORT=auto` 时，新版 Agent 通过纯 Go SFTP 将整套脚本与规则文件上传至 `<HOME>/.doops/skills/<slug>/<run_id>/`（可通过 `DOOPS_SSH_STAGE_DIR` 固定为如 `/var/lib/doops/skills`），直接执行 `exec sh <具名路径>`（无 `base64 -d`、无 `sh -s` 管道、无 `grep` 命令行特征词），执行完成后默认自动清理（`DOOPS_SSH_STAGE_CLEANUP=false` 可按 `<slug>/<sha12>` 持久留存配合 EDR 路径+哈希加白）；
+  - **自动回退加密信道 `Stdin` 模式**（`sshStdin`，`doops.sh/ssh-stdin/v1`）：若目标机禁用 SFTP 子系统或目录只读，自动无缝回退至 SSH 加密信道 `stdin` 直传至 `exec python3 -`（无 `python3` 时自动回退 `exec sh -s`），同样不产生 `base64 -d | gzip -dc | sh`；
+  - 每条巡检证据均记录 `transport`（`ssh_sftp_staged` / `ssh_stdin` / `ssh_legacy_encoded`）与 `script_sha256` 便于安全复核。

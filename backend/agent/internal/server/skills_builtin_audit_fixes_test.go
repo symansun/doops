@@ -37,7 +37,7 @@ func TestSkillsBuiltinAuditFixes(t *testing.T) {
 		}
 
 		for _, slug := range allSlugs {
-			yamlPath := filepath.Join("skills_builtin", slug, "plugin.yaml")
+			yamlPath := builtinSkillDiskPath(slug, "plugin.yaml")
 			rawYAML, err := os.ReadFile(yamlPath)
 			if err != nil {
 				t.Fatalf("%s: read plugin.yaml: %v", slug, err)
@@ -57,14 +57,25 @@ func TestSkillsBuiltinAuditFixes(t *testing.T) {
 				declaredInputs[inp.Key] = inp
 			}
 
-			scriptPath := filepath.Join("skills_builtin", slug, "scripts", "inspect.sh")
+			scriptPath := builtinSkillDiskPath(slug, "scripts", "inspect.sh")
 			scriptBytes, err := os.ReadFile(scriptPath)
 			if err != nil {
 				t.Fatalf("%s: read inspect.sh: %v", slug, err)
 			}
 			scriptText := string(scriptBytes)
+			pyPath := builtinSkillDiskPath(slug, "scripts", "collect.py")
+			if pyBytes, pyErr := os.ReadFile(pyPath); pyErr == nil {
+				scriptText += "\n" + string(pyBytes)
+			}
+			fbPath := builtinSkillDiskPath(slug, "scripts", "fallback.sh")
+			if fbBytes, fbErr := os.ReadFile(fbPath); fbErr == nil {
+				if out, err := exec.Command("sh", "-n", fbPath).CombinedOutput(); err != nil {
+					t.Fatalf("%s: fallback.sh sh -n failed: %v\n%s", slug, err, string(out))
+				}
+				scriptText += "\n" + string(fbBytes)
+			}
 			if strings.Contains(scriptText, "text=True") {
-				t.Fatalf("%s: inspect.sh uses Python 3.7+ text=True", slug)
+				t.Fatalf("%s: inspect scripts use Python 3.7+ text=True", slug)
 			}
 			if out, err := exec.Command("sh", "-n", scriptPath).CombinedOutput(); err != nil {
 				t.Fatalf("%s: sh -n failed: %v\n%s", slug, err, string(out))
@@ -126,7 +137,7 @@ func TestSkillsBuiltinAuditFixes(t *testing.T) {
 	})
 
 	t.Run("host_security_uid0_never_leaks_args_supports_plugin_allowlist_and_busybox_fallback", func(t *testing.T) {
-		scriptPath := filepath.Join("skills_builtin", "host-security", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("host-security", "scripts", "inspect.sh")
 
 		// 1. Python main path: UID=0 related process has secret canary in args -> must NOT leak; only pid/comm/exe emitted.
 		if _, err := exec.LookPath("python3"); err == nil {
@@ -282,7 +293,7 @@ fi`)
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 not available")
 		}
-		scriptPath := filepath.Join("skills_builtin", "machine-workload-discovery", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("machine-workload-discovery", "scripts", "inspect.sh")
 		dir := t.TempDir()
 		nginxDir := filepath.Join(dir, "nginx")
 		_ = os.MkdirAll(nginxDir, 0o755)
@@ -374,7 +385,7 @@ EOF`, canaryDB, canaryAPI, canaryHF))
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 not available")
 		}
-		scriptPath := filepath.Join("skills_builtin", "inspect-app-web", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("inspect-app-web", "scripts", "inspect.sh")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
@@ -457,7 +468,7 @@ EOF`, canaryDB, canaryAPI, canaryHF))
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 not available")
 		}
-		scriptPath := filepath.Join("skills_builtin", "dosecurity-surface", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("dosecurity-surface", "scripts", "inspect.sh")
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -510,7 +521,7 @@ EOF`, canaryDB, canaryAPI, canaryHF))
 	})
 
 	t.Run("inspect_host_posix_fallback_computes_thresholds_and_emits_mem_pct_for_stage2_ai", func(t *testing.T) {
-		scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("inspect-host", "scripts", "inspect.sh")
 
 		// 1. Python path: top_mem_processes emits BOTH memory_percent and mem_pct -> Go monitorArtifactContextSnippet reads real value!
 		if _, err := exec.LookPath("python3"); err == nil {
@@ -607,7 +618,7 @@ fi`)
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 not available")
 		}
-		scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 		nodesJSON := `{"items":[{"metadata":{"name":"node-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
 
 		// Build 25 Warning events to trip k8s.events (>20 -> warning).

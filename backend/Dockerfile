@@ -27,11 +27,11 @@ COPY plugins/dosql/SKILL.md /app/agent-skills/dosql/SKILL.md
 COPY plugins/dosql/mcp/server.py /app/agent-skills/dosql/mcp/server.py
 COPY plugins/dosql/scripts /app/agent-skills/dosql/scripts
 WORKDIR /app/agent
-RUN CGO_ENABLED=0 go build \
+RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
     -o /app/doops-agent ./cmd/agent \
-    && CGO_ENABLED=0 go build -o /app/doops-shell ./cmd/doops-shell \
-    && (cd /app/tunnel-gateway && CGO_ENABLED=0 go build -o /app/tunnel-agent ./cmd/tunnel-agent) \
+    && CGO_ENABLED=0 go build -trimpath -o /app/doops-shell ./cmd/doops-shell \
+    && (cd /app/tunnel-gateway && CGO_ENABLED=0 go build -trimpath -o /app/tunnel-agent ./cmd/tunnel-agent) \
     && (cd /app/dosql-engine && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${DOOPS_RELEASE_TAG} -X main.commit=${DOOPS_SOURCE_COMMIT}" -o /app/dosql-engine-bin ./cmd/dosql-engine) \
     && apk add --no-cache ca-certificates curl \
     && arch="${TARGETARCH:-amd64}" \

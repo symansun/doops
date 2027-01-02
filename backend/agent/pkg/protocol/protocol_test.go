@@ -70,6 +70,15 @@ func TestRedactionCapabilitiesAndJSONRPCBuilders(t *testing.T) {
 	if !StructuredSSHCapabilityCompatible(StructuredSSHCapability()) {
 		t.Fatal("StructuredSSHCapability must match itself")
 	}
+	if !SSHStdinCapabilityCompatible(SSHStdinCapability()) || SSHStdinCapabilityCompatible(map[string]interface{}{"schemaVersion": "wrong"}) {
+		t.Fatal("SSHStdinCapability compatibility check failed")
+	}
+	if !ShellStdinCapabilityCompatible(ShellStdinCapability()) || ShellStdinCapabilityCompatible(map[string]interface{}{"schemaVersion": "wrong"}) {
+		t.Fatal("ShellStdinCapability compatibility check failed")
+	}
+	if !SSHSFTPExecCapabilityCompatible(SSHSFTPExecCapability()) || SSHSFTPExecCapabilityCompatible(map[string]interface{}{"schemaVersion": "wrong"}) {
+		t.Fatal("SSHSFTPExecCapability compatibility check failed")
+	}
 	if !UpgradeAuditCapabilityCompatible(UpgradeAuditCapability()) {
 		t.Fatal("UpgradeAuditCapability must match itself")
 	}

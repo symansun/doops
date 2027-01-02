@@ -939,7 +939,7 @@ func TestInspectVMHostGPUShimAndHostViewScope(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 required")
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-host", "scripts", "inspect.sh")
 
 	shimDir := t.TempDir()
 	shimPath := filepath.Join(shimDir, "nvidia-smi")
@@ -1351,7 +1351,7 @@ esac
 	if err := os.WriteFile(kubectlShim, []byte(shimBody), 0o755); err != nil {
 		t.Fatalf("write kubectl shim: %v", err)
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -1670,7 +1670,7 @@ esac
 
 	runScript := func(slug string, extraEnv ...string) []api.MonitorInspectSeriesPoint {
 		t.Helper()
-		scriptPath := filepath.Join("skills_builtin", slug, "scripts", "inspect.sh")
+		scriptPath := builtinSkillDiskPath(slug, "scripts", "inspect.sh")
 		cmd := exec.Command("sh", scriptPath)
 		cmd.Env = append(os.Environ(),
 			"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -1828,7 +1828,7 @@ esac
 	if err := os.WriteFile(kubectlShim, []byte(shimBody), 0o755); err != nil {
 		t.Fatalf("write kubectl shim: %v", err)
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),

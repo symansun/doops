@@ -237,9 +237,10 @@ func TestArchitectureMetricEngineNoNewDomainExtractors(t *testing.T) {
 }
 
 func TestArchitectureBuiltinSkillPackagesIntegrity(t *testing.T) {
-	diskEntries, err := os.ReadDir(builtinSkillPackagesRoot)
+	diskRoot := builtinSkillDiskPath()
+	diskEntries, err := os.ReadDir(diskRoot)
 	if err != nil {
-		t.Fatalf("read disk %s: %v", builtinSkillPackagesRoot, err)
+		t.Fatalf("read disk %s: %v", diskRoot, err)
 	}
 	diskSlugs := map[string]bool{}
 	for _, entry := range diskEntries {
@@ -248,11 +249,11 @@ func TestArchitectureBuiltinSkillPackagesIntegrity(t *testing.T) {
 			continue
 		}
 		if !entry.IsDir() {
-			t.Errorf("unexpected non-directory entry %q in %s", name, builtinSkillPackagesRoot)
+			t.Errorf("unexpected non-directory entry %q in %s", name, diskRoot)
 			continue
 		}
 		diskSlugs[name] = true
-		pkgDir := filepath.Join(builtinSkillPackagesRoot, name)
+		pkgDir := filepath.Join(diskRoot, name)
 		hasFiles := false
 		_ = filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr == nil && !d.IsDir() {

@@ -29,6 +29,9 @@ func seedMongoBuiltinSystemSkills(ctx context.Context, s *MongoGatewayStore) err
 	if s == nil || s.database == nil {
 		return errors.New("gateway_mongodb_store_uninitialized")
 	}
+	if err := requireBuiltinSkillPackages(); err != nil {
+		return err
+	}
 	root := mongoSkillStorageRoot(s.dataDir)
 	now := time.Now().UTC()
 	nowMs := now.UnixMilli()

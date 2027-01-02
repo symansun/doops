@@ -18,7 +18,7 @@ import (
 )
 
 func TestInspectHostClockSyncSkill(t *testing.T) {
-	scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-host", "scripts", "inspect.sh")
 	scriptBytes, err := os.ReadFile(scriptPath)
 	if err != nil {
 		t.Fatalf("read inspect-host script: %v", err)
@@ -158,7 +158,7 @@ EOF`, "")
 }
 
 func TestInspectK8sClusterNodeClockSkewSkill(t *testing.T) {
-	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 	runK8s := func(t *testing.T, kubectlScript string) (map[string]any, api.MonitorInspectCheck) {
 		t.Helper()
 		dir := t.TempDir()
@@ -325,7 +325,7 @@ esac`, healthyNodes)
 }
 
 func TestInspectAppWebClockSkewSkill(t *testing.T) {
-	scriptPath := filepath.Join("skills_builtin", "inspect-app-web", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-app-web", "scripts", "inspect.sh")
 	runAppWeb := func(t *testing.T, dateOffset time.Duration) map[string]any {
 		t.Helper()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -412,7 +412,7 @@ func TestInspectAppWebProbesEveryURL(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ss"), []byte("#!/bin/sh\necho 'LISTEN 0 128 0.0.0.0:80 0.0.0.0:*'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", filepath.Join("skills_builtin", "inspect-app-web", "scripts", "inspect.sh"))
+	cmd := exec.Command("sh", builtinSkillDiskPath("inspect-app-web", "scripts", "inspect.sh"))
 	cmd.Env = []string{
 		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"DOOPS_TARGET_CLUSTER=dev",
@@ -449,7 +449,7 @@ func TestInspectAppWebProbesEveryURL(t *testing.T) {
 // points each) plus node and namespace curves, while an invalid/absent input
 // keeps the existing scope. No top-N cap applies.
 func TestInspectK8sClusterNamespacePodUsage(t *testing.T) {
-	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
@@ -590,7 +590,7 @@ esac`, nodesJSON, topNodes, nsPods.String())
 	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\n"+shim+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh"))
+	cmd := exec.Command("sh", builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh"))
 	cmd.Env = []string{
 		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"DOOPS_TARGET_CLUSTER=cluster-a",

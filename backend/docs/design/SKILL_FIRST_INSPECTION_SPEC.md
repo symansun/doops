@@ -142,7 +142,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 | `image-registry-discovery` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 零 Token 发现 Harbor 镜像仓库与容器运行镜像，采集 Tag、Digest、容量与 Trivy 漏洞摘要并同步镜像台账 |
 | `asset-inventory` | `SKILL.md` + `plugin.yaml`（AI 驱动） | 将一句话资产需求解析为结构化查询或变更计划，复用 Gateway `/v1/assets/*` 接口并在预览确认后受审计写入 |
 
-上表与 `backend/agent/internal/server/skills_builtin/` 包目录一一对应（共 14 个）。DNS（`dodns`）与邮件（`doemail`）治理已外置为可安装插件包（见 [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md) §2.4），不属于系统预置 Skill。
+上表与 `backend/agent/internal/builtinskills/skills_builtin/` 包目录一一对应（共 14 个）。DNS（`dodns`）与邮件（`doemail`）治理已外置为可安装插件包（见 [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md) §2.4），不属于系统预置 Skill。
 
 平台管理员可在控制台编辑上述系统 Skill 的 `SKILL.md` 与 `scripts/`，也可一键 `reset_system` 恢复内置默认。
 

@@ -308,10 +308,19 @@ type k8sRBACApplyResponse struct {
 // k8sRBACHandler serves /v1/admin/k8s-rbac/{inspect,plan,apply} as a standalone
 // controller so GatewayHub and MongoGatewayStore stay within their frozen method ceilings.
 type k8sRBACHandler struct {
-	hub           *GatewayHub
-	runShell      func(ctx context.Context, cluster, instance, sessionID, command string) (string, error)
-	busyBackoffs  []time.Duration
-	planNLModelFn func(ctx context.Context, auth TokenAuth, message string, inspected k8sRBACInspectResponse) (string, k8sRBACSpec, string, string, error)
+	hub               *GatewayHub
+	runShell          func(ctx context.Context, cluster, instance, sessionID, command string) (string, error)
+	runShellWithStdin func(ctx context.Context, cluster, instance, sessionID, command, stdin string) (string, error)
+	busyBackoffs      []time.Duration
+	planNLModelFn     func(ctx context.Context, auth TokenAuth, message string, inspected k8sRBACInspectResponse) (string, k8sRBACSpec, string, string, error)
+}
+
+func agentSupportsShellStdin(h *GatewayHub, cluster, instance string) bool {
+	if h == nil {
+		return false
+	}
+	ag := h.getAgent(cluster, instance)
+	return ag != nil && ag.ShellStdin
 }
 
 func newK8sRBACHandler(h *GatewayHub) *k8sRBACHandler {
@@ -322,6 +331,13 @@ func newK8sRBACHandler(h *GatewayHub) *k8sRBACHandler {
 			return h.RunInternalToolCall(ctx, cluster, instance, "doops_shell", map[string]interface{}{
 				"session_id": sessionID,
 				"command":    command,
+			})
+		},
+		runShellWithStdin: func(ctx context.Context, cluster, instance, sessionID, command, stdin string) (string, error) {
+			return h.RunInternalToolCall(ctx, cluster, instance, "doops_shell", map[string]interface{}{
+				"session_id": sessionID,
+				"command":    command,
+				"stdin":      stdin,
 			})
 		},
 	}
@@ -335,7 +351,7 @@ func isK8sRBACTargetBusyErr(err error) bool {
 	return err != nil && isK8sRBACTargetBusyMessage(err.Error())
 }
 
-func (h *k8sRBACHandler) runShellWithBusyRetry(ctx context.Context, cluster, instance, sessionID, command string) (string, error) {
+func (h *k8sRBACHandler) runWithBusyRetry(ctx context.Context, fn func() (string, error)) (string, error) {
 	backoffs := h.busyBackoffs
 	if len(backoffs) == 0 {
 		backoffs = k8sRBACDefaultBusyBackoffs
@@ -355,13 +371,19 @@ func (h *k8sRBACHandler) runShellWithBusyRetry(ctx context.Context, cluster, ins
 			case <-timer.C:
 			}
 		}
-		out, err := h.runShell(ctx, cluster, instance, sessionID, command)
+		out, err := fn()
 		if err == nil || !isK8sRBACTargetBusyErr(err) {
 			return out, err
 		}
 		lastOut, lastErr = out, err
 	}
 	return lastOut, lastErr
+}
+
+func (h *k8sRBACHandler) runShellWithBusyRetry(ctx context.Context, cluster, instance, sessionID, command string) (string, error) {
+	return h.runWithBusyRetry(ctx, func() (string, error) {
+		return h.runShell(ctx, cluster, instance, sessionID, command)
+	})
 }
 
 func (h *k8sRBACHandler) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1873,15 +1895,27 @@ func summarizeInspectAnswer(inspected k8sRBACInspectResponse) string {
 }
 
 func (h *k8sRBACHandler) runKubectlApplyYAML(ctx context.Context, cluster, instance, manifestYAML string, dryRun bool) (string, error) {
-	b64 := base64.StdEncoding.EncodeToString([]byte(manifestYAML))
 	dryFlag := ""
 	if dryRun {
 		dryFlag = "--dry-run=server "
 	}
-	cmd := fmt.Sprintf("printf '%%s' '%s' | base64 -d | kubectl apply %s-f -", b64, dryFlag)
 	callCtx, cancel := context.WithTimeout(ctx, k8sRBACProbeTimeout)
 	defer cancel()
-	raw, err := h.runShellWithBusyRetry(callCtx, cluster, instance, "k8s-rbac-apply", cmd)
+
+	var (
+		raw string
+		err error
+	)
+	if h.runShellWithStdin != nil && (h.hub == nil || agentSupportsShellStdin(h.hub, cluster, instance)) {
+		cmd := fmt.Sprintf("kubectl apply %s-f -", dryFlag)
+		raw, err = h.runWithBusyRetry(callCtx, func() (string, error) {
+			return h.runShellWithStdin(callCtx, cluster, instance, "k8s-rbac-apply", cmd, manifestYAML)
+		})
+	} else {
+		b64 := base64.StdEncoding.EncodeToString([]byte(manifestYAML))
+		cmd := fmt.Sprintf("printf '%%s' '%s' | base64 -d | kubectl apply %s-f -", b64, dryFlag)
+		raw, err = h.runShellWithBusyRetry(callCtx, cluster, instance, "k8s-rbac-apply", cmd)
+	}
 	cleaned := strings.TrimSpace(stripShellCompletionSuffix(raw))
 	if err != nil {
 		return cleaned, err

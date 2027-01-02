@@ -13,7 +13,7 @@ SCRIPT_PATH = (
     / "backend"
     / "agent"
     / "internal"
-    / "server"
+    / "builtinskills"
     / "skills_builtin"
     / "dosecurity-surface"
     / "scripts"

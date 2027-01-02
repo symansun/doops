@@ -1,0 +1,1 @@
+(/dev/tcp/|bash -i|sh -i|nc -e|ncat -e|socat .*exec:|mkfifo /tmp/)

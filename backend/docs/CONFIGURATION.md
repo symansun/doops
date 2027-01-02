@@ -54,6 +54,9 @@
 | `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` | 否 | `0`（跟随主开关） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **细粒度凭据门禁（对应 `-require-enrolled-credential-delivery`）**。仅在显式开放注册模式下有意义：设为 `1` 时仍允许无密钥新 Agent 连入执行命令，但拒绝向其自动投递或物化/导入任何模型与受管凭据（显式用凭据报 `409 credential_target_unenrolled`）。非法值或与 `-allow-unenrolled-credential-delivery` 冲突时拒绝启动。 |
 | `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-open-agent-registration`）。仅用于迁移期显式开启开放注册。 |
 | `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关。严格注册模式下始终禁止向未登记会话下发凭据。 |
+| `DOOPS_SSH_SCRIPT_TRANSPORT` | 否 | `auto` | `auto` \| `sftp` \| `stdin` \| `legacy` | 控制 Gateway 受管 SSH 巡检脚本的下发方式：`auto`（默认）在目标中继 Agent 具备 `sshSftpExec` 时优先通过纯 Go SFTP 上传到具名目录后执行 `exec sh <path>`，若远端禁用 SFTP 或目录只读则无缝回退 `ssh_stdin`（加密信道 `stdin` 直传），老 Agent 自动回退旧编码模式；`sftp` 强制仅用 SFTP 落地（不可用时直接报错）；`stdin` 跳过 SFTP 直接走加密 `stdin`；`legacy` 强制旧编码通道。 |
+| `DOOPS_SSH_STAGE_DIR` | 否 | 空（自动解析远端 `$HOME/.doops/skills`） | 干净绝对路径（如 `/var/lib/doops/skills`） | SFTP 落地执行模式下指定远端脚本落盘基础目录，便于按固定路径与 SHA256 在目标机 EDR 中统一加白。 |
+| `DOOPS_SSH_STAGE_CLEANUP` | 否 | `true` | `true`/`1` \| `false`/`0` | SFTP 落地执行结束后是否自动删除本次落盘文件与运行子目录；设为 `false` 时按内容哈希目录（`<slug>/<sha12>`）保留脚本以便 EDR 按固定路径 + 哈希复用白名单。 |
 
 ### 2.4 对象存储（COS / S3 兼容，用于工作区快照与审计/库归档）
 

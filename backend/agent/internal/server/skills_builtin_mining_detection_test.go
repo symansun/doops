@@ -77,8 +77,8 @@ func runSkillWithFakeBin(t *testing.T, scriptRel, fakeDir string, extraEnv ...st
 }
 
 func TestBuiltinMiningAndGPUAnomalyDetection(t *testing.T) {
-	hostSecScript := filepath.Join("skills_builtin", "host-security", "scripts", "inspect.sh")
-	inspectHostScript := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
+	hostSecScript := builtinSkillDiskPath("host-security", "scripts", "inspect.sh")
+	inspectHostScript := builtinSkillDiskPath("inspect-host", "scripts", "inspect.sh")
 
 	t.Run("host-security catches peakminer suffix, stratum args, and base64 ELF dropper", func(t *testing.T) {
 		dir := t.TempDir()

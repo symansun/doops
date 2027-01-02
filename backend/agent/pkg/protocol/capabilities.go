@@ -13,6 +13,12 @@ const (
 	NativeSSHSchema               = "doops.sh/native-ssh/v1"
 	ManagedSudoProtocol           = "managedSudo"
 	ManagedSudoSchema             = "doops.sh/managed-sudo/v1"
+	SSHStdinProtocol              = "sshStdin"
+	SSHStdinSchema                = "doops.sh/ssh-stdin/v1"
+	ShellStdinProtocol            = "shellStdin"
+	ShellStdinSchema              = "doops.sh/shell-stdin/v1"
+	SSHSFTPExecProtocol           = "sshSftpExec"
+	SSHSFTPExecSchema             = "doops.sh/ssh-sftp-exec/v1"
 	ExecutionLifecycleProtocol    = "executionLifecycle"
 	ExecutionLifecycleSchema      = "doops.sh/execution-lifecycle/v1"
 	RegistryAuthfileProtocol      = "registryAuthfile"
@@ -125,6 +131,39 @@ func ManagedSudoCapability() map[string]interface{} {
 
 func ManagedSudoCapabilityCompatible(value interface{}) bool {
 	return CapabilityMatches(value, ManagedSudoCapability())
+}
+
+func SSHStdinCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": SSHStdinSchema,
+		"sshStdin":      true,
+	}
+}
+
+func SSHStdinCapabilityCompatible(value interface{}) bool {
+	return CapabilityMatches(value, SSHStdinCapability())
+}
+
+func ShellStdinCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": ShellStdinSchema,
+		"shellStdin":    true,
+	}
+}
+
+func ShellStdinCapabilityCompatible(value interface{}) bool {
+	return CapabilityMatches(value, ShellStdinCapability())
+}
+
+func SSHSFTPExecCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": SSHSFTPExecSchema,
+		"sftpStageExec": true,
+	}
+}
+
+func SSHSFTPExecCapabilityCompatible(value interface{}) bool {
+	return CapabilityMatches(value, SSHSFTPExecCapability())
 }
 
 func ExecutionLifecycleCapability() map[string]interface{} {

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"embed"
 	"fmt"
 	"io/fs"
 	"path"
@@ -10,18 +9,54 @@ import (
 )
 
 // Builtin (system) inspection capabilities are shipped as real, editable Skill
-// directory packages under skills_builtin/<slug>/. The package is the single
-// source of truth: SKILL.md and scripts/ live on disk, while Go keeps only the
-// metadata index below. Nothing in this file inlines SKILL.md bodies or script
-// content, so editing a package file is enough to change the next execution.
+// directory packages under internal/builtinskills/skills_builtin/<slug>/.
+// The package is the single source of truth: SKILL.md and scripts/ live on
+// disk, while Go keeps only the metadata index below. Nothing in this file
+// inlines SKILL.md bodies or script content, so editing a package file is
+// enough to change the next execution.
+//
+// The embedded filesystem is intentionally owned by the Gateway-only package
+// internal/builtinskills and registered into server via
+// RegisterBuiltinSkillPackages (called by pkg/gatewaycmd and server tests).
+// Agent binaries (cmd/agent) never import internal/builtinskills, so Gateway
+// inspection scripts and security detection signatures are never compiled into
+// doops-agent.
 //
 // The directory layout and frontmatter contract follow
 // backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md section 2.
-//
-//go:embed all:skills_builtin
-var builtinSkillPackagesFS embed.FS
+var (
+	builtinSkillPackagesFS   fs.FS
+	builtinSkillPackagesRoot = "skills_builtin"
+	builtinSystemSkills      []defaultSystemSkillSpec
+)
 
-const builtinSkillPackagesRoot = "skills_builtin"
+// RegisterBuiltinSkillPackages binds the embedded builtin Skill package
+// filesystem into the server package and refreshes the discovered skill index.
+func RegisterBuiltinSkillPackages(packagesFS fs.FS, root string) {
+	if packagesFS == nil {
+		panic("register builtin skill packages: nil fs")
+	}
+	if strings.TrimSpace(root) == "" {
+		root = "skills_builtin"
+	}
+	builtinSkillPackagesFS = packagesFS
+	builtinSkillPackagesRoot = root
+	builtinSystemSkills = discoverBuiltinSkillSpecs()
+	// Package-level indexes are initialized before any init() runs, so they
+	// must be refreshed here instead of reading builtinSystemSkills at var init.
+	for _, spec := range builtinSystemSkills {
+		agentOrchestrationKnownSkills[spec.Slug] = struct{}{}
+	}
+}
+
+// requireBuiltinSkillPackages fails closed when a Gateway entrypoint forgot to
+// register the embedded builtin packages, instead of silently seeding nothing.
+func requireBuiltinSkillPackages() error {
+	if builtinSkillPackagesFS == nil || len(builtinSystemSkills) == 0 {
+		return fmt.Errorf("builtin_skill_packages_not_registered")
+	}
+	return nil
+}
 
 // defaultSystemSkillSpec is the immutable index of one builtin Skill package.
 // The package files own its name, description, category, entrypoint, and
@@ -30,11 +65,6 @@ const builtinSkillPackagesRoot = "skills_builtin"
 type defaultSystemSkillSpec struct {
 	Slug string
 }
-
-// builtinSystemSkills is derived from the embedded package directories. The
-// package tree is the authoritative Skill registry, so adding or removing a
-// package cannot silently leave a stale slug-only index behind.
-var builtinSystemSkills = discoverBuiltinSkillSpecs()
 
 // retiredBuiltinSystemSkills lists formerly embedded builtin Skills that have
 // been merged into the 5 core builtin Skills, moved to optional external
@@ -55,6 +85,9 @@ var retiredBuiltinSystemSkills = []string{
 }
 
 func discoverBuiltinSkillSpecs() []defaultSystemSkillSpec {
+	if builtinSkillPackagesFS == nil {
+		panic("discover builtin skills: builtinSkillPackagesFS not registered")
+	}
 	entries, err := fs.ReadDir(builtinSkillPackagesFS, builtinSkillPackagesRoot)
 	if err != nil {
 		panic(fmt.Sprintf("discover builtin skills: %v", err))
@@ -134,6 +167,9 @@ func isBuiltinSystemSkill(slug string) bool {
 // closed when the package or its declared entrypoint is missing so a broken
 // embed is caught at startup instead of silently degrading to a prompt run.
 func loadBuiltinSkillPackage(spec defaultSystemSkillSpec) (string, []platformSkillFile, error) {
+	if builtinSkillPackagesFS == nil {
+		return "", nil, fmt.Errorf("builtin skill %s: builtin skill packages not registered", spec.Slug)
+	}
 	dir := path.Join(builtinSkillPackagesRoot, spec.Slug)
 	mdBytes, err := fs.ReadFile(builtinSkillPackagesFS, path.Join(dir, "SKILL.md"))
 	if err != nil {

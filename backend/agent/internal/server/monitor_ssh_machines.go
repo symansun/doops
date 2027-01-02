@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"net"
+	"os"
+	posixpath "path"
 	"sort"
 	"strings"
 	"sync"
@@ -123,24 +127,7 @@ func (h *GatewayHub) resolveSSHMachineRelayTargets(ctx context.Context, plan mon
 	return out
 }
 
-func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID string, inputs map[string]string, catalogEnv ...map[string]string) (string, error) {
-	var gzBuf bytes.Buffer
-	gz, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
-	if err != nil {
-		return "", err
-	}
-	if _, err := gz.Write([]byte(scriptContent)); err != nil {
-		_ = gz.Close()
-		return "", err
-	}
-	if err := gz.Close(); err != nil {
-		return "", err
-	}
-	encoded := base64.StdEncoding.EncodeToString(gzBuf.Bytes())
-	if len(encoded) > maxSSHScriptEncodedBytes {
-		return "", fmt.Errorf("ssh_script_too_large")
-	}
-
+func buildSSHScriptEnvPrefix(m inventoryMachine, runID string, inputs map[string]string, catalogEnv ...map[string]string) string {
 	envParts := []string{
 		"export DOOPS_TARGET_CLUSTER=" + shellSingleQuote(strings.TrimSpace(m.Cluster)),
 		"export DOOPS_TARGET_INSTANCE=" + shellSingleQuote(strings.TrimSpace(m.Instance)),
@@ -179,7 +166,362 @@ func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID stri
 			envParts = append(envParts, "export DOOPS_INPUT_"+k+"="+shellSingleQuote(sanitizeSecretText(inputs[k])))
 		}
 	}
-	return strings.Join(envParts, "; ") + "; printf '%s' '" + encoded + "' | base64 -d | gzip -dc | sh", nil
+	return strings.Join(envParts, "; ")
+}
+
+func buildSSHStdinScriptCommand(interpreter string, m inventoryMachine, runID string, inputs map[string]string, catalogEnv ...map[string]string) string {
+	return buildSSHScriptEnvPrefix(m, runID, inputs, catalogEnv...) + "; " + interpreter
+}
+
+func agentSupportsSSHStdin(h *GatewayHub, cluster, instance string) bool {
+	if h == nil {
+		return false
+	}
+	ag := h.getAgent(cluster, instance)
+	return ag != nil && ag.SSHStdin
+}
+
+func agentSupportsSSHSFTPExec(h *GatewayHub, cluster, instance string) bool {
+	if h == nil {
+		return false
+	}
+	ag := h.getAgent(cluster, instance)
+	return ag != nil && ag.SSHSFTPExec
+}
+
+func configuredSSHScriptTransport() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_SSH_SCRIPT_TRANSPORT"))) {
+	case "sftp":
+		return "sftp"
+	case "stdin":
+		return "stdin"
+	case "legacy":
+		return "legacy"
+	default:
+		return "auto"
+	}
+}
+
+func configuredSSHStageDir() string {
+	return strings.TrimSpace(os.Getenv("DOOPS_SSH_STAGE_DIR"))
+}
+
+func configuredSSHStageCleanup() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_SSH_STAGE_CLEANUP")))
+	return v != "false" && v != "0" && v != "no"
+}
+
+func buildSSHStagedSkillFiles(sk platformSkillRecord, cleanEntrypoint string) ([]api.SSHStagedFile, string, bool) {
+	entryDir := posixpath.Dir(cleanEntrypoint)
+	out := make([]api.SSHStagedFile, 0, len(sk.Files))
+	totalBytes := 0
+	hasEntry := false
+	for _, f := range filterAgentSyncSkillFiles(sk.Files) {
+		p := strings.TrimPrefix(strings.TrimSpace(f.Path), "./")
+		if p == "" {
+			continue
+		}
+		if p != cleanEntrypoint {
+			if entryDir != "." && !strings.HasPrefix(p, entryDir+"/") {
+				continue
+			}
+		}
+		mode := uint32(0o600)
+		if strings.HasSuffix(p, ".sh") || strings.HasSuffix(p, ".py") || p == cleanEntrypoint {
+			mode = 0o700
+		}
+		totalBytes += len(f.Content)
+		if len(out) >= maxSSHStagedFiles || totalBytes > maxToolStdinBytes {
+			return nil, "", false
+		}
+		if p == cleanEntrypoint {
+			hasEntry = true
+		}
+		out = append(out, api.SSHStagedFile{
+			RelPath: p,
+			Content: f.Content,
+			Mode:    mode,
+		})
+	}
+	if !hasEntry {
+		return nil, "", false
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RelPath < out[j].RelPath })
+	h := sha256.New()
+	for _, f := range out {
+		_, _ = h.Write([]byte(f.RelPath))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(f.Content))
+		_, _ = h.Write([]byte{0})
+	}
+	return out, hex.EncodeToString(h.Sum(nil)), true
+}
+
+func isSFTPStageUnavailableError(cleaned string, callErr error) bool {
+	if callErr == nil {
+		return false
+	}
+	combined := strings.ToLower(cleaned + "\n" + callErr.Error())
+	return strings.Contains(combined, sftpStageUnavailablePrefix)
+}
+
+type sshSkillTransportConfig struct {
+	Mode            string
+	CanSFTP         bool
+	CanStdin        bool
+	StageDir        string
+	StageCleanup    bool
+	Skill           platformSkillRecord
+	CleanEntrypoint string
+	ScriptContent   string
+	Machine         inventoryMachine
+	RunID           string
+	Inputs          map[string]string
+	CatalogInputs   map[string]string
+}
+
+type sshSkillTransportStep struct {
+	Transport       string
+	RuntimeFallback string
+	SessSuffix      string
+	Command         []string
+	Stdin           string
+	StageFiles      []api.SSHStagedFile
+	StageDir        string
+	StageSubdir     string
+	StageEntry      string
+	StageCleanup    *bool
+	ScriptSHA256    string
+	FallbackOn      func(cleaned string, err error) bool
+}
+
+type sshSkillTransportPlanError struct {
+	Reason  string
+	CheckID string
+	Value   string
+	Detail  string
+}
+
+func buildSSHSkillTransportPlan(cfg sshSkillTransportConfig) ([]sshSkillTransportStep, *sshSkillTransportPlanError) {
+	mode := cfg.Mode
+	if mode == "" {
+		mode = "auto"
+	}
+	pyScript, fbScript, isSplit := resolveSplitSSHScripts(cfg.Skill, cfg.CleanEntrypoint, cfg.ScriptContent)
+	stagedFiles, stagedSHA, canStage := buildSSHStagedSkillFiles(cfg.Skill, cfg.CleanEntrypoint)
+
+	steps := make([]sshSkillTransportStep, 0, 3)
+
+	// Tier 1: pure-Go SFTP named-file staging + direct script execution.
+	if mode == "auto" || mode == "sftp" {
+		if cfg.CanSFTP && canStage {
+			cleanup := cfg.StageCleanup
+			leaf := cfg.RunID
+			if !cleanup && len(stagedSHA) >= 12 {
+				leaf = stagedSHA[:12]
+			}
+			envPrefix := buildSSHScriptEnvPrefix(cfg.Machine, cfg.RunID, cfg.Inputs, cfg.CatalogInputs)
+			var fbCheck func(string, error) bool
+			if mode == "auto" && cfg.CanStdin {
+				fbCheck = isSFTPStageUnavailableError
+			}
+			steps = append(steps, sshSkillTransportStep{
+				Transport:    "ssh_sftp_staged",
+				SessSuffix:   "sftp-",
+				Command:      []string{"sh", "-c", envPrefix + `; exec sh "$1"`, "--", sshStagedEntrypointPlaceholder},
+				StageFiles:   stagedFiles,
+				StageDir:     cfg.StageDir,
+				StageSubdir:  cfg.Skill.Slug + "/" + leaf,
+				StageEntry:   cfg.CleanEntrypoint,
+				StageCleanup: &cleanup,
+				ScriptSHA256: stagedSHA,
+				FallbackOn:   fbCheck,
+			})
+			if mode == "sftp" {
+				return steps, nil
+			}
+		} else if mode == "sftp" {
+			detail := "目标中继 Agent 未声明 sshSftpExec 能力，无法执行 SFTP 落地模式"
+			if cfg.CanSFTP && !canStage {
+				detail = "Skill 脚本包超出 SFTP 落地限制（最多 16 文件 / 512 KiB）"
+			}
+			return nil, &sshSkillTransportPlanError{
+				Reason:  sftpStageUnavailablePrefix,
+				CheckID: "skill.ssh_sftp",
+				Value:   "SFTP 落地执行不可用",
+				Detail:  detail,
+			}
+		}
+	}
+
+	// Tier 2: encrypted SSH channel stdin streaming (no base64/gzip pipe).
+	if (mode == "auto" || mode == "stdin") && cfg.CanStdin {
+		primaryInterp := "exec sh -s"
+		primaryScript := cfg.ScriptContent
+		if isSplit {
+			primaryInterp = "exec python3 -"
+			primaryScript = pyScript
+		}
+		if len(primaryScript) > maxToolStdinBytes {
+			return nil, &sshSkillTransportPlanError{
+				Reason:  "ssh_script_too_large",
+				CheckID: "skill.script_size",
+				Value:   "脚本超出受管 SSH 传输上限",
+				Detail:  "Skill 脚本超出受管 SSH stdin 传输上限（512 KiB）",
+			}
+		}
+		hasFallback := isSplit && strings.TrimSpace(fbScript) != ""
+		var pyMissingCheck func(string, error) bool
+		if hasFallback {
+			pyMissingCheck = isPython3MissingSSHOutput
+		}
+		steps = append(steps, sshSkillTransportStep{
+			Transport:    "ssh_stdin",
+			Command:      []string{"sh", "-c", buildSSHStdinScriptCommand(primaryInterp, cfg.Machine, cfg.RunID, cfg.Inputs, cfg.CatalogInputs)},
+			Stdin:        primaryScript,
+			ScriptSHA256: scriptSHA256Hex(primaryScript),
+			FallbackOn:   pyMissingCheck,
+		})
+		if hasFallback {
+			steps = append(steps, sshSkillTransportStep{
+				Transport:       "ssh_stdin",
+				RuntimeFallback: "posix_sh",
+				SessSuffix:      "fb-",
+				Command:         []string{"sh", "-c", buildSSHStdinScriptCommand("exec sh -s", cfg.Machine, cfg.RunID, cfg.Inputs, cfg.CatalogInputs)},
+				Stdin:           fbScript,
+				ScriptSHA256:    scriptSHA256Hex(fbScript),
+			})
+		}
+		return steps, nil
+	}
+
+	// Tier 3: legacy encoded single-stream command for pre-sshStdin Agents or explicit legacy mode.
+	legacyScript := composeLegacySSHScript(cfg.Skill, cfg.CleanEntrypoint, cfg.ScriptContent)
+	remoteCmd, encErr := encodeSSHScriptCommand(legacyScript, cfg.Machine, cfg.RunID, cfg.Inputs, cfg.CatalogInputs)
+	if encErr != nil {
+		return nil, &sshSkillTransportPlanError{
+			Reason:  encErr.Error(),
+			CheckID: "skill.script_size",
+			Value:   "脚本超出受管 SSH 传输上限",
+			Detail:  "压缩后的 Skill 脚本超出受管 SSH 单次传输上限（48 KiB）",
+		}
+	}
+	steps = append(steps, sshSkillTransportStep{
+		Transport:    "ssh_legacy_encoded",
+		Command:      []string{"sh", "-c", remoteCmd},
+		ScriptSHA256: scriptSHA256Hex(legacyScript),
+	})
+	return steps, nil
+}
+
+type sshSkillTransportResult struct {
+	RawOut             string
+	Cleaned            string
+	Err                error
+	PrepFailed         bool
+	ExecutedStep       sshSkillTransportStep
+	SFTPFallbackReason string
+}
+
+func executeSSHSkillTransportPlan(
+	steps []sshSkillTransportStep,
+	runStep func(step sshSkillTransportStep) (rawOut string, err error, prepFailed bool),
+) sshSkillTransportResult {
+	var res sshSkillTransportResult
+	for i, step := range steps {
+		rawOut, callErr, prepFailed := runStep(step)
+		cleaned := stripShellCompletionSuffix(rawOut)
+		res.RawOut = rawOut
+		res.Cleaned = cleaned
+		res.Err = callErr
+		res.PrepFailed = prepFailed
+		res.ExecutedStep = step
+		if prepFailed || callErr == nil || step.FallbackOn == nil || i+1 >= len(steps) {
+			return res
+		}
+		if !step.FallbackOn(cleaned, callErr) {
+			return res
+		}
+		if step.Transport == "ssh_sftp_staged" {
+			res.SFTPFallbackReason = trimTail(sanitizeSecretText(strings.TrimSpace(cleaned+"\n"+callErr.Error())), 160)
+		}
+	}
+	return res
+}
+
+func resolveSplitSSHScripts(sk platformSkillRecord, cleanEntrypoint, entrypointContent string) (pythonScript, fallbackScript string, split bool) {
+	if cleanEntrypoint != "scripts/inspect.sh" || !strings.Contains(entrypointContent, "collect.py") {
+		return "", "", false
+	}
+	py := monitorScriptSource(sk, "scripts/collect.py")
+	if strings.TrimSpace(py) == "" {
+		return "", "", false
+	}
+	fb := monitorScriptSource(sk, "scripts/fallback.sh")
+	return py, fb, true
+}
+
+func composeLegacySSHScript(sk platformSkillRecord, cleanEntrypoint, entrypointContent string) string {
+	py, fb, split := resolveSplitSSHScripts(sk, cleanEntrypoint, entrypointContent)
+	if !split {
+		return entrypointContent
+	}
+	var b strings.Builder
+	b.WriteString("#!/usr/bin/env sh\nset -eu\n")
+	if strings.TrimSpace(fb) != "" {
+		b.WriteString("if ! command -v python3 >/dev/null 2>&1; then\n")
+		b.WriteString(strings.TrimPrefix(fb, "#!/usr/bin/env sh\n"))
+		b.WriteString("\nexit 0\nfi\n")
+	}
+	b.WriteString("python3 - <<'PY'\n")
+	b.WriteString(strings.TrimPrefix(py, "#!/usr/bin/env python3\n"))
+	if !strings.HasSuffix(py, "\n") {
+		b.WriteByte('\n')
+	}
+	b.WriteString("PY\n")
+	return b.String()
+}
+
+func isPython3MissingSSHOutput(cleaned string, callErr error) bool {
+	if callErr == nil {
+		return false
+	}
+	combined := strings.ToLower(cleaned + "\n" + callErr.Error())
+	if strings.Contains(combined, "exit status 127") {
+		return true
+	}
+	if strings.Contains(combined, "python3") &&
+		(strings.Contains(combined, "not found") ||
+			strings.Contains(combined, "no such file") ||
+			strings.Contains(combined, "can't execute")) {
+		return true
+	}
+	return false
+}
+
+func scriptSHA256Hex(script string) string {
+	sum := sha256.Sum256([]byte(script))
+	return hex.EncodeToString(sum[:])
+}
+
+func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID string, inputs map[string]string, catalogEnv ...map[string]string) (string, error) {
+	var gzBuf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
+	if err != nil {
+		return "", err
+	}
+	if _, err := gz.Write([]byte(scriptContent)); err != nil {
+		_ = gz.Close()
+		return "", err
+	}
+	if err := gz.Close(); err != nil {
+		return "", err
+	}
+	encoded := base64.StdEncoding.EncodeToString(gzBuf.Bytes())
+	if len(encoded) > maxSSHScriptEncodedBytes {
+		return "", fmt.Errorf("ssh_script_too_large")
+	}
+	return buildSSHScriptEnvPrefix(m, runID, inputs, catalogEnv...) + "; printf '%s' '" + encoded + "' | base64 -d | gzip -dc | sh", nil
 }
 
 func sshMachineAssetID(machineID, suffix string, multi bool) string {
@@ -575,16 +917,29 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 		}
 	}
 
-	remoteCmd, encErr := encodeSSHScriptCommand(scriptContent, m, runID, inputs, catalogInputs)
-	if encErr != nil {
+	steps, planErr := buildSSHSkillTransportPlan(sshSkillTransportConfig{
+		Mode:            configuredSSHScriptTransport(),
+		CanSFTP:         agentSupportsSSHSFTPExec(h, item.Cluster, item.Instance),
+		CanStdin:        agentSupportsSSHStdin(h, item.Cluster, item.Instance),
+		StageDir:        configuredSSHStageDir(),
+		StageCleanup:    configuredSSHStageCleanup(),
+		Skill:           sk,
+		CleanEntrypoint: cleanEntrypoint,
+		ScriptContent:   scriptContent,
+		Machine:         m,
+		RunID:           runID,
+		Inputs:          inputs,
+		CatalogInputs:   catalogInputs,
+	})
+	if planErr != nil {
 		item.FinishedAtMs = time.Now().UnixMilli()
 		item.DurationMs = time.Since(started).Milliseconds()
 		item.Status = "error"
-		item.Reason = encErr.Error()
+		item.Reason = planErr.Reason
 		item.Checks = []api.MonitorInspectCheck{{
-			ID: "skill.script_size", Name: sk.Name, Category: sk.Category,
-			Status: "critical", Value: "脚本超出受管 SSH 传输上限",
-			Detail: "压缩后的 Skill 脚本超出受管 SSH 单次传输上限（28 KiB）",
+			ID: planErr.CheckID, Name: sk.Name, Category: sk.Category,
+			Status: "critical", Value: planErr.Value,
+			Detail: planErr.Detail,
 		}}
 		return item
 	}
@@ -592,14 +947,42 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), monitorSSHInspectTimeout)
 	defer cancel()
 
-	sessionID := "ssh-mon-" + runID + "-" + randomHex(4)
-	prepared, err := h.prepareSSHRuntimeAuth(callCtx, auth, item.Cluster, item.Instance, sessionID, sshLoginResolveRequest{
-		Host:      strings.TrimSpace(m.Address),
-		Port:      port,
-		MachineID: m.AssetID,
+	execRes := executeSSHSkillTransportPlan(steps, func(step sshSkillTransportStep) (string, error, bool) {
+		sessionID := "ssh-mon-" + runID + "-" + step.SessSuffix + randomHex(4)
+		prepared, prepErr := h.prepareSSHRuntimeAuth(callCtx, auth, item.Cluster, item.Instance, sessionID, sshLoginResolveRequest{
+			Host:      strings.TrimSpace(m.Address),
+			Port:      port,
+			MachineID: m.AssetID,
+		})
+		if prepErr != nil {
+			return "", prepErr, true
+		}
+		defer prepared.Cleanup()
+
+		sshParams := api.SSHParams{
+			SessionID:         sessionID,
+			Host:              prepared.Host,
+			Port:              prepared.Port,
+			Username:          prepared.Username,
+			Command:           step.Command,
+			Stdin:             step.Stdin,
+			StageFiles:        step.StageFiles,
+			StageDir:          step.StageDir,
+			StageSubdir:       step.StageSubdir,
+			StageEntrypoint:   step.StageEntry,
+			StageCleanup:      step.StageCleanup,
+			ConnectTimeoutSec: 15,
+			SSHAuthHandle:     prepared.AuthHandle,
+		}
+		rawArgs, _ := json.Marshal(sshParams)
+		var argMap map[string]any
+		_ = json.Unmarshal(rawArgs, &argMap)
+		out, err := h.RunInternalToolCall(callCtx, item.Cluster, item.Instance, "doops_ssh", argMap)
+		return out, err, false
 	})
-	if err != nil {
-		cat := sshLoginErrorCategory(err)
+
+	if execRes.PrepFailed {
+		cat := sshLoginErrorCategory(execRes.Err)
 		if cat == "machine_login_not_found" && strings.TrimSpace(sk.Slug) == "inspect-host" && isSafeProbeAddress(m.Address) {
 			item.Evidence["ssh_credential_missing"] = true
 			return runNonSSHMachineTCPProbe(ctx, auth, h, m, runID, sk, multi, started, item, "linux-no-cred")
@@ -611,29 +994,28 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 		item.Checks = []api.MonitorInspectCheck{{
 			ID: "ssh.auth", Name: sk.Name + " · 受管 SSH 鉴权", Category: sk.Category,
 			Status: "critical", Value: cat,
-			Detail: trimTail(sanitizeSecretText(err.Error()), 240),
+			Detail: trimTail(sanitizeSecretText(execRes.Err.Error()), 240),
 		}}
 		return item
 	}
-	defer prepared.Cleanup()
 
-	sshParams := api.SSHParams{
-		SessionID:         sessionID,
-		Host:              prepared.Host,
-		Port:              prepared.Port,
-		Username:          prepared.Username,
-		Command:           []string{"sh", "-c", remoteCmd},
-		ConnectTimeoutSec: 15,
-		SSHAuthHandle:     prepared.AuthHandle,
+	item.Evidence["transport"] = execRes.ExecutedStep.Transport
+	item.Evidence["script_sha256"] = execRes.ExecutedStep.ScriptSHA256
+	if execRes.ExecutedStep.StageSubdir != "" {
+		item.Evidence["staged_subdir"] = execRes.ExecutedStep.StageSubdir
 	}
-	rawArgs, _ := json.Marshal(sshParams)
-	var argMap map[string]any
-	_ = json.Unmarshal(rawArgs, &argMap)
+	if execRes.ExecutedStep.RuntimeFallback != "" {
+		item.Evidence["runtime_fallback"] = execRes.ExecutedStep.RuntimeFallback
+	}
+	if execRes.SFTPFallbackReason != "" {
+		item.Evidence["sftp_fallback_reason"] = execRes.SFTPFallbackReason
+	}
 
-	rawOut, callErr := h.RunInternalToolCall(callCtx, item.Cluster, item.Instance, "doops_ssh", argMap)
+	cleaned := execRes.Cleaned
+	callErr := execRes.Err
+
 	item.FinishedAtMs = time.Now().UnixMilli()
 	item.DurationMs = time.Since(started).Milliseconds()
-	cleaned := stripShellCompletionSuffix(rawOut)
 	parsed := extractInspectionArtifact(cleaned, item.AssetName, sk.Category)
 	item.ArtifactFormat = parsed.Format
 	item.ArtifactMarkdown = parsed.Markdown

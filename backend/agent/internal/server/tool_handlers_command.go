@@ -37,6 +37,16 @@ func (gw *Gateway) handleToolShell(call toolInvocation) {
 		writeJSON(buildErrorResponse(reqID, -32602, "sudo_user and sudo_credential_ref require sudo=true"))
 		return
 	}
+	if args.Stdin != "" {
+		if len(args.Stdin) > maxToolStdinBytes {
+			writeJSON(buildErrorResponse(reqID, -32602, fmt.Sprintf("shell stdin exceeds %d bytes limit", maxToolStdinBytes)))
+			return
+		}
+		if args.Sudo {
+			writeJSON(buildErrorResponse(reqID, -32602, "shell_stdin_incompatible_with_sudo: shell stdin cannot be combined with sudo"))
+			return
+		}
+	}
 
 	var sudoPassword string
 	if strings.TrimSpace(args.SudoAuthHandle) != "" {
@@ -65,7 +75,7 @@ func (gw *Gateway) handleToolShell(call toolInvocation) {
 		cmd, stdoutPipe, stderrPipe, cleanupFn, err = executeRawSudoCommand(execCtx, args.Command, sudoUser, sudoPassword)
 		defer cleanupFn()
 	} else {
-		cmd, stdoutPipe, stderrPipe, err = executeRawCommand(execCtx, args.Command)
+		cmd, stdoutPipe, stderrPipe, err = executeRawCommandWithStdin(execCtx, args.Command, args.Stdin)
 	}
 	if err != nil {
 		if writePolicyDenial(err) {

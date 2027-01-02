@@ -1,8 +1,10 @@
 package server
 
 import (
+	"fmt"
 	"time"
 
+	"github.com/user/doops/agent/api"
 	"github.com/user/doops/agent/pkg/protocol"
 	"github.com/user/doops/agent/pkg/release"
 )
@@ -14,6 +16,12 @@ const (
 	nativeSSHSchema               = protocol.NativeSSHSchema
 	managedSudoProtocol           = protocol.ManagedSudoProtocol
 	managedSudoSchema             = protocol.ManagedSudoSchema
+	sshStdinProtocol              = protocol.SSHStdinProtocol
+	sshStdinSchema                = protocol.SSHStdinSchema
+	shellStdinProtocol            = protocol.ShellStdinProtocol
+	shellStdinSchema              = protocol.ShellStdinSchema
+	sshSFTPExecProtocol           = protocol.SSHSFTPExecProtocol
+	sshSFTPExecSchema             = protocol.SSHSFTPExecSchema
 	executionLifecycleProtocol    = protocol.ExecutionLifecycleProtocol
 	executionLifecycleSchema      = protocol.ExecutionLifecycleSchema
 	registryAuthfileProtocol      = protocol.RegistryAuthfileProtocol
@@ -60,6 +68,40 @@ func managedSudoCapability() map[string]interface{} { return protocol.ManagedSud
 func managedSudoCapabilityCompatible(value interface{}) bool {
 	return protocol.ManagedSudoCapabilityCompatible(value)
 }
+func sshStdinCapability() map[string]interface{} { return protocol.SSHStdinCapability() }
+func sshStdinCapabilityCompatible(value interface{}) bool {
+	return protocol.SSHStdinCapabilityCompatible(value)
+}
+func shellStdinCapability() map[string]interface{} { return protocol.ShellStdinCapability() }
+func shellStdinCapabilityCompatible(value interface{}) bool {
+	return protocol.ShellStdinCapabilityCompatible(value)
+}
+func sshSFTPExecCapability() map[string]interface{} { return protocol.SSHSFTPExecCapability() }
+func sshSFTPExecCapabilityCompatible(value interface{}) bool {
+	return protocol.SSHSFTPExecCapabilityCompatible(value)
+}
+
+// checkToolPayloadProtocolSupport centralizes Gateway-side capability gating for
+// optional Stdin / SFTP-staging payloads so callers only hit one converged check.
+func checkToolPayloadProtocolSupport(agent *GatewayAgent, toolName string, sshArgs api.SSHParams, shellArgs api.ShellParams) string {
+	if agent == nil {
+		return ""
+	}
+	switch toolName {
+	case "doops_ssh":
+		if sshArgs.Stdin != "" && !agent.SSHStdin {
+			return fmt.Sprintf("ssh_stdin_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before passing SSH stdin", sshStdinProtocol)
+		}
+		if len(sshArgs.StageFiles) > 0 && !agent.SSHSFTPExec {
+			return fmt.Sprintf("ssh_sftp_exec_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using SFTP staged execution", sshSFTPExecProtocol)
+		}
+	case "doops_shell":
+		if shellArgs.Stdin != "" && !agent.ShellStdin {
+			return fmt.Sprintf("shell_stdin_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before passing shell stdin", shellStdinProtocol)
+		}
+	}
+	return ""
+}
 func executionLifecycleCapability() map[string]interface{} {
 	return protocol.ExecutionLifecycleCapability()
 }
@@ -84,6 +126,15 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	}
 	if agent != nil && agent.ManagedSudo {
 		protocols[managedSudoProtocol] = managedSudoCapability()
+	}
+	if agent != nil && agent.SSHStdin {
+		protocols[sshStdinProtocol] = sshStdinCapability()
+	}
+	if agent != nil && agent.ShellStdin {
+		protocols[shellStdinProtocol] = shellStdinCapability()
+	}
+	if agent != nil && agent.SSHSFTPExec {
+		protocols[sshSFTPExecProtocol] = sshSFTPExecCapability()
 	}
 	if agent != nil && agent.ExecutionLifecycle {
 		protocols[executionLifecycleProtocol] = executionLifecycleCapability()

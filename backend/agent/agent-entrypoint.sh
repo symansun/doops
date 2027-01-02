@@ -60,10 +60,16 @@ fi
 export KUBECONFIG=/root/.kube/config
 
 # ========== 执行审计钩子 (OS 级全量记录) ==========
+mkdir -p /root/.doops/audit
+chmod 700 /root/.doops/audit
+if ! grep -q '# DOOPS_AUDIT_HOOK_V2' /root/.bashrc 2>/dev/null; then
 cat >> /root/.bashrc << 'AUDIT_EOF'
-# doops 会话不写宿主机普通 bash history，只写 doops 审计日志。
-unset HISTFILE
-export HISTFILE=/dev/null
+# DOOPS_AUDIT_HOOK_V2
+# 将交互式 bash 历史收敛到受管审计目录，保留完整历史，不丢弃到 /dev/null。
+export HISTFILE="/root/.doops/audit/.bash_history"
+export HISTSIZE=2000
+export HISTFILESIZE=4000
+shopt -s histappend 2>/dev/null || true
 _doops_audit() {
     local _exit=$?
     local _cmd
@@ -81,7 +87,8 @@ _doops_audit() {
 }
 export PROMPT_COMMAND="_doops_audit"
 AUDIT_EOF
-echo "✅ bash audit hook: injected into /root/.bashrc"
+fi
+echo "✅ bash audit hook: ensured in /root/.bashrc"
 
 # ========== doagent 配置 ==========
 mkdir -p /root/.agent/skills

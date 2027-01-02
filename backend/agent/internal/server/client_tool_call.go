@@ -405,6 +405,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
+	if errMsg := checkToolPayloadProtocolSupport(agent, params.Name, sshArgs, shellArgs); errMsg != "" {
+		finishAudit("blocked", errMsg, "", 0)
+		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
+		return nil
+	}
 	if err := agent.requireExecutionLifecycle(params.Name); err != nil {
 		finishAudit("blocked", err.Error(), "", 0)
 		writeJSON(buildErrorResponse(req.ID, -32003, err.Error()))

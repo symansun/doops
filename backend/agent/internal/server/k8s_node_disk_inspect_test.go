@@ -16,7 +16,7 @@ func TestInspectK8sClusterNodeDiskSummary(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-k8s-cluster", "scripts", "inspect.sh")
 
 	runK8s := func(t *testing.T, kubectlShim string, extraEnv ...string) map[string]any {
 		t.Helper()
@@ -239,7 +239,7 @@ func TestInspectHostK8sSingleNodeScope(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
+	scriptPath := builtinSkillDiskPath("inspect-host", "scripts", "inspect.sh")
 
 	t.Run("inside multi-node K8s namespace reports coverage gap and k8s_pod_scope metadata", func(t *testing.T) {
 		dir := t.TempDir()

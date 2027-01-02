@@ -1,0 +1,1 @@
+(^|[/[:space:]_.-])(xmrig|xmr-stak|minerd|cpuminer|ethminer|peakminer|kinsing|kdevtmpfsi|kworkerds|watchbog|c3pool|moneroocean|stratum\+|stratum2\+)

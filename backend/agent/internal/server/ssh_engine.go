@@ -49,6 +49,12 @@ type sshDialSpec struct {
 	SudoUser        string
 	SudoPassword    string
 	RawOutput       bool
+	Stdin           string
+	StageFiles      []sshStagedFileSpec
+	StageDir        string
+	StageSubdir     string
+	StageEntrypoint string
+	StageCleanup    bool
 	Pool            *sshConnPool
 }
 
@@ -598,6 +604,20 @@ func runNativeSSHExec(
 	onStdout func(notificationEvent),
 	onStderr func(notificationEvent),
 ) (int, bool, error) {
+	if len(spec.StageFiles) > 0 {
+		bundle, cleanup, stageErr := stageSSHBundleForExec(ctx, spec)
+		if stageErr != nil {
+			if ctx.Err() != nil {
+				return 255, true, ctx.Err()
+			}
+			if onStderr != nil {
+				onStderr(notificationEvent{Kind: "raw", Data: stageErr.Error() + "\n"})
+			}
+			return 255, true, stageErr
+		}
+		defer cleanup()
+		remoteCmd = resolveStagedRemoteCommand(remoteCmd, bundle.Entrypoint)
+	}
 	if !spec.Sudo {
 		exitCode, preExec, _, _, err := runNativeSSHExecAttempt(ctx, spec, remoteCmd, "", false, false, onStdout, onStderr)
 		return exitCode, preExec, err
@@ -690,6 +710,8 @@ func runNativeSSHExecAttempt(
 			return 255, true, false, "", pipeErr
 		}
 		defer stdinPipe.Close()
+	} else if spec.Stdin != "" {
+		session.Stdin = strings.NewReader(spec.Stdin)
 	}
 
 	stdoutWriter := newSSHRedactingWriterWithMode(spec.RedactionValues, spec.RawOutput, func(chunk string) {

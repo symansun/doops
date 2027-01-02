@@ -87,6 +87,13 @@ func agentSanitizedChildEnv(extra ...string) []string {
 
 // executeRawCommand 使用纯标准的 os/exec 启动进程（去 PTY 化），返回 cmd 对象、标准输出管、错误输出管
 func executeRawCommand(ctx context.Context, command string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
+	return executeRawCommandWithStdin(ctx, command, "")
+}
+
+// executeRawCommandWithStdin starts a raw shell command and optionally feeds
+// stdin directly into the child process standard input without encoding it
+// into shell command-line arguments.
+func executeRawCommandWithStdin(ctx context.Context, command, stdin string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, error) {
 	if ctx.Err() != nil {
 		return nil, nil, nil, ctx.Err()
 	}
@@ -97,6 +104,9 @@ func executeRawCommand(ctx context.Context, command string) (*exec.Cmd, io.ReadC
 	if script != nil {
 		// The child holds its own copy of the descriptor after Start.
 		defer script.Close()
+	}
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
 	}
 	return startRawCommand(ctx, cmd)
 }

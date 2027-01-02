@@ -50,7 +50,7 @@ REPO=$VROOT
 while [ ! -f "$REPO/AGENTS.md" ] && [ "$REPO" != "/" ]; do
   REPO=$(dirname "$REPO")
 done
-W="$REPO/backend/agent/internal/server/skills_builtin"
+W="$REPO/backend/agent/internal/builtinskills/skills_builtin"
 ASSERT="$VROOT/assert_payload.py"
 FIX="$VROOT/fixtures"
 ROBUST="$FIX/robust"
@@ -280,7 +280,9 @@ check_pkg() {
     return
   fi
   if [ "$slug" = host-security ]; then
-    pports=$(sed -n 's/^PROXY_PORTS = //p' "$script" | head -1)
+    py_script="$W/$slug/scripts/collect.py"
+    [ -f "$py_script" ] || py_script="$script"
+    pports=$(sed -n 's/^PROXY_PORTS = //p' "$py_script" | head -1)
     pwanted='{"1080", "3128", "7890", "7891", "8118", "10808", "20170"}'
     if [ "$pports" != "$pwanted" ]; then
       record FAIL "$slug" "$(($(now) - t0))" "PROXY_PORTS 未与 spec 2.4 端口表严格一致: $pports"

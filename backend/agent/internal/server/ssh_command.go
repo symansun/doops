@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +11,8 @@ import (
 
 	"github.com/user/doops/agent/api"
 )
+
+const maxToolStdinBytes = 512 << 10 // 512 KiB
 
 // buildSSHDialSpec validates api.SSHParams (including backward-compatible
 // OpenSSH flags in Options) and produces a normalized sshDialSpec plus the
@@ -83,6 +87,27 @@ func buildSSHDialSpec(params api.SSHParams) (sshDialSpec, string, error) {
 	if spec.Sudo && len(params.Command) == 0 {
 		return sshDialSpec{}, "", fmt.Errorf("SSH sudo requires a remote command")
 	}
+	if params.Stdin != "" {
+		if len(params.Stdin) > maxToolStdinBytes {
+			return sshDialSpec{}, "", fmt.Errorf("SSH stdin exceeds %d bytes limit", maxToolStdinBytes)
+		}
+		if spec.Sudo {
+			return sshDialSpec{}, "", fmt.Errorf("ssh_stdin_incompatible_with_sudo: SSH stdin cannot be combined with sudo")
+		}
+		if len(params.Command) == 0 {
+			return sshDialSpec{}, "", fmt.Errorf("SSH stdin requires a remote command")
+		}
+		spec.Stdin = params.Stdin
+	}
+	stageFiles, stageDir, stageSubdir, stageEntry, stageCleanup, stageErr := validateAndNormalizeSSHStage(params)
+	if stageErr != nil {
+		return sshDialSpec{}, "", stageErr
+	}
+	spec.StageFiles = stageFiles
+	spec.StageDir = stageDir
+	spec.StageSubdir = stageSubdir
+	spec.StageEntrypoint = stageEntry
+	spec.StageCleanup = stageCleanup
 
 	if len(params.Command) == 0 {
 		return spec, "", nil
@@ -341,6 +366,17 @@ func sshAuditSummary(params api.SSHParams) string {
 		}
 		if ref := strings.TrimSpace(params.SudoCredentialRef); ref != "" {
 			summary += " sudo_credential_ref=" + ref
+		}
+	}
+	if params.Stdin != "" {
+		sum := sha256.Sum256([]byte(params.Stdin))
+		summary += fmt.Sprintf(" stdin_bytes=%d stdin_sha256=%s", len(params.Stdin), hex.EncodeToString(sum[:8]))
+	}
+	if len(params.StageFiles) > 0 {
+		staged, _, _, entry, _, err := validateAndNormalizeSSHStage(params)
+		if err == nil {
+			bytesTotal, digest := sshStagedFilesAuditDigest(staged)
+			summary += fmt.Sprintf(" stage_files=%d stage_bytes=%d stage_sha256=%s stage_entry=%s", len(staged), bytesTotal, digest, entry)
 		}
 	}
 	return summary

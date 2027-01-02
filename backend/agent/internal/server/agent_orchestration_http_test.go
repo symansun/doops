@@ -382,7 +382,7 @@ func TestAgentOrchestrationSkillCatalogMatchesRepoSkills(t *testing.T) {
 			t.Fatalf("retired skill %q must not remain in agentOrchestrationKnownSkills", retired)
 		}
 	}
-	builtinEntries, err := os.ReadDir("skills_builtin")
+	builtinEntries, err := os.ReadDir(builtinSkillDiskPath())
 	if err != nil {
 		t.Fatalf("read skills_builtin: %v", err)
 	}
@@ -390,7 +390,7 @@ func TestAgentOrchestrationSkillCatalogMatchesRepoSkills(t *testing.T) {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
 			continue
 		}
-		skillMD := filepath.Join("skills_builtin", entry.Name(), "SKILL.md")
+		skillMD := builtinSkillDiskPath(entry.Name(), "SKILL.md")
 		if _, err := os.Stat(skillMD); err != nil {
 			continue
 		}

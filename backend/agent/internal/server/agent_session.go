@@ -45,6 +45,9 @@ type GatewayAgent struct {
 	StructuredSSH          bool      `json:"structured_ssh,omitempty"`
 	NativeSSH              bool      `json:"native_ssh,omitempty"`
 	ManagedSudo            bool      `json:"managed_sudo,omitempty"`
+	SSHStdin               bool      `json:"ssh_stdin,omitempty"`
+	ShellStdin             bool      `json:"shell_stdin,omitempty"`
+	SSHSFTPExec            bool      `json:"ssh_sftp_exec,omitempty"`
 	ExecutionLifecycle     bool      `json:"execution_lifecycle,omitempty"`
 	UpgradeAudit           bool      `json:"upgrade_audit,omitempty"`
 	DelegateUpgrade        bool      `json:"delegate_upgrade,omitempty"`
@@ -274,6 +277,9 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	a.StructuredSSH = structuredSSHCapabilityCompatible(protocols[structuredSSHProtocol])
 	a.NativeSSH = nativeSSHCapabilityCompatible(protocols[nativeSSHProtocol])
 	a.ManagedSudo = managedSudoCapabilityCompatible(protocols[managedSudoProtocol])
+	a.SSHStdin = sshStdinCapabilityCompatible(protocols[sshStdinProtocol])
+	a.ShellStdin = shellStdinCapabilityCompatible(protocols[shellStdinProtocol])
+	a.SSHSFTPExec = sshSFTPExecCapabilityCompatible(protocols[sshSFTPExecProtocol])
 }
 
 func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {

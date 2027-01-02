@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Security
+
+- **主机安全软件（EDR / CWPP / WAF）兼容性分层加固（零存量功能回退，完整保留 `sshpass` 与默认 Helm 行为）**：
+  - **剥离 `doops-agent` 中的 Gateway 内置巡检脚本嵌入**：将 `skills_builtin` 拆出至仅由 Gateway 引用的独立包 `backend/agent/internal/builtinskills`，`pkg/gatewaycmd` 启动注册（未注册 fail-closed 并回填编排白名单），`cmd/agent` 依赖图 0 耦合，新增编译产物门禁 `TestAgentBinaryExcludesGatewayBuiltinSkills`。
+  - **受管 SSH 巡检三层自适应传输（SFTP 具名落地首选 + `Stdin` 自动回退）与 RBAC `kubectl apply` 直传**：新增协议能力 `sshSftpExec`（`doops.sh/ssh-sftp-exec/v1`）、`sshStdin`（`doops.sh/ssh-stdin/v1`）与 `shellStdin`（`doops.sh/shell-stdin/v1`）。受管 SSH 巡检默认（`DOOPS_SSH_SCRIPT_TRANSPORT=auto`）优先通过纯 Go SFTP 将整套脚本与规则上传至具名路径（默认 `$HOME/.doops/skills/<slug>/<run_id>`，可通过 `DOOPS_SSH_STAGE_DIR` / `DOOPS_SSH_STAGE_CLEANUP` 定制）并执行 `exec sh <path>`，完成后自动清理；远端禁用 SFTP 或目录只读时自动回退至 `SSHParams.Stdin` 加密信道直传；旧版 Agent 自动协商回退旧编码通道，灰度升级零中断。RBAC `kubectl apply` 同步切换至 `ShellParams.Stdin`，全程消除 `base64 -d | gzip -dc | sh` 与 `base64 -d | kubectl apply`。
+  - **内置巡检脚本拆分与无 `grep` 命令行特征暴露**：6 个内置包拆为轻量入口 `scripts/inspect.sh` + 独立 `scripts/collect.py` + `scripts/fallback.sh`（彻底消除 >64 KiB heredoc 落盘 `/tmp/sh-thd.*`），`host-security` 降级路径改用 `scripts/rules/*.txt`（本地）与 POSIX shell 内建 `case`（SSH 无文件降级），进程命令行不再出现检测特征词；受管 SSH 巡检遇无 `python3` 主机（exit 127）自动无缝回退 `fallback.sh`。
+  - **规范容器审计历史并补充安全报备文档**：`agent-entrypoint.sh` 不再写 `unset HISTFILE` / `HISTFILE=/dev/null`，改为幂等收敛至 `/root/.doops/audit/.bash_history`；`Dockerfile.base.light` 完整保留 `sshpass`；在 `backend/docs/CLUSTER_INSTALL_GUIDE.md` 补充双档位 Helm 指引与主机安全报备清单。
+
 ## [0.3.324] — 2027-01-02
 
 ### Fixed

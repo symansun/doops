@@ -17,9 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/user/doops/agent/internal/builtinskills"
 	"github.com/user/doops/agent/internal/server"
 	"github.com/user/doops/agent/pkg/release"
 )
+
+func init() {
+	server.RegisterBuiltinSkillPackages(builtinskills.FS, builtinskills.Root)
+}
 
 const defaultGatewayDB = "/var/lib/doops-gateway/gateway.db"
 

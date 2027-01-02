@@ -35,10 +35,19 @@ type RPCError struct {
 type ShellParams struct {
 	SessionID         string `json:"session_id"`
 	Command           string `json:"command"`
+	Stdin             string `json:"stdin,omitempty"`
 	Sudo              bool   `json:"sudo,omitempty"`
 	SudoUser          string `json:"sudo_user,omitempty"`
 	SudoCredentialRef string `json:"sudo_credential_ref,omitempty"`
 	SudoAuthHandle    string `json:"sudo_auth_handle,omitempty"`
+}
+
+// SSHStagedFile describes one file uploaded over pure-Go SFTP before executing
+// a remote command via doops_ssh. RelPath must be a clean relative POSIX path.
+type SSHStagedFile struct {
+	RelPath string `json:"rel_path"`
+	Content string `json:"content"`
+	Mode    uint32 `json:"mode,omitempty"`
 }
 
 // SSHParams 用于通过纯 Go SSH 内核安全执行远端命令。
@@ -52,9 +61,15 @@ type SSHParams struct {
 	Username          string       `json:"username,omitempty"`
 	CredentialRef     string       `json:"credential_ref,omitempty"`
 	MachineID         string       `json:"machine_id,omitempty"`
-	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
-	Command           []string     `json:"command,omitempty"`
-	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	ConnectTimeoutSec int             `json:"connect_timeout_sec,omitempty"`
+	Command           []string        `json:"command,omitempty"`
+	Stdin             string          `json:"stdin,omitempty"`
+	StageFiles        []SSHStagedFile `json:"stage_files,omitempty"`
+	StageDir          string          `json:"stage_dir,omitempty"`
+	StageSubdir       string          `json:"stage_subdir,omitempty"`
+	StageEntrypoint   string          `json:"stage_entrypoint,omitempty"`
+	StageCleanup      *bool           `json:"stage_cleanup,omitempty"`
+	SSHAuthHandle     string          `json:"ssh_auth_handle,omitempty"`
 	Sudo              bool         `json:"sudo,omitempty"`
 	SudoUser          string       `json:"sudo_user,omitempty"`
 	SudoCredentialRef string       `json:"sudo_credential_ref,omitempty"`
